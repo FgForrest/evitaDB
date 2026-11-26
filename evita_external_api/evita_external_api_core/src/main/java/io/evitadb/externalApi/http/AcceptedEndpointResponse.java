@@ -26,14 +26,29 @@ package io.evitadb.externalApi.http;
 import com.linecorp.armeria.common.HttpStatus;
 
 import javax.annotation.Nonnull;
+import java.util.Map;
 
 /**
  * Response representing {@link HttpStatus#ACCEPTED}: the request was accepted for processing, which continues in
  * the background. The body - typically a handle the client can use to observe the processing - must be in
  * serializable form.
  *
- * @param result the body of the response
+ * @param result  the body of the response
+ * @param headers additional response headers, typically `Location` pointing to the resource that tracks the
+ *                processing
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */
-public record AcceptedEndpointResponse(@Nonnull Object result) implements EndpointResponse {
+public record AcceptedEndpointResponse(
+	@Nonnull Object result,
+	@Nonnull Map<String, String> headers
+) implements EndpointResponse {
+
+	/**
+	 * Creates the response without additional headers.
+	 *
+	 * @param result the body of the response
+	 */
+	public AcceptedEndpointResponse(@Nonnull Object result) {
+		this(result, Map.of());
+	}
 }

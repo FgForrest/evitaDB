@@ -68,7 +68,7 @@ import io.evitadb.externalApi.grpc.generated.GrpcTaskStatusesResponse.Builder;
 import io.evitadb.externalApi.grpc.requestResponse.CatalogStatisticsConverter;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 import io.evitadb.externalApi.grpc.utils.GrpcOutboundGate;
-import io.evitadb.externalApi.grpc.utils.GrpcTimeoutUtil;
+import io.evitadb.externalApi.utils.RequestTimeoutUtil;
 import io.evitadb.externalApi.http.ExternalApiProvider;
 import io.evitadb.externalApi.http.ExternalApiServer;
 import io.evitadb.externalApi.trace.ExternalApiTracingContextProvider;
@@ -1187,7 +1187,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 		 * The call's configured request timeout, captured once at construction - i.e. before the first
 		 * chunk, and therefore before any re-arm has rewritten the stored budget. Re-reading it from the
 		 * context per chunk instead would compound it; see
-		 * {@link GrpcTimeoutUtil#captureRequestTimeoutMillis(ServiceRequestContext)}.
+		 * {@link RequestTimeoutUtil#captureRequestTimeoutMillis(ServiceRequestContext)}.
 		 */
 		private final long configuredRequestTimeoutMillis;
 		private final AtomicLong bytesRead = new AtomicLong(0);
@@ -1222,7 +1222,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 			this.workDirectory = workDirectory;
 			this.management = management;
 			this.uploadExecutor = uploadExecutor;
-			this.configuredRequestTimeoutMillis = GrpcTimeoutUtil.resolveStreamingBudgetMillis(
+			this.configuredRequestTimeoutMillis = RequestTimeoutUtil.resolveStreamingBudgetMillis(
 				serviceContext, streamingRequestTimeoutInMillis
 			);
 		}
@@ -1236,7 +1236,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 					openBackupFileIfNeeded();
 					backupFile.writeTo(this.outputStream);
 					this.bytesRead.addAndGet(backupFile.size());
-					GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(
+					RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(
 						this.serviceContext, this.configuredRequestTimeoutMillis
 					);
 					// Only now may the client send the next chunk - raising demand from inside the

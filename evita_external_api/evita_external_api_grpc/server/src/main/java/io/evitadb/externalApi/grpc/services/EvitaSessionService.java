@@ -96,7 +96,7 @@ import io.evitadb.externalApi.grpc.services.interceptors.GlobalExceptionHandlerI
 import io.evitadb.externalApi.grpc.services.interceptors.ServerSessionInterceptor;
 import io.evitadb.externalApi.grpc.services.subscriber.ChangeCatalogCaptureSubscriber;
 import io.evitadb.externalApi.grpc.utils.GrpcOutboundGate;
-import io.evitadb.externalApi.grpc.utils.GrpcTimeoutUtil;
+import io.evitadb.externalApi.utils.RequestTimeoutUtil;
 import io.evitadb.externalApi.grpc.utils.QueryUtil;
 import io.evitadb.externalApi.grpc.utils.QueryWithParameters;
 import io.evitadb.externalApi.http.CancellationSupport;
@@ -760,7 +760,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 		// rather than compounding it. This is a stream, so it gets the streaming budget rather than the
 		// call's whole-request one - a go-live phase that reports no progress for longer than
 		// `api.requestTimeoutInMillis` would otherwise kill the stream mid-flight.
-		final long configuredRequestTimeoutMillis = GrpcTimeoutUtil.resolveStreamingBudgetMillis(
+		final long configuredRequestTimeoutMillis = RequestTimeoutUtil.resolveStreamingBudgetMillis(
 			serviceContext, this.streamingRequestTimeoutInMillis
 		);
 		// Armed once here, not only from inside the progress callback: the first tick is separated from
@@ -768,7 +768,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 		// at all, and none of that is covered by a re-arm that has not happened yet. Without this the
 		// whole-request budget still bounds the run-up to the first tick - which is exactly the window a
 		// go-live is least able to promise anything about.
-		GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(serviceContext, configuredRequestTimeoutMillis);
+		RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(serviceContext, configuredRequestTimeoutMillis);
 		executeWithClientContext(
 			session -> {
 				if (session == null) {
@@ -790,7 +790,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 									responseObserver.onNext(response);
 									this.lastUpdate = System.currentTimeMillis();
 								}
-								GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(
+								RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(
 									serviceContext, configuredRequestTimeoutMillis
 								);
 							}
@@ -978,8 +978,8 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	) {
 		// resolved before the first message, so that every re-arm below restates the same budget rather
 		// than compounding it, and from the streaming budget because this is a stream - see
-		// `GrpcTimeoutUtil#resolveStreamingBudgetMillis`
-		final long configuredRequestTimeoutMillis = GrpcTimeoutUtil.resolveStreamingBudgetMillis(
+		// `RequestTimeoutUtil#resolveStreamingBudgetMillis`
+		final long configuredRequestTimeoutMillis = RequestTimeoutUtil.resolveStreamingBudgetMillis(
 			serviceContext, streamingRequestTimeoutInMillis
 		);
 		// send initial status
@@ -1001,7 +1001,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						responseBuilder.apply(toGrpcTaskStatus(backupTask.getStatus()))
 					);
 				}
-				GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(serviceContext, configuredRequestTimeoutMillis);
+				RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(serviceContext, configuredRequestTimeoutMillis);
 			} catch (ExecutionException e) {
 				// task failed
 				GlobalExceptionHandlerInterceptor.sendErrorToClient(

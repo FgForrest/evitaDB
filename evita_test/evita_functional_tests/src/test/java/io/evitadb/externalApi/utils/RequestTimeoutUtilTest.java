@@ -21,7 +21,7 @@
  *   limitations under the License.
  */
 
-package io.evitadb.externalApi.grpc.utils;
+package io.evitadb.externalApi.utils;
 
 import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
@@ -62,7 +62,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag(GRPC)
 @Tag(EXTERNAL_API)
 @Tag(STREAM)
-class GrpcTimeoutUtilTest {
+class RequestTimeoutUtilTest {
 	/**
 	 * Budget each context under test starts with. Small enough to keep the test quick, large enough that
 	 * the two strategies below separate by far more than scheduling noise.
@@ -116,7 +116,7 @@ class GrpcTimeoutUtilTest {
 
 		assertEquals(
 			CONFIGURED_TIMEOUT_MILLIS,
-			GrpcTimeoutUtil.captureRequestTimeoutMillis(serviceContext),
+			RequestTimeoutUtil.captureRequestTimeoutMillis(serviceContext),
 			"Captured before any re-arm, the budget must be the one the call was configured with."
 		);
 	}
@@ -130,12 +130,12 @@ class GrpcTimeoutUtilTest {
 			.build();
 		serviceContext.clearRequestTimeout();
 
-		final long captured = GrpcTimeoutUtil.captureRequestTimeoutMillis(serviceContext);
+		final long captured = RequestTimeoutUtil.captureRequestTimeoutMillis(serviceContext);
 		assertEquals(0L, captured, "A disabled request timeout must read as zero.");
 
 		// `SET_FROM_NOW` is the one timeout mode that rejects a zero duration outright, so re-arming has
 		// to be skipped rather than attempted - this call must not throw
-		GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(serviceContext, captured);
+		RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(serviceContext, captured);
 
 		assertEquals(
 			0L, serviceContext.requestTimeoutMillis(),
@@ -153,7 +153,7 @@ class GrpcTimeoutUtilTest {
 		// deadline honoured, and only a live-but-silent peer occupies the server for longer.
 		assertEquals(
 			STREAMING_BUDGET_MILLIS,
-			GrpcTimeoutUtil.resolveStreamingBudgetMillis(serviceContext, STREAMING_BUDGET_MILLIS),
+			RequestTimeoutUtil.resolveStreamingBudgetMillis(serviceContext, STREAMING_BUDGET_MILLIS),
 			"A call that has a deadline must be re-armed from the streaming budget, not its own."
 		);
 	}
@@ -171,7 +171,7 @@ class GrpcTimeoutUtilTest {
 		// (a CDC subscription, say) that deliberately asked for none.
 		assertEquals(
 			0L,
-			GrpcTimeoutUtil.resolveStreamingBudgetMillis(serviceContext, STREAMING_BUDGET_MILLIS),
+			RequestTimeoutUtil.resolveStreamingBudgetMillis(serviceContext, STREAMING_BUDGET_MILLIS),
 			"A deliberately disabled deadline must stay disabled."
 		);
 	}
@@ -190,14 +190,14 @@ class GrpcTimeoutUtilTest {
 		final ServiceRequestContext ratchetingContext = contextWithConfiguredTimeout();
 		final ServiceRequestContext capturedContext = contextWithConfiguredTimeout();
 		// captured once, before the first re-arm - this is what every producing loop must do
-		final long capturedBudget = GrpcTimeoutUtil.captureRequestTimeoutMillis(capturedContext);
+		final long capturedBudget = RequestTimeoutUtil.captureRequestTimeoutMillis(capturedContext);
 
 		for (int i = 0; i < REARM_COUNT; i++) {
 			Thread.sleep(REARM_SPACING_MILLIS);
-			GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(capturedContext, capturedBudget);
+			RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(capturedContext, capturedBudget);
 			// the mistake, reproduced side by side: the budget is read back from the context, so it
 			// already contains everything the previous re-arms added to it
-			GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(
+			RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(
 				ratchetingContext, ratchetingContext.requestTimeoutMillis()
 			);
 		}
@@ -222,7 +222,7 @@ class GrpcTimeoutUtilTest {
 			"Reading the budget back from the context must be shown to compound it - the ratcheting " +
 				"horizon was " + ratchetingHorizon + " ms against " + capturedHorizon + " ms for the " +
 				"captured one. If these now agree, Armeria changed `requestTimeoutMillis()` semantics " +
-				"and `GrpcTimeoutUtil#captureRequestTimeoutMillis` needs revisiting."
+				"and `RequestTimeoutUtil#captureRequestTimeoutMillis` needs revisiting."
 		);
 	}
 
