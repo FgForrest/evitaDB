@@ -51,6 +51,9 @@ public class DownloadFileHandler extends RestEndpointHandler<SystemRestHandlingC
 
 	@Nonnull private final SystemManagementService managementService;
 
+	/**
+	 * Creates the instance.
+	 */
 	public DownloadFileHandler(@Nonnull SystemRestHandlingContext restHandlingContext) {
 		super(restHandlingContext);
 		this.managementService = new SystemManagementService(restHandlingContext.getEvita());

@@ -75,6 +75,9 @@ import java.util.concurrent.CompletableFuture;
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */
 public class GraphQLRestoreUploadHandler extends EndpointHandler<GraphQLSchemaEndpointExecutionContext> {
+	/**
+	 * Names of the query parameters, the same as of the REST endpoint.
+	 */
 	public static final String CATALOG_NAME_PARAMETER = "catalogName";
 	public static final String TOTAL_SIZE_IN_BYTES_PARAMETER = "totalSizeInBytes";
 	public static final String FILE_ID_PARAMETER = "fileId";
@@ -84,6 +87,9 @@ public class GraphQLRestoreUploadHandler extends EndpointHandler<GraphQLSchemaEn
 	@Nonnull private final ObjectMapper objectMapper;
 	@Nonnull private final RestoreUploadService restoreUploadService;
 
+	/**
+	 * Creates the instance.
+	 */
 	public GraphQLRestoreUploadHandler(@Nonnull Evita evita, @Nonnull ObjectMapper objectMapper) {
 		this.evita = evita;
 		this.objectMapper = objectMapper;
@@ -198,7 +204,8 @@ public class GraphQLRestoreUploadHandler extends EndpointHandler<GraphQLSchemaEn
 	private static Map<String, Object> toJson(@Nonnull RestoreUploadResult result) {
 		final Map<String, Object> json = new LinkedHashMap<>(4);
 		json.put(RestoreUploadResultDescriptor.FILE_ID.name(), result.fileId().toString());
-		json.put(RestoreUploadResultDescriptor.READ.name(), result.read());
+		// numbers of the `Long` range travel as strings, exactly as the REST API serializes them
+		json.put(RestoreUploadResultDescriptor.READ.name(), String.valueOf(result.read()));
 		json.put(RestoreUploadResultDescriptor.TASK.name(), toJson(result.task()));
 		return json;
 	}
@@ -239,17 +246,23 @@ public class GraphQLRestoreUploadHandler extends EndpointHandler<GraphQLSchemaEn
 		json.put(FileForFetchDescriptor.NAME.name(), file.name());
 		json.put(FileForFetchDescriptor.DESCRIPTION.name(), file.description());
 		json.put(FileForFetchDescriptor.CONTENT_TYPE.name(), file.contentType());
-		json.put(FileForFetchDescriptor.TOTAL_SIZE_IN_BYTES.name(), file.totalSizeInBytes());
+		json.put(FileForFetchDescriptor.TOTAL_SIZE_IN_BYTES.name(), String.valueOf(file.totalSizeInBytes()));
 		json.put(FileForFetchDescriptor.CREATED.name(), toText(file.created()));
 		json.put(FileForFetchDescriptor.ORIGIN.name(), file.origin());
 		return json;
 	}
 
+	/**
+	 * Formats a moment as ISO-8601, `null` for `null`.
+	 */
 	@Nullable
 	private static String toText(@Nullable OffsetDateTime moment) {
 		return moment == null ? null : moment.toString();
 	}
 
+	/**
+	 * Returns a required query parameter, refusing the request when it is missing.
+	 */
 	@Nonnull
 	private static String requiredParameter(@Nonnull QueryParams query, @Nonnull String name) {
 		final String value = query.get(name);
@@ -259,6 +272,9 @@ public class GraphQLRestoreUploadHandler extends EndpointHandler<GraphQLSchemaEn
 		return value;
 	}
 
+	/**
+	 * Parses a numeric query parameter, refusing the request when it is malformed.
+	 */
 	private static long parseLong(@Nonnull String value) {
 		try {
 			return Long.parseLong(value);
@@ -267,6 +283,9 @@ public class GraphQLRestoreUploadHandler extends EndpointHandler<GraphQLSchemaEn
 		}
 	}
 
+	/**
+	 * Parses an id query parameter, refusing the request when it is malformed.
+	 */
 	@Nonnull
 	private static UUID parseUuid(@Nonnull String value) {
 		try {

@@ -55,6 +55,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.MANAGEMENT;
@@ -295,7 +296,7 @@ class ExportFileFetchTaskTest {
 	 * Asserts that no file is left in the work directory.
 	 */
 	private void assertWorkDirectoryEmpty() {
-		try (var files = Files.list(this.workDirectory)) {
+		try (Stream<Path> files = Files.list(this.workDirectory)) {
 			// the folder lock of the file management service is the only file that legitimately stays
 			final String[] remaining = files.map(it -> it.getFileName().toString())
 				.filter(it -> !".lock".equals(it))

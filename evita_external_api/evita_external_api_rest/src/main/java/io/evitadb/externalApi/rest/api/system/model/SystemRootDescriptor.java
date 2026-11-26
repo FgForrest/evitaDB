@@ -279,10 +279,10 @@ public interface SystemRootDescriptor {
 		.urlPathItem("catalogs-async")
 		.description("""
 			Uploads one chunk of a backup archive from the client and restores a catalog from it once the last chunk
-			arrives. The body is the binary chunk (`application/octet-stream`), which must fit `api.maxEntitySizeInBytes`
-			(2 MB by default) - send the archive in chunks of e.g. 1 MB, sequentially. The first chunk is sent without
-			`fileId`; its response carries the `fileId` every following chunk has to carry. Send `offset` with every
-			chunk to make repeating a chunk safe.
+			arrives. The body is the binary chunk (`application/octet-stream`), which must fit
+			`api.maxEntitySizeInBytes` (2 MB by default) - send the archive in chunks of e.g. 1 MB, sequentially. The
+			first chunk is sent without `fileId`; its response carries the `fileId` every following chunk has to carry.
+			Send `offset` with every chunk to make repeating a chunk safe.
 
 			The response carries the number of bytes received so far and the status of the restore task, which waits
 			for the rest of the archive and starts the restore once the received bytes reach `totalSizeInBytes`.

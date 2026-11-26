@@ -43,6 +43,9 @@ import java.util.concurrent.CompletableFuture;
  */
 public class GetEngineMutationProgressHandler extends ManagementHandler {
 
+	/**
+	 * Creates the instance.
+	 */
 	public GetEngineMutationProgressHandler(@Nonnull SystemRestHandlingContext restHandlingContext) {
 		super(restHandlingContext);
 	}

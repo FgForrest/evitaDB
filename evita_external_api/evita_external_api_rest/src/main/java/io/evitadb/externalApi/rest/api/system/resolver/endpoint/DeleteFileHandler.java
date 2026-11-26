@@ -43,6 +43,9 @@ import java.util.concurrent.CompletableFuture;
  */
 public class DeleteFileHandler extends ManagementHandler {
 
+	/**
+	 * Creates the instance.
+	 */
 	public DeleteFileHandler(@Nonnull SystemRestHandlingContext restHandlingContext) {
 		super(restHandlingContext);
 	}

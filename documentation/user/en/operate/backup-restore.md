@@ -184,7 +184,7 @@ minutes is discarded together with its data.
 
 The repository contains [`tools/evita-backup.sh`](https://github.com/FgForrest/evitaDB/blob/dev/tools/evita-backup.sh),
 which backs up all catalogs of a server into a local folder and restores them, using either API. It needs only `bash`,
-`curl`, `jq` and `dd`:
+`curl`, `jq`, `dd` and `sha256sum` (or `shasum`):
 
 ```plain
 tools/evita-backup.sh backup|restore --api rest|graphql --url https://localhost:5555 --dir ./backups
@@ -203,7 +203,9 @@ tools/evita-backup.sh backup|restore --api rest|graphql --url https://localhost:
   archives the manifest marks as successful are restored, after their size and SHA-256 are verified. A catalog that
   already exists is left alone with `--on-conflict fail` (the default), only activated when inactive with `skip`, and
   replaced with `replace`: the archive is restored under a temporary name, activated, and then swapped in place of the
-  existing catalog, which stays untouched if anything fails. Restored catalogs are activated.
+  existing catalog, which stays untouched if anything fails. Restored catalogs are activated - a catalog that was
+  backed up while warming up is switched to `ALIVE` as well. Note that `skip` does not verify that the existing
+  catalog comes from this backup; use `replace` when that matters.
 
 The script exits with a non-zero code when any catalog failed.
 

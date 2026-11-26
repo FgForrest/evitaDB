@@ -43,6 +43,9 @@ import java.util.concurrent.CompletableFuture;
  */
 public class CancelTaskHandler extends ManagementHandler {
 
+	/**
+	 * Creates the instance.
+	 */
 	public CancelTaskHandler(@Nonnull SystemRestHandlingContext restHandlingContext) {
 		super(restHandlingContext);
 	}

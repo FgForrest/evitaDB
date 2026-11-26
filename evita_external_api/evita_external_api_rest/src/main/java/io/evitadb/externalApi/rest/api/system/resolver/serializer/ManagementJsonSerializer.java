@@ -57,6 +57,9 @@ public class ManagementJsonSerializer {
 	@Nonnull private final ObjectJsonSerializer objectJsonSerializer;
 	@Nonnull private final EngineMutationProgressChangeSerializer engineMutationProgressChangeSerializer;
 
+	/**
+	 * Creates the instance.
+	 */
 	public ManagementJsonSerializer(@Nonnull RestHandlingContext restHandlingContext) {
 		this.objectJsonSerializer = new ObjectJsonSerializer(restHandlingContext.getObjectMapper());
 		this.engineMutationProgressChangeSerializer = new EngineMutationProgressChangeSerializer(restHandlingContext);

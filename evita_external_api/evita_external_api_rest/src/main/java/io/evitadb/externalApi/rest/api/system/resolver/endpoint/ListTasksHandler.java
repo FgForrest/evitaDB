@@ -30,6 +30,7 @@ import io.evitadb.dataType.PaginatedList;
 import io.evitadb.externalApi.http.EndpointResponse;
 import io.evitadb.externalApi.http.SuccessEndpointResponse;
 import io.evitadb.externalApi.rest.api.system.model.TasksHeaderDescriptor;
+import io.evitadb.externalApi.rest.exception.RestInvalidArgumentException;
 import io.evitadb.externalApi.rest.io.RestEndpointExecutionContext;
 
 import javax.annotation.Nonnull;
@@ -49,6 +50,9 @@ public class ListTasksHandler extends ManagementHandler {
 	 */
 	public static final int DEFAULT_PAGE_SIZE = 20;
 
+	/**
+	 * Creates the instance.
+	 */
 	public ListTasksHandler(@Nonnull SystemRestHandlingContext restHandlingContext) {
 		super(restHandlingContext);
 	}
@@ -69,6 +73,7 @@ public class ListTasksHandler extends ManagementHandler {
 				(TaskSimplifiedState[]) parameters.get(TasksHeaderDescriptor.STATE.name())
 			)
 			.orElse(new TaskSimplifiedState[0]);
+		verifyPage(pageNumber, pageSize);
 		return executionContext.executeAsyncInRequestThreadPool(
 			() -> measured(
 				executionContext,
@@ -79,6 +84,20 @@ public class ListTasksHandler extends ManagementHandler {
 				}
 			)
 		);
+	}
+
+	/**
+	 * Refuses a page number or size below 1.
+	 *
+	 * @param pageNumber requested page number
+	 * @param pageSize   requested page size
+	 */
+	static void verifyPage(int pageNumber, int pageSize) {
+		if (pageNumber < 1 || pageSize < 1) {
+			throw new RestInvalidArgumentException(
+				"Page number and page size must be at least 1, but were " + pageNumber + " and " + pageSize + "."
+			);
+		}
 	}
 
 	@Nonnull

@@ -56,6 +56,9 @@ public class RestoreCatalogUploadHandler extends ManagementHandler {
 
 	@Nonnull private final RestoreUploadService restoreUploadService;
 
+	/**
+	 * Creates the instance.
+	 */
 	public RestoreCatalogUploadHandler(@Nonnull SystemRestHandlingContext restHandlingContext) {
 		super(restHandlingContext);
 		this.restoreUploadService = new RestoreUploadService(restHandlingContext.getEvita());

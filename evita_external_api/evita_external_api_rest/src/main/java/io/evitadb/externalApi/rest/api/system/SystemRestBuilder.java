@@ -247,8 +247,12 @@ public class SystemRestBuilder extends FinalRestBuilder<SystemRestBuildingContex
 		this.buildingContext.registerType(
 			EngineMutationProgressStatusDescriptor.THIS.to(this.objectBuilderTransformer).build()
 		);
-		this.buildingContext.registerType(BackupCatalogRequestDescriptor.THIS.to(this.objectBuilderTransformer).build());
-		this.buildingContext.registerType(RestoreCatalogRequestDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(
+			BackupCatalogRequestDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+		this.buildingContext.registerType(
+			RestoreCatalogRequestDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
 		this.buildingContext.registerType(
 			RestoreCatalogToVersionRequestDescriptor.THIS.to(this.objectBuilderTransformer).build()
 		);

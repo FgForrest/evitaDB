@@ -87,7 +87,8 @@ public class OpenApiCatalogEndpoint extends OpenApiEndpoint<CatalogRestHandlingC
 		@Nonnull Function<CatalogRestHandlingContext, RestEndpointHandler<CatalogRestHandlingContext>> handlerBuilder
 	) {
 		super(
-			method, path, localized, operationId, description, deprecationNotice, parameters, requestBody, successResponse,
+			method, path, localized, operationId, description, deprecationNotice, parameters, requestBody,
+			successResponse,
 			handlerBuilder, MimeTypes.APPLICATION_JSON, MimeTypes.APPLICATION_JSON
 		);
 		this.catalogSchema = catalogSchema;

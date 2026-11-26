@@ -57,7 +57,8 @@ public interface RestoreUploadHeaderDescriptor {
 	PropertyDescriptor FILE_ID = PropertyDescriptor.builder()
 		.name("fileId")
 		.description("""
-			Id of the upload returned for the first chunk. Omit it for the first chunk, send it with every following one.
+			Id of the upload returned for the first chunk. Omit it for the first chunk, send it with every following
+			one.
 			""")
 		.type(nullable(UUID.class))
 		.build();

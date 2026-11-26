@@ -105,7 +105,9 @@ class RestoreUploadServiceTest implements EvitaTestSupport {
 		this.archive = Files.readAllBytes(
 			backup.path(((FileSystemExportOptions) this.evita.getConfiguration().export()).getDirectory())
 		);
-		assertTrue(this.archive.length > 4 * CHUNK_SIZE, "The archive must span several chunks: " + this.archive.length);
+		assertTrue(
+			this.archive.length > 4 * CHUNK_SIZE, "The archive must span several chunks: " + this.archive.length
+		);
 	}
 
 	@AfterEach

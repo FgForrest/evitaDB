@@ -385,8 +385,8 @@ public interface SystemRootDescriptor {
 		.operation("restoreCatalogFromFile")
 		.description("""
 			Restores a catalog from a backup archive stored on the server (e.g. the result of a backup). The restored
-			catalog is inactive and has to be activated. To restore from an archive on the client, upload it to the plain
-			HTTP route `catalogs-async/restore-upload` next to this GraphQL endpoint.
+			catalog is inactive and has to be activated. To restore from an archive on the client, upload it to
+			the plain HTTP route `catalogs-async/restore-upload` next to this GraphQL endpoint.
 
 			The mutation returns as soon as the task is created. Observe it with the `task` query or the
 			`onTaskStatusChange` subscription by its `taskId` - not with `onEngineMutationProgressChange`, which serves
@@ -400,8 +400,8 @@ public interface SystemRootDescriptor {
 		.operation("restoreCatalogToVersion")
 		.description("""
 			Restores the catalog to an earlier version or moment and serves the result under `targetCatalogName` (the
-			source catalog itself by default), replacing the catalog of that name. The source catalog keeps serving until
-			the swap.
+			source catalog itself by default), replacing the catalog of that name. The source catalog keeps serving
+			until the swap.
 
 			The mutation returns as soon as the task is created. Observe it with the `task` query or the
 			`onTaskStatusChange` subscription by its `taskId` - not with `onEngineMutationProgressChange`, which serves
@@ -465,7 +465,8 @@ public interface SystemRootDescriptor {
 		.description("""
 			Returns the current status of an engine operation started by one of the `...WithProgress` mutations - an
 			alternative to the `onEngineMutationProgressChange` subscription for clients that poll. Returns null for an
-			unknown id and for an operation whose outcome was already forgotten (it is retained only for a limited time).
+			unknown id and for an operation whose outcome was already forgotten (it is retained only for a limited
+			time).
 			""")
 		.type(nullableRef(EngineMutationProgressStatusDescriptor.THIS))
 		.build();

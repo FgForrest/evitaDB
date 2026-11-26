@@ -50,6 +50,9 @@ public class BackupCatalogHandler extends ManagementHandler {
 	 */
 	private final boolean full;
 
+	/**
+	 * Creates the instance.
+	 */
 	public BackupCatalogHandler(@Nonnull SystemRestHandlingContext restHandlingContext, boolean full) {
 		super(restHandlingContext);
 		this.full = full;

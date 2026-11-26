@@ -42,6 +42,9 @@ import java.util.concurrent.CompletableFuture;
  */
 public class GetFileHandler extends ManagementHandler {
 
+	/**
+	 * Creates the instance.
+	 */
 	public GetFileHandler(@Nonnull SystemRestHandlingContext restHandlingContext) {
 		super(restHandlingContext);
 	}

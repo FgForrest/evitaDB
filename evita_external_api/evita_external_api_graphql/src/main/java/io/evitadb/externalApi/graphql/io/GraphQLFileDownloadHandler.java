@@ -62,6 +62,9 @@ public class GraphQLFileDownloadHandler extends EndpointHandler<GraphQLSchemaEnd
 	@Nonnull private final Evita evita;
 	@Nonnull private final SystemManagementService managementService;
 
+	/**
+	 * Creates the instance.
+	 */
 	public GraphQLFileDownloadHandler(@Nonnull Evita evita) {
 		this.evita = evita;
 		this.managementService = new SystemManagementService(evita);

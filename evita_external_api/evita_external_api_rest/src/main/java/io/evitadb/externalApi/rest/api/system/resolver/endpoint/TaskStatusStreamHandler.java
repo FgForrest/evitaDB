@@ -45,6 +45,9 @@ import javax.annotation.Nullable;
  */
 public class TaskStatusStreamHandler extends RestWebSocketHandler<SystemRestHandlingContext> {
 
+	/**
+	 * Creates the instance.
+	 */
 	public TaskStatusStreamHandler(
 		@Nonnull SystemRestHandlingContext restHandlingContext,
 		@Nonnull TaskStatusWatcher taskStatusWatcher
@@ -78,7 +81,8 @@ public class TaskStatusStreamHandler extends RestWebSocketHandler<SystemRestHand
 		protected Publisher<Object> doSubscribe(@Nullable TaskStatusProgressRequestDto payload) {
 			if (payload == null || payload.taskId() == null) {
 				throw new RestInvalidArgumentException(
-					"The subscription payload must contain `" + TaskStatusProgressRequestDescriptor.TASK_ID.name() + "`."
+					"The subscription payload must contain `" +
+						TaskStatusProgressRequestDescriptor.TASK_ID.name() + "`."
 				);
 			}
 			return FlowAdapters.toProcessor(

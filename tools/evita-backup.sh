@@ -149,7 +149,9 @@ list_catalogs() {
 }
 
 catalog_state() {
-	list_catalogs | awk -v n="$1" '$1 == n { print $2 }'
+	local catalogs
+	catalogs=$(list_catalogs) || return 1
+	awk -v n="$1" '$1 == n { print $2 }' <<<"$catalogs"
 }
 
 # Starts a backup and prints the task status JSON.
@@ -197,7 +199,7 @@ get_task() {
 
 # Waits until the task ends and prints its final status JSON.
 await_task() {
-	local taskId="$1" started status rc misses=0
+	local taskId="$1" started status rc misses=0 errors=0
 	started=$(date +%s)
 	while true; do
 		status=$(get_task "$taskId"); rc=$?
@@ -206,8 +208,11 @@ await_task() {
 			misses=$((misses + 1))
 			[[ $misses -ge 2 ]] && { set_error "task $taskId is not known to the server"; return 1; }
 		elif [[ $rc != 0 ]]; then
-			return 1
+			# a transient failure of one poll must not abandon a task that keeps running on the server
+			errors=$((errors + 1))
+			(( errors >= 5 )) && return 1
 		else
+			errors=0
 			misses=0
 			case "$(jq -r '.simplifiedState' <<<"$status")" in
 				FINISHED | FAILED) printf '%s' "$status"; return 0 ;;
@@ -234,12 +239,13 @@ delete_file() {
 }
 
 # Starts an engine operation on a catalog and prints its progress id.
-#   activate <name> | replace <nameToBeReplaced> <nameToBeReplacedWith> | delete <name>
+#   activate <name> | alive <name> | replace <nameToBeReplaced> <nameToBeReplacedWith> | delete <name>
 engine_operation() {
 	local op="$1" data
 	if [[ "$API" == rest ]]; then
 		case "$op" in
-			activate) rest PATCH "/catalogs-async/$2" -H 'Content-Type: application/json' \
+			# REST switches an inactive catalog to active and a warming-up one to alive by the same request
+			activate | alive) rest PATCH "/catalogs-async/$2" -H 'Content-Type: application/json' \
 				--data-binary '{"state": "ALIVE"}'; data=$HTTP_BODY ;;
 			replace) rest POST "/catalogs-async/$3/actions/replace/$2"; data=$HTTP_BODY ;;
 			delete) rest DELETE "/catalogs-async/$2"; data=$HTTP_BODY ;;
@@ -249,6 +255,8 @@ engine_operation() {
 	else
 		case "$op" in
 			activate) data=$(gql 'mutation($n: String!) { o: activateCatalogWithProgress(name: $n) { progressId } }' \
+				"$(jq -n --arg n "$2" '{n: $n}')") ;;
+			alive) data=$(gql 'mutation($n: String!) { o: makeCatalogAliveWithProgress(name: $n) { progressId } }' \
 				"$(jq -n --arg n "$2" '{n: $n}')") ;;
 			replace) data=$(gql 'mutation($a: String!, $b: String!) { o: replaceCatalogWithProgress(nameToBeReplaced: $a,
 				nameToBeReplacedWith: $b) { progressId } }' "$(jq -n --arg a "$2" --arg b "$3" '{a: $a, b: $b}')") ;;
@@ -311,8 +319,10 @@ upload_archive() {
 			fi
 			attempt=$((attempt + 1))
 			# a repeated first chunk starts a new upload - the server discards the orphaned one after 10 minutes;
-			# network errors, 5xx and a refused offset (the size was still changing) are retried with a back-off
-			if [[ "$HTTP_STATUS" == 000 || "$HTTP_STATUS" == 5* || "$HTTP_STATUS" == 400 ]] &&
+			# network errors, 5xx and a refused offset (the size was still changing) are retried with a back-off,
+			# any other refusal (e.g. a taken catalog name) is final
+			if [[ "$HTTP_STATUS" == 000 || "$HTTP_STATUS" == 5* ||
+				( "$HTTP_STATUS" == 400 && "$response" == *"starts at offset"* ) ]] &&
 				(( attempt < CHUNK_ATTEMPTS )); then
 				sleep $((1 << (attempt - 1)))
 				continue
@@ -368,6 +378,13 @@ do_backup() {
 		--argjson full "$FULL" --argjson wal "$INCLUDE_WAL" --argjson c "$results" \
 		'{started: $s, finished: $e, server: $url, api: $api, full: $full, includingWal: $wal, catalogs: $c}' \
 		> "$target/manifest.json"
+	# the catalogs were backed up in command substitutions, so their failures are counted from the manifest
+	FAILURES=$((FAILURES + $(jq '[.catalogs[] | select(.status != "ok")] | length' "$target/manifest.json")))
+	for name in ${CATALOGS[@]+"${CATALOGS[@]}"}; do
+		if ! grep -q "^$name " <<<"$catalogs"; then
+			fail "$name: no such catalog"
+		fi
+	done
 	log "Summary:"
 	jq -r '.catalogs | to_entries[]
 		| "  \(.key): \(.value.status)\(if .value.message then " - " + .value.message else "" end)"' \
@@ -452,6 +469,8 @@ choose_snapshot() {
 do_restore() {
 	local source manifest="" file name size hash
 	source=$(choose_snapshot) || exit $?
+	# an unreachable server would otherwise look like a server without catalogs
+	list_catalogs >/dev/null || die "cannot list catalogs: $(last_error)"
 	log "Restoring from $source"
 	if [[ -f "$source/manifest.json" ]]; then
 		manifest="$source/manifest.json"
@@ -493,7 +512,7 @@ do_restore() {
 
 restore_catalog() {
 	local file="$1" name="$2" state target taskId status progressId
-	state=$(catalog_state "$name")
+	state=$(catalog_state "$name") || { fail "$name: cannot list catalogs: $(last_error)"; return; }
 	target="$name"
 	if [[ -n "$state" ]]; then
 		case "$ON_CONFLICT" in
@@ -512,7 +531,13 @@ restore_catalog() {
 	if [[ "$(jq -r '.simplifiedState' <<<"$status")" != FINISHED ]]; then
 		fail "$name: restore failed: $(jq -r '.publicExceptionMessage // "unknown failure"' <<<"$status")"; return
 	fi
-	activate "$target" || return
+	if ! activate "$target"; then
+		if [[ "$target" != "$name" ]]; then
+			# the temporary catalog would otherwise stay behind - the original one is untouched
+			progressId=$(engine_operation delete "$target") && await_engine_operation "$progressId"
+		fi
+		return
+	fi
 
 	if [[ "$target" != "$name" ]]; then
 		log "$name: replacing the existing catalog"
@@ -532,7 +557,7 @@ activate() {
 	}
 	# a catalog backed up during warm-up comes back warming up - one more ALIVE makes it alive
 	if [[ "$(catalog_state "$name")" == WARMING_UP ]]; then
-		progressId=$(engine_operation activate "$name") && await_engine_operation "$progressId" || {
+		progressId=$(engine_operation alive "$name") && await_engine_operation "$progressId" || {
 			fail "$name: switching to ALIVE failed: $(last_error)"; return 1;
 		}
 	fi
@@ -567,6 +592,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 for tool in curl jq dd; do command -v "$tool" >/dev/null 2>&1 || die "$tool is required"; done
+command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || die "sha256sum or shasum is required"
 [[ "$API" == rest || "$API" == graphql ]] || die "--api must be rest or graphql"
 [[ -n "$URL" ]] || die "--url is required"
 [[ -n "$DIR" ]] || die "--dir is required"

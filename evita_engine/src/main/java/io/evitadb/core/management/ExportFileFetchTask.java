@@ -139,16 +139,6 @@ public class ExportFileFetchTask extends ClientRunnableTask<ExportFileFetchTask.
 	}
 
 	/**
-	 * Returns the path the file is copied to.
-	 *
-	 * @return path of the local copy in the work directory
-	 */
-	@Nonnull
-	public Path getTargetFile() {
-		return this.targetFile;
-	}
-
-	/**
 	 * Signals that the sequence this step belongs to has ended and the local copy is no longer needed by anyone.
 	 * Deletes the file unless the copy is still running - the copy then deletes it itself once it stops. Safe to
 	 * call repeatedly; deleting a file the restore step has already consumed only drops its registration.

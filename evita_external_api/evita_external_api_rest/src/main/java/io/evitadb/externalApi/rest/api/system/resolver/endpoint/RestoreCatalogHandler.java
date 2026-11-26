@@ -45,6 +45,9 @@ import java.util.concurrent.CompletableFuture;
  */
 public class RestoreCatalogHandler extends ManagementHandler {
 
+	/**
+	 * Creates the instance.
+	 */
 	public RestoreCatalogHandler(@Nonnull SystemRestHandlingContext restHandlingContext) {
 		super(restHandlingContext);
 	}

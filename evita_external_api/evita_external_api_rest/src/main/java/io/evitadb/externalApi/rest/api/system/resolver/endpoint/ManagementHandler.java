@@ -68,6 +68,9 @@ public abstract class ManagementHandler extends JsonRestHandler<SystemRestHandli
 	@Nonnull protected final ManagementJsonSerializer serializer;
 	@Nonnull protected final SystemManagementService managementService;
 
+	/**
+	 * Creates the instance.
+	 */
 	protected ManagementHandler(@Nonnull SystemRestHandlingContext restHandlingContext) {
 		super(restHandlingContext);
 		this.serializer = new ManagementJsonSerializer(restHandlingContext);

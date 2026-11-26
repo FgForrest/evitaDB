@@ -42,6 +42,9 @@ import java.util.concurrent.CompletableFuture;
  */
 public class GetTaskHandler extends ManagementHandler {
 
+	/**
+	 * Creates the instance.
+	 */
 	public GetTaskHandler(@Nonnull SystemRestHandlingContext restHandlingContext) {
 		super(restHandlingContext);
 	}

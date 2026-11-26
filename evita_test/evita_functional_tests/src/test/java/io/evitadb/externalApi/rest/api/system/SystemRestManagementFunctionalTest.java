@@ -462,11 +462,16 @@ class SystemRestManagementFunctionalTest extends RestEndpointFunctionalTest
 			.body("data.taskId", org.hamcrest.Matchers.hasItem(taskId.toString()))
 			.body("data.taskType", org.hamcrest.Matchers.everyItem(equalTo("BackupTask")));
 		tester.test(SYSTEM_URL)
-			.urlPathSuffix("/files?origin=BackupTask")
+			.urlPathSuffix("/files?origin=BackupTask&origin=BackupTask")
 			.httpMethod(Request.METHOD_GET)
 			.executeAndThen()
 			.statusCode(200)
 			.body("totalRecordCount", org.hamcrest.Matchers.greaterThan(0));
+		tester.test(SYSTEM_URL)
+			.urlPathSuffix("/tasks?pageSize=0")
+			.httpMethod(Request.METHOD_GET)
+			.executeAndThen()
+			.statusCode(400);
 	}
 
 	@Test

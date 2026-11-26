@@ -130,7 +130,8 @@ public class SystemEndpointBuilder {
 
 	@Nonnull private final PropertyDescriptorToOpenApiOperationPathParameterTransformer operationPathParameterBuilderTransformer;
 	@Nonnull
-	private final PropertyDescriptorToOpenApiOperationQueryParameterTransformer operationQueryParameterBuilderTransformer;
+	private final PropertyDescriptorToOpenApiOperationQueryParameterTransformer
+		operationQueryParameterBuilderTransformer;
 	/**
 	 * Server-wide bridge pushing status changes of server tasks, used by the task status stream.
 	 */
@@ -334,7 +335,8 @@ public class SystemEndpointBuilder {
 				.staticItem(SystemRootDescriptor.GET_ENGINE_MUTATION_PROGRESS.urlPathItem())
 				.staticItem(PROGRESS_PATH_ITEM)
 				.paramItem(
-					EngineMutationProgressRequestDescriptor.PROGRESS_ID.to(this.operationPathParameterBuilderTransformer)
+					EngineMutationProgressRequestDescriptor.PROGRESS_ID
+						.to(this.operationPathParameterBuilderTransformer)
 				))
 			.method(HttpMethod.GET)
 			.operationId(SystemRootDescriptor.GET_ENGINE_MUTATION_PROGRESS.operation())

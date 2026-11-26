@@ -38,11 +38,14 @@ import io.evitadb.externalApi.api.system.management.SystemManagementService;
 import io.evitadb.externalApi.graphql.api.catalog.GraphQLContextKey;
 import io.evitadb.externalApi.graphql.api.system.model.ManagementHeaderDescriptor;
 import io.evitadb.externalApi.http.EndpointExecutionContext;
+import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -70,6 +73,11 @@ public class ManagementFields {
 	@Nonnull private final Evita evita;
 	@Nonnull private final SystemManagementService managementService;
 
+	/**
+	 * Creates the resolvers.
+	 *
+	 * @param evita engine the fields operate on
+	 */
 	public ManagementFields(@Nonnull Evita evita) {
 		this.evita = evita;
 		this.managementService = new SystemManagementService(evita);
@@ -110,7 +118,9 @@ public class ManagementFields {
 	 */
 	@Nonnull
 	public TaskStatus<?, ?> restoreCatalogFromFile(@Nonnull DataFetchingEnvironment environment) {
-		final String catalogName = requiredArgument(environment, ManagementHeaderDescriptor.RESTORED_CATALOG_NAME.name());
+		final String catalogName = requiredArgument(
+			environment, ManagementHeaderDescriptor.RESTORED_CATALOG_NAME.name()
+		);
 		final UUID fileId = requiredArgument(environment, ManagementHeaderDescriptor.FILE_ID.name());
 		return created(environment, this.evita.management().restoreCatalog(catalogName, fileId));
 	}
@@ -190,7 +200,8 @@ public class ManagementFields {
 	public PaginatedList<FileForFetch> files(@Nonnull DataFetchingEnvironment environment) {
 		final String[] origins = toStringArray(environment.getArgument(ManagementHeaderDescriptor.ORIGINS.name()));
 		return this.evita.management().listFilesToFetch(
-			pageNumber(environment), pageSize(environment), origins == null ? Set.of() : Set.of(origins)
+			pageNumber(environment), pageSize(environment),
+			origins == null ? Set.of() : new HashSet<>(Arrays.asList(origins))
 		);
 	}
 
@@ -257,16 +268,24 @@ public class ManagementFields {
 	 * Returns the requested page number, 1 by default.
 	 */
 	private static int pageNumber(@Nonnull DataFetchingEnvironment environment) {
-		return Optional.ofNullable((Integer) environment.getArgument(ManagementHeaderDescriptor.PAGE_NUMBER.name()))
+		final int pageNumber = Optional.ofNullable(
+				(Integer) environment.getArgument(ManagementHeaderDescriptor.PAGE_NUMBER.name())
+			)
 			.orElse(1);
+		Assert.isTrue(pageNumber >= 1, "Page number must be at least 1, but was " + pageNumber + ".");
+		return pageNumber;
 	}
 
 	/**
 	 * Returns the requested page size, {@link #DEFAULT_PAGE_SIZE} by default.
 	 */
 	private static int pageSize(@Nonnull DataFetchingEnvironment environment) {
-		return Optional.ofNullable((Integer) environment.getArgument(ManagementHeaderDescriptor.PAGE_SIZE.name()))
+		final int pageSize = Optional.ofNullable(
+				(Integer) environment.getArgument(ManagementHeaderDescriptor.PAGE_SIZE.name())
+			)
 			.orElse(DEFAULT_PAGE_SIZE);
+		Assert.isTrue(pageSize >= 1, "Page size must be at least 1, but was " + pageSize + ".");
+		return pageSize;
 	}
 
 	/**

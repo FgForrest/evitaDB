@@ -33,6 +33,8 @@ import io.evitadb.externalApi.rest.api.system.model.TasksHeaderDescriptor;
 import io.evitadb.externalApi.rest.io.RestEndpointExecutionContext;
 
 import javax.annotation.Nonnull;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -45,6 +47,9 @@ import java.util.concurrent.CompletableFuture;
  */
 public class ListFilesHandler extends ManagementHandler {
 
+	/**
+	 * Creates the instance.
+	 */
 	public ListFilesHandler(@Nonnull SystemRestHandlingContext restHandlingContext) {
 		super(restHandlingContext);
 	}
@@ -61,8 +66,9 @@ public class ListFilesHandler extends ManagementHandler {
 		final int pageSize = Optional.ofNullable((Integer) parameters.get(TasksHeaderDescriptor.PAGE_SIZE.name()))
 			.orElse(ListTasksHandler.DEFAULT_PAGE_SIZE);
 		final Set<String> origins = Optional.ofNullable((String[]) parameters.get(FilesHeaderDescriptor.ORIGIN.name()))
-			.map(Set::of)
+			.map(it -> (Set<String>) new HashSet<>(Arrays.asList(it)))
 			.orElse(Set.of());
+		ListTasksHandler.verifyPage(pageNumber, pageSize);
 		return executionContext.executeAsyncInRequestThreadPool(
 			() -> measured(
 				executionContext,

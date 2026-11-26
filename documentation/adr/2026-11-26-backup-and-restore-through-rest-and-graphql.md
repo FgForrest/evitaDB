@@ -54,7 +54,7 @@ push but no poll, server tasks have a `taskId` with poll but no push.
 | **a2** - restore from a server file is one `SequentialTask`: `ExportFileFetchTask` (copy into a unique `restore-copy-<uuid>.zip`) then the restore steps; name, availability and file are checked synchronously | The request returns immediately for any size; copies of concurrent restores never collide; the copy is cancellable with the task |
 | A request that created a task cancels it when its response is not delivered (`EndpointExecutionContext#addUndeliveredResponseCallback`, wired in `EndpointHandler#serve` and through the GraphQL context) | Either the client has the `taskId`, or the work does not go on - otherwise a client retrying after a timeout starts the operation twice |
 | Engine operations get a poll endpoint: `GET /catalogs-async/progress/{progressId}` and `query engineMutationProgress`, backed by `Evita#getEngineMutationProgressStatus` | The backup script needs a reliable completion signal for activation and replace; reading does not extend retention |
-| Paths: everything returning `202` lives under `/catalogs-async/`; restore and upload have their own literal paths without `{name}` (`/catalogs-async/restore`, `/catalogs-async/restore-upload`) | A `{name}` segment under `/catalogs-async/` always denotes an existing catalog (#995 convention); literals are routed before `{name}` (tested with a catalog named `restore`) |
+| Paths: every asynchronous operation lives under `/catalogs-async/` (the ones creating a task answer `202`; an upload chunk answers `200` with the upload state, and only the last one creates work); restore and upload have their own literal paths without `{name}` (`/catalogs-async/restore`, `/catalogs-async/restore-upload`) | A `{name}` segment under `/catalogs-async/` always denotes an existing catalog (#995 convention); literals are routed before `{name}` (tested with a catalog named `restore`) |
 | GraphQL mutations carry no `...WithProgress` suffix | The suffix means "returns a `progressId` for `onEngineMutationProgressChange`"; these return a `TaskStatus` observed by `onTaskStatusChange` |
 
 ## Rejected outright
@@ -100,8 +100,37 @@ push but no poll, server tasks have a `taskId` with poll but no push.
   its own lazily started daemon thread (the engine exposes no service executor to the API layer).
 - Upload chunks are written on the transaction executor **detached** from request cancellation
   (`executeAsyncInTransactionThreadPoolDetached`), so a timed-out request loses only its response, never half a chunk.
-- REST serializes `Long` values as strings (REST convention): `read`, `totalSizeInBytes`. The stack trace of a task
-  (`exceptionWithStackTrace`) is never exposed, as in gRPC.
+- REST serializes `Long` values as strings (REST convention): `read`, `totalSizeInBytes`; the GraphQL upload route does
+  the same so the two upload contracts are identical. The stack trace of a task (`exceptionWithStackTrace`) is never
+  exposed, as in gRPC.
+- Not found is answered explicitly by each handler (`NotFoundEndpointResponse`). The global exception mapping was
+  deliberately left alone: `TaskNotFoundException`, `FileForFetchNotFoundException` and `CatalogNotFoundException`
+  extend `EvitaInvalidUsageException` (400), and remapping them globally would change the #995 endpoints.
+- Pagination uses `pageNumber`/`pageSize` - the names of the gRPC requests and of the output `PaginatedList` - rather
+  than the `number`/`size` arguments of the GraphQL data API, whose context comes from the field they hang on. The
+  pages have the shape of `PaginatedListDescriptor`. Filters are singular repeated query parameters in REST
+  (`taskType`, `state`, `origin`) and plural list arguments in GraphQL (`taskTypes`, `states`, `origins`), following
+  each API's convention.
+- A task result is exposed as `resultFile` (a `FileForFetch`) or `resultText`, mirroring the gRPC `oneof`, rather than
+  as a GraphQL union - simpler for clients and identical in both APIs.
+- The progress of a restore from a server file jumps to 50 % once the copy ends: `SequentialTask` weighs its steps
+  equally regardless of their duration. Cosmetic, accepted.
+- The first block of a download - including opening the file on S3 - must arrive within the ordinary request timeout
+  (2 s by default), because the streaming budget is re-armed only with it. The file is opened before the headers are
+  written so a missing file is still a `404`.
+- `DELETE /tasks/{taskId}` answers a bare boolean (the plan sketched `{cancelled}`), the same value GraphQL returns.
+- A later upload chunk is not checked against the `totalSizeInBytes` of the first one (the API core cannot read the
+  size the restore task was created with). A smaller value starts the restore early, a larger one never does; the
+  upload then fails or is purged after 10 minutes - no data is damaged.
+- A backup of a read-only catalog is refused because the backup needs a read-write session (`EvitaSession` checks
+  `!isReadOnly()`), although a backup writes nothing; why that check exists is not evident from the code. REST and
+  GraphQL behave as gRPC (`400`); supporting it is a separate change across all APIs.
+- The script: backups run one at a time and each archive is deleted from the server after download, because parallel
+  exports can push each other out of the size-limited export storage. It does not retry a backup whose message contains
+  `.sizeLimitBytes` - fragile, but `TaskStatus` carries no other distinguishing mark. `--on-conflict skip` does not
+  verify that the existing catalog comes from the backup. A catalog backed up while warming up is restored warming up,
+  so the script switches it to `ALIVE` after activation. A single-chunk upload whose response is lost after the
+  restore already created the catalog is reported as failed (the repeated first chunk finds the name taken).
 - Behaviour changes for existing clients: a restore from a server file refuses a taken or malformed name and a missing
   file synchronously (before: a failed task); `RestoreCatalogUnary` requires the same `catalogName` on every chunk and a
   positive `totalSizeInBytes`, reports an unknown `fileId` as not found and an overflow as invalid usage (before: an
@@ -128,6 +157,15 @@ push but no poll, server tasks have a `taskId` with poll but no push.
 - `tools/evita-backup.sh` was run against a local server over both APIs: backup into the same folder twice (snapshot
   and full), listing of backups without `--snapshot`, restore with `fail`, `skip` (activates an inactive catalog),
   `replace`, a multi-chunk upload (`--chunk-size 100`) and refusal of an archive not matching the manifest.
+
+Not covered by automated tests (known gaps): a request timing out at 200 ms for each operation (only the callback
+mechanism and the end-to-end happy paths are tested), a slow download outliving the request timeout and a client
+disconnecting mid-download, the call of `restoreCatalog(name, fileId)` returning before the copy finishes, a gRPC test
+of `RestoreCatalogFromServerFile` and of the new `offset` field, expiry of an abandoned upload, a backup failing on the
+export limit through REST, routing with catalogs named `actions`, `progress` or `restore-upload`, a late WebSocket
+subscriber, a failed or expired engine operation polled through the APIs, and a backup of a catalog in `WARMING_UP`.
+The OpenAPI/GraphQL schema diffs (`tools/diff-*-schemas.sh`) and the documentation runners were not run - they need
+the public demo server.
 
 ## Measurements behind a2 (2026-11-23, image 2026.2.20, Armeria 1.40.0)
 

@@ -899,7 +899,8 @@ public class SystemGraphQLSchemaBuilder extends FinalGraphQLSchemaBuilder<GraphQ
 		this.buildingContext.registerType(TaskStatusDescriptor.THIS.to(this.objectBuilderTransformer).build());
 		this.buildingContext.registerType(TaskStatusPageDescriptor.THIS.to(this.objectBuilderTransformer).build());
 
-		final GraphQLObjectType.Builder fileObjectBuilder = FileForFetchDescriptor.THIS.to(this.objectBuilderTransformer);
+		final GraphQLObjectType.Builder fileObjectBuilder =
+			FileForFetchDescriptor.THIS.to(this.objectBuilderTransformer);
 		this.buildingContext.registerFieldToObject(
 			FileForFetchDescriptor.THIS,
 			fileObjectBuilder,

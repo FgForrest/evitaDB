@@ -259,7 +259,8 @@ public class SystemGraphQLManagementFunctionalTest extends SystemGraphQLEndpoint
 
 		final String versionTaskId = tester.test(SYSTEM_URL)
 			.document(
-				"mutation { restoreCatalogToVersion(catalogName: \"%s\", targetCatalogName: \"gqlRestoredToVersion\") " +
+				"mutation { restoreCatalogToVersion(catalogName: \"%s\", " +
+					"targetCatalogName: \"gqlRestoredToVersion\") " +
 					"{ taskId } }",
 				TEST_CATALOG
 			)
@@ -355,8 +356,10 @@ public class SystemGraphQLManagementFunctionalTest extends SystemGraphQLEndpoint
 			ctx -> {
 				ctx.writer().write(createConnectionInitMessage());
 				ctx.writer().write(
-					"{\"id\":\"" + subscriptionId + "\",\"type\":\"subscribe\",\"payload\":{\"query\":\"subscription { " +
-						"onTaskStatusChange(taskId: \\\"" + taskId + "\\\") { taskId simplifiedState } }\"}}"
+					"{\"id\":\"" + subscriptionId + "\",\"type\":\"subscribe\"," +
+						"\"payload\":{\"query\":\"subscription { " +
+						"onTaskStatusChange(taskId: \\\"" + taskId + "\\\") { taskId simplifiedState " +
+						"resultFile { downloadUrl } } }\"}}"
 				);
 			},
 			3, receivedEvents -> {
@@ -364,6 +367,10 @@ public class SystemGraphQLManagementFunctionalTest extends SystemGraphQLEndpoint
 				assertNextEvent(receivedEvents.get(1), subscriptionId)
 					.node("payload.data.onTaskStatusChange.simplifiedState")
 					.isEqualTo("FINISHED");
+				assertNextEvent(receivedEvents.get(1), subscriptionId)
+					.node("payload.data.onTaskStatusChange.resultFile.downloadUrl")
+					.isString()
+					.contains("/system/files/");
 				assertThatJson(receivedEvents.get(2)).node("type").isEqualTo("complete");
 			}
 		);
