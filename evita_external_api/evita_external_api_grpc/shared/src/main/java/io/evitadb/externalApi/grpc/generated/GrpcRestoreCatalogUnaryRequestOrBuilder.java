@@ -107,13 +107,63 @@ public interface GrpcRestoreCatalogUnaryRequestOrBuilder extends
    * <pre>
    * Total size of the complete backup file (bytes), as expected once all chunks have been
    * received; sent with every chunk. Once the bytes received so far reach exactly this size, the
-   * restore starts automatically. If more bytes are received than this, the server still returns
-   * a normal response for that (final) chunk and only afterwards discards the partial upload - an
-   * overshoot is not guaranteed to surface to the client as an error, so do not exceed it.
+   * restore starts automatically. If more bytes are received than this, the server discards the
+   * partial upload, cancels its restore task and answers the chunk with an error.
    * </pre>
    *
    * <code>int64 totalSizeInBytes = 4;</code>
    * @return The totalSizeInBytes.
    */
   long getTotalSizeInBytes();
+
+  /**
+   * <pre>
+   * Position within the backup file (bytes, 0-based) at which this chunk starts.
+   *
+   * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+   * clients that predate this field. If set, the server appends the chunk only when the offset
+   * equals the number of bytes received so far; a chunk that ends within the bytes already
+   * received is acknowledged without being written again, so repeating a chunk whose response was
+   * lost is safe; any other offset is refused with an error stating how many bytes were received.
+   * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+   * already started only reports the state of the restore task.
+   * </pre>
+   *
+   * <code>.google.protobuf.Int64Value offset = 5;</code>
+   * @return Whether the offset field is set.
+   */
+  boolean hasOffset();
+  /**
+   * <pre>
+   * Position within the backup file (bytes, 0-based) at which this chunk starts.
+   *
+   * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+   * clients that predate this field. If set, the server appends the chunk only when the offset
+   * equals the number of bytes received so far; a chunk that ends within the bytes already
+   * received is acknowledged without being written again, so repeating a chunk whose response was
+   * lost is safe; any other offset is refused with an error stating how many bytes were received.
+   * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+   * already started only reports the state of the restore task.
+   * </pre>
+   *
+   * <code>.google.protobuf.Int64Value offset = 5;</code>
+   * @return The offset.
+   */
+  com.google.protobuf.Int64Value getOffset();
+  /**
+   * <pre>
+   * Position within the backup file (bytes, 0-based) at which this chunk starts.
+   *
+   * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+   * clients that predate this field. If set, the server appends the chunk only when the offset
+   * equals the number of bytes received so far; a chunk that ends within the bytes already
+   * received is acknowledged without being written again, so repeating a chunk whose response was
+   * lost is safe; any other offset is refused with an error stating how many bytes were received.
+   * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+   * already started only reports the state of the restore task.
+   * </pre>
+   *
+   * <code>.google.protobuf.Int64Value offset = 5;</code>
+   */
+  com.google.protobuf.Int64ValueOrBuilder getOffsetOrBuilder();
 }
