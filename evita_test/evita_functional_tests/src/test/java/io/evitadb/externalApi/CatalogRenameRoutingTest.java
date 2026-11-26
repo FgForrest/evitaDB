@@ -31,6 +31,7 @@ import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.core.Evita;
 import io.evitadb.exception.EvitaInternalError;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.graphql.GraphQLManager;
 import io.evitadb.externalApi.graphql.configuration.GraphQLOptions;
@@ -131,7 +132,10 @@ class CatalogRenameRoutingTest implements EvitaTestSupport {
 		this.evita.waitUntilFullyInitialized();
 		final PublicationFailureHeaders headers = new PublicationFailureHeaders();
 		final RestManager manager = new RestManager(
-			this.evita, headers.headers(), new RestOptions("localhost:5555")
+			this.evita, headers.headers(), new RestOptions("localhost:5555"),
+			new TaskStatusWatcher(
+				this.evita.management(), Runnable::run, TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+			)
 		);
 		headers.fail = true;
 		assertFalse(manager.registerCatalog("target"));
@@ -594,7 +598,12 @@ class CatalogRenameRoutingTest implements EvitaTestSupport {
 
 		/** Subscribes the production observer and builds the production system API. */
 		private ObservedRestManager(@Nonnull Evita evita, @Nonnull Observation observation) {
-			super(evita, observation.headers(), new RestOptions("localhost:5555"));
+			super(
+				evita, observation.headers(), new RestOptions("localhost:5555"),
+				new TaskStatusWatcher(
+					evita.management(), Runnable::run, TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+				)
+			);
 			this.observation = observation;
 		}
 
@@ -673,7 +682,12 @@ class CatalogRenameRoutingTest implements EvitaTestSupport {
 
 		/** Subscribes the production observer and builds the production system API. */
 		private ObservedGraphQLManager(@Nonnull Evita evita, @Nonnull Observation observation) {
-			super(evita, observation.headers(), new ObservedGraphQLOptions(observation));
+			super(
+				evita, observation.headers(), new ObservedGraphQLOptions(observation),
+				new TaskStatusWatcher(
+					evita.management(), Runnable::run, TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+				)
+			);
 			this.observation = observation;
 		}
 

@@ -32,6 +32,7 @@ import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureCriteria;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureRequest;
 import io.evitadb.core.Evita;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.core.catalog.UnusableCatalog;
 import io.evitadb.exception.EvitaInternalError;
 import io.evitadb.externalApi.configuration.HeaderOptions;
@@ -90,6 +91,10 @@ public class RestManager {
 	 * REST specific options.
 	 */
 	@Nonnull private final RestOptions restOptions;
+	/**
+	 * Server-wide bridge pushing status changes of server tasks to subscribers.
+	 */
+	@Nonnull private final TaskStatusWatcher taskStatusWatcher;
 
 	/**
 	 * REST specific endpoint router.
@@ -115,8 +120,14 @@ public class RestManager {
 	 */
 	@Nonnull private final Map<String, CatalogBuildStatistics> catalogBuildStatistics = createConcurrentHashMap(20);
 
-	public RestManager(@Nonnull Evita evita, @Nonnull HeaderOptions headerOptions, @Nonnull RestOptions restOptions) {
+	public RestManager(
+		@Nonnull Evita evita,
+		@Nonnull HeaderOptions headerOptions,
+		@Nonnull RestOptions restOptions,
+		@Nonnull TaskStatusWatcher taskStatusWatcher
+	) {
 		this.evita = evita;
+		this.taskStatusWatcher = taskStatusWatcher;
 		this.headerOptions = headerOptions;
 		this.restOptions = restOptions;
 
@@ -201,7 +212,8 @@ public class RestManager {
 		final SystemRestBuilder systemRestBuilder = new SystemRestBuilder(
 			this.restOptions,
 			this.headerOptions,
-			this.evita
+			this.evita,
+			this.taskStatusWatcher
 		);
 		final long schemaBuildStartTime = System.currentTimeMillis();
 		final Rest api = systemRestBuilder.build();

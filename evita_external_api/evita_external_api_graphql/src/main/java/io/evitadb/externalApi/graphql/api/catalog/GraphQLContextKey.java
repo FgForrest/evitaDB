@@ -42,7 +42,8 @@ public enum GraphQLContextKey {
     METRIC_EXECUTED_EVENT("metricExecutedEvent"),
     TRAFFIC_SOURCE_QUERY_RECORDING_ID("trafficSourceQueryRecordingId"),
     TRAFFIC_SOURCE_QUERY_RECORDING_EXCEPTIONS("trafficSourceQueryRecordingExceptions"),
-    SERVICE_REQUEST_CONTEXT("serviceRequestContext");
+    SERVICE_REQUEST_CONTEXT("serviceRequestContext"),
+    ENDPOINT_EXECUTION_CONTEXT("endpointExecutionContext");
 
     @Nonnull
     private final String key;

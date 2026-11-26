@@ -37,6 +37,7 @@ import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchema
 import io.evitadb.api.requestResponse.schema.mutation.engine.RemoveCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.SetCatalogStateMutation;
 import io.evitadb.core.Evita;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.graphql.GraphQLManager;
 import io.evitadb.externalApi.graphql.configuration.GraphQLOptions;
@@ -171,14 +172,20 @@ class StaleCatalogHostEventRoutingTest implements EvitaTestSupport {
 		final HttpService router;
 		if (graphql) {
 			final GraphQLManager manager = new GraphQLManager(
-				this.evita, new HeaderOptions(), new GraphQLOptions("localhost:5555")
+				this.evita, new HeaderOptions(), new GraphQLOptions("localhost:5555"),
+				new TaskStatusWatcher(
+					this.evita.management(), Runnable::run, TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+				)
 			);
 			assertTrue(manager.registerCatalog("source"));
 			assertTrue(manager.registerCatalog("target"));
 			router = manager.getGraphQLRouter();
 		} else {
 			final RestManager manager = new RestManager(
-				this.evita, new HeaderOptions(), new RestOptions("localhost:5555")
+				this.evita, new HeaderOptions(), new RestOptions("localhost:5555"),
+				new TaskStatusWatcher(
+					this.evita.management(), Runnable::run, TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+				)
 			);
 			assertTrue(manager.registerCatalog("source"));
 			assertTrue(manager.registerCatalog("target"));
