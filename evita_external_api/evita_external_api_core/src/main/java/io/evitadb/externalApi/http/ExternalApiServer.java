@@ -39,7 +39,9 @@ import com.linecorp.armeria.server.encoding.EncodingService;
 import com.linecorp.armeria.server.logging.AccessLogWriter;
 import com.linecorp.armeria.server.logging.LoggingService;
 import io.evitadb.api.requestResponse.data.DevelopmentConstants;
+import io.evitadb.api.requestResponse.progress.ProgressingFuture;
 import io.evitadb.core.Evita;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
@@ -129,6 +131,11 @@ public class ExternalApiServer implements AutoCloseable {
 	 * second invocation is a silent no-op.
 	 */
 	private final Evita evita;
+	/**
+	 * Pushes status changes of server tasks to the subscribers of all APIs this server hosts. One instance for the
+	 * whole server, closed with it.
+	 */
+	@Getter private final TaskStatusWatcher taskStatusWatcher;
 	/**
 	 * Server-owned bridge into the global scrape registry. Closing alone leaves its collectors registered;
 	 * after Armeria stops, its meters must also be removed so later servers do not duplicate the same labels.
@@ -398,6 +405,11 @@ public class ExternalApiServer implements AutoCloseable {
 	) {
 		this.evita = evita;
 		this.apiOptions = apiOptions;
+		this.taskStatusWatcher = new TaskStatusWatcher(
+			evita.management(),
+			ProgressingFuture.unrejectableExecutor(evita.getRequestExecutor()),
+			TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+		);
 
 		final ServerBuilder serverBuilder = Server.builder();
 		this.registeredApiProviders = registerApiProviders(
@@ -450,6 +462,7 @@ public class ExternalApiServer implements AutoCloseable {
 			// the meter registry joins the JVM-wide scrape registry as soon as it is created, and a server that fails
 			// to construct is never stopped - its meters would stay and collide with the next server's in this JVM
 			try {
+				this.taskStatusWatcher.close();
 				releaseMeterRegistry();
 			} catch (RuntimeException releaseFailure) {
 				ex.addSuppressed(releaseFailure);
@@ -538,6 +551,8 @@ public class ExternalApiServer implements AutoCloseable {
 	@Nonnull
 	public CompletableFuture<Void> closeAsynchronously() {
 		if (this.stopFuture == null) {
+			// open task status subscriptions end before the server stops, so their connections close cleanly
+			this.taskStatusWatcher.close();
 			if (this.server == null) {
 				this.stopFuture = CompletableFuture.completedFuture(null);
 			} else {
