@@ -305,7 +305,15 @@ public class TaskStatusWatcher implements Closeable {
 					endQuietly(() -> this.publisher.close());
 					return true;
 				}
-				final Optional<TaskStatus<?, ?>> found = management.getTaskStatus(this.taskId);
+				final Optional<TaskStatus<?, ?>> found;
+				try {
+					found = management.getTaskStatus(this.taskId);
+				} catch (RuntimeException ex) {
+					// typically the engine is no longer active - the subscription cannot continue, and must not be
+					// left without a terminal signal nor polled again
+					endQuietly(() -> this.publisher.closeExceptionally(ex));
+					return true;
+				}
 				if (found.isEmpty()) {
 					this.misses++;
 					if (this.misses >= MISSES_BEFORE_NOT_FOUND) {

@@ -135,8 +135,9 @@ public abstract class EndpointHandler<C extends EndpointExecutionContext> implem
 						}
 					} else if (response instanceof AcceptedEndpointResponse acceptedResponse) {
 						final ResponseHeadersBuilder headers = ResponseHeaders.builder(HttpStatus.ACCEPTED)
-							.contentType(
-								MediaType.parse(executionContext.preferredResponseContentType() + CONTENT_TYPE_CHARSET)
+							.add(
+								HttpHeaderNames.CONTENT_TYPE,
+								executionContext.preferredResponseContentType() + CONTENT_TYPE_CHARSET
 							);
 						acceptedResponse.headers().forEach(headers::add);
 						responseWriter.write(headers.build());
@@ -198,11 +199,15 @@ public abstract class EndpointHandler<C extends EndpointExecutionContext> implem
 		final long budget = RequestTimeoutUtil.resolveStreamingBudgetMillis(
 			ctx, RequestTimeoutUtil.DEFAULT_STREAMING_REQUEST_TIMEOUT_IN_MILLIS
 		);
-		// whatever ends the response - the last block, a failure, the client leaving - releases the file
-		responseWriter.whenComplete().whenComplete((ignored, throwable) -> {
-			IOUtils.closeQuietly(inputStream::close);
-			transferred.complete(null);
-		});
+		// whatever ends the response - the last block, a failure, the client leaving - releases the file; closing may
+		// block on object storage, so it never runs on the event loop that completes the writer
+		responseWriter.whenComplete().whenCompleteAsync(
+			(ignored, throwable) -> {
+				IOUtils.closeQuietly(inputStream::close);
+				transferred.complete(null);
+			},
+			ctx.blockingTaskExecutor()
+		);
 
 		final boolean headersWritten = responseWriter.tryWrite(
 			ResponseHeaders.builder(HttpStatus.OK)
@@ -210,8 +215,9 @@ public abstract class EndpointHandler<C extends EndpointExecutionContext> implem
 				.contentLength(response.contentLength())
 				.set(
 					HttpHeaderNames.CONTENT_DISPOSITION,
+					// the plain (quoted and escaped) form, which every client including `curl -J` understands
 					ContentDisposition.builder("attachment")
-						.filename(response.fileName(), StandardCharsets.UTF_8)
+						.filename(response.fileName())
 						.build()
 						.asHeaderValue()
 				)
@@ -259,8 +265,13 @@ public abstract class EndpointHandler<C extends EndpointExecutionContext> implem
 					ctx.blockingTaskExecutor()
 				);
 		} catch (IOException | RuntimeException e) {
-			log.error("Failed to stream a file to the client, the response was cut short.", e);
-			responseWriter.close(e);
+			if (responseWriter.isOpen()) {
+				log.error("Failed to stream a file to the client, the response was cut short.", e);
+				responseWriter.close(e);
+			} else {
+				// the client left or the transfer stalled and the stream was closed under the read - routine
+				log.debug("Streaming a file ended because the response was closed: {}", e.getMessage());
+			}
 		}
 	}
 

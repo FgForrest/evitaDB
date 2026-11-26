@@ -260,9 +260,15 @@ public class RestoreUploadService {
 		}
 		final long currentSize = sizeOf(archive);
 		if (offset != null && offset != currentSize) {
-			if (offset + chunk.length() <= currentSize) {
+			// written as a subtraction, so that a huge offset cannot overflow into "already accepted"
+			if (offset <= currentSize - chunk.length()) {
 				// the chunk has already been accepted - a repetition after a lost response is acknowledged as is
-				return new RestoreUploadResult(fileId, currentSize, status);
+				if (currentSize == totalSizeInBytes) {
+					// the archive is complete, but the task is still waiting: the submission of the chunk that
+					// completed it failed, and this repetition is the only chance to submit it
+					management.submitWaitingTask(createRestoreTaskFindPredicate(fileId));
+				}
+				return new RestoreUploadResult(fileId, currentSize, restorationTask.getStatus());
 			}
 			throw new EvitaInvalidUsageException(
 				"The chunk of upload `" + fileId + "` starts at offset " + offset + ", but " + currentSize +

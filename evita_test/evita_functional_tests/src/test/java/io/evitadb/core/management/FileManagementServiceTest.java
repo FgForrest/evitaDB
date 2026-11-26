@@ -28,6 +28,7 @@ import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
@@ -269,6 +270,21 @@ class FileManagementServiceTest implements EvitaTestSupport {
 		for (Path file : managedFiles) {
 			assertFalse(Files.exists(file), "Managed file should be deleted on close: " + file);
 		}
+	}
+
+	@Test
+	@DisplayName("should delete restore copies left behind by a previous process on start")
+	void shouldDeleteLeftoverRestoreCopiesOnStart() throws IOException {
+		this.fileManagementService.close();
+		final Path leftover = Files.createFile(
+			this.storageOptions.workDirectory().resolve(FileManagementService.RESTORE_COPY_PREFIX + "abc.zip")
+		);
+		final Path unrelated = Files.createFile(this.storageOptions.workDirectory().resolve("unrelated.zip"));
+
+		this.fileManagementService = new FileManagementService(this.storageOptions);
+
+		assertFalse(Files.exists(leftover), "A leftover restore copy must be deleted on start.");
+		assertTrue(Files.exists(unrelated), "Other files of the work directory must stay.");
 	}
 
 	@Test

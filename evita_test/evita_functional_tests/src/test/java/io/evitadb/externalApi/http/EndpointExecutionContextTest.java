@@ -45,6 +45,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Tag;
 
@@ -138,6 +139,60 @@ class EndpointExecutionContextTest {
 				serviceRequestContext,
 				context.serviceRequestContext()
 			);
+		}
+	}
+
+	@Nested
+	@DisplayName("undelivered response callbacks")
+	class UndeliveredResponseCallbacks {
+
+		@Test
+		@DisplayName("runs the registered callbacks once when the response is not delivered")
+		void shouldRunCallbacksOnceWhenResponseIsNotDelivered() {
+			final AtomicInteger runs = new AtomicInteger();
+			context.addUndeliveredResponseCallback(runs::incrementAndGet);
+			context.addUndeliveredResponseCallback(runs::incrementAndGet);
+
+			context.notifyResponseUndelivered();
+			context.notifyResponseUndelivered();
+
+			assertEquals(2, runs.get());
+		}
+
+		@Test
+		@DisplayName("never runs the callbacks of a delivered response")
+		void shouldNotRunCallbacksOfDeliveredResponse() {
+			final AtomicInteger runs = new AtomicInteger();
+			context.addUndeliveredResponseCallback(runs::incrementAndGet);
+
+			context.close();
+
+			assertEquals(0, runs.get());
+		}
+
+		@Test
+		@DisplayName("runs a callback registered after the response was found undelivered right away")
+		void shouldRunLateCallbackImmediately() {
+			final AtomicInteger runs = new AtomicInteger();
+			context.notifyResponseUndelivered();
+
+			context.addUndeliveredResponseCallback(runs::incrementAndGet);
+
+			assertEquals(1, runs.get());
+		}
+
+		@Test
+		@DisplayName("keeps running the other callbacks when one fails")
+		void shouldRunOtherCallbacksWhenOneFails() {
+			final AtomicInteger runs = new AtomicInteger();
+			context.addUndeliveredResponseCallback(() -> {
+				throw new IllegalStateException("failing callback");
+			});
+			context.addUndeliveredResponseCallback(runs::incrementAndGet);
+
+			context.notifyResponseUndelivered();
+
+			assertEquals(1, runs.get());
 		}
 	}
 

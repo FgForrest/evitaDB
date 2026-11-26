@@ -70,7 +70,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * and the file would disappear under a running copy.
  *
  * The local file name is a fresh UUID rather than the id of the export file, so concurrent restores of one export
- * file never share - and overwrite - a single local copy.
+ * file never share - and overwrite - a single local copy. The name carries
+ * {@link FileManagementService#RESTORE_COPY_PREFIX}, by which copies left behind by a crash are swept on start.
+ *
+ * Writing the copy is file IO in the engine, which the storage boundary in `module-boundaries.md` permits only
+ * because the work directory is not catalog storage.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */

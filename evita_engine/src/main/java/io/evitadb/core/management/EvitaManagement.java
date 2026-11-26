@@ -322,7 +322,7 @@ public class EvitaManagement implements EvitaManagementContract, Closeable {
 		final Path localFile = this.evita.getConfiguration()
 			.storage()
 			.workDirectory()
-			.resolve(UUIDUtil.randomUUID() + ".zip");
+			.resolve(FileManagementService.RESTORE_COPY_PREFIX + UUIDUtil.randomUUID() + ".zip");
 		final ExportFileFetchTask fetchStep = new ExportFileFetchTask(
 			catalogName, fileId, file.totalSizeInBytes(), localFile, this.exportService, this.fileManagementService
 		);

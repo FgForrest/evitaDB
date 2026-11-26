@@ -79,6 +79,7 @@ class TaskStatusWatcherTest {
 
 	private final UUID taskId = UUIDUtil.randomUUID();
 	private final AtomicReference<Optional<TaskStatus<?, ?>>> currentStatus = new AtomicReference<>(Optional.empty());
+	private final AtomicReference<RuntimeException> lookupFailure = new AtomicReference<>();
 	private ExecutorService deliveryExecutor;
 	private TaskStatusWatcher watcher;
 
@@ -108,7 +109,15 @@ class TaskStatusWatcherTest {
 	@BeforeEach
 	void setUp() {
 		final EvitaManagementContract management = mock(EvitaManagementContract.class);
-		when(management.getTaskStatus(this.taskId)).thenAnswer(invocation -> this.currentStatus.get());
+		when(management.getTaskStatus(this.taskId)).thenAnswer(
+			invocation -> {
+				final RuntimeException failure = this.lookupFailure.get();
+				if (failure != null) {
+					throw failure;
+				}
+				return this.currentStatus.get();
+			}
+		);
 		this.deliveryExecutor = Executors.newSingleThreadExecutor(
 			runnable -> {
 				final Thread thread = new Thread(runnable, "task-status-watcher-test");
@@ -261,6 +270,21 @@ class TaskStatusWatcherTest {
 
 			subscriber.awaitCompletion();
 			assertEquals(TaskSimplifiedState.RUNNING, subscriber.items.getLast().simplifiedState());
+		}
+
+		@Test
+		@DisplayName("should end the subscription with the error when the status cannot be read")
+		void shouldEndTheSubscriptionWhenTheStatusCannotBeRead() throws Exception {
+			TaskStatusWatcherTest.this.currentStatus.set(Optional.of(status(TaskSimplifiedState.RUNNING, 10, null)));
+			final RecordingSubscriber subscriber = new RecordingSubscriber(Long.MAX_VALUE);
+			TaskStatusWatcherTest.this.watcher.watch(TaskStatusWatcherTest.this.taskId).subscribe(subscriber);
+			subscriber.awaitItems(1);
+
+			final IllegalStateException failure = new IllegalStateException("Evita instance is not active!");
+			TaskStatusWatcherTest.this.lookupFailure.set(failure);
+
+			assertTrue(subscriber.errored.await(30, TimeUnit.SECONDS));
+			assertEquals(failure, subscriber.error.get());
 		}
 
 		@Test
