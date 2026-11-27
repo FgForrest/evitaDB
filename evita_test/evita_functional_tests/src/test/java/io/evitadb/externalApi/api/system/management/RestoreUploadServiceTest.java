@@ -150,15 +150,16 @@ class RestoreUploadServiceTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Waits until the restore task assembling the given upload finishes and returns its status.
+	 * Waits until the restore task reported by the upload finishes and returns its status.
 	 *
-	 * @param fileId id of the upload
+	 * @param upload result of the chunk that submitted the restore
 	 * @return final status
 	 */
 	@Nonnull
-	private TaskStatus<?, ?> awaitTask(@Nonnull UUID fileId) throws Exception {
+	private TaskStatus<?, ?> awaitTask(@Nonnull RestoreUploadResult upload) throws Exception {
+		final UUID taskId = upload.task().taskId();
 		final ServerTask<?, ?> task = this.evita.management()
-			.getWaitingTask(RestoreUploadService.createRestoreTaskFindPredicate(fileId))
+			.getWaitingTask(it -> it.getStatus().taskId().equals(taskId))
 			.orElseThrow();
 		task.getFutureResult().handle((result, ex) -> null).get(30, TimeUnit.SECONDS);
 		return task.getStatus();
@@ -186,7 +187,7 @@ class RestoreUploadServiceTest implements EvitaTestSupport {
 			final RestoreUploadResult result = uploadAll();
 
 			assertEquals(RestoreUploadServiceTest.this.archive.length, result.read());
-			assertEquals(TaskSimplifiedState.FINISHED, awaitTask(result.fileId()).simplifiedState());
+			assertEquals(TaskSimplifiedState.FINISHED, awaitTask(result).simplifiedState());
 			assertEquals(
 				Optional.of(CatalogState.INACTIVE),
 				RestoreUploadServiceTest.this.evita.getCatalogState(RESTORED_CATALOG)
@@ -208,7 +209,7 @@ class RestoreUploadServiceTest implements EvitaTestSupport {
 				fileId = result.fileId();
 			}
 
-			assertEquals(TaskSimplifiedState.FINISHED, awaitTask(result.fileId()).simplifiedState());
+			assertEquals(TaskSimplifiedState.FINISHED, awaitTask(result).simplifiedState());
 		}
 
 		@Test
@@ -225,7 +226,7 @@ class RestoreUploadServiceTest implements EvitaTestSupport {
 			assertEquals(result.task().taskId(), repeated.task().taskId());
 			assertEquals(archive.length, repeated.read());
 
-			assertEquals(TaskSimplifiedState.FINISHED, awaitTask(result.fileId()).simplifiedState());
+			assertEquals(TaskSimplifiedState.FINISHED, awaitTask(result).simplifiedState());
 
 			// repeated after the restore finished - the task is still kept by the scheduler
 			final RestoreUploadResult repeatedAfter = RestoreUploadServiceTest.this.service.acceptChunk(
@@ -270,7 +271,7 @@ class RestoreUploadServiceTest implements EvitaTestSupport {
 				attempt.handle((ignored, ex) -> null).get(30, TimeUnit.SECONDS);
 			}
 
-			assertEquals(TaskSimplifiedState.FINISHED, awaitTask(result.fileId()).simplifiedState());
+			assertEquals(TaskSimplifiedState.FINISHED, awaitTask(result).simplifiedState());
 			assertEquals(
 				Optional.of(CatalogState.INACTIVE),
 				RestoreUploadServiceTest.this.evita.getCatalogState(RESTORED_CATALOG)
@@ -288,7 +289,7 @@ class RestoreUploadServiceTest implements EvitaTestSupport {
 
 			final RestoreUploadResult result = uploadAll();
 
-			assertEquals(TaskSimplifiedState.FAILED, awaitTask(result.fileId()).simplifiedState());
+			assertEquals(TaskSimplifiedState.FAILED, awaitTask(result).simplifiedState());
 			assertFalse(RestoreUploadServiceTest.this.evita.getCatalogNames().contains(RESTORED_CATALOG));
 		}
 	}
@@ -379,7 +380,7 @@ class RestoreUploadServiceTest implements EvitaTestSupport {
 					chunk(CHUNK_SIZE, CHUNK_SIZE * 2)
 				)
 			);
-			assertEquals(TaskSimplifiedState.FAILED, awaitTask(first.fileId()).simplifiedState());
+			assertEquals(TaskSimplifiedState.FAILED, awaitTask(first).simplifiedState());
 			assertTrue(archivesInWorkDirectory().isEmpty());
 		}
 

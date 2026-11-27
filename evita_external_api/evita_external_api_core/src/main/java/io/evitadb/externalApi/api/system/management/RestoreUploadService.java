@@ -121,7 +121,7 @@ public class RestoreUploadService {
 	 * @return predicate matching the task
 	 */
 	@Nonnull
-	public static Predicate<ServerTask<?, ?>> createRestoreTaskFindPredicate(@Nonnull UUID fileId) {
+	private static Predicate<ServerTask<?, ?>> createRestoreTaskFindPredicate(@Nonnull UUID fileId) {
 		return serverTask -> serverTask.getStatus().settings() instanceof FileIdCarrier fileIdCarrier &&
 			fileIdCarrier.fileId().equals(fileId);
 	}
