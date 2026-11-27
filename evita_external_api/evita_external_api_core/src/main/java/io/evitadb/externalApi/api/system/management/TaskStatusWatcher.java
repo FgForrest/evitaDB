@@ -27,20 +27,22 @@ import io.evitadb.api.EvitaManagementContract;
 import io.evitadb.api.exception.TaskNotFoundException;
 import io.evitadb.api.task.TaskStatus;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
+import io.evitadb.core.executor.DelayedAsyncTask;
+import io.evitadb.core.executor.Scheduler;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Closeable;
+import java.io.IOException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SubmissionPublisher;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
@@ -49,11 +51,17 @@ import java.util.concurrent.locks.ReentrantLock;
  * Pushes changes of server task statuses (backup, restore, ...) to subscribers of the external APIs - the GraphQL
  * subscription `onTaskStatusChange` and the REST WebSocket `GET /tasks/progress`.
  *
- * Tasks of the engine publish no events, so the watcher bridges from polling: a single shared timer reads the status
- * of every watched task once per poll interval through {@link EvitaManagementContract#getTaskStatus(UUID)} and
+ * Tasks of the engine publish no events, so the watcher bridges from polling: a single shared poll task reads the
+ * status of every watched task once per poll interval through {@link EvitaManagementContract#getTaskStatus(UUID)} and
  * publishes it to the subscriber only when it changed. The delay of up to one interval is negligible for the
  * operations watched this way, which take minutes. The same principle is used by the gRPC `BackupCatalogWithProgress`.
  * One instance serves the whole server, shared by REST and GraphQL, and is closed with it.
+ *
+ * The poll task is a {@link DelayedAsyncTask} on the engine's service scheduler, so the watcher owns no thread of its
+ * own and its polls stop with the engine (open subscriptions then end when the watcher is closed with the server). It
+ * runs only while something is watched: the first subscription schedules it and a poll that finds no watch left
+ * pauses it. It shares the service pool with the backups and restores it watches, so while every service thread is
+ * busy the push waits until one frees - it is delayed, the terminal item is never lost.
  *
  * ## Signals
  *
@@ -101,23 +109,19 @@ public class TaskStatusWatcher implements Closeable {
 	 */
 	private final Executor deliveryExecutor;
 	/**
-	 * Interval of polling the watched tasks (milliseconds).
-	 */
-	private final long pollIntervalMillis;
-	/**
 	 * Currently open watches.
 	 */
 	private final Set<Watch> watches = ConcurrentHashMap.newKeySet();
 	/**
-	 * Guards the lazy start of {@link #timer} and {@link #closed}.
+	 * Service scheduler of the engine the polls run on.
 	 */
-	private final ReentrantLock lifecycleLock = new ReentrantLock();
+	private final Scheduler scheduler;
 	/**
-	 * Timer polling the watched tasks, started with the first subscription. Guarded by {@link #lifecycleLock}.
+	 * Task polling the watched tasks, scheduled with the first subscription and paused when no watch is left.
 	 */
-	@Nullable private ScheduledExecutorService timer;
+	private final DelayedAsyncTask pollTask;
 	/**
-	 * Set once the watcher is closed. Guarded by {@link #lifecycleLock} for writes.
+	 * Set once the watcher is closed.
 	 */
 	private volatile boolean closed;
 
@@ -125,17 +129,24 @@ public class TaskStatusWatcher implements Closeable {
 	 * Creates the watcher.
 	 *
 	 * @param management         management API the statuses are read from
+	 * @param scheduler          service scheduler of the engine the polls run on
 	 * @param deliveryExecutor   executor the publishers deliver signals on; must not reject tasks
 	 * @param pollIntervalMillis interval of polling the watched tasks (milliseconds)
 	 */
 	public TaskStatusWatcher(
 		@Nonnull EvitaManagementContract management,
+		@Nonnull Scheduler scheduler,
 		@Nonnull Executor deliveryExecutor,
 		long pollIntervalMillis
 	) {
 		this.management = management;
 		this.deliveryExecutor = deliveryExecutor;
-		this.pollIntervalMillis = pollIntervalMillis;
+		this.scheduler = scheduler;
+		// the minimal gap equals the interval - the default gap of a second would stretch a shorter interval
+		this.pollTask = new DelayedAsyncTask(
+			null, "Task status watcher", scheduler, this::pollAll,
+			pollIntervalMillis, TimeUnit.MILLISECONDS, pollIntervalMillis
+		);
 	}
 
 	/**
@@ -152,25 +163,16 @@ public class TaskStatusWatcher implements Closeable {
 
 	@Override
 	public void close() {
-		final ScheduledExecutorService theTimer;
-		this.lifecycleLock.lock();
+		if (this.closed) {
+			return;
+		}
+		this.closed = true;
 		try {
-			if (this.closed) {
-				return;
-			}
-			this.closed = true;
-			theTimer = this.timer;
-			this.timer = null;
-		} finally {
-			this.lifecycleLock.unlock();
+			this.pollTask.close();
+		} catch (IOException ex) {
+			log.error("Failed to close the task polling the watched task statuses.", ex);
 		}
-		if (theTimer != null) {
-			theTimer.shutdownNow();
-		}
-		for (Watch watch : this.watches) {
-			watch.complete();
-		}
-		this.watches.clear();
+		completeAllWatches();
 	}
 
 	/**
@@ -191,13 +193,25 @@ public class TaskStatusWatcher implements Closeable {
 			watch.complete();
 			return;
 		}
-		// the snapshot is delivered right away, the timer only follows changes
+		// the snapshot is delivered right away, the poll task only follows changes
 		if (watch.poll(this.management)) {
 			return;
 		}
+		// the watch is added before the poll task is scheduled, so a poll pausing the task on an empty set cannot
+		// miss it - a schedule arriving while that poll runs re-plans the task once the poll ends
 		this.watches.add(watch);
-		ensureTimerStarted();
-		if (this.closed) {
+		boolean scheduled;
+		try {
+			// a shut-down scheduler may accept the plan without ever running it, so it is checked explicitly
+			scheduled = !this.scheduler.isShutdown() && this.pollTask.trySchedule();
+		} catch (RejectedExecutionException ex) {
+			scheduled = false;
+		}
+		if (!scheduled) {
+			// the engine is shutting down, nothing will poll any watch again - not only this one, an earlier one may
+			// be waiting for a plan the rejection left behind
+			completeAllWatches();
+		} else if (this.closed) {
 			// `close` may have swept the watches between the check above and the add
 			this.watches.remove(watch);
 			watch.complete();
@@ -205,33 +219,22 @@ public class TaskStatusWatcher implements Closeable {
 	}
 
 	/**
-	 * Starts the shared timer unless it is already running.
+	 * Completes and drops every open watch without a terminal item.
 	 */
-	private void ensureTimerStarted() {
-		this.lifecycleLock.lock();
-		try {
-			if (this.timer == null && !this.closed) {
-				final ScheduledExecutorService theTimer = Executors.newSingleThreadScheduledExecutor(
-					runnable -> {
-						final Thread thread = new Thread(runnable, "evita-task-status-watcher");
-						thread.setDaemon(true);
-						return thread;
-					}
-				);
-				theTimer.scheduleWithFixedDelay(
-					this::pollAll, this.pollIntervalMillis, this.pollIntervalMillis, TimeUnit.MILLISECONDS
-				);
-				this.timer = theTimer;
-			}
-		} finally {
-			this.lifecycleLock.unlock();
+	private void completeAllWatches() {
+		for (Watch watch : this.watches) {
+			this.watches.remove(watch);
+			watch.complete();
 		}
 	}
 
 	/**
-	 * Polls every watched task and drops the watches that ended. Never throws - an exception would stop the timer.
+	 * Polls every watched task and drops the watches that ended. Never throws - a failed run would pause the poll
+	 * task until the next subscription.
+	 *
+	 * @return 0 to poll again after the full interval, -1 to pause the poll task when no watch is left
 	 */
-	private void pollAll() {
+	private long pollAll() {
 		for (Watch watch : this.watches) {
 			try {
 				if (watch.poll(this.management)) {
@@ -241,6 +244,7 @@ public class TaskStatusWatcher implements Closeable {
 				log.error("Failed to poll the status of task `{}` for its subscriber.", watch.taskId, ex);
 			}
 		}
+		return this.watches.isEmpty() ? -1L : 0L;
 	}
 
 	/**
@@ -259,7 +263,8 @@ public class TaskStatusWatcher implements Closeable {
 	 */
 	private static final class Watch {
 		/**
-		 * Serializes the polls of this watch - the first poll runs on the subscribing thread, the rest on the timer.
+		 * Serializes the polls of this watch - the first poll runs on the subscribing thread, the rest on the poll
+		 * task.
 		 */
 		private final ReentrantLock lock = new ReentrantLock();
 		/**

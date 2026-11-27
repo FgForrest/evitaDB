@@ -407,6 +407,7 @@ public class ExternalApiServer implements AutoCloseable {
 		this.apiOptions = apiOptions;
 		this.taskStatusWatcher = new TaskStatusWatcher(
 			evita.management(),
+			evita.getServiceExecutor(),
 			ProgressingFuture.unrejectableExecutor(evita.getRequestExecutor()),
 			TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
 		);

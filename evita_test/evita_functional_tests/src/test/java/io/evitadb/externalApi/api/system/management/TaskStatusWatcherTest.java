@@ -28,6 +28,7 @@ import io.evitadb.api.exception.TaskNotFoundException;
 import io.evitadb.api.task.TaskStatus;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
 import io.evitadb.api.task.TaskStatus.TaskTrait;
+import io.evitadb.core.executor.Scheduler;
 import io.evitadb.utils.UUIDUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,6 +49,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.Condition;
@@ -56,6 +58,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 import static io.evitadb.test.TestTags.TASK;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -80,6 +83,7 @@ class TaskStatusWatcherTest {
 	private final UUID taskId = UUIDUtil.randomUUID();
 	private final AtomicReference<Optional<TaskStatus<?, ?>>> currentStatus = new AtomicReference<>(Optional.empty());
 	private final AtomicReference<RuntimeException> lookupFailure = new AtomicReference<>();
+	private ScheduledThreadPoolExecutor schedulerExecutor;
 	private ExecutorService deliveryExecutor;
 	private TaskStatusWatcher watcher;
 
@@ -125,12 +129,16 @@ class TaskStatusWatcherTest {
 				return thread;
 			}
 		);
-		this.watcher = new TaskStatusWatcher(management, this.deliveryExecutor, POLL_INTERVAL);
+		this.schedulerExecutor = new ScheduledThreadPoolExecutor(1);
+		this.watcher = new TaskStatusWatcher(
+			management, new Scheduler(this.schedulerExecutor), this.deliveryExecutor, POLL_INTERVAL
+		);
 	}
 
 	@AfterEach
 	void tearDown() {
 		this.watcher.close();
+		this.schedulerExecutor.shutdownNow();
 		this.deliveryExecutor.shutdownNow();
 	}
 
@@ -301,6 +309,53 @@ class TaskStatusWatcherTest {
 			// negative wait: nothing more arrives after the cancellation
 			assertFalse(subscriber.moreItems.await(100, TimeUnit.MILLISECONDS));
 			assertEquals(1, subscriber.items.size());
+		}
+
+		@Test
+		@DisplayName("should pause polling when nothing is watched and resume with the next subscription")
+		void shouldPausePollingWhenNothingIsWatchedAndResumeWithTheNextSubscription() throws Exception {
+			TaskStatusWatcherTest.this.currentStatus.set(Optional.of(status(TaskSimplifiedState.RUNNING, 10, null)));
+			final RecordingSubscriber first = new RecordingSubscriber(Long.MAX_VALUE);
+			TaskStatusWatcherTest.this.watcher.watch(TaskStatusWatcherTest.this.taskId).subscribe(first);
+			first.awaitItems(1);
+			first.subscription.get().cancel();
+
+			// a paused poll task leaves nothing planned and nothing running on the scheduler
+			final ScheduledThreadPoolExecutor executor = TaskStatusWatcherTest.this.schedulerExecutor;
+			await().atMost(30, TimeUnit.SECONDS)
+				.until(() -> executor.getQueue().isEmpty() && executor.getActiveCount() == 0);
+			final long completedPolls = executor.getCompletedTaskCount();
+			// negative wait: an idle moment between two polls looks the same, but a paused task never runs again
+			Thread.sleep(POLL_INTERVAL * 20);
+			assertEquals(completedPolls, executor.getCompletedTaskCount());
+			assertTrue(executor.getQueue().isEmpty());
+
+			final RecordingSubscriber second = new RecordingSubscriber(Long.MAX_VALUE);
+			TaskStatusWatcherTest.this.watcher.watch(TaskStatusWatcherTest.this.taskId).subscribe(second);
+			second.awaitItems(1);
+			TaskStatusWatcherTest.this.currentStatus.set(Optional.of(status(TaskSimplifiedState.RUNNING, 50, null)));
+
+			second.awaitItems(2);
+			assertEquals(50, second.items.getLast().progress());
+		}
+
+		@Test
+		@DisplayName("should complete the subscription when the scheduler is shut down")
+		void shouldCompleteTheSubscriptionWhenTheSchedulerIsShutDown() throws Exception {
+			TaskStatusWatcherTest.this.currentStatus.set(Optional.of(status(TaskSimplifiedState.RUNNING, 10, null)));
+			TaskStatusWatcherTest.this.schedulerExecutor.shutdownNow();
+			final RecordingSubscriber subscriber = new RecordingSubscriber(Long.MAX_VALUE);
+
+			TaskStatusWatcherTest.this.watcher.watch(TaskStatusWatcherTest.this.taskId).subscribe(subscriber);
+			final RecordingSubscriber later = new RecordingSubscriber(Long.MAX_VALUE);
+			TaskStatusWatcherTest.this.watcher.watch(TaskStatusWatcherTest.this.taskId).subscribe(later);
+
+			subscriber.awaitCompletion();
+			later.awaitCompletion();
+			assertEquals(1, subscriber.items.size());
+			assertEquals(1, later.items.size());
+			assertNull(subscriber.error.get());
+			assertNull(later.error.get());
 		}
 	}
 

@@ -134,7 +134,8 @@ class CatalogRenameRoutingTest implements EvitaTestSupport {
 		final RestManager manager = new RestManager(
 			this.evita, headers.headers(), new RestOptions("localhost:5555"),
 			new TaskStatusWatcher(
-				this.evita.management(), Runnable::run, TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+				this.evita.management(), this.evita.getServiceExecutor(), Runnable::run,
+				TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
 			)
 		);
 		headers.fail = true;
@@ -601,7 +602,8 @@ class CatalogRenameRoutingTest implements EvitaTestSupport {
 			super(
 				evita, observation.headers(), new RestOptions("localhost:5555"),
 				new TaskStatusWatcher(
-					evita.management(), Runnable::run, TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+					evita.management(), evita.getServiceExecutor(), Runnable::run,
+					TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
 				)
 			);
 			this.observation = observation;
@@ -685,7 +687,8 @@ class CatalogRenameRoutingTest implements EvitaTestSupport {
 			super(
 				evita, observation.headers(), new ObservedGraphQLOptions(observation),
 				new TaskStatusWatcher(
-					evita.management(), Runnable::run, TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+					evita.management(), evita.getServiceExecutor(), Runnable::run,
+					TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
 				)
 			);
 			this.observation = observation;

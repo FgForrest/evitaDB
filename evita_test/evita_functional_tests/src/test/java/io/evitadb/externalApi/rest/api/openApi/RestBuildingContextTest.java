@@ -136,7 +136,8 @@ class RestBuildingContextTest {
 					new PropertyDescriptorToOpenApiOperationPathParameterTransformer(typeTransformer),
 					new PropertyDescriptorToOpenApiOperationQueryParameterTransformer(typeTransformer),
 					new TaskStatusWatcher(
-						evita.management(), Runnable::run, TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+						evita.management(), evita.getServiceExecutor(), Runnable::run,
+						TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
 					)
 				).buildOpenApiSpecificationEndpoint());
 				context = systemContext;

@@ -174,7 +174,8 @@ class StaleCatalogHostEventRoutingTest implements EvitaTestSupport {
 			final GraphQLManager manager = new GraphQLManager(
 				this.evita, new HeaderOptions(), new GraphQLOptions("localhost:5555"),
 				new TaskStatusWatcher(
-					this.evita.management(), Runnable::run, TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+					this.evita.management(), this.evita.getServiceExecutor(), Runnable::run,
+					TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
 				)
 			);
 			assertTrue(manager.registerCatalog("source"));
@@ -184,7 +185,8 @@ class StaleCatalogHostEventRoutingTest implements EvitaTestSupport {
 			final RestManager manager = new RestManager(
 				this.evita, new HeaderOptions(), new RestOptions("localhost:5555"),
 				new TaskStatusWatcher(
-					this.evita.management(), Runnable::run, TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+					this.evita.management(), this.evita.getServiceExecutor(), Runnable::run,
+					TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
 				)
 			);
 			assertTrue(manager.registerCatalog("source"));
