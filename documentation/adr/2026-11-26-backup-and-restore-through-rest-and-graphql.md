@@ -1,7 +1,7 @@
 ---
 title: The REST and GraphQL system APIs back up and restore catalogs as server tasks with a generic task and file API, binary transfers over plain HTTP routes and a chunked upload shared with gRPC
 date: 2026-11-26
-updated: 2026-11-26 15:00
+updated: 2026-11-27 12:30
 status: accepted
 kind: feature
 issues: [627]
@@ -45,7 +45,7 @@ push but no poll, server tasks have a `taskId` with poll but no push.
 | Decision | Why |
 |---|---|
 | **A1** - a generic task and file API (list, get, cancel; list, get, download, delete) in both APIs, with polling **and** push | Mirrors Java/gRPC, covers every task (backup, restore, JFR, traffic export), works from `curl` |
-| Push for tasks is a **polling bridge** in the API core (`TaskStatusWatcher`, P2): one timer polls every watched task once a second and publishes changes | Engine untouched; a delay below 1 s is irrelevant for operations taking minutes |
+| Push for tasks is a **polling bridge** in the API core (`TaskStatusWatcher`, P2): one poll task on the engine's service scheduler polls every watched task once a second and publishes changes | Engine untouched; a delay below 1 s is irrelevant for operations taking minutes |
 | **B1 + B-i** - start operations are only asynchronous; the backup is started through a read-write session exactly as gRPC does | No change of `EvitaManagementContract`; a read-only catalog is refused synchronously (400) as in gRPC |
 | **C1 + C2b** - REST `GET /files/{id}/content`; GraphQL `FileForFetch.downloadUrl` pointing to a plain route under `/gql/system`; one shared logic, a thin handler per API | GraphQL and REST can be enabled independently, so GraphQL must not depend on REST |
 | Binary streaming lives in `EndpointHandler` (`StreamedFileEndpointResponse`): backpressure via `whenConsumed`, reads on the blocking executor, request timeout re-armed after every block to 300 s (`RequestTimeoutUtil`, moved from gRPC) | A slow but progressing download must never time out; only a stall does. The 300 s budget is not configurable for REST/GraphQL |
@@ -96,8 +96,12 @@ push but no poll, server tasks have a `taskId` with poll but no push.
 - `TaskStatusWatcher` reads only through `getTaskStatus`, never the waiting-task lookup, which would refresh the
   activity of an abandoned upload. "Not found" is reported after two consecutive misses because `Scheduler#getTaskStatus`
   is not atomic with the purge of the queue. A failure is a normal terminal item (`FAILED` + public message), never
-  `onError`; a status read that throws ends the subscription with the error. One instance per `ExternalApiServer`, on
-  its own lazily started daemon thread (the engine exposes no service executor to the API layer).
+  `onError`; a status read that throws ends the subscription with the error. One instance per `ExternalApiServer`. The
+  polls run as a `DelayedAsyncTask` on `Evita#getServiceExecutor()` - no thread of its own - scheduled by the first
+  subscription and paused by a poll that finds nothing watched, so an idle server does not tick. The tick shares the
+  service pool with the backups and restores it reports on: while every service thread is busy, the push waits until
+  one frees - delayed, the terminal item is never lost. Once the scheduler is shut down the polls stop; a new
+  subscription then completes every open one, and `ExternalApiServer#close` completes the rest.
 - Upload chunks are written on the transaction executor **detached** from request cancellation
   (`executeAsyncInTransactionThreadPoolDetached`), so a timed-out request loses only its response, never half a chunk.
 - REST serializes `Long` values as strings (REST convention): `read`, `totalSizeInBytes`; the GraphQL upload route does
@@ -146,26 +150,47 @@ push but no poll, server tasks have a `taskId` with poll but no push.
   four concurrent restores of one file, synchronous refusals), `FileManagementServiceTest` (leftover sweep),
   `EngineMutationProgressRegistryTest$PollingTest`.
 - Core: `RestoreUploadServiceTest` (16 cases: offsets, repeated and concurrent last chunk, damaged archive, overflow,
-  name collision, unknown upload, rollback of a failed write, read-only engine), `TaskStatusWatcherTest` (10),
+  name collision, unknown upload, rollback of a failed write, read-only engine), `TaskStatusWatcherTest` (12,
+  including the pause on an empty watch set and the resume with the next subscription),
   `EndpointExecutionContextTest$UndeliveredResponseCallbacks`.
-- APIs: `SystemRestManagementFunctionalTest` (12: backup → poll → download → delete, full backup, 404s, read-only
+- APIs: `SystemRestManagementFunctionalTest` (13: backup → poll → download → delete, full backup, 404s, read-only
   catalog → 400 without a task, chunked upload → restore, 413, restore from file + activation polled by progress id,
-  restore to version, filtered listings, literal routing, WebSocket, OpenAPI) and
+  restore to version, filtered listings, catalogs named `restore`, `restore-upload`, `progress` and `actions` routed
+  to the catalog, WebSocket of a finished task, backup of a `WARMING_UP` catalog restored `WARMING_UP`, OpenAPI) and
   `SystemGraphQLManagementFunctionalTest` (6, including the plain download/upload routes and the subscription).
-- Regression run of the `external_api | management | task | export | driver | grpc` groups: 6,010 tests, 0 failures;
-  3 errors only from tests needing Docker (S3, JFR), which is unavailable in the sandbox.
+- Work outlasting the request timeout: `SystemManagementSlowWorkTest` (6, ~11 s) runs its own server on real pools
+  with a 1 s request timeout and a single service thread the test holds, so every task waits in the queue
+  deterministically. Every task-creating operation of both APIs (backup, full backup, restore to version, restore from
+  a server file - whose copy has not started - and the last upload chunk) answers within the timeout; the tasks then
+  finish with no `restore-copy-` file left. Also: a task cancelled while queued reads `FAILED` with a public message
+  in both APIs and no stack trace in REST (GraphQL has no such field), the WebSocket pushes a live `QUEUED` →
+  `FINISHED` change, a 6 MB file streams to a client reading for ~3 s, and a client leaving mid-download makes the
+  server close the file (open descriptors of the JVM, Linux only). Removing the stream close or the timeout re-arm
+  from `EndpointHandler` fails the two download tests.
+- Regression run of the `external_api | management | task | export | driver | grpc` groups: 6,019 tests, 0 failures;
+  3 errors only from the Testcontainers tests (S3, JFR): the sandbox reaches a Docker daemon over TCP, where Ryuk
+  cannot start and the container wait strategies time out, although the same image answers when started by hand.
+- Schema diffs against the public demo (2026-11-27): GraphQL `/gql/system` - 19 changes, all additions, no breaking
+  change (`graphql-inspector` 5); OpenAPI `/rest/system` - 14 new endpoints, backward compatible (`openapi-diff`).
+  Both ran in Docker, but not through `tools/diff-*-schemas.sh`: the `kamilkisiela/graphql-inspector:latest` image
+  fails to load its own code loader, and a bind mount of the sandbox's paths is empty inside a container run by the
+  host daemon, so the schemas were copied in with `docker cp`. The catalog APIs were not diffed (the branch does not
+  change them). The documentation runners were not run: the branch adds only `plain` blocks, which they skip.
 - `tools/evita-backup.sh` was run against a local server over both APIs: backup into the same folder twice (snapshot
   and full), listing of backups without `--snapshot`, restore with `fail`, `skip` (activates an inactive catalog),
   `replace`, a multi-chunk upload (`--chunk-size 100`) and refusal of an archive not matching the manifest.
 
-Not covered by automated tests (known gaps): a request timing out at 200 ms for each operation (only the callback
-mechanism and the end-to-end happy paths are tested), a slow download outliving the request timeout and a client
-disconnecting mid-download, the call of `restoreCatalog(name, fileId)` returning before the copy finishes, a gRPC test
-of `RestoreCatalogFromServerFile` and of the new `offset` field, expiry of an abandoned upload, a backup failing on the
-export limit through REST, routing with catalogs named `actions`, `progress` or `restore-upload`, a late WebSocket
-subscriber, a failed or expired engine operation polled through the APIs, and a backup of a catalog in `WARMING_UP`.
-The OpenAPI/GraphQL schema diffs (`tools/diff-*-schemas.sh`) and the documentation runners were not run - they need
-the public demo server.
+Not covered by automated tests (known gaps):
+
+- the gRPC `RestoreCatalogFromServerFile` and the mapping of the new `offset` field in `EvitaManagementService` -
+  the Java client never sends `offset`; the shared offset logic is covered by `RestoreUploadServiceTest`,
+- expiry of an abandoned upload through the APIs - the purge runs on a one-minute timer and its clock is
+  package-private to `Scheduler`; covered at the engine level by `SchedulerTest`,
+- a backup failing on the export limit through the APIs - covered by `BackupTaskSizeLimitTest`; the API path of a
+  `FAILED` task (public message, no stack trace) is covered by the cancelled task above,
+- a failed or expired engine operation polled through the APIs - no engine operation reachable from REST fails
+  after it was accepted in a way a test can provoke (a rename onto a taken name, for one, is refused synchronously);
+  covered by `EngineMutationProgressRegistryTest$PollingTest`.
 
 ## Measurements behind a2 (2026-11-23, image 2026.2.20, Armeria 1.40.0)
 
