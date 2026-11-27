@@ -476,19 +476,81 @@ class SystemRestManagementFunctionalTest extends RestEndpointFunctionalTest
 
 	@Test
 	@UseDataSet(REST_MANAGEMENT)
-	@DisplayName("should route literal paths before a catalog named the same way")
-	void shouldRouteLiteralPathsBeforeCatalogName(Evita evita, RestTester tester) throws Exception {
-		evita.defineCatalog("restore");
-		final String progressId = tester.test(SYSTEM_URL)
-			.urlPathSuffix("/catalogs-async/restore")
-			.httpMethod(Request.METHOD_DELETE)
-			.executeAndThen()
-			.statusCode(202)
-			.extract()
-			.path("progressId");
-		assertNotNull(progressId);
-		awaitEngineOperation(evita, progressId);
-		assertFalse(evita.getCatalogNames().contains("restore"));
+	@DisplayName("should route catalogs named after literal path segments to the catalogs")
+	void shouldRouteCatalogsNamedAfterLiteralPathSegments(Evita evita, RestTester tester) throws Exception {
+		// each name is a literal segment of a route next to the catalog routes under `catalogs-async`
+		for (String catalogName : List.of("restore", "restore-upload", "progress", "actions")) {
+			evita.defineCatalog(catalogName);
+			try {
+				evita.makeCatalogAlive(catalogName);
+				final UUID backupTaskId = startBackup(tester, catalogName);
+				assertEquals(TaskSimplifiedState.FINISHED, awaitTask(evita, backupTaskId).simplifiedState());
+
+				final String progressId = tester.test(SYSTEM_URL)
+					.urlPathSuffix("/catalogs-async/" + catalogName)
+					.httpMethod(Request.METHOD_DELETE)
+					.executeAndThen()
+					.statusCode(202)
+					.extract()
+					.path("progressId");
+				assertNotNull(progressId);
+				awaitEngineOperation(evita, progressId);
+				assertFalse(evita.getCatalogNames().contains(catalogName), catalogName);
+			} finally {
+				// a failure must not leave the catalog in the shared data set
+				evita.deleteCatalogIfExists(catalogName);
+			}
+		}
+	}
+
+	@Test
+	@UseDataSet(REST_MANAGEMENT)
+	@DisplayName("should back up a catalog that is warming up and restore it warming up")
+	void shouldBackUpWarmingUpCatalogAndRestoreIt(Evita evita, RestTester tester) throws Exception {
+		final String catalogName = "warmingUpForBackup";
+		final String restoredCatalog = "restoredWarmingUp";
+		evita.defineCatalog(catalogName);
+		evita.updateCatalog(
+			catalogName,
+			session -> {
+				session.defineEntitySchema("product");
+				session.upsertEntity(session.createNewEntity("product", 1));
+			}
+		);
+		assertEquals(Optional.of(CatalogState.WARMING_UP), evita.getCatalogState(catalogName));
+		try {
+			final TaskStatus<?, ?> backup = awaitTask(evita, startBackup(tester, catalogName));
+			assertEquals(
+				TaskSimplifiedState.FINISHED, backup.simplifiedState(),
+				"The backup failed: " + backup.publicExceptionMessage()
+			);
+			final String restoreTaskId = tester.test(SYSTEM_URL)
+				.urlPathSuffix("/catalogs-async/restore")
+				.httpMethod(Request.METHOD_POST)
+				.requestBody(
+					"{\"fileId\": \"%s\", \"catalogName\": \"%s\"}",
+					((FileForFetch) backup.result()).fileId(), restoredCatalog
+				)
+				.executeAndThen()
+				.statusCode(202)
+				.extract()
+				.path("taskId");
+			assertEquals(
+				TaskSimplifiedState.FINISHED, awaitTask(evita, UUID.fromString(restoreTaskId)).simplifiedState()
+			);
+
+			evita.activateCatalog(restoredCatalog);
+			assertEquals(Optional.of(CatalogState.WARMING_UP), evita.getCatalogState(restoredCatalog));
+			assertEquals(
+				1,
+				evita.queryCatalog(restoredCatalog, session -> {
+					return session.getEntityCollectionSize("product");
+				}).intValue()
+			);
+		} finally {
+			evita.deleteCatalogIfExists(restoredCatalog);
+			evita.deleteCatalogIfExists(catalogName);
+		}
 	}
 
 	@Test
