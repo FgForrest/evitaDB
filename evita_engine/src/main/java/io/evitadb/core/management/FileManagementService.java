@@ -29,6 +29,7 @@ import io.evitadb.utils.Assert;
 import io.evitadb.utils.FileUtils;
 import io.evitadb.utils.FolderLock;
 import io.evitadb.utils.IOUtils;
+import io.evitadb.utils.UUIDUtil;
 
 import javax.annotation.Nonnull;
 import javax.annotation.concurrent.ThreadSafe;
@@ -70,7 +71,7 @@ public class FileManagementService implements Closeable {
 	 * belongs to a single restore task and is never needed after the process that made it ended, so copies left behind
 	 * by a crash are deleted when the service starts.
 	 */
-	public static final String RESTORE_COPY_PREFIX = "restore-copy-";
+	private static final String RESTORE_COPY_PREFIX = "restore-copy-";
 	/**
 	 * Folder lock to prevent concurrent access to the export directory.
 	 */
@@ -126,8 +127,32 @@ public class FileManagementService implements Closeable {
 	 */
 	@Nonnull
 	public Path createTempFile(@Nonnull String fileName) {
+		return createFile(this.storageOptions.workDirectory().resolve(fileName));
+	}
+
+	/**
+	 * Returns a new unique path in the work directory for the local copy of an export file made for a restore. The
+	 * path is only decided here - no file is created, so a caller that never gets to the copy leaves nothing behind.
+	 * The copy is created by {@link #createManagedTempFile(Path)} and its name lets the service delete the copies a
+	 * crashed process left behind when it starts.
+	 *
+	 * @return non-null path to a file that does not exist yet
+	 */
+	@Nonnull
+	public Path newRestoreCopyPath() {
+		return this.storageOptions.workDirectory().resolve(RESTORE_COPY_PREFIX + UUIDUtil.randomUUID() + ".zip");
+	}
+
+	/**
+	 * Creates an empty file at the given path, deleting a file already there first.
+	 *
+	 * @param filePath non-null path of the file
+	 * @return the path of the created file
+	 * @throws UnexpectedIOException when an I/O error occurs while creating the file
+	 */
+	@Nonnull
+	private static Path createFile(@Nonnull Path filePath) {
 		try {
-			final Path filePath = this.storageOptions.workDirectory().resolve(fileName);
 			Files.deleteIfExists(filePath);
 			return Files.createFile(filePath);
 		} catch (IOException e) {
@@ -153,8 +178,28 @@ public class FileManagementService implements Closeable {
 	 */
 	@Nonnull
 	public Path createManagedTempFile(@Nonnull String fileName) {
-		final Path reservedFile = createTempFile(fileName);
-		this.reservedFiles.add(reservedFile.normalize());
+		return createManagedTempFile(this.storageOptions.workDirectory().resolve(fileName));
+	}
+
+	/**
+	 * Creates a temporary file at a path of the work directory obtained earlier - typically from
+	 * {@link #newRestoreCopyPath()} - and marks it as managed the way {@link #createManagedTempFile(String)} does.
+	 *
+	 * @param file non-null path of the file, it must lie directly in the work directory
+	 * @return non-null path to the created temporary file
+	 */
+	@Nonnull
+	public Path createManagedTempFile(@Nonnull Path file) {
+		final Path normalized = file.normalize();
+		Assert.isPremiseValid(
+			this.storageOptions.workDirectory().normalize().equals(normalized.getParent()),
+			() -> new UnexpectedIOException(
+				"Temporary file `" + file + "` does not lie in the work directory!",
+				"Temporary file does not lie in the work directory."
+			)
+		);
+		final Path reservedFile = createFile(normalized);
+		this.reservedFiles.add(reservedFile);
 		return reservedFile;
 	}
 

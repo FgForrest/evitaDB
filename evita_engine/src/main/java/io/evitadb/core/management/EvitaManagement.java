@@ -319,10 +319,7 @@ public class EvitaManagement implements EvitaManagementContract, Closeable {
 		// call returns without doing IO proportional to the size of the archive, and a task that never reaches
 		// the queue leaves nothing behind. The name is unique per call, so concurrent restores of one export file
 		// never share a local copy.
-		final Path localFile = this.evita.getConfiguration()
-			.storage()
-			.workDirectory()
-			.resolve(FileManagementService.RESTORE_COPY_PREFIX + UUIDUtil.randomUUID() + ".zip");
+		final Path localFile = this.fileManagementService.newRestoreCopyPath();
 		final ExportFileFetchTask fetchStep = new ExportFileFetchTask(
 			catalogName, fileId, file.totalSizeInBytes(), localFile, this.exportService, this.fileManagementService
 		);

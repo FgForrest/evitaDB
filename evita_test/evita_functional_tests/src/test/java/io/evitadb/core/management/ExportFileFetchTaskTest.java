@@ -113,7 +113,7 @@ class ExportFileFetchTaskTest {
 				.build()
 		);
 		this.exportService = new StubExportService();
-		this.targetFile = workDirectory.resolve(UUIDUtil.randomUUID() + ".zip");
+		this.targetFile = this.fileManagementService.newRestoreCopyPath();
 	}
 
 	@AfterEach
