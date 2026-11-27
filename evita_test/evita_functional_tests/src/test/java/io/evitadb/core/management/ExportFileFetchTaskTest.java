@@ -113,7 +113,7 @@ class ExportFileFetchTaskTest {
 				.build()
 		);
 		this.exportService = new StubExportService();
-		this.targetFile = this.fileManagementService.newRestoreCopyPath();
+		this.targetFile = this.fileManagementService.createManagedRestoreCopy();
 	}
 
 	@AfterEach

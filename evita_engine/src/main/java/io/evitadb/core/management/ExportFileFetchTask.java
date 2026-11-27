@@ -56,8 +56,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * ## Ownership of the local file
  *
- * The step creates the local file itself, as a managed temporary file of {@link FileManagementService}, and owns it
- * until the restore step consumes it. The restore step deletes the archive only on the path where it gets to open
+ * The caller creates the local file empty, as a managed restore copy of {@link FileManagementService}
+ * ({@link FileManagementService#createManagedRestoreCopy()}), and the step owns it from then until the restore step
+ * consumes it. The restore step deletes the archive only on the path where it gets to open
  * it, so the file is released here on every other outcome:
  *
  * - a failed or interrupted copy deletes it in its own `finally` block,
@@ -70,9 +71,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * and the file would disappear under a running copy.
  *
  * The local file name is a fresh UUID rather than the id of the export file, so concurrent restores of one export
- * file never share - and overwrite - a single local copy. The path comes from
- * {@link FileManagementService#newRestoreCopyPath()}, whose name lets the service sweep copies left behind by a crash
- * on start.
+ * file never share - and overwrite - a single local copy, and its prefix lets the service sweep copies left behind by
+ * a crash on start.
  *
  * Writing the copy is file IO in the engine, which the storage boundary in `module-boundaries.md` permits only
  * because the work directory is not catalog storage.
@@ -160,8 +160,7 @@ public class ExportFileFetchTask extends ClientRunnableTask<ExportFileFetchTask.
 		boolean copied = false;
 		try {
 			final ExportFileFetchSettings settings = getStatus().settings();
-			final Path localFile = this.fileManagementService.createManagedTempFile(this.targetFile);
-			final long bytesCopied = copy(settings.fileId(), localFile, settings.totalSizeInBytes());
+			final long bytesCopied = copy(settings.fileId(), this.targetFile, settings.totalSizeInBytes());
 			if (bytesCopied != settings.totalSizeInBytes()) {
 				throw new UnexpectedIOException(
 					"The export file `" + settings.fileId() + "` has " + bytesCopied + " bytes, but " +

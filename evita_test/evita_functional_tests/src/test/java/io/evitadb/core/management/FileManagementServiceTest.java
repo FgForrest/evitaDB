@@ -138,36 +138,18 @@ class FileManagementServiceTest implements EvitaTestSupport {
 	// createManagedTempFile() Tests
 
 	@Test
-	@DisplayName("should decide a unique restore copy path in the work directory without creating the file")
-	void shouldReturnUniqueRestoreCopyPathWithoutCreatingFile() {
-		final Path first = this.fileManagementService.newRestoreCopyPath();
-		final Path second = this.fileManagementService.newRestoreCopyPath();
+	@DisplayName("should create unique managed restore copies that are deleted on close")
+	void shouldCreateUniqueManagedRestoreCopies() {
+		final Path first = this.fileManagementService.createManagedRestoreCopy();
+		final Path second = this.fileManagementService.createManagedRestoreCopy();
 
 		assertNotEquals(first, second);
 		assertEquals(this.storageOptions.workDirectory(), first.getParent());
-		assertFalse(Files.exists(first), "Deciding the path must not create the file.");
-	}
-
-	@Test
-	@DisplayName("should create a managed file at a given path and delete it on close")
-	void shouldCreateManagedTempFileAtGivenPath() {
-		final Path path = this.fileManagementService.newRestoreCopyPath();
-
-		final Path managedFile = this.fileManagementService.createManagedTempFile(path);
-
-		assertEquals(path, managedFile);
-		assertTrue(Files.exists(managedFile));
+		assertTrue(Files.exists(first));
+		assertTrue(Files.exists(second));
 		this.fileManagementService.close();
-		assertFalse(Files.exists(managedFile), "A managed file must be deleted on close.");
-	}
-
-	@Test
-	@DisplayName("should refuse a managed file outside the work directory")
-	void shouldRefuseManagedTempFileOutsideWorkDirectory() {
-		final Path outside = this.storageOptions.workDirectory().resolve("nested").resolve("file.zip");
-
-		assertThrows(UnexpectedIOException.class, () -> this.fileManagementService.createManagedTempFile(outside));
-		assertFalse(Files.exists(outside));
+		assertFalse(Files.exists(first), "A managed restore copy must be deleted on close.");
+		assertFalse(Files.exists(second), "A managed restore copy must be deleted on close.");
 	}
 
 	@Test
@@ -308,8 +290,10 @@ class FileManagementServiceTest implements EvitaTestSupport {
 	@Test
 	@DisplayName("should delete restore copies left behind by a previous process on start")
 	void shouldDeleteLeftoverRestoreCopiesOnStart() throws IOException {
-		final Path leftover = Files.createFile(this.fileManagementService.newRestoreCopyPath());
+		final Path copy = this.fileManagementService.createManagedRestoreCopy();
 		this.fileManagementService.close();
+		// a crashed process never got to close the service, so its copy stayed on disk
+		final Path leftover = Files.createFile(copy);
 		final Path unrelated = Files.createFile(this.storageOptions.workDirectory().resolve("unrelated.zip"));
 
 		this.fileManagementService = new FileManagementService(this.storageOptions);

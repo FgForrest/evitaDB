@@ -315,25 +315,30 @@ public class EvitaManagement implements EvitaManagementContract, Closeable {
 		final FileForFetch file = this.exportService.getFile(fileId)
 			.orElseThrow(() -> new FileForFetchNotFoundException(fileId));
 
-		// Only the path is decided here. The copy creates the file itself as the first step of the task, so the
-		// call returns without doing IO proportional to the size of the archive, and a task that never reaches
-		// the queue leaves nothing behind. The name is unique per call, so concurrent restores of one export file
-		// never share a local copy.
-		final Path localFile = this.fileManagementService.newRestoreCopyPath();
-		final ExportFileFetchTask fetchStep = new ExportFileFetchTask(
-			catalogName, fileId, file.totalSizeInBytes(), localFile, this.exportService, this.fileManagementService
-		);
-		final SequentialTask<Void> task = new SequentialTask<>(
-			catalogName,
-			"Restore catalog " + catalogName + " from server file " + fileId + ".",
-			fetchStep,
-			createRestorationTask(catalogName, fileId, localFile, file.totalSizeInBytes(), true)
-		);
-		// the restore deletes the archive only when it gets to open it - every other outcome is released here,
-		// and the copy step defers the deletion to itself while it is still running
-		task.getFutureResult().whenComplete((result, exception) -> fetchStep.release());
-		this.scheduler.submit(task);
-		return task;
+		// The local copy is created empty here and filled by the first step of the task, so the call does no IO
+		// proportional to the size of the archive. It is a managed file of a unique name, so concurrent restores of
+		// one export file never share a copy, and a copy no task got to clean up is deleted with the service.
+		final Path localFile = this.fileManagementService.createManagedRestoreCopy();
+		try {
+			final ExportFileFetchTask fetchStep = new ExportFileFetchTask(
+				catalogName, fileId, file.totalSizeInBytes(), localFile, this.exportService, this.fileManagementService
+			);
+			final SequentialTask<Void> task = new SequentialTask<>(
+				catalogName,
+				"Restore catalog " + catalogName + " from server file " + fileId + ".",
+				fetchStep,
+				createRestorationTask(catalogName, fileId, localFile, file.totalSizeInBytes(), true)
+			);
+			// the restore deletes the archive only when it gets to open it - every other outcome is released here,
+			// and the copy step defers the deletion to itself while it is still running
+			task.getFutureResult().whenComplete((result, exception) -> fetchStep.release());
+			this.scheduler.submit(task);
+			return task;
+		} catch (RuntimeException ex) {
+			// the task never reached the queue, nothing else will delete the copy
+			this.fileManagementService.purgeManagedTempFile(localFile);
+			throw ex;
+		}
 	}
 
 	@Nonnull

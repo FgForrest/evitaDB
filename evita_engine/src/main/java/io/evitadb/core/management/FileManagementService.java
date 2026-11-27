@@ -131,16 +131,16 @@ public class FileManagementService implements Closeable {
 	}
 
 	/**
-	 * Returns a new unique path in the work directory for the local copy of an export file made for a restore. The
-	 * path is only decided here - no file is created, so a caller that never gets to the copy leaves nothing behind.
-	 * The copy is created by {@link #createManagedTempFile(Path)} and its name lets the service delete the copies a
-	 * crashed process left behind when it starts.
+	 * Creates an empty managed file in the work directory for the local copy of an export file made for a restore
+	 * (see {@link #createManagedTempFile(String)} for what managed means). The name is unique per call, so concurrent
+	 * restores of one export file never share a copy, and it lets the service delete the copies a crashed process
+	 * left behind when it starts.
 	 *
-	 * @return non-null path to a file that does not exist yet
+	 * @return non-null path to the created empty file
 	 */
 	@Nonnull
-	public Path newRestoreCopyPath() {
-		return this.storageOptions.workDirectory().resolve(RESTORE_COPY_PREFIX + UUIDUtil.randomUUID() + ".zip");
+	public Path createManagedRestoreCopy() {
+		return createManagedTempFile(RESTORE_COPY_PREFIX + UUIDUtil.randomUUID() + ".zip");
 	}
 
 	/**
@@ -178,28 +178,8 @@ public class FileManagementService implements Closeable {
 	 */
 	@Nonnull
 	public Path createManagedTempFile(@Nonnull String fileName) {
-		return createManagedTempFile(this.storageOptions.workDirectory().resolve(fileName));
-	}
-
-	/**
-	 * Creates a temporary file at a path of the work directory obtained earlier - typically from
-	 * {@link #newRestoreCopyPath()} - and marks it as managed the way {@link #createManagedTempFile(String)} does.
-	 *
-	 * @param file non-null path of the file, it must lie directly in the work directory
-	 * @return non-null path to the created temporary file
-	 */
-	@Nonnull
-	public Path createManagedTempFile(@Nonnull Path file) {
-		final Path normalized = file.normalize();
-		Assert.isPremiseValid(
-			this.storageOptions.workDirectory().normalize().equals(normalized.getParent()),
-			() -> new UnexpectedIOException(
-				"Temporary file `" + file + "` does not lie in the work directory!",
-				"Temporary file does not lie in the work directory."
-			)
-		);
-		final Path reservedFile = createFile(normalized);
-		this.reservedFiles.add(reservedFile);
+		final Path reservedFile = createTempFile(fileName);
+		this.reservedFiles.add(reservedFile.normalize());
 		return reservedFile;
 	}
 
