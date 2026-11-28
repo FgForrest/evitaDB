@@ -392,10 +392,15 @@ public class DefaultCatalogPersistenceService
 	 * and a record naming version `V` must not be built from an index that has already absorbed `V+1`. A relabel takes
 	 * it too, so that none of those checkpoints can land behind its record: see {@link #publishRelabelledHeader}.
 	 *
-	 * Lives here rather than on {@link CheckpointCoordinator} because the state it guards is this service's -
-	 * {@link #deferredCheckpointBootstrap}, {@link #bootstrapUsed} and the catalog offset index. The coordinator is
-	 * handed the same instance so both paths take one lock, and it exists even when there is no coordinator, which
-	 * is what lets {@link #storeHeader} lock unconditionally instead of branching.
+	 * Lives here rather than on {@link CheckpointCoordinator} because the state it serialises against an owed
+	 * checkpoint is this service's - {@link #deferredCheckpointBootstrap}, {@link #bootstrapUsed} and the catalog
+	 * offset index. The coordinator is handed the same instance so both paths take one lock, and it exists even when
+	 * there is no coordinator, which is what lets {@link #storeHeader} lock unconditionally instead of branching.
+	 *
+	 * A checkpoint is owed only in ALIVE, so a warm-up publication has nothing to serialise against here:
+	 * {@link #goLive(long)} writes both the index and {@link #bootstrapUsed} without this lock. The warm-up
+	 * publishers - flushes, a relabel, the termination's own publication and go-live - are kept apart by the
+	 * catalog's warm-up publication lock and its publication barrier instead.
 	 *
 	 * This is the outermost lock of this class. The publication locks beneath it are ordered
 	 * {@link #bootstrapWriteLock}, {@link #cpsvLock}, then the write-handle locks when nested. Statistics,
@@ -2696,6 +2701,8 @@ public class DefaultCatalogPersistenceService
 
 	@Override
 	public void goLive(long catalogVersion) {
+		// no `checkpointLock`: the catalog is still warming up, so no checkpoint is owed, and the catalog's warm-up
+		// publication lock already keeps every other publisher of this service away
 		final CatalogOffsetIndexStoragePartPersistenceService storagePartPersistenceService = getStoragePartPersistenceService(
 			catalogVersion);
 		final CatalogHeader<LogFileRecordReference, CollectionFileReference> currentCatalogHeader = storagePartPersistenceService.getCatalogHeader(
