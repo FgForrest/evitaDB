@@ -153,6 +153,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
@@ -180,6 +181,7 @@ import static io.evitadb.test.TestTags.STORAGE;
 import static io.evitadb.utils.ArrayUtils.computeInsertPositionOfLongInOrderedArray;
 import static java.util.Optional.empty;
 import static java.util.Optional.of;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.mock;
@@ -1947,7 +1949,8 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 
 		/**
 		 * Verifies that a durable checkpoint submits the guard with the bootstrap lock released even when retirement
-		 * handover fails, and that the guard's scheduling failure is suppressed on the handover failure.
+		 * handover fails, and that neither the handover failure nor the guard's scheduling failure escapes the
+		 * publication once its record is on disk.
 		 */
 		@Test
 		@DisplayName("should schedule the guard when retirement handover fails after bootstrap publication")
@@ -1989,30 +1992,25 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 					.unstarted(() -> ioService.trimBootstrapFile(horizon));
 				final AtomicBoolean probeReturnedDuringSubmission = new AtomicBoolean();
 
-				final IllegalStateException handoverFailure = new IllegalStateException("purge submission failed");
-				Mockito.doThrow(handoverFailure).when(scheduler).schedule(
-					ArgumentMatchers.<Runnable>argThat(ignored -> StackWalker.getInstance().walk(
-						frames -> frames.anyMatch(
-							frame -> frame.getClassName().equals(ObsoleteFileMaintainer.class.getName()) &&
-								frame.getMethodName().equals("removeFileWhenNotUsed")
-						)
-					)),
-					ArgumentMatchers.anyLong(), any(TimeUnit.class)
-				);
-				final IllegalStateException guardFailure = new IllegalStateException("guard submission failed");
+				final AtomicInteger handoverFailures = new AtomicInteger();
+				failRetirementHandover(scheduler, handoverFailures);
+				final AtomicInteger guardSubmissions = new AtomicInteger();
+				final AtomicInteger handoverFailuresAtGuardSubmission = new AtomicInteger(-1);
 				Mockito.doAnswer(invocation -> {
+					guardSubmissions.incrementAndGet();
+					handoverFailuresAtGuardSubmission.set(handoverFailures.get());
 					bootstrapProbe.start();
 					probeReturnedDuringSubmission.set(
 						awaitReturnOrPublisherLock(bootstrapProbe) && !bootstrapProbe.isAlive()
 					);
-					throw guardFailure;
+					throw new IllegalStateException("guard submission failed");
 				}).when(scheduler).schedule(
 					ArgumentMatchers.same(guardCommand), ArgumentMatchers.anyLong(), any(TimeUnit.class)
 				);
 
-				final IllegalStateException failure;
+				final Throwable failure;
 				try {
-					failure = assertThrows(IllegalStateException.class, ioService::checkpoint);
+					failure = catchThrowable(ioService::checkpoint);
 				} finally {
 					if (bootstrapProbe.isAlive()) {
 						bootstrapProbe.interrupt();
@@ -2025,21 +2023,227 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 						assertFalse(bootstrapProbe.isAlive(), "the bootstrap lock probe survived teardown");
 					}
 				}
-				assertSame(handoverFailure, failure, "the retirement handover failure must propagate");
-				assertEquals(
-					VERSIONS_WRITTEN, getLastCatalogBootstrap(TEST_CATALOG, bootstrapSettings).catalogVersion(),
-					"the new record must already be durable when retirement handover fails"
+				final long publishedVersion = getLastCatalogBootstrap(TEST_CATALOG, bootstrapSettings).catalogVersion();
+				assertAll(
+					() -> assertTrue(handoverFailures.get() > 0, "the retirement handover must have failed"),
+					() -> assertNull(failure, "no failure may escape the publication once its record is durable"),
+					() -> assertEquals(
+						VERSIONS_WRITTEN, publishedVersion,
+						"the new record must be durable when retirement handover fails"
+					),
+					() -> assertEquals(
+						1, guardSubmissions.get(), "the durable publication must still submit the guard exactly once"
+					),
+					() -> assertTrue(
+						handoverFailuresAtGuardSubmission.get() > 0,
+						"the retirement handover must have failed before the guard was submitted"
+					),
+					() -> assertTrue(
+						probeReturnedDuringSubmission.get(),
+						"the bootstrap lock probe must return during guard submission after failed retirement handover"
+					),
+					() -> assertNull(probeFailure.get(), "the bootstrap lock probe must succeed")
 				);
-				assertArrayEquals(
-					new Throwable[] { guardFailure }, failure.getSuppressed(),
-					"the durable publication must still submit the guard and suppress its scheduling failure"
-				);
-				assertTrue(
-					probeReturnedDuringSubmission.get(),
-					"the bootstrap lock probe must return during guard submission after failed retirement handover"
-				);
-				assertNull(probeFailure.get(), "the bootstrap lock probe must succeed");
 			}
+		}
+
+		/**
+		 * Verifies that a deferred checkpoint whose retirement handover fails after its record is durable still settles
+		 * the checkpoint it published, and hands over the retirements queued behind the failed one.
+		 *
+		 * The handover runs once the record is on disk. A failure escaping the publication would skip the bookkeeping
+		 * of its caller: the service would keep reporting the version before the record, and the checkpoint it already
+		 * published would stay owed and be written again.
+		 */
+		@Test
+		@DisplayName("should settle the checkpoint when retirement handover fails after bootstrap publication")
+		void shouldSettleCheckpointWhenRetirementHandoverFailsAfterPublication() {
+			final Scheduler scheduler = Mockito.mock(Scheduler.class);
+			final StorageOptions storageOptions = eagerCompactionStorageOptions(false, 0L);
+			final TransactionOptions transactionOptions = deferredCheckpointTransactionOptions();
+			final StorageSettings bootstrapSettings =
+				new StorageSettings(storageOptions, transactionOptions).modifyForBootstrapFile();
+			final AtomicInteger handoverFailures = new AtomicInteger();
+			final CatalogBootstrap publishedRecord;
+			try (
+				final DefaultCatalogPersistenceService ioService = new DefaultCatalogPersistenceService(
+					TEST_CATALOG,
+					new CatalogFolderId(TEST_CATALOG),
+					storageOptions,
+					transactionOptions,
+					scheduler,
+					Mockito.mock(ExportFileService.class)
+				)
+			) {
+				writeSeveralGenerations(ioService);
+				assertTrue(ioService.getLastCatalogVersion() < VERSIONS_WRITTEN, "the fixture must owe a checkpoint");
+				// each parked retirement keeps a superseded catalog file on disk, so the published file plus two more
+				// means at least one retirement waits behind the one that will fail
+				assertTrue(
+					listCatalogDataFiles().size() >= 3,
+					"the fixture must park at least two retirements before the checkpoint"
+				);
+				failRetirementHandover(scheduler, handoverFailures);
+				final int recordsBefore = countBootstrapRecords();
+
+				final Throwable checkpointFailure = catchThrowable(ioService::checkpoint);
+				publishedRecord = getLastCatalogBootstrap(TEST_CATALOG, bootstrapSettings);
+				final long reportedVersion = ioService.getLastCatalogVersion();
+				final int recordsAfterCheckpoint = countBootstrapRecords();
+				ioService.checkpoint();
+				final int recordsAfterRepeatedCheckpoint = countBootstrapRecords();
+
+				assertAll(
+					() -> assertTrue(handoverFailures.get() > 0, "the retirement handover must have failed"),
+					() -> assertNull(checkpointFailure, "a handover failure after publication must not propagate"),
+					() -> assertEquals(
+						VERSIONS_WRITTEN, publishedRecord.catalogVersion(), "the checkpoint must publish its record"
+					),
+					() -> assertEquals(
+						recordsBefore + 1, recordsAfterCheckpoint, "the checkpoint must append exactly one record"
+					),
+					() -> assertEquals(
+						publishedRecord.catalogVersion(), reportedVersion,
+						"the service must report the version of the record it published"
+					),
+					() -> assertEquals(
+						recordsAfterCheckpoint, recordsAfterRepeatedCheckpoint,
+						"a published checkpoint must not stay owed and be written again"
+					)
+				);
+			}
+			// time travel is off, so the maintainer deletes every file handed over to it when it closes - a retirement
+			// left parked behind the failed one would keep its file on disk
+			assertEquals(
+				List.of(publishedRecord.catalogFileIndex()),
+				listCatalogDataFiles().stream().map(file -> getIndexFromCatalogFileName(file.getName())).toList(),
+				"every retirement the published record released must be handed over, not only the one that failed"
+			);
+		}
+
+		/**
+		 * Verifies that a relabel whose retirement handover fails after its record is durable still settles the
+		 * checkpoint an earlier round owes. The owed record addresses the catalog as it was before the relabel, and the
+		 * bootstrap file is read back by position, so publishing it on close would put it behind the relabel's record.
+		 */
+		@Test
+		@DisplayName("should not publish the owed checkpoint behind a relabel whose retirement handover fails")
+		void shouldNotPublishOwedCheckpointBehindRelabelWhenHandoverFails() {
+			final Scheduler scheduler = Mockito.mock(Scheduler.class);
+			final StorageOptions storageOptions = eagerCompactionStorageOptions(false, 0L);
+			final TransactionOptions transactionOptions = deferredCheckpointTransactionOptions();
+			final StorageSettings bootstrapSettings =
+				new StorageSettings(storageOptions, transactionOptions).modifyForBootstrapFile();
+			final AtomicInteger handoverFailures = new AtomicInteger();
+			final AtomicReference<
+				CatalogPersistenceService<LogFileRecordReference, CollectionFileReference, EntityCollectionFileHeader>
+			> relabelled = new AtomicReference<>();
+			final DefaultCatalogPersistenceService ioService = new DefaultCatalogPersistenceService(
+				TEST_CATALOG,
+				new CatalogFolderId(TEST_CATALOG),
+				storageOptions,
+				transactionOptions,
+				scheduler,
+				Mockito.mock(ExportFileService.class)
+			);
+			final int recordsBefore;
+			final Throwable relabelFailure;
+			final CatalogBootstrap relabelRecord;
+			try {
+				writeSeveralGenerations(ioService);
+				assertTrue(
+					ioService.getLastCatalogVersion() < ioService.getLastAppliedCatalogVersion(),
+					"the fixture must owe a checkpoint"
+				);
+				failRetirementHandover(scheduler, handoverFailures);
+				recordsBefore = countBootstrapRecords();
+
+				relabelFailure = catchThrowable(
+					() -> relabelled.set(
+						ioService.replaceWith(
+							VERSIONS_WRITTEN,
+							RENAMED_CATALOG,
+							NamingConvention.generate(RENAMED_CATALOG),
+							CatalogSchema._internalBuild(
+								RENAMED_CATALOG, NamingConvention.generate(RENAMED_CATALOG), null,
+								EnumSet.allOf(CatalogEvolutionMode.class), EmptyEntitySchemaAccessor.INSTANCE
+							),
+							new WarmUpDataStoreMemoryBuffer(
+								ioService.getStoragePartPersistenceService(VERSIONS_WRITTEN)
+							),
+							(done, total) -> {
+							}
+						)
+					)
+				);
+				relabelRecord = getLastCatalogBootstrap(TEST_CATALOG, bootstrapSettings);
+			} finally {
+				// a relabel that succeeded has closed the service already; a failed one leaves closing to the caller,
+				// and that close publishes whatever checkpoint is still owed
+				ioService.close();
+				final CatalogPersistenceService<?, ?, ?> theRelabelled = relabelled.get();
+				if (theRelabelled != null) {
+					theRelabelled.close();
+				}
+			}
+			final CatalogBootstrap lastRecord = getLastCatalogBootstrap(TEST_CATALOG, bootstrapSettings);
+			final int recordsAfterClose = countBootstrapRecords();
+
+			assertAll(
+				() -> assertTrue(handoverFailures.get() > 0, "the retirement handover must have failed"),
+				() -> assertNull(relabelFailure, "a handover failure after publication must not fail the relabel"),
+				() -> assertEquals(
+					recordsBefore + 1, recordsAfterClose, "only the relabel may append a record to the bootstrap file"
+				),
+				() -> assertEquals(
+					relabelRecord.fileLocation(), lastRecord.fileLocation(),
+					"the relabel's record must stay the last one in the bootstrap file"
+				)
+			);
+		}
+
+		/**
+		 * Makes every purge submission of the obsolete file maintainer fail while it hands over a retired data file,
+		 * that is while `ObsoleteFileMaintainer#removeFileWhenNotUsed` is on the stack, and counts the failures.
+		 *
+		 * The maintainer registers the file before it submits the purge, so the failure loses no file; what it tests is
+		 * whether the publication that released the retirement survives it.
+		 *
+		 * @param scheduler        the mocked scheduler of the service under test
+		 * @param handoverFailures incremented by every submission made to fail
+		 */
+		private static void failRetirementHandover(
+			@Nonnull Scheduler scheduler,
+			@Nonnull AtomicInteger handoverFailures
+		) {
+			Mockito.doAnswer(invocation -> {
+				handoverFailures.incrementAndGet();
+				throw new IllegalStateException("purge submission failed");
+			}).when(scheduler).schedule(
+				ArgumentMatchers.<Runnable>argThat(ignored -> StackWalker.getInstance().walk(
+					frames -> frames.anyMatch(
+						frame -> frame.getClassName().equals(ObsoleteFileMaintainer.class.getName()) &&
+							frame.getMethodName().equals("removeFileWhenNotUsed")
+					)
+				)),
+				ArgumentMatchers.anyLong(), any(TimeUnit.class)
+			);
+		}
+
+		/**
+		 * Counts the records in the bootstrap file of the test catalog.
+		 *
+		 * @return the number of records
+		 */
+		private int countBootstrapRecords() {
+			return CatalogBootstrap.getRecordCount(
+				getTestDirectory()
+					.resolve(DIR_DEFAULT_CATALOG_PERSISTENCE_SERVICE_TEST)
+					.resolve(TEST_CATALOG)
+					.resolve(getCatalogBootstrapFileName(TEST_CATALOG))
+					.toFile()
+					.length()
+			);
 		}
 
 		/**

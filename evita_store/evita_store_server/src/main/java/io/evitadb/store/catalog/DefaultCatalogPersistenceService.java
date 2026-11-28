@@ -4672,6 +4672,7 @@ public class DefaultCatalogPersistenceService
 			new ParkedRetirement(
 				catalogVersion,
 				lastVersionUsingFile,
+				path,
 				handedOverVersion ->
 					this.obsoleteFileMaintainer.removeFileWhenNotUsed(handedOverVersion, path, removalLambda)
 			)
@@ -4686,6 +4687,12 @@ public class DefaultCatalogPersistenceService
 	 * that failed before publishing simply leaves its entries parked for the next successful one - the files it
 	 * wrote are unreferenced dead space until then, which costs disk and never correctness.
 	 *
+	 * **A runtime failure of a handover is never thrown.** The record is already durable, so a failure escaping here
+	 * would make its caller skip the bookkeeping that settles the publication: the service would keep reporting the
+	 * version before it, the checkpoint it settled would stay owed and be written again, and a ticker would record
+	 * checkpointing as broken. A handover failing with a `RuntimeException` is logged, and the release continues with
+	 * the next entry; an `Error` still propagates.
+	 *
 	 * @param publishedCatalogVersion the version of the durable bootstrap record
 	 */
 	private void releaseUnpublishedRetirements(long publishedCatalogVersion) {
@@ -4697,7 +4704,25 @@ public class DefaultCatalogPersistenceService
 			// the maintainer keeps its list ordered by version, so a file that could be released a version earlier
 			// than the one handed over before it waits for that one instead - never the other way round
 			this.lastHandedOverVersion = Math.max(this.lastHandedOverVersion, retirement.lastVersionUsingFile());
-			retirement.action().accept(this.lastHandedOverVersion);
+			try {
+				retirement.action().accept(this.lastHandedOverVersion);
+			} catch (RuntimeException ex) {
+				// Polled before the action runs, and deliberately not put back: the handover is not idempotent - the
+				// maintainer registers the file before it schedules its purge, so a retry would hand the file over
+				// twice - and an entry that keeps failing at the head would hold back every retirement behind it.
+				// What the failure leaves depends on where it struck: an entry the maintainer already registered may
+				// still be purged normally, an eager removal lambda may have run only in part, and an entry never
+				// registered may leave its file on disk. Older retained records may still name the file.
+				// `purgeAllObsoleteFiles`, which runs when the catalog is loaded, or the size guard's sweep in
+				// `ObsoleteFileMaintainer#reclaimUnreachableFiles` may reclaim it later, but nothing guarantees it -
+				// with time travel off, a dropped collection's file survives the load.
+				log.error(
+					"Failed to hand the data file `{}` of catalog `{}`, retired by the round of version {}, over for " +
+						"removal; the bootstrap record of version {} that supersedes it stands, but the file may be " +
+						"left on disk.",
+					retirement.path(), this.catalogName, retirement.roundVersion(), publishedCatalogVersion, ex
+				);
+			}
 		}
 	}
 
@@ -5454,12 +5479,20 @@ public class DefaultCatalogPersistenceService
 	 * more high-level method {@link #recordBootstrap(long, String, int, long, DataStoreMemoryBuffer)} or
 	 * {@link #storeHeader(UUID, CatalogState, long, int, TransactionMutation, List, DataStoreMemoryBuffer)} instead.
 	 *
-	 * Once the record is published, the time travel size guard is scheduled after {@link #bootstrapWriteLock} is
+	 * **No runtime failure is thrown once the publication completes.** A failure of the fence, the write or the sync
+	 * propagates unchanged: the record is not durable yet, and the caller must treat the publication as failed. A
+	 * version-0 record is written to a temporary file that then replaces the bootstrap file, and a failure of that
+	 * replacement propagates as well, with no guarantee that the record is in place. So does a failure to reopen the
+	 * write handle after the replacement, although the record is then in place. Once the publication completes, the
+	 * caller's bookkeeping - the version it reports, the checkpoint debt it settles - has to follow the record on disk,
+	 * so the work that remains logs a `RuntimeException` instead of throwing it: the retirement handover in
+	 * {@link #releaseUnpublishedRetirements(long)} and the size guard scheduling. An `Error` still propagates.
+	 *
+	 * Once the publication completes, the time travel size guard is scheduled after {@link #bootstrapWriteLock} is
 	 * released: an inline executor runs the guard on the calling thread, and the guard takes
 	 * {@link #historyHorizonLock}, which {@link #advanceHistoryHorizon(long)} holds while it waits for the bootstrap
-	 * lock. The guard is scheduled even when the retirement handover then fails, because the published record already
-	 * exposes the retired generation; a scheduling failure is then added to the handover failure as suppressed, and
-	 * propagates on its own otherwise. A publication that fails before the record is published schedules nothing.
+	 * lock. A publication that fails before it completes releases no retirement and schedules no guard; the
+	 * retirements stay parked for the next publication that succeeds.
 	 *
 	 * @param catalogVersion  the version of the catalog
 	 * @param storagePrefix  prefix the catalog's files are named with
@@ -5477,7 +5510,6 @@ public class DefaultCatalogPersistenceService
 		try {
 			this.bootstrapWriteLock.lockInterruptibly();
 			boolean published = false;
-			Throwable publicationFailure = null;
 			try {
 				// THE FENCE. A bootstrap record is a pointer into the data files, and it must never become durable
 				// before the bytes it addresses have. Forcing here rather than at the call sites makes that structural:
@@ -5525,15 +5557,12 @@ public class DefaultCatalogPersistenceService
 				// earlier removes a file the previously published record still reaches, which no bootstrap write is
 				// needed to turn into an unloadable catalog.
 				releaseUnpublishedRetirements(bootstrapRecord.catalogVersion());
-			} catch (Throwable failure) {
-				publicationFailure = failure;
-				throw failure;
 			} finally {
 				this.bootstrapWriteLock.unlock();
 				if (published) {
-					// Publication exposes the retired generation to the guard, even if handover failed.
+					// Publication exposes the retired generation to the guard.
 					// An inline guard acquires the history horizon lock, so schedule only after unlocking.
-					scheduleTimeTravelSizeGuardAfterPublication(publicationFailure);
+					scheduleTimeTravelSizeGuardAfterPublication(bootstrapRecord.catalogVersion());
 				}
 			}
 		} catch (InterruptedException e) {
@@ -5551,23 +5580,27 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Schedules the time travel size guard after a bootstrap record was published, without letting a scheduling
-	 * failure mask the failure the publication is already throwing.
+	 * Schedules the time travel size guard after a bootstrap record was published, logging a runtime failure of the
+	 * submission instead of throwing it: the record is durable, and a failure escaping the publication would make its
+	 * caller skip the bookkeeping that settles it.
 	 *
-	 * @param publicationFailure the failure that ended the publication after the record was published, or `null`
-	 *                           when the publication completed; a scheduling failure is added to it as suppressed,
-	 *                           and propagates on its own when this is `null`
+	 * Logging gives up nothing that could still run. {@link Scheduler} refuses a submission only once its executor is
+	 * shut down, and a shut-down executor accepts no new work - so the planned tick a refusal leaves set on the task,
+	 * which keeps later submissions from reaching the scheduler, holds back nothing. A guard that an inline executor
+	 * runs on this thread and that fails has already reset its planned tick in the `finally` of
+	 * `DelayedAsyncTask#runTask`, so the task stays schedulable.
+	 *
+	 * @param publishedCatalogVersion the version of the bootstrap record just published
 	 */
-	private void scheduleTimeTravelSizeGuardAfterPublication(@Nullable Throwable publicationFailure) {
+	private void scheduleTimeTravelSizeGuardAfterPublication(long publishedCatalogVersion) {
 		try {
 			scheduleTimeTravelSizeGuard();
-		} catch (Throwable schedulingFailure) {
-			if (publicationFailure == null) {
-				throw schedulingFailure;
-			}
-			if (publicationFailure != schedulingFailure) {
-				publicationFailure.addSuppressed(schedulingFailure);
-			}
+		} catch (RuntimeException ex) {
+			log.error(
+				"Failed to schedule the time travel size guard of catalog `{}` after publishing version {}; the " +
+					"publication stands.",
+				this.catalogName, publishedCatalogVersion, ex
+			);
 		}
 	}
 
@@ -6231,16 +6264,18 @@ public class DefaultCatalogPersistenceService
 	/**
 	 * A data file retirement waiting for the bootstrap record that supersedes the file.
 	 *
-	 * @param roundVersion catalog version of the round that scheduled the retirement; a published record releases the
-	 *                     retirement once it names this version or a newer one
-	 * @param action       hands the file over to the {@link ObsoleteFileMaintainer}, given the last catalog version
-	 *                     that may still read the file at least; the version must not be lower than that of the
-	 *                     retirement handed over before it
+	 * @param roundVersion         catalog version of the round that scheduled the retirement; a published record
+	 *                             releases the retirement once it names this version or a newer one
 	 * @param lastVersionUsingFile the last catalog version that may still read the file
+	 * @param path                 path of the retired file, reported when its handover fails
+	 * @param action               hands the file over to the {@link ObsoleteFileMaintainer}, given the last catalog
+	 *                             version that may still read the file at least; the version must not be lower than
+	 *                             that of the retirement handed over before it
 	 */
 	private record ParkedRetirement(
 		long roundVersion,
 		long lastVersionUsingFile,
+		@Nonnull Path path,
 		@Nonnull LongConsumer action
 	) {}
 
