@@ -2702,7 +2702,7 @@ public class DefaultCatalogPersistenceService
 	@Override
 	public void goLive(long catalogVersion) {
 		// no `checkpointLock`: the catalog is still warming up, so no checkpoint is owed, and the catalog's warm-up
-		// publication lock already keeps every other publisher of this service away
+		// publication lock and its publication barrier keep every other publisher of this service away
 		final CatalogOffsetIndexStoragePartPersistenceService storagePartPersistenceService = getStoragePartPersistenceService(
 			catalogVersion);
 		final CatalogHeader<LogFileRecordReference, CollectionFileReference> currentCatalogHeader = storagePartPersistenceService.getCatalogHeader(
