@@ -27,6 +27,7 @@ import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.util.Pool;
 import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.configuration.TransactionOptions;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.requestResponse.mutation.CatalogBoundMutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.core.executor.Scheduler;
@@ -1720,6 +1721,107 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			cleanTestSubDirectory(CatalogWriteAheadLogTest.class.getSimpleName());
 			CatalogWriteAheadLogTest.this.walDirectory.toFile().mkdirs();
 			CatalogWriteAheadLogTest.this.tested = createTestWal();
+		}
+
+		/**
+		 * Verifies that a processed version reported after the log closed is accepted, deletes no file inline and
+		 * submits no removal to the scheduler. Files 0 and 1 are queued but not yet due when the log closes, so they
+		 * survive its final removal pass and stay queued. The version that makes them due arrives only afterwards, the
+		 * way a catalog publication still in flight while the catalog closes reports it. The scheduler is a mock that
+		 * runs nothing, so the existence checks catch only a deletion made inside the call itself; the check that the
+		 * call left the scheduler untouched catches a removal submitted to run later.
+		 *
+		 * @throws IOException if fixture setup or closing the log fails
+		 */
+		@Test
+		@DisplayName("should accept a processed version after close without deleting or submitting a removal")
+		void shouldDeleteNoWalFileWhenProcessedVersionArrivesAfterClose() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("processed-after-close")
+			);
+			final Path firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			final Path secondWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 1));
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final Scheduler scheduler = Mockito.mock(Scheduler.class);
+			final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, NO_HISTORY_HORIZON_ADVANCE, scheduler
+			);
+			final long firstVersionOfThirdFile;
+			// the processed version is still 0 at close, so the final removal pass finds neither queued file due
+			try (wal) {
+				appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+				// each removal is due at its file's last version plus one, so this version makes files 0 and 1 due
+				firstVersionOfThirdFile = wal.getFirstVersionOf(2);
+			}
+			assertTrue(Files.exists(firstWalFile), "test setup: file 0 must survive close while it is not due");
+			assertTrue(Files.exists(secondWalFile), "test setup: file 1 must survive close while it is not due");
+			// rotation submitted the remover through this mock, so it is the scheduler the log submits to
+			Mockito.verify(scheduler, Mockito.atLeastOnce())
+				.schedule(Mockito.any(Runnable.class), Mockito.anyLong(), Mockito.any(TimeUnit.class));
+			Mockito.clearInvocations(scheduler);
+
+			assertDoesNotThrow(
+				() -> wal.walProcessedUntil(firstVersionOfThirdFile),
+				"A processed version reported after close must be accepted"
+			);
+			assertAll(
+				() -> assertTrue(Files.exists(firstWalFile), "A closed log deleted file 0"),
+				() -> assertTrue(Files.exists(secondWalFile), "A closed log deleted file 1"),
+				() -> Mockito.verifyNoInteractions(scheduler)
+			);
+		}
+
+		/**
+		 * Verifies that a closed log refuses to open a committed-mutation stream in either direction with
+		 * {@link InstanceTerminatedException}, which is what a change-capture catch-up that passed its activity check
+		 * before the catalog closed must receive. The refusal must also come before the stream acquires anything: the
+		 * caller gets no stream to close, so a Kryo taken before the refusal never returns to the pool.
+		 *
+		 * @throws IOException if fixture setup or closing the log fails
+		 */
+		@Test
+		@DisplayName("should refuse to open a committed-mutation stream once the log is closed")
+		void shouldRefuseCommittedMutationStreamWhenLogIsClosed() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("stream-after-close")
+			);
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, NO_HISTORY_HORIZON_ADVANCE
+			);
+			final RotatedWal rotated;
+			try (wal) {
+				rotated = appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+			}
+			// prime the pool so a leaked Kryo shows as one free instance fewer, which a zero baseline cannot show
+			final Pool<Kryo> pool = CatalogWriteAheadLogTest.this.catalogKryoPool;
+			pool.free(pool.obtain());
+			final int freeKryoBeforeRefusal = pool.getFree();
+			assertTrue(freeKryoBeforeRefusal > 0, "test setup: the pool must hold a free Kryo for a leak to show");
+
+			assertAll(
+				() -> assertThrows(
+					InstanceTerminatedException.class,
+					() -> wal.getCommittedMutationStream(1L),
+					"A closed log must refuse a forward stream"
+				),
+				() -> assertThrows(
+					InstanceTerminatedException.class,
+					() -> wal.getCommittedLiveMutationStream(1L, 3L, VersionSource.INTERNAL),
+					"A closed log must refuse a live forward stream"
+				),
+				() -> assertThrows(
+					InstanceTerminatedException.class,
+					() -> wal.getCommittedReversedMutationStream(rotated.lastVersion()),
+					"A closed log must refuse a reverse stream"
+				)
+			);
+			assertEquals(
+				freeKryoBeforeRefusal, pool.getFree(),
+				"A refused read kept a Kryo from the pool: the refusal must come before the stream acquires one"
+			);
 		}
 
 		/**

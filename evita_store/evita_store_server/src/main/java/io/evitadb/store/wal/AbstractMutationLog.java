@@ -28,6 +28,7 @@ import com.carrotsearch.hppc.LongSet;
 import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.util.Pool;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.TransactionException;
 import io.evitadb.api.exception.TransactionTooBigException;
 import io.evitadb.api.requestResponse.mutation.Mutation;
@@ -86,6 +87,7 @@ import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -1703,6 +1705,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 *
 	 * @param startCatalogVersion the catalog version to start reading from
 	 * @return a stream of committed mutations
+	 * @throws InstanceTerminatedException if the log is found closed when the stream is opened
 	 */
 	@Nonnull
 	public Stream<T> getCommittedMutationStream(long startCatalogVersion) {
@@ -1731,6 +1734,7 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * @param requestedCatalogVersion the minimal catalog version to finish reading
 	 * @param versionSource           who chose those versions
 	 * @return a stream of committed mutations
+	 * @throws InstanceTerminatedException if the log is found closed when the stream is opened
 	 */
 	@Nonnull
 	public Stream<T> getCommittedLiveMutationStream(
@@ -1746,9 +1750,12 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 *
 	 * @param version the catalog version from which to start retrieving mutations
 	 * @return a stream of committed mutations
+	 * @throws InstanceTerminatedException if the log is found closed when the stream is opened
 	 */
 	@Nonnull
 	public Stream<T> getCommittedReversedMutationStream(long version) {
+		// first: a closed log has closed its current file, whose path the next statement reads
+		scheduleCacheCutOrRefuseRead();
 		final CurrentMutationLogFile theCurrentWalFile = this.currentWalFile.get();
 		final File walFile = theCurrentWalFile.getWalFilePath().toFile();
 		if (!walFile.exists() || walFile.length() < TRANSACTION_PREFIX_SIZE) {
@@ -1762,7 +1769,6 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				() -> emitCacheSizeEvent(this.transactionLocationsCache.size()),
 				this.walKind
 			);
-			this.cutWalCacheTask.schedule();
 			return Stream.generate(supplier)
 				.takeWhile(Objects::nonNull)
 				.onClose(supplier::close);
@@ -1879,18 +1885,37 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 * Notify method that allows to track which versions of the catalog have been already processed and safe to be
 	 * removed in the future.
 	 *
+	 * A report never fails because the log is closing or closed: a catalog publication still running while the
+	 * catalog closes reports its version late, and that report must not fail a publication that is already durable.
+	 * Once {@link #close()} has closed the remover task, the call only records the version. A report that arrives
+	 * while `close()` still runs, after the remover task closed but before the final removal pass, can make queued
+	 * files due, and that pass attempts to delete them - which is correct, because the reported version is already
+	 * published.
+	 * Survival is guaranteed only for files made due by a report after `close()` has returned: those stay on disk for
+	 * the rest of this log instance's life.
+	 *
+	 * The tolerance covers the log's own closed state only: while the remover task is still open, a scheduler that
+	 * has been shut down rejects the removal request, and the rejection reaches the caller with the version already
+	 * recorded.
+	 *
 	 * @param version the catalog version that has been processed
+	 * @throws java.util.concurrent.RejectedExecutionException when the removal request reaches a scheduler that has
+	 *                                                        been shut down while the remover task is still open
 	 */
 	public void walProcessedUntil(long version) {
 		this.processedVersion.set(version);
 		if (!this.pendingRemovals.isEmpty()) {
-			this.removeWalFileTask.schedule();
+			// a closed remover refuses the request, which is fine: a removal run on a closed log deletes nothing
+			this.removeWalFileTask.trySchedule();
 		}
 	}
 
 	/**
 	 * Closes the WAL resources and tasks, then runs the final removal pass and marks the remover closed
 	 * under the same lock. Once that pass has completed, a repeated call runs no further pass.
+	 *
+	 * After close, {@link #walProcessedUntil(long)} only records the version, and opening a committed-mutation
+	 * stream throws {@link InstanceTerminatedException}.
 	 *
 	 * Exceptions from closing the current WAL file, output stream, or scheduled tasks are logged at debug
 	 * level and swallowed so the remaining teardown can proceed. A due WAL file the final pass cannot delete
@@ -2761,7 +2786,9 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 	 *
 	 * @param startVersion     the version to start reading from
 	 * @param requestedVersion the minimal version to finish reading
+	 * @param versionSource    who chose those versions
 	 * @return a stream of committed mutations
+	 * @throws InstanceTerminatedException if the log is found closed when the stream is opened
 	 */
 	@Nonnull
 	private Stream<T> getCommittedMutationStream(
@@ -2769,11 +2796,29 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 		@Nullable Long requestedVersion,
 		@Nonnull VersionSource versionSource
 	) {
+		// before the supplier is built: it takes a Kryo instance and opens a file, which a refused read would leak
+		scheduleCacheCutOrRefuseRead();
 		final MutationSupplier<T> supplier = createSupplier(startVersion, requestedVersion, versionSource);
-		this.cutWalCacheTask.schedule();
 		return Stream.generate(supplier)
 			.takeWhile(Objects::nonNull)
 			.onClose(supplier::close);
+	}
+
+	/**
+	 * Plans the WAL cache cutter for a stream that is about to be opened, or refuses the read when this log is closed.
+	 *
+	 * {@link DelayedAsyncTask#trySchedule()} reads the task's closed flag, which {@link #close()} sets when it closes
+	 * the task, so no separate flag of this log needs to be read. Both stream paths call this before they acquire
+	 * anything, so a refused read leaks nothing. A read admitted just before the log closes is not protected from
+	 * the close that follows. The message names the logical resource only, because it is the public message of the
+	 * exception.
+	 *
+	 * @throws InstanceTerminatedException when the log has been closed
+	 */
+	private void scheduleCacheCutOrRefuseRead() {
+		if (!this.cutWalCacheTask.trySchedule()) {
+			throw new InstanceTerminatedException(this.walKind.name().toLowerCase(Locale.ROOT) + " write-ahead log");
+		}
 	}
 
 	/**
