@@ -23,6 +23,8 @@
 
 package io.evitadb.store.catalog;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
 import com.esotericsoftware.kryo.Kryo;
 import io.evitadb.api.CatalogVersionPin;
 import io.evitadb.api.CatalogContract;
@@ -77,6 +79,7 @@ import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.task.ServerTask;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
+import io.evitadb.export.LogEventHook;
 import io.evitadb.export.file.ExportFileService;
 import io.evitadb.export.file.configuration.FileSystemExportOptions;
 import io.evitadb.index.EntityIndexKey;
@@ -125,6 +128,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -155,12 +159,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongFunction;
+import java.util.function.ObjLongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -174,7 +181,6 @@ import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService
 import static io.evitadb.store.catalog.DefaultCatalogPersistenceService.countObsoletePersistenceServices;
 import static io.evitadb.store.catalog.DefaultCatalogPersistenceService.deserializeCatalogBootstrapRecord;
 import static io.evitadb.store.catalog.DefaultCatalogPersistenceService.getCatalogBootstrapForSpecificMoment;
-import static io.evitadb.store.catalog.DefaultCatalogPersistenceService.getFirstCatalogBootstrap;
 import static io.evitadb.store.catalog.DefaultIsolatedWalServiceTest.DATA_MUTATION_EXAMPLE;
 import static io.evitadb.store.catalog.DefaultIsolatedWalServiceTest.SCHEMA_MUTATION_EXAMPLE;
 import static io.evitadb.test.Assertions.assertExactlyEquals;
@@ -197,6 +203,7 @@ import static org.mockito.Mockito.when;
  */
 @Tag(STORAGE)
 @Tag(MANAGEMENT)
+@DisplayName("Catalog persistence service")
 class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 	public static final CatalogSchema CATALOG_SCHEMA = CatalogSchema._internalBuild(TEST_CATALOG, NamingConvention.generate(TestConstants.TEST_CATALOG), null, EnumSet.allOf(CatalogEvolutionMode.class), EmptyEntitySchemaAccessor.INSTANCE);
 	public static final String DIR_DEFAULT_CATALOG_PERSISTENCE_SERVICE_TEST = "defaultCatalogPersistenceServiceTest";
@@ -661,6 +668,12 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 		}
 	}
 
+	/**
+	 * Records bootstrap records at hourly timestamps and reads them back by version page, as the oldest and the
+	 * newest record, and by point-in-time lookup.
+	 *
+	 * @throws IOException when the temporary write-ahead log files cannot be created
+	 */
 	@Test
 	void shouldTraverseBootstrapRecordsFromOldestToNewest() throws IOException {
 		final String catalogName = SEALED_CATALOG_SCHEMA.getName();
@@ -732,11 +745,8 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 				assertNotNull(record.introducedAt());
 			}
 
-			final Optional<CatalogBootstrap> first = getFirstCatalogBootstrap(
-				catalogName, storageSettings.storageDirectory().resolve(catalogName), storageSettings
-			);
-			assertTrue(first.isPresent());
-			assertEquals(0, first.get().catalogVersion());
+			// the initial bootstrap is still the first record; without a readable one this reports the last version
+			assertEquals(0, ioService.getOldestRetainedCatalogVersion());
 
 			final CatalogBootstrap last = getLastCatalogBootstrap(catalogName, storageSettings);
 			assertNotNull(last);
@@ -791,13 +801,16 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 		}
 	}
 
+	/**
+	 * Empties the bootstrap file of an open catalog. A file too short to hold one whole record has no first record,
+	 * and reading one out of it must not fail.
+	 *
+	 * @throws IOException when the bootstrap file cannot be measured or rewritten
+	 */
 	@Test
+	@DisplayName("reports no first bootstrap record for a bootstrap file too short to hold one")
 	void shouldReportNoFirstBootstrapForAnEmptyBootstrapFile() throws IOException {
 		final String catalogName = SEALED_CATALOG_SCHEMA.getName();
-		final StorageSettings storageSettings = new StorageSettings(
-			getStorageOptions(),
-			getTransactionOptions()
-		);
 		try (
 			final DefaultCatalogPersistenceService ioService = new DefaultCatalogPersistenceService(
 				catalogName,
@@ -817,26 +830,21 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 				Collections.emptyList(),
 				new WarmUpDataStoreMemoryBuffer(ioService.getStoragePartPersistenceService(0L))
 			);
-			assertTrue(
-				getFirstCatalogBootstrap(
-					catalogName, storageSettings.storageDirectory().resolve(catalogName), storageSettings
-				).isPresent()
+			final Path bootstrapFilePath = ioService.getCatalogStoragePath()
+				.resolve(getCatalogBootstrapFileName(catalogName));
+			assertTrue(CatalogBootstrap.getRecordCount(Files.size(bootstrapFilePath)) > 0);
+
+			// an existing file with nothing whole in it is what the first-record read calls empty. Answering it with
+			// a buffer underflow instead takes down `fetchOldestRetainedDataFilesInfo`, and with it every reclamation
+			// sweep and every attempt to open the catalog again - the file is read at position zero either way
+			Files.write(bootstrapFilePath, new byte[0]);
+
+			final long oldestRetainedVersion = assertDoesNotThrow(ioService::getOldestRetainedCatalogVersion);
+			assertEquals(
+				ioService.getLastCatalogVersion(), oldestRetainedVersion,
+				"An empty bootstrap file has no first record, so the oldest retained version must be the last one!"
 			);
 		}
-
-		// an existing file with nothing whole in it is what the method's contract calls empty. Answering it with
-		// a buffer underflow instead takes down `fetchOldestRetainedDataFilesInfo`, and with it every reclamation
-		// sweep and every attempt to open the catalog again - the file is read at position zero either way
-		final Path bootstrapFilePath = storageSettings.storageDirectory()
-			.resolve(catalogName)
-			.resolve(getCatalogBootstrapFileName(catalogName));
-		Files.write(bootstrapFilePath, new byte[0]);
-
-		assertTrue(
-			getFirstCatalogBootstrap(
-				catalogName, storageSettings.storageDirectory().resolve(catalogName), storageSettings
-			).isEmpty()
-		);
 	}
 
 	@Test
@@ -1408,13 +1416,17 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 	@DisplayName("Storage prefix discovery")
 	class StoragePrefixDiscovery {
 
+		/**
+		 * Renames every file of a stored catalog to another prefix and loads the catalog under its own name, which
+		 * no file carries any more.
+		 *
+		 * @throws IOException when the catalog files cannot be listed or renamed
+		 */
 		@Test
 		@DisplayName("Takes the prefix from the bootstrap file rather than from the catalog name")
 		void shouldDiscoverStoragePrefixFromBootstrapFileRatherThanCatalogName() throws IOException {
 			final String catalogName = SEALED_CATALOG_SCHEMA.getName();
-			final StorageSettings storageSettings = new StorageSettings(
-				getStorageOptions(), getTransactionOptions()
-			);
+			final long storedVersion;
 			try (
 				final DefaultCatalogPersistenceService ioService = new DefaultCatalogPersistenceService(
 					catalogName,
@@ -1429,36 +1441,69 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 					UUIDUtil.randomUUID(), CatalogState.ALIVE, 0L, 1, null, Collections.emptyList(),
 					new WarmUpDataStoreMemoryBuffer(ioService.getStoragePartPersistenceService(0L))
 				);
+				storedVersion = ioService.getLastCatalogVersion();
 			}
 
-			// re-name the bootstrap file so nothing in the folder carries the catalog's own name any more
+			// re-name every file the catalog name prefixes, so nothing in the folder carries that name any more
 			final Path catalogFolder = getStorageOptions().storageDirectory().resolve(catalogName);
-			Files.move(
-				catalogFolder.resolve(getCatalogBootstrapFileName(catalogName)),
-				catalogFolder.resolve(getCatalogBootstrapFileName("adopted.folder"))
+			final String[] prefixedFiles = Objects.requireNonNull(
+				catalogFolder.toFile().list((dir, name) -> name.startsWith(catalogName))
 			);
+			assertTrue(prefixedFiles.length > 1, "the bootstrap file and a catalog data file must be renamed");
+			for (final String fileName : prefixedFiles) {
+				Files.move(
+					catalogFolder.resolve(fileName),
+					catalogFolder.resolve("adopted.folder" + fileName.substring(catalogName.length()))
+				);
+			}
 
-			assertTrue(
-				getFirstCatalogBootstrap(catalogName, catalogFolder, storageSettings).isPresent(),
-				"the bootstrap record must still be found once the files stop carrying the catalog name"
-			);
+			try (
+				final DefaultCatalogPersistenceService loaded = new DefaultCatalogPersistenceService(
+					Mockito.mock(CatalogContract.class),
+					catalogName,
+					new CatalogFolderId(catalogName),
+					getStorageOptions(),
+					getTransactionOptions(),
+					Mockito.mock(Scheduler.class),
+					Mockito.mock(ExportFileService.class)
+				)
+			) {
+				assertEquals(
+					storedVersion, loaded.getLastCatalogVersion(),
+					"the catalog must load once its files stop carrying the catalog name"
+				);
+			}
 		}
 
+		/**
+		 * Loads a catalog from a folder that holds a data file but no bootstrap file, which leaves no prefix to adopt.
+		 *
+		 * @throws IOException when the folder or the stray file cannot be created
+		 */
 		@Test
 		@DisplayName("Refuses a folder that holds files but no bootstrap file")
 		void shouldThrowExceptionWhenFolderHasFilesButNoBootstrapFile() throws IOException {
-			final StorageSettings storageSettings = new StorageSettings(
-				getStorageOptions(), getTransactionOptions()
-			);
 			final Path catalogFolder = getStorageOptions().storageDirectory()
 				.resolve("folderWithoutBootstrap");
 			Files.createDirectories(catalogFolder);
 			Files.writeString(catalogFolder.resolve("stray" + CATALOG_FILE_SUFFIX), "not a bootstrap file");
 
 			// falling back to the catalog name here would bind the service to a prefix no file on disk uses
-			assertThrows(
+			final GenericEvitaInternalError exception = assertThrows(
 				GenericEvitaInternalError.class,
-				() -> getFirstCatalogBootstrap("folderWithoutBootstrap", catalogFolder, storageSettings)
+				() -> new DefaultCatalogPersistenceService(
+					Mockito.mock(CatalogContract.class),
+					"folderWithoutBootstrap",
+					new CatalogFolderId("folderWithoutBootstrap"),
+					getStorageOptions(),
+					getTransactionOptions(),
+					Mockito.mock(Scheduler.class),
+					Mockito.mock(ExportFileService.class)
+				)
+			);
+			assertTrue(
+				exception.getMessage().contains("contains files but no bootstrap file"),
+				"The load must be refused for the missing bootstrap file - got `" + exception.getMessage() + "`!"
 			);
 		}
 
@@ -1553,6 +1598,66 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 			if (this.foreignStoreDirectory != null) {
 				FileUtils.deleteDirectory(this.foreignStoreDirectory);
 			}
+		}
+
+		/**
+		 * Verifies that an interrupted trim reports its denied lock and leaves the writer usable.
+		 */
+		@Test
+		@DisplayName("reports interruption when the trim cannot acquire the bootstrap lock")
+		void shouldReportInterruptedBootstrapTrim() {
+			try (final DefaultCatalogPersistenceService ioService = createServiceWithRecordedVersions(
+				getStorageOptions(), "interruptedTrim"
+			)) {
+				Thread.currentThread().interrupt();
+				try {
+					final GenericEvitaInternalError failure = assertThrows(
+						GenericEvitaInternalError.class, () -> ioService.trimBootstrapFile(FIRST_VERSION_KEPT)
+					);
+					assertInstanceOf(InterruptedException.class, failure.getCause());
+					assertTrue(Thread.currentThread().isInterrupted());
+				} finally {
+					Thread.interrupted();
+				}
+
+				trimAndCheck(ioService, FIRST_VERSION_KEPT, (int) FIRST_VERSION_KEPT, RECORDS_KEPT);
+			}
+		}
+
+		/**
+		 * Rejects the history reconciliation submission at the end of load and checks for leaked descriptors.
+		 *
+		 * @throws IOException when the descriptor folder or catalog files cannot be read
+		 */
+		@Test
+		@DisplayName("closes catalog files when the scheduler rejects history reconciliation during load")
+		void shouldCloseCatalogFilesWhenLoadSubmissionIsRejected() throws IOException {
+			final Path openDescriptors = Path.of("/proc/self/fd");
+			assumeTrue(Files.isDirectory(openDescriptors), "the open files of the process are listed only on Linux");
+			final StorageOptions storageOptions = getStorageOptions();
+			final TransactionOptions transactionOptions = eagerCheckpointTransactionOptions();
+			final String catalogName = "rejectedLoad";
+			final Path catalogFolder;
+			try (final DefaultCatalogPersistenceService created = createPersistenceService(
+				catalogName, storageOptions, transactionOptions
+			)) {
+				catalogFolder = created.getCatalogStoragePath().toRealPath();
+				assertTrue(listOpenFiles(openDescriptors).stream().anyMatch(path -> path.startsWith(catalogFolder)));
+			}
+
+			final ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1);
+			executor.shutdown();
+			final Scheduler scheduler = new Scheduler(executor);
+			assertThrows(RejectedExecutionException.class, () -> new DefaultCatalogPersistenceService(
+				mock(CatalogContract.class), catalogName, new CatalogFolderId(catalogName), storageOptions,
+				transactionOptions, scheduler, mock(ExportFileService.class)
+			));
+
+			assertEquals(
+				List.of(),
+				listOpenFiles(openDescriptors).stream().filter(path -> path.startsWith(catalogFolder)).toList(),
+				"Failed catalog load must close every catalog file!"
+			);
 		}
 
 		/**
@@ -2168,6 +2273,185 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 					remaining.stream().map(File::getName).toList(),
 					"The retry must purge every generation the trimmed bootstrap file no longer reaches!"
 				);
+			}
+		}
+
+		/**
+		 * Prevents directory listing while leaving bootstrap trim enabled, then lets a pin release retry the purge.
+		 *
+		 * @throws IOException when folder permissions or bootstrap records cannot be read or changed
+		 */
+		@Test
+		@DisplayName("retries a failed history purge on pin release when directory listing becomes possible")
+		void shouldRetryHistoryPurgeWhenFolderListingFails() throws IOException {
+			// With sync disabled, the trim can complete while the subsequent listing is denied.
+			final StorageOptions storageOptions = StorageOptions.builder(
+				eagerCompactionStorageOptions(true, StorageOptions.DEFAULT_TIME_TRAVEL_SIZE_LIMIT_BYTES)
+			).syncWrites(false).build();
+			try (
+				final DefaultCatalogPersistenceService ioService =
+					createPersistenceService(TEST_CATALOG, storageOptions, eagerCheckpointTransactionOptions())
+			) {
+				writeSeveralGenerations(ioService);
+				final Path catalogFolder = ioService.getCatalogStoragePath();
+				final List<File> generations = listCatalogDataFiles();
+				assertTrue(generations.size() > 2);
+				final long lastVersion = ioService.getLastCatalogVersion();
+
+				final Set<PosixFilePermission> originalPermissions = takeReadPermissionAway(catalogFolder);
+				try {
+					assertNull(catalogFolder.toFile().listFiles());
+					final UnexpectedIOException failure = assertThrows(
+						UnexpectedIOException.class, () -> ioService.advanceHistoryHorizon(lastVersion)
+					);
+					assertTrue(failure.getMessage().contains("list"), failure.getMessage());
+					assertEquals(lastVersion, ioService.getOldestRetainedCatalogVersion());
+				} finally {
+					Files.setPosixFilePermissions(catalogFolder, originalPermissions);
+				}
+
+				ioService.catalogVersionPinned(lastVersion);
+				ioService.catalogVersionReleased(lastVersion);
+				assertEquals(
+					List.of(generations.getLast()), listCatalogDataFiles(),
+					"Releasing a pin must retry the failed history purge!"
+				);
+			}
+		}
+
+		/**
+		 * Advances the history horizon of a relabelled catalog whose folder cannot be listed. The oldest retained
+		 * bootstrap is found under the original prefix, so the sweep gets as far as listing the folder and reports that
+		 * failure, rather than finding no bootstrap and having nothing to sweep.
+		 *
+		 * @throws IOException when folder permissions or bootstrap records cannot be read or changed
+		 */
+		@Test
+		@DisplayName("reports a failed history sweep when a relabelled catalog folder cannot be listed")
+		void shouldReportHistorySweepFailureAfterRelabelWhenFolderListingFails() throws IOException {
+			checkRelabelledCatalogWhileFolderCannotBeListed(
+				(relabelled, lastVersion) -> {
+					final UnexpectedIOException failure = assertThrows(
+						UnexpectedIOException.class, () -> relabelled.advanceHistoryHorizon(lastVersion)
+					);
+					assertTrue(failure.getMessage().contains("list"), failure.getMessage());
+				}
+			);
+		}
+
+		/**
+		 * Resolves a versioned backup of a relabelled catalog whose folder cannot be listed. The bootstrap file still
+		 * carries the original prefix, so a lookup that rediscovered the prefix from the new catalog name would find no
+		 * bootstrap file and report the version as unavailable.
+		 *
+		 * @throws IOException when folder permissions or bootstrap records cannot be read or changed
+		 */
+		@Test
+		@DisplayName(
+			"finds the versioned backup record under the original prefix when a relabelled folder cannot be listed"
+		)
+		void shouldCreateVersionedBackupAfterRelabelWhenFolderListingFails() throws IOException {
+			checkRelabelledCatalogWhileFolderCannotBeListed(
+				(relabelled, lastVersion) -> assertDoesNotThrow(
+					() -> relabelled.createBackupTask(null, lastVersion, false, null),
+					"A versioned backup must find the bootstrap under the resolved prefix!"
+				)
+			);
+		}
+
+		/**
+		 * Resolves a point-in-time backup of a relabelled catalog whose folder cannot be listed. The bootstrap file
+		 * still carries the original prefix, so a lookup that rediscovered the prefix from the new catalog name would
+		 * find no bootstrap file and report the retained history as unavailable.
+		 *
+		 * @throws IOException when folder permissions or bootstrap records cannot be read or changed
+		 */
+		@Test
+		@DisplayName(
+			"finds the point-in-time backup record under the original prefix when a relabelled folder cannot be listed"
+		)
+		void shouldCreatePointInTimeBackupAfterRelabelWhenFolderListingFails() throws IOException {
+			checkRelabelledCatalogWhileFolderCannotBeListed(
+				(relabelled, lastVersion) -> {
+					// every record was written before this moment, so the retained history covers it
+					final OffsetDateTime moment = OffsetDateTime.now();
+					assertDoesNotThrow(
+						() -> relabelled.createBackupTask(moment, null, false, null),
+						"A point-in-time backup must find the bootstrap under the resolved prefix!"
+					);
+				}
+			);
+		}
+
+		/**
+		 * Resolves the catalog version at a moment for a relabelled catalog whose folder cannot be listed. The lookup
+		 * shares its bootstrap search with the version lookups that build write-ahead log descriptors.
+		 *
+		 * @throws IOException when folder permissions or bootstrap records cannot be read or changed
+		 */
+		@Test
+		@DisplayName(
+			"finds the catalog version at a moment under the original prefix when a relabelled folder cannot be listed"
+		)
+		void shouldFindCatalogVersionAtMomentAfterRelabelWhenFolderListingFails() throws IOException {
+			checkRelabelledCatalogWhileFolderCannotBeListed(
+				(relabelled, lastVersion) -> {
+					// every record was written before this moment, so the newest one describes it
+					final OffsetDateTime moment = OffsetDateTime.now();
+					final MaterializedVersionBlock versionBlock = assertDoesNotThrow(
+						() -> relabelled.getFirstCatalogVersionAfter(moment),
+						"A moment lookup must find the bootstrap under the resolved prefix!"
+					);
+					assertEquals(lastVersion, versionBlock.endVersion());
+				}
+			);
+		}
+
+		/**
+		 * Writes several generations of {@link #TEST_CATALOG}, relabels it to {@link #RELABELLED_CATALOG} and runs the
+		 * check while the folder cannot be listed. The folder keeps the bootstrap file named after the original prefix,
+		 * so a lookup that rediscovered the prefix by listing the folder would see an empty folder and fall back to the
+		 * new catalog name, under which no bootstrap file exists.
+		 *
+		 * @param check receives the relabelled service and its last catalog version while the folder cannot be listed
+		 * @throws IOException when folder permissions or bootstrap records cannot be read or changed
+		 */
+		private void checkRelabelledCatalogWhileFolderCannotBeListed(
+			@Nonnull ObjLongConsumer<DefaultCatalogPersistenceService> check
+		) throws IOException {
+			// with sync disabled no write opens the folder, so taking the read permission away denies only the listing
+			final StorageOptions storageOptions = StorageOptions.builder(
+				eagerCompactionStorageOptions(true, StorageOptions.DEFAULT_TIME_TRAVEL_SIZE_LIMIT_BYTES)
+			).syncWrites(false).build();
+			try (
+				final DefaultCatalogPersistenceService original =
+					createPersistenceService(TEST_CATALOG, storageOptions, eagerCheckpointTransactionOptions())
+			) {
+				writeSeveralGenerations(original);
+				final long lastVersion = original.getLastCatalogVersion();
+				try (final DefaultCatalogPersistenceService relabelled = (DefaultCatalogPersistenceService)
+					original.replaceWith(
+						lastVersion,
+						RELABELLED_CATALOG,
+						NamingConvention.generate(RELABELLED_CATALOG),
+						RELABELLED_CATALOG_SCHEMA,
+						new WarmUpDataStoreMemoryBuffer(original.getStoragePartPersistenceService(lastVersion)),
+						(done, total) -> {
+						}
+					)
+				) {
+					final Path catalogFolder = relabelled.getCatalogStoragePath();
+					assertTrue(Files.exists(catalogFolder.resolve(getCatalogBootstrapFileName(TEST_CATALOG))));
+					assertFalse(Files.exists(catalogFolder.resolve(getCatalogBootstrapFileName(RELABELLED_CATALOG))));
+					assertTrue(listCatalogDataFiles().size() > 2);
+
+					final Set<PosixFilePermission> originalPermissions = takeReadPermissionAway(catalogFolder);
+					try {
+						check.accept(relabelled, lastVersion);
+					} finally {
+						Files.setPosixFilePermissions(catalogFolder, originalPermissions);
+					}
+				}
 			}
 		}
 
@@ -2869,6 +3153,45 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * Interrupts the deferred checkpoint before it writes its bootstrap record and checks the publication log.
+		 */
+		@Test
+		@DisplayName("reports an interrupted bootstrap publication and lets the same checkpoint be retried")
+		void shouldReportInterruptedBootstrapPublication() {
+			try (final DefaultCatalogPersistenceService ioService = createPersistenceService(
+				TEST_CATALOG, timeTravelStorageOptions(StorageOptions.DEFAULT_TIME_TRAVEL_SIZE_LIMIT_BYTES),
+				deferredCheckpointTransactionOptions()
+			)) {
+				writeSeveralGenerations(ioService);
+				assertEquals(0L, ioService.computeRetainedHistoryBytes());
+				final Logger logger = (Logger) LoggerFactory.getLogger(DefaultCatalogPersistenceService.class);
+				final Level originalLevel = logger.getLevel();
+				final AtomicBoolean stored = new AtomicBoolean();
+				logger.setLevel(Level.DEBUG);
+				try (final LogEventHook hook = LogEventHook.attach(
+					DefaultCatalogPersistenceService.class, "Catalog `" + TEST_CATALOG + "` stored to ",
+					ioService.getCatalogStoragePath().toString(), () -> stored.set(true)
+				)) {
+					Thread.currentThread().interrupt();
+					try {
+						final GenericEvitaInternalError failure =
+							assertThrows(GenericEvitaInternalError.class, ioService::checkpoint);
+						assertInstanceOf(InterruptedException.class, failure.getCause());
+						assertTrue(Thread.currentThread().isInterrupted());
+					} finally {
+						Thread.interrupted();
+					}
+					assertFalse(stored.get(), "An interrupted checkpoint must not log a successful store!");
+					ioService.checkpoint();
+					hook.assertActionCompleted("a successful checkpoint logs that the catalog was stored");
+					assertTrue(ioService.computeRetainedHistoryBytes() > 0L);
+				} finally {
+					logger.setLevel(originalLevel);
+				}
+			}
+		}
+
+		/**
 		 * Builds the acquisition a backup task is handed: it pins the version on the given service and hands back a
 		 * lease that releases on **that** service, which is what production does through
 		 * `CatalogConsumerControl#pinCatalogVersion`. These tests hold the service directly rather than a catalog, so
@@ -3238,6 +3561,10 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 			}
 		}
 
+		/**
+		 * Resolves the oldest bootstrap record, lets the size budget reclaim its history, and only then constructs the
+		 * backup task for that record, which must notice that the history is gone.
+		 */
 		@Test
 		@DisplayName("should refuse a point-in-time backup whose history was reclaimed before it could pin it")
 		void shouldRefuseAPointInTimeBackupOfAlreadyReclaimedHistory() {
@@ -3254,13 +3581,13 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 				writeSeveralGenerations(ioService);
 
 				// the record a point-in-time backup would have resolved just before the budget ran
-				final CatalogBootstrap staleRecord = getFirstCatalogBootstrap(
-					TEST_CATALOG,
-					timeTravelStorageOptions(0L).storageDirectory().resolve(TEST_CATALOG),
+				final CatalogBootstrap staleRecord = deserializeCatalogBootstrapRecord(
 					new StorageSettings(
 						timeTravelStorageOptions(0L), eagerCheckpointTransactionOptions()
-					).modifyForBootstrapFile()
-				).orElseThrow();
+					).modifyForBootstrapFile(),
+					ioService.getCatalogStoragePath().resolve(getCatalogBootstrapFileName(TEST_CATALOG)),
+					0
+				);
 
 				// the budget gives that history up in the window between resolving the record and pinning it
 				ioService.enforceTimeTravelSizeLimit();
