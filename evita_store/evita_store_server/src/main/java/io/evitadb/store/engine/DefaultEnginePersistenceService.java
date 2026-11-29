@@ -583,9 +583,14 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 			try {
 				theMutationLog.walProcessedUntil(engineState.version());
 			} catch (RuntimeException ex) {
-				// the record above is already published, so nothing after it may fail the write - a caller rolling
-				// back on failure would remove WAL bytes the published record references; the processed version is
-				// set before the removal is scheduled, so the next publish schedules the removal again
+				// The record above is already published, so nothing after it may fail the write - a caller rolling
+				// back on failure would remove WAL bytes the published record references. A closed log only records
+				// the version without throwing; the refusal this catch exists for is a scheduler rejecting the
+				// removal because it has been shut down. The rejection is terminal for this remover: it stays planned
+				// with nothing scheduled behind it, so no later publish in this process schedules it again. The log's
+				// own final removal pass at close can still delete the files that are due by then; the others wait
+				// for a rotation after the next start, which lists the folder and queues the files beyond the kept
+				// count again.
 				log.warn(
 					"Failed to schedule the removal of WAL files processed up to engine version {}.",
 					engineState.version(), ex
