@@ -1,7 +1,7 @@
 ---
 title: Virtual threads and ScopedValue stay out of the JDK 21 server; the executor defects the analysis exposed are fixed on their own terms
 date: 2026-09-10
-updated: 2026-09-10 09:50
+updated: 2026-11-29 10:45
 status: accepted
 kind: infrastructure
 issues: [1518, 1532, 1533, 1534, 1535, 1536, 1537, 1538]

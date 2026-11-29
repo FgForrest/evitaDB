@@ -32,7 +32,6 @@ import javax.annotation.Nullable;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
@@ -44,7 +43,6 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Optional;
@@ -149,43 +147,6 @@ public class FileUtils {
 			throw new UnexpectedIOException(
 				"Failed to delete directory: " + directory,
 				"Failed to delete directory!", ex
-			);
-		}
-	}
-
-	/**
-	 * Renames a source file to the target file name, or replaces the target file if it already exists.
-	 *
-	 * @param sourceFile the path of the source file that needs to be renamed
-	 * @param targetFile the path of the target file to rename to or replace
-	 */
-	public static void renameOrReplaceFile(@Nonnull Path sourceFile, @Nonnull Path targetFile) {
-		try {
-			Files.move(
-				sourceFile,
-				targetFile,
-				StandardCopyOption.REPLACE_EXISTING,
-				StandardCopyOption.ATOMIC_MOVE
-			);
-		} catch (AtomicMoveNotSupportedException e) {
-			try {
-				Files.move(
-					sourceFile,
-					targetFile,
-					StandardCopyOption.REPLACE_EXISTING
-				);
-			} catch (IOException fallbackException) {
-				throw new UnexpectedIOException(
-					"Failed to rename file: " + sourceFile + " to " + targetFile,
-					"Failed to rename file!",
-					fallbackException
-				);
-			}
-		} catch (IOException e) {
-			throw new UnexpectedIOException(
-				"Failed to rename file: " + sourceFile + " to " + targetFile,
-				"Failed to rename file!",
-				e
 			);
 		}
 	}
@@ -355,51 +316,43 @@ public class FileUtils {
 	}
 
 	/**
-	 * Returns the size of the specified directory in bytes.
+	 * Returns the number of bytes the regular files in the specified directory and all its subdirectories occupy.
 	 *
-	 * A directory that does not exist occupies no space and therefore reports zero. This is a legitimate
-	 * outcome for every caller of this method - all of them are reporting / metrics consumers that only need
-	 * a byte count. The absence of the folder itself is signalled through other, dedicated channels
-	 * (`CatalogState#MISSING` and the `unusable` flag of `CatalogStatistics`, the transitional catalog states
-	 * for folders that are not created yet or are already deleted), so short-circuiting here hides nothing.
+	 * The directory itself may be a symbolic link and is then measured at its target, because that is the folder
+	 * the caller names. A symbolic link inside it is never followed: a link to a directory is not entered and a link
+	 * to a file is not counted at its target's size, so the result is what the directory itself holds. An entry
+	 * deleted while the walk runs no longer occupies space and is skipped instead of failing the walk.
 	 *
-	 * @param directory The path to the directory.
-	 * @return The size of the directory in bytes, zero when the directory does not exist.
+	 * A directory that does not exist occupies no space and therefore reports zero. This is a legitimate outcome
+	 * for every caller: the reporting and metrics consumers only need a byte count, and a size trim has nothing to
+	 * trim in a folder that is not there. The absence of a catalog folder itself is signalled through other,
+	 * dedicated channels (`CatalogState#MISSING` and the `unusable` flag of `CatalogStatistics`, the transitional
+	 * catalog states for folders that are not created yet or are already deleted), so short-circuiting here hides
+	 * nothing. A directory that cannot be looked at is reported as a failure, not as an empty one - `Files.exists`
+	 * answers FALSE for both, which is why this method never asks it.
+	 *
+	 * @param directory the directory to measure
+	 * @return bytes occupied by the regular files under the directory, zero when the directory does not exist
+	 * @throws UnexpectedIOException when an entry that exists cannot be read
 	 */
 	public static long getDirectorySize(@Nonnull Path directory) {
-		// calculate size of all bytes in particular directory
-		Exception ex = null;
-		// we implement a retry logic - the walker fails to calculate folder size when file is removed during the walk
-		for (int i = 0; i < 5; i++) {
-			// a missing directory has a well-defined size of zero - the walker fails hard on an absent root and no
-			// amount of retries can recover from it; the check is repeated on every pass so that a folder removed
-			// between two attempts is resolved the same way instead of exhausting the retries
-			if (!Files.exists(directory)) {
+		try {
+			final Path resolvedDirectory;
+			try {
+				// a link the caller names is followed here, because the walk below follows no link at all
+				resolvedDirectory = directory.toRealPath();
+			} catch (NoSuchFileException e) {
 				return 0L;
 			}
-			try (final Stream<Path> walk = Files.walk(directory);) {
-				return walk
-					.filter(Files::isRegularFile)
-					.mapToLong(it -> {
-						try {
-							return Files.size(it);
-						} catch (IOException e) {
-							throw new UnexpectedIOException(
-								"Failed to get size of file: " + it,
-								"Failed to get size of file!", e
-							);
-						}
-					})
-					.sum();
-			} catch (UnexpectedIOException | IOException | UncheckedIOException e) {
-				ex = e;
-			}
+			final RegularFileSizeVisitor visitor = new RegularFileSizeVisitor();
+			Files.walkFileTree(resolvedDirectory, visitor);
+			return visitor.getSize();
+		} catch (IOException e) {
+			throw new UnexpectedIOException(
+				"Failed to calculate size of directory: " + directory,
+				"Failed to calculate size of directory!", e
+			);
 		}
-
-		throw new UnexpectedIOException(
-			"Failed to calculate size of directory: " + directory,
-			"Failed to calculate size of directory!", ex
-		);
 	}
 
 	/**
@@ -445,26 +398,6 @@ public class FileUtils {
 	}
 
 	/**
-	 * Retrieves the last modified time of the specified file.
-	 *
-	 * @param pathToFile the path to the file
-	 * @return an Optional containing the last modified time of the file as an OffsetDateTime, or an empty Optional if an IOException occurs
-	 */
-	@Nonnull
-	public static Optional<OffsetDateTime> getFileLastModifiedTime(@Nonnull Path pathToFile) {
-		try {
-			return Optional.of(
-				OffsetDateTime.ofInstant(
-					Files.getLastModifiedTime(pathToFile).toInstant(),
-					OffsetDateTime.now().getOffset()
-				)
-			);
-		} catch (IOException e) {
-			return Optional.empty();
-		}
-	}
-
-	/**
 	 * Compresses the contents of the given directory and writes the compressed data
 	 * to the provided output stream. The method ensures that all files and subdirectories
 	 * in the specified directory are included in the compressed output.
@@ -506,6 +439,60 @@ public class FileUtils {
 				"Failed to open or write to the output stream during directory compression.",
 				"Failed to compress directory!", e
 			);
+		}
+	}
+
+	/**
+	 * Sums the sizes of the regular files a walk visits. The walk follows no symbolic links, so a link reaches
+	 * {@link #visitFile(Path, BasicFileAttributes)} with its own attributes and adds nothing.
+	 */
+	private static final class RegularFileSizeVisitor extends SimpleFileVisitor<Path> {
+		/**
+		 * Bytes of the regular files visited so far.
+		 */
+		private long size;
+
+		/**
+		 * Adds the size of a regular file; a symbolic link or another special file adds nothing.
+		 *
+		 * @param file       the visited entry
+		 * @param attributes the entry's own attributes, read without following links
+		 * @return {@link FileVisitResult#CONTINUE}, so that the walk goes on
+		 */
+		@Nonnull
+		@Override
+		public FileVisitResult visitFile(@Nonnull Path file, @Nonnull BasicFileAttributes attributes) {
+			if (attributes.isRegularFile()) {
+				this.size += attributes.size();
+			}
+			return FileVisitResult.CONTINUE;
+		}
+
+		/**
+		 * Skips an entry deleted after its directory was listed, because it no longer occupies space, and fails the
+		 * walk on any other error.
+		 *
+		 * @param file    the entry that could not be visited
+		 * @param failure the error the walk met on it
+		 * @return {@link FileVisitResult#CONTINUE} when the entry no longer exists
+		 * @throws IOException the failure itself when it has any other cause
+		 */
+		@Nonnull
+		@Override
+		public FileVisitResult visitFileFailed(@Nonnull Path file, @Nonnull IOException failure) throws IOException {
+			if (failure instanceof NoSuchFileException) {
+				return FileVisitResult.CONTINUE;
+			}
+			throw failure;
+		}
+
+		/**
+		 * Returns the bytes counted by the walk.
+		 *
+		 * @return bytes of the regular files visited so far
+		 */
+		long getSize() {
+			return this.size;
 		}
 	}
 

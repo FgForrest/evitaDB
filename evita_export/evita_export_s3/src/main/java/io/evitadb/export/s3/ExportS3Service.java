@@ -538,14 +538,7 @@ public class ExportS3Service implements ExportService {
 			final FileForFetch file = filesToCheck[i];
 			if (file.created().isBefore(thresholdDate)) {
 				log.info("Purging file from S3, because it has been created before {}: {}", thresholdDate, file);
-				try {
-					deleteFile(file.fileId());
-				} catch (FileForFetchNotFoundException e) {
-					// another caller removed the file after the snapshot was taken, which is what the purge wanted
-					log.debug("File {} was deleted by another caller before the purge reached it.", file);
-				} catch (Exception e) {
-					log.error("Failed to purge file from S3: {}", file, e);
-				}
+				purgeFile(file);
 			}
 		}
 
@@ -564,20 +557,37 @@ public class ExportS3Service implements ExportService {
 				long savedSize = 0L;
 				for (final FileForFetch file : sortedFiles) {
 					log.info("Purging the oldest file from S3, because the storage grew too big: {}", file);
-					try {
-						final long fileSize = file.totalSizeInBytes();
-						deleteFile(file.fileId());
-						savedSize += fileSize;
+					if (purgeFile(file)) {
+						savedSize += file.totalSizeInBytes();
 						if (totalSize - savedSize <= this.s3Options.getSizeLimitBytes()) {
 							break;
 						}
-					} catch (Exception e) {
-						log.error("Failed to purge file from S3: {}", file, e);
 					}
 				}
 			}
 		} catch (Exception e) {
 			log.error("Failed to calculate total size for purging", e);
+		}
+	}
+
+	/**
+	 * Deletes one selected export, accepting deletions completed by another caller after the selection.
+	 *
+	 * @param file the export selected for purging
+	 * @return true when the export has left the listing, removed here or by another caller, even if its remote
+	 * object could not be removed; false when the deletion failed
+	 */
+	private boolean purgeFile(@Nonnull FileForFetch file) {
+		try {
+			deleteFile(file.fileId());
+			return true;
+		} catch (FileForFetchNotFoundException e) {
+			// This removal also frees space that the size trim counted in its snapshot.
+			log.debug("File {} was deleted by another caller before the purge reached it.", file);
+			return true;
+		} catch (Exception e) {
+			log.error("Failed to purge file from S3: {}", file, e);
+			return false;
 		}
 	}
 

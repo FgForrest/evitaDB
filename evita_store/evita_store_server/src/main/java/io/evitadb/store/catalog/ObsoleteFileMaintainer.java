@@ -26,6 +26,7 @@ package io.evitadb.store.catalog;
 import io.evitadb.core.catalog.CatalogConsumersListener;
 import io.evitadb.core.executor.DelayedAsyncTask;
 import io.evitadb.core.executor.Scheduler;
+import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.spi.store.catalog.header.model.CatalogHeader;
 import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.EntityTypePrimaryKeyAndFileIndex;
 import io.evitadb.store.catalog.model.CatalogBootstrap;
@@ -41,8 +42,8 @@ import lombok.extern.slf4j.Slf4j;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Closeable;
+import java.io.File;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -63,7 +64,6 @@ import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.ENTITY_COLLECTION_FILE_SUFFIX;
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.getEntityPrimaryKeyAndIndexFromEntityCollectionFileName;
 import static io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService.getIndexFromCatalogFileName;
-import static java.util.Optional.ofNullable;
 
 /**
  * This class is responsible for clearing all the files that were made obsolete either by deleting or renaming to
@@ -736,6 +736,7 @@ public class ObsoleteFileMaintainer implements CatalogConsumersListener, Closeab
 	 *
 	 * @param activeFiles        the oldest retained bootstrap record and its catalog header, or `null` when unavailable
 	 * @param catalogStoragePath folder holding the catalog files
+	 * @throws UnexpectedIOException when the folder cannot be listed
 	 */
 	private static void reclaimFilesUnreachableFrom(
 		@Nullable DataFilesBulkInfo activeFiles,
@@ -763,44 +764,37 @@ public class ObsoleteFileMaintainer implements CatalogConsumersListener, Closeab
 			.catalogHeader()
 			.lastEntityCollectionPrimaryKey();
 
-		ofNullable(
-			catalogStoragePath.toFile()
-				.listFiles((dir, name) -> name.endsWith(CATALOG_FILE_SUFFIX))
-		)
-			.stream()
-			.flatMap(Arrays::stream)
-			.filter(
-				file -> TimeTravelRetention.isCatalogDataFileObsolete(
-					getIndexFromCatalogFileName(file.getName()), firstUsedCatalogDataFileIndex))
-			.forEach(file -> {
-				if (file.delete()) {
-					log.debug("Deleted obsolete catalog file `{}`", file.getAbsolutePath());
-				} else {
-					log.warn("Could not delete obsolete catalog file `{}`", file.getAbsolutePath());
-				}
-			});
-
-		ofNullable(
-			catalogStoragePath.toFile()
-				.listFiles((dir, name) -> name.endsWith(ENTITY_COLLECTION_FILE_SUFFIX))
-		)
-			.stream()
-			.flatMap(Arrays::stream)
-			.filter(file -> {
-				final EntityTypePrimaryKeyAndFileIndex result = getEntityPrimaryKeyAndIndexFromEntityCollectionFileName(
-					file.getName());
-				return TimeTravelRetention.isEntityCollectionFileObsolete(
-					result.entityTypePrimaryKey(), result.fileIndex(),
+		final File[] files = catalogStoragePath.toFile().listFiles(
+			(dir, name) -> name.endsWith(CATALOG_FILE_SUFFIX) || name.endsWith(ENTITY_COLLECTION_FILE_SUFFIX)
+		);
+		// A failed listing must leave the horizon unrecorded so the next advance can retry the sweep.
+		if (files == null) {
+			log.error("Could not list catalog folder `{}` to reclaim unreachable data files.", catalogStoragePath);
+			throw new UnexpectedIOException("Could not list catalog folder: " + catalogStoragePath);
+		}
+		for (final File file : files) {
+			final String name = file.getName();
+			final boolean obsolete;
+			if (name.endsWith(CATALOG_FILE_SUFFIX)) {
+				obsolete = TimeTravelRetention.isCatalogDataFileObsolete(
+					getIndexFromCatalogFileName(name), firstUsedCatalogDataFileIndex
+				);
+			} else {
+				final EntityTypePrimaryKeyAndFileIndex fileIndex =
+					getEntityPrimaryKeyAndIndexFromEntityCollectionFileName(name);
+				obsolete = TimeTravelRetention.isEntityCollectionFileObsolete(
+					fileIndex.entityTypePrimaryKey(), fileIndex.fileIndex(),
 					entityFileIndex, lastEntityTypePrimaryKeyAtOldestVersion
 				);
-			})
-			.forEach(file -> {
+			}
+			if (obsolete) {
 				if (file.delete()) {
-					log.debug("Deleted obsolete entity collection file `{}`", file.getAbsolutePath());
+					log.debug("Deleted obsolete data file `{}`", file.getAbsolutePath());
 				} else {
-					log.warn("Could not delete entity collection file `{}`", file.getAbsolutePath());
+					log.warn("Could not delete obsolete data file `{}`", file.getAbsolutePath());
 				}
-			});
+			}
+		}
 	}
 
 	/**
