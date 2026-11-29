@@ -39,10 +39,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Locale;
-import java.util.Optional;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -331,49 +329,6 @@ class FileUtilsTest {
 		}
 	}
 
-	@Nested
-	@DisplayName("File rename and replace tests")
-	class FileRenameAndReplaceTests {
-
-		@Test
-		@DisplayName("Should rename file successfully when target does not exist")
-		void shouldRenameFileSuccessfullyWhenTargetDoesNotExist() throws IOException {
-			Path sourceFile = FileUtilsTest.this.directoryTest.resolve("sourceFile.txt");
-			Path targetFile = FileUtilsTest.this.directoryTest.resolve("targetFile.txt");
-			Files.write(sourceFile, "Source content".getBytes(), StandardOpenOption.CREATE);
-
-			FileUtils.renameOrReplaceFile(sourceFile, targetFile);
-
-			assertFalse(Files.exists(sourceFile));
-			assertTrue(Files.exists(targetFile));
-			assertEquals("Source content", Files.readString(targetFile));
-		}
-
-		@Test
-		@DisplayName("Should replace existing target file")
-		void shouldReplaceExistingTargetFile() throws IOException {
-			Path sourceFile = FileUtilsTest.this.directoryTest.resolve("sourceFile.txt");
-			Path targetFile = FileUtilsTest.this.directoryTest.resolve("targetFile.txt");
-			Files.write(sourceFile, "Source content".getBytes(), StandardOpenOption.CREATE);
-			Files.write(targetFile, "Target content".getBytes(), StandardOpenOption.CREATE);
-
-			FileUtils.renameOrReplaceFile(sourceFile, targetFile);
-
-			assertFalse(Files.exists(sourceFile));
-			assertTrue(Files.exists(targetFile));
-			assertEquals("Source content", Files.readString(targetFile));
-		}
-
-		@Test
-		@DisplayName("Should handle source file not existing")
-		void shouldHandleSourceFileNotExisting() {
-			Path sourceFile = FileUtilsTest.this.directoryTest.resolve("nonExistentSourceFile.txt");
-			Path targetFile = FileUtilsTest.this.directoryTest.resolve("targetFile.txt");
-
-			assertThrows(UnexpectedIOException.class, () -> FileUtils.renameOrReplaceFile(sourceFile, targetFile));
-		}
-	}
-
 	/**
 	 * Covers {@link FileUtils#rewriteTargetFileAtomically(Path, Path)}, which replaces a file in one atomic rename or
 	 * not at all.
@@ -476,35 +431,6 @@ class FileUtilsTest {
 			assertThrows(UnexpectedIOException.class, () -> FileUtils.syncDirectory(missingDirectory));
 		}
 
-	}
-
-	@Nested
-	@DisplayName("File metadata tests")
-	class FileMetadataTests {
-
-		@Test
-		@DisplayName("Should get last modified time when file exists")
-		void shouldGetLastModifiedTimeWhenFileExists() {
-			Path testFile = FileUtilsTest.this.directoryTest.resolve("testFile.txt");
-			try {
-				Files.write(testFile, "test content".getBytes(), StandardOpenOption.CREATE);
-				Optional<OffsetDateTime> lastModifiedTimeOpt = FileUtils.getFileLastModifiedTime(testFile);
-				assertTrue(lastModifiedTimeOpt.isPresent());
-				OffsetDateTime lastModifiedTime = lastModifiedTimeOpt.get();
-				OffsetDateTime now = OffsetDateTime.now();
-				assertTrue(now.isAfter(lastModifiedTime) || now.isEqual(lastModifiedTime));
-			} catch (IOException e) {
-				fail("Unexpected error occurred: " + e.getMessage());
-			}
-		}
-
-		@Test
-		@DisplayName("Should return empty when file not exists")
-		void shouldReturnEmptyWhenFileNotExists() {
-			Path nonExistentFile = FileUtilsTest.this.directoryTest.resolve("nonExistentFile.txt");
-			Optional<OffsetDateTime> lastModifiedTimeOpt = FileUtils.getFileLastModifiedTime(nonExistentFile);
-			assertTrue(lastModifiedTimeOpt.isEmpty());
-		}
 	}
 
 	@Nested

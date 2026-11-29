@@ -44,7 +44,6 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Optional;
@@ -149,43 +148,6 @@ public class FileUtils {
 			throw new UnexpectedIOException(
 				"Failed to delete directory: " + directory,
 				"Failed to delete directory!", ex
-			);
-		}
-	}
-
-	/**
-	 * Renames a source file to the target file name, or replaces the target file if it already exists.
-	 *
-	 * @param sourceFile the path of the source file that needs to be renamed
-	 * @param targetFile the path of the target file to rename to or replace
-	 */
-	public static void renameOrReplaceFile(@Nonnull Path sourceFile, @Nonnull Path targetFile) {
-		try {
-			Files.move(
-				sourceFile,
-				targetFile,
-				StandardCopyOption.REPLACE_EXISTING,
-				StandardCopyOption.ATOMIC_MOVE
-			);
-		} catch (AtomicMoveNotSupportedException e) {
-			try {
-				Files.move(
-					sourceFile,
-					targetFile,
-					StandardCopyOption.REPLACE_EXISTING
-				);
-			} catch (IOException fallbackException) {
-				throw new UnexpectedIOException(
-					"Failed to rename file: " + sourceFile + " to " + targetFile,
-					"Failed to rename file!",
-					fallbackException
-				);
-			}
-		} catch (IOException e) {
-			throw new UnexpectedIOException(
-				"Failed to rename file: " + sourceFile + " to " + targetFile,
-				"Failed to rename file!",
-				e
 			);
 		}
 	}
@@ -442,26 +404,6 @@ public class FileUtils {
 			.map(it -> UNSUPPORTED_FILE_NAME_CHARACTERS_PATTERN.matcher(it).replaceAll("-"))
 			.map(it -> COLLAPSE_PATTERN.matcher(it).replaceAll("-"))
 			.collect(Collectors.joining("."));
-	}
-
-	/**
-	 * Retrieves the last modified time of the specified file.
-	 *
-	 * @param pathToFile the path to the file
-	 * @return an Optional containing the last modified time of the file as an OffsetDateTime, or an empty Optional if an IOException occurs
-	 */
-	@Nonnull
-	public static Optional<OffsetDateTime> getFileLastModifiedTime(@Nonnull Path pathToFile) {
-		try {
-			return Optional.of(
-				OffsetDateTime.ofInstant(
-					Files.getLastModifiedTime(pathToFile).toInstant(),
-					OffsetDateTime.now().getOffset()
-				)
-			);
-		} catch (IOException e) {
-			return Optional.empty();
-		}
 	}
 
 	/**
