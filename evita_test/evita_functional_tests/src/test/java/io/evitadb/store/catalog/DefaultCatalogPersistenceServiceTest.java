@@ -114,6 +114,7 @@ import io.evitadb.test.TestConstants;
 import io.evitadb.test.generator.DataGenerator;
 import io.evitadb.test.utils.ReflectionUtils;
 import io.evitadb.utils.CollectionUtils;
+import io.evitadb.utils.FileUtils;
 import io.evitadb.utils.NamingConvention;
 import io.evitadb.utils.UUIDUtil;
 import org.junit.jupiter.api.AfterEach;
@@ -133,8 +134,19 @@ import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.StandardWatchEventKinds;
+import java.nio.file.WatchEvent;
+import java.nio.file.WatchKey;
+import java.nio.file.WatchService;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -145,9 +157,11 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ScheduledFuture;
@@ -183,6 +197,8 @@ import static java.util.Optional.empty;
 import static java.util.Optional.of;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -693,7 +709,7 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 			for (int i = 0; i < 12; i++) {
 				final int catalogVersion = i + 2;
 				DefaultCatalogPersistenceService.CURRENT_TIME_MILLIS.set(() -> startTime.plusHours(catalogVersion).toInstant().toEpochMilli());
-				ioService.recordBootstrap(catalogVersion, catalogName, 0, null);
+				ioService.recordBootstrap(catalogVersion, 0, null);
 
 				final File tempFile = File.createTempFile("test", ".tmp");
 				final OffHeapWithFileBackupReference walReference = OffHeapWithFileBackupReference.withFilePath(
@@ -900,7 +916,7 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 
 			for (int i = 0; i < 12; i++) {
 				final int catalogVersion = i + 2;
-				ioService.recordBootstrap(catalogVersion, catalogName, 0, null);
+				ioService.recordBootstrap(catalogVersion, 0, null);
 
 				final File tempFile = File.createTempFile("test", ".tmp");
 				final OffHeapWithFileBackupReference walReference = OffHeapWithFileBackupReference.withFilePath(
@@ -966,10 +982,10 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 			);
 
 			// version 2 is recorded twice - the second record materialises the version instead of producing it
-			ioService.recordBootstrap(1L, catalogName, 0, null);
-			ioService.recordBootstrap(2L, catalogName, 0, null);
-			ioService.recordBootstrap(2L, catalogName, 0, null);
-			ioService.recordBootstrap(3L, catalogName, 0, null);
+			ioService.recordBootstrap(1L, 0, null);
+			ioService.recordBootstrap(2L, 0, null);
+			ioService.recordBootstrap(2L, 0, null);
+			ioService.recordBootstrap(3L, 0, null);
 
 			for (final TimeFlow timeFlow : TimeFlow.values()) {
 				final PaginatedList<MaterializedVersionBlock> catalogVersions =
@@ -1002,7 +1018,7 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 			final OffsetDateTime timestamp = OffsetDateTime.now();
 			for (int i = 0; i < 12; i++) {
 				ioService.recordBootstrap(
-					i + 1, catalogName, 0,
+					i + 1, 0,
 					timestamp.plusMinutes(i).toInstant().toEpochMilli(),
 					null
 				);
@@ -1123,6 +1139,31 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 		assertTrue(catalogPath.toFile().renameTo(renamedCatalogPath.toFile()));
 
 		return renamedCatalogPath;
+	}
+
+	/**
+	 * Opens the persistence service of the given catalog with a mocked scheduler, so that no background task touches
+	 * the catalog folder behind the test's back, and a mocked export service.
+	 *
+	 * @param catalogName        name of the catalog, which is also the name of its folder
+	 * @param storageOptions     storage the catalog lives in
+	 * @param transactionOptions transaction settings of the catalog
+	 * @return the open persistence service, which the caller closes
+	 */
+	@Nonnull
+	private DefaultCatalogPersistenceService createPersistenceService(
+		@Nonnull String catalogName,
+		@Nonnull StorageOptions storageOptions,
+		@Nonnull TransactionOptions transactionOptions
+	) {
+		return new DefaultCatalogPersistenceService(
+			catalogName,
+			new CatalogFolderId(catalogName),
+			storageOptions,
+			transactionOptions,
+			Mockito.mock(Scheduler.class),
+			Mockito.mock(ExportFileService.class)
+		);
 	}
 
 	@Nonnull
@@ -1474,6 +1515,886 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 			final Pattern pattern = getCatalogDataStoreFileNamePattern("my.catalog");
 			assertTrue(pattern.matcher("my.catalog_1" + CATALOG_FILE_SUFFIX).matches());
 			assertFalse(pattern.matcher("myXcatalog_1" + CATALOG_FILE_SUFFIX).matches());
+		}
+
+	}
+
+	/**
+	 * Covers the two paths that replace the bootstrap file as a whole rather than appending to it: trimming the
+	 * records that fell below the history horizon, and the version-zero write that rewrites the file to a single
+	 * record on every warm-up publication.
+	 *
+	 * The bootstrap file is the pointer everything else on disk is reached through, so its replacement must happen in
+	 * a single rename. A move from another file store cannot be one: the JDK then deletes the target and copies the
+	 * source over it, which leaves no bootstrap file at all while it runs, and none whatsoever when the copy fails.
+	 *
+	 * The tests watch the catalog folder through a {@link WatchService}. A sentinel file created after the rewrite is
+	 * queued behind every event the rewrite caused, so once the sentinel's creation arrives the recorded events are
+	 * complete. That ordering is what the Linux (inotify) watch service provides; other platforms poll the folder, so
+	 * the observing tests are skipped there.
+	 */
+	@Nested
+	@DisplayName("Bootstrap file rewrite")
+	class BootstrapFileRewriteTest {
+		/**
+		 * Name of the file created after a rewrite to mark the end of the events it caused.
+		 */
+		private static final String SENTINEL_FILE_NAME = "sentinel";
+		/**
+		 * Number of bootstrap records written before the trim: the initial version-zero record plus versions 1 to 12.
+		 */
+		private static final int RECORDED_VERSIONS = 12;
+		/**
+		 * First catalog version the trim keeps.
+		 */
+		private static final long FIRST_VERSION_KEPT = 4L;
+		/**
+		 * Number of bootstrap records the trim keeps: versions 4 to 12.
+		 */
+		private static final int RECORDS_KEPT = 9;
+
+		/**
+		 * Storage directory a test created outside the test directory, which the shared clean-up never reaches.
+		 */
+		@Nullable private Path foreignStoreDirectory;
+
+		/**
+		 * Deletes the storage directory a test created outside the test directory, if it created one.
+		 */
+		@AfterEach
+		void removeForeignStoreDirectory() {
+			if (this.foreignStoreDirectory != null) {
+				FileUtils.deleteDirectory(this.foreignStoreDirectory);
+			}
+		}
+
+		/**
+		 * Runs both rewrite paths with the storage on `/dev/shm` - another file store than `java.io.tmpdir` - which is
+		 * the layout of every deployment that mounts its data directory separately, and checks that neither of them
+		 * ever removes the published bootstrap file.
+		 *
+		 * @throws IOException          when the storage directory cannot be created or the folder cannot be watched
+		 * @throws InterruptedException when interrupted while waiting for the folder events
+		 */
+		@Test
+		@DisplayName("never removes the published bootstrap file, even with storage on another store than the temp dir")
+		void shouldNeverRemoveBootstrapFileWhileRewritingIt() throws IOException, InterruptedException {
+			assumeLinuxWatchService();
+			final Path sharedMemory = Path.of("/dev/shm");
+			assumeTrue(
+				Files.isDirectory(sharedMemory) && Files.isWritable(sharedMemory),
+				"`/dev/shm` must be a writable directory"
+			);
+			assumeFalse(
+				Files.getFileStore(sharedMemory)
+					.equals(Files.getFileStore(Path.of(System.getProperty("java.io.tmpdir")))),
+				"`/dev/shm` must lie on another file store than `java.io.tmpdir`"
+			);
+			this.foreignStoreDirectory = Files.createTempDirectory(sharedMemory, "bootstrapRewrite");
+			// syncing on: it costs nothing on tmpfs, and it runs every sync the rewrite performs
+			final StorageOptions storageOptions = StorageOptions.builder(getStorageOptions())
+				.storageDirectory(this.foreignStoreDirectory)
+				.workDirectory(this.foreignStoreDirectory)
+				.syncWrites(true)
+				.build();
+
+			final List<FolderEvent> trimEvents = observeTrim(storageOptions, "trimmedCatalog");
+			final List<FolderEvent> warmUpEvents = observeWarmUpPublication(storageOptions, "warmingUpCatalog");
+
+			assertAll(
+				() -> assertNeverRemoved(trimEvents, getCatalogBootstrapFileName("trimmedCatalog")),
+				() -> assertNeverRemoved(warmUpEvents, getCatalogBootstrapFileName("warmingUpCatalog"))
+			);
+		}
+
+		/**
+		 * Runs both rewrite paths on the default test storage, a single file store on which any rename is atomic, and
+		 * checks where the replacement comes from: it must be renamed in from a file staged in the catalog folder.
+		 *
+		 * @throws IOException          when the folder cannot be watched
+		 * @throws InterruptedException when interrupted while waiting for the folder events
+		 */
+		@Test
+		@DisplayName("stages the replacement inside the catalog folder and renames it into place")
+		void shouldStageBootstrapRewriteInsideCatalogFolder() throws IOException, InterruptedException {
+			assumeLinuxWatchService();
+			final StorageOptions storageOptions = getStorageOptions();
+
+			final List<FolderEvent> trimEvents = observeTrim(storageOptions, "stagedTrim");
+			final List<FolderEvent> warmUpEvents = observeWarmUpPublication(storageOptions, "stagedWarmUp");
+
+			assertAll(
+				() -> assertReplacedByRenameWithinFolder(trimEvents, getCatalogBootstrapFileName("stagedTrim")),
+				() -> assertReplacedByRenameWithinFolder(warmUpEvents, getCatalogBootstrapFileName("stagedWarmUp"))
+			);
+		}
+
+		/**
+		 * Plants a staged file of garbage, as a rewrite that died before its rename leaves it, and checks that the
+		 * next trim produces a bootstrap file holding exactly the records it kept.
+		 *
+		 * @throws IOException when the leftover cannot be planted or the bootstrap file cannot be measured
+		 */
+		@Test
+		@DisplayName("discards a staged replacement that a rewrite which never finished left behind")
+		void shouldDiscardLeftoverStagedRewrite() throws IOException {
+			final String catalogName = "leftoverStagedRewrite";
+			try (final DefaultCatalogPersistenceService ioService = createServiceWithRecordedVersions(
+				getStorageOptions(), catalogName
+			)) {
+				final Path catalogFolder = ioService.getCatalogStoragePath();
+				final Path bootstrapFile = catalogFolder.resolve(getCatalogBootstrapFileName(catalogName));
+				final Path stagedFile = catalogFolder.resolve(getCatalogBootstrapFileName(catalogName) + ".tmp");
+				// the staged file is written by appending, so a leftover kept in place would sit in front of the new
+				// records and push every one of them off its fixed-size slot
+				Files.write(stagedFile, new byte[77]);
+
+				ioService.trimBootstrapFile(FIRST_VERSION_KEPT);
+
+				assertAll(
+					() -> assertEquals(
+						(long) RECORDS_KEPT * CatalogBootstrap.BOOTSTRAP_RECORD_SIZE, Files.size(bootstrapFile),
+						"The trimmed bootstrap file must hold exactly the records the trim kept!"
+					),
+					() -> assertEquals(
+						RECORDS_KEPT,
+						ioService.getCatalogVersions(TimeFlow.FROM_OLDEST_TO_NEWEST, 1, 20).getTotalRecordCount()
+					),
+					// proves the planted file sat where the rewrite stages, so the two checks above saw it
+					() -> assertFalse(Files.exists(stagedFile), "The staged file must have been renamed into place!")
+				);
+			}
+		}
+
+		/**
+		 * Makes a trim fail before its rename - a bootstrap record that fails its checksum stops the copy after the
+		 * staged file was opened - and checks that the staged file is not left open behind the failure. The staged file
+		 * has one fixed name, so a handle left open would make every later rewrite's delete-first fail wherever an open
+		 * file cannot be deleted. On Linux the leak shows in the open file descriptors of the process.
+		 *
+		 * @throws IOException when the bootstrap file or the descriptor folder cannot be read or written
+		 */
+		@Test
+		@DisplayName("closes the staged file when the rewrite fails before its rename, and only that one")
+		void shouldCloseStagedFileWhenRewriteFailsBeforeRename() throws IOException {
+			final Path openDescriptors = Path.of("/proc/self/fd");
+			assumeTrue(Files.isDirectory(openDescriptors), "the open files of the process are listed only on Linux");
+			final String catalogName = "failedStagedRewrite";
+			try (final DefaultCatalogPersistenceService ioService = createServiceWithRecordedVersions(
+				getStorageOptions(), catalogName
+			)) {
+				// the kernel names an open file by its real path, without the links a temp directory may sit behind
+				final Path catalogFolder = ioService.getCatalogStoragePath().toRealPath();
+				final Path bootstrapFile = catalogFolder.resolve(getCatalogBootstrapFileName(catalogName));
+				final Path stagedFile = catalogFolder.resolve(getCatalogBootstrapFileName(catalogName) + ".tmp");
+				// precondition - the listing sees this service's files: the live writer holds the bootstrap file open
+				assertTrue(
+					listOpenFiles(openDescriptors).contains(bootstrapFile),
+					"The live bootstrap writer must show among the open files, or the check below sees nothing!"
+				);
+				flipByte(
+					bootstrapFile,
+					CatalogBootstrap.getPositionForRecord(2) + CatalogBootstrap.BOOTSTRAP_RECORD_SIZE / 2
+				);
+				final byte[] publishedBefore = Files.readAllBytes(bootstrapFile);
+
+				assertThrows(UnexpectedIOException.class, () -> ioService.trimBootstrapFile(FIRST_VERSION_KEPT));
+
+				final List<Path> openFiles = listOpenFiles(openDescriptors);
+				assertAll(
+					() -> assertArrayEquals(
+						publishedBefore, Files.readAllBytes(bootstrapFile),
+						"A rewrite failing before its rename must leave the published file as it was!"
+					),
+					() -> assertFalse(
+						openFiles.contains(stagedFile),
+						"The staged file must be closed when the rewrite fails before its rename!"
+					),
+					// only the staged handle is the failed rewrite's own - the live writer must stay usable
+					() -> assertTrue(openFiles.contains(bootstrapFile), "The live bootstrap writer must stay open!")
+				);
+			}
+		}
+
+		/**
+		 * Lists the files the process holds open, as the kernel names them in its descriptor folder.
+		 *
+		 * @param openDescriptors the descriptor folder of this process
+		 * @return the paths the open descriptors point at
+		 * @throws IOException when the descriptor folder cannot be listed
+		 */
+		@Nonnull
+		private List<Path> listOpenFiles(@Nonnull Path openDescriptors) throws IOException {
+			final List<Path> openFiles = new ArrayList<>(256);
+			try (final DirectoryStream<Path> descriptors = Files.newDirectoryStream(openDescriptors)) {
+				for (final Path descriptor : descriptors) {
+					try {
+						openFiles.add(Files.readSymbolicLink(descriptor));
+					} catch (IOException closedMeanwhile) {
+						// a descriptor closed between the listing and the read - the listing's own among them
+					}
+				}
+			}
+			return openFiles;
+		}
+
+		/**
+		 * Inverts one byte of the file in place, which makes the record holding it fail its checksum.
+		 *
+		 * @param file     the file to damage
+		 * @param position the position of the byte to invert
+		 * @throws IOException when the file cannot be read or written
+		 */
+		private void flipByte(@Nonnull Path file, long position) throws IOException {
+			try (
+				final FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE)
+			) {
+				final ByteBuffer buffer = ByteBuffer.allocate(1);
+				channel.read(buffer, position);
+				final byte original = buffer.get(0);
+				buffer.clear();
+				buffer.put((byte) ~original).flip();
+				channel.write(buffer, position);
+			}
+		}
+
+		/**
+		 * Plants a staged file next to a file the purge does not know, and checks that the purge removes the latter
+		 * and keeps the former.
+		 *
+		 * @throws IOException when the files cannot be planted
+		 */
+		@Test
+		@DisplayName("keeps a staged replacement out of the obsolete-file purge")
+		void shouldKeepStagedRewriteWhenPurgingObsoleteFiles() throws IOException {
+			final String catalogName = "purgedStagedRewrite";
+			try (final DefaultCatalogPersistenceService ioService = createServiceWithRecordedVersions(
+				getStorageOptions(), catalogName
+			)) {
+				final Path catalogFolder = ioService.getCatalogStoragePath();
+				// the purge runs at every catalog load, concurrently with the trim the load schedules: deleting the
+				// staged file under that trim would fail its rename after the published file's handle was closed
+				final Path stagedFile = Files.createFile(
+					catalogFolder.resolve(getCatalogBootstrapFileName(catalogName) + ".tmp")
+				);
+				final Path strayFile = Files.createFile(catalogFolder.resolve("stray.bin"));
+
+				ioService.purgeAllObsoleteFiles();
+
+				assertAll(
+					// the purge swallows its own failures, so only a file it did remove proves its filter ran
+					() -> assertFalse(Files.exists(strayFile), "The purge must remove a file it does not know!"),
+					() -> assertTrue(Files.exists(stagedFile), "The purge must not remove the staged bootstrap file!")
+				);
+			}
+		}
+
+		/**
+		 * Creates a catalog in the passed storage and appends bootstrap records for versions 1 to
+		 * {@link #RECORDED_VERSIONS}, one minute apart, behind the initial version-zero record.
+		 *
+		 * @param storageOptions storage the catalog is created in
+		 * @param catalogName    name of the catalog, which is also the name of its folder
+		 * @return the open persistence service of the catalog
+		 */
+		@Nonnull
+		private DefaultCatalogPersistenceService createServiceWithRecordedVersions(
+			@Nonnull StorageOptions storageOptions,
+			@Nonnull String catalogName
+		) {
+			// the scheduler is mocked so that nothing rewrites the bootstrap file behind the test's back
+			final DefaultCatalogPersistenceService ioService =
+				createPersistenceService(catalogName, storageOptions, getTransactionOptions());
+			final long timestamp = OffsetDateTime.now().toInstant().toEpochMilli();
+			for (int i = 1; i <= RECORDED_VERSIONS; i++) {
+				ioService.recordBootstrap(i, 0, timestamp + TimeUnit.MINUTES.toMillis(i), null);
+			}
+			return ioService;
+		}
+
+		/**
+		 * Observes the catalog folder while the bootstrap file of a catalog with recorded history is trimmed.
+		 *
+		 * @param storageOptions storage the catalog is created in
+		 * @param catalogName    name of the catalog, which is also the name of its folder
+		 * @return the entries created in and removed from the folder by the trim, in the order they were reported
+		 * @throws IOException          when the folder cannot be watched
+		 * @throws InterruptedException when interrupted while waiting for the events
+		 */
+		@Nonnull
+		private List<FolderEvent> observeTrim(
+			@Nonnull StorageOptions storageOptions,
+			@Nonnull String catalogName
+		) throws IOException, InterruptedException {
+			try (final DefaultCatalogPersistenceService ioService = createServiceWithRecordedVersions(
+				storageOptions, catalogName
+			)) {
+				final List<FolderEvent> events = recordFolderEvents(
+					ioService.getCatalogStoragePath(), () -> ioService.trimBootstrapFile(FIRST_VERSION_KEPT)
+				);
+				// the observation means something only if the trim really replaced the file
+				assertEquals(
+					RECORDS_KEPT,
+					ioService.getCatalogVersions(TimeFlow.FROM_OLDEST_TO_NEWEST, 1, 20).getTotalRecordCount()
+				);
+				return events;
+			}
+		}
+
+		/**
+		 * Observes the catalog folder while a warming-up catalog publishes its state, which rewrites the bootstrap
+		 * file to a single version-zero record.
+		 *
+		 * @param storageOptions storage the catalog is created in
+		 * @param catalogName    name of the catalog, which is also the name of its folder
+		 * @return the entries created in and removed from the folder by the publication, in the order reported
+		 * @throws IOException          when the folder cannot be watched
+		 * @throws InterruptedException when interrupted while waiting for the events
+		 */
+		@Nonnull
+		private List<FolderEvent> observeWarmUpPublication(
+			@Nonnull StorageOptions storageOptions,
+			@Nonnull String catalogName
+		) throws IOException, InterruptedException {
+			try (
+				final DefaultCatalogPersistenceService ioService =
+					createPersistenceService(catalogName, storageOptions, getTransactionOptions())
+			) {
+				return recordFolderEvents(
+					ioService.getCatalogStoragePath(),
+					() -> ioService.storeHeader(
+						UUIDUtil.randomUUID(), CatalogState.WARMING_UP, 0L, 0, null, Collections.emptyList(),
+						new WarmUpDataStoreMemoryBuffer(ioService.getStoragePartPersistenceService(0L))
+					)
+				);
+			}
+		}
+
+		/**
+		 * Runs the rewrite and collects every entry created in or removed from the folder while it ran.
+		 *
+		 * A rename within the folder is reported as the source being removed and the target being created, back to
+		 * back; a rename into the folder from elsewhere only as the target being created.
+		 *
+		 * @param folder  folder to watch
+		 * @param rewrite the rewrite to observe, run synchronously
+		 * @return the reported events in the order the kernel queued them, the sentinel's own creation excluded
+		 * @throws IOException          when the folder cannot be watched
+		 * @throws InterruptedException when interrupted while waiting for the events
+		 */
+		@Nonnull
+		private List<FolderEvent> recordFolderEvents(
+			@Nonnull Path folder,
+			@Nonnull Runnable rewrite
+		) throws IOException, InterruptedException {
+			try (final WatchService watchService = folder.getFileSystem().newWatchService()) {
+				folder.register(
+					watchService, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_DELETE
+				);
+				rewrite.run();
+				final Path sentinel = Files.createFile(folder.resolve(SENTINEL_FILE_NAME));
+				try {
+					final List<FolderEvent> events = new ArrayList<>(8);
+					while (true) {
+						// a hang guard only: the sentinel already exists, so its event is on its way
+						final WatchKey key = watchService.poll(30, TimeUnit.SECONDS);
+						assertNotNull(key, "The creation of the sentinel was never reported! Events so far: " + events);
+						for (final WatchEvent<?> event : key.pollEvents()) {
+							assertNotEquals(
+								StandardWatchEventKinds.OVERFLOW, event.kind(),
+								"The watch service dropped events, the record is incomplete: " + events
+							);
+							final String name = String.valueOf(event.context());
+							if (
+								event.kind() == StandardWatchEventKinds.ENTRY_CREATE
+									&& SENTINEL_FILE_NAME.equals(name)
+							) {
+								return events;
+							}
+							// the watch service folds identical consecutive events into one with a count
+							for (int i = 0; i < event.count(); i++) {
+								events.add(new FolderEvent(event.kind(), name));
+							}
+						}
+						key.reset();
+					}
+				} finally {
+					Files.deleteIfExists(sentinel);
+				}
+			}
+		}
+
+		/**
+		 * Asserts that the rewrite replaced the bootstrap file without the file ever being removed.
+		 *
+		 * @param events            events reported for the catalog folder during the rewrite
+		 * @param bootstrapFileName name of the catalog's bootstrap file
+		 */
+		private void assertNeverRemoved(@Nonnull List<FolderEvent> events, @Nonnull String bootstrapFileName) {
+			assertTrue(
+				events.contains(new FolderEvent(StandardWatchEventKinds.ENTRY_CREATE, bootstrapFileName)),
+				"The bootstrap file `" + bootstrapFileName + "` was never replaced, so nothing was observed: " + events
+			);
+			assertFalse(
+				events.contains(new FolderEvent(StandardWatchEventKinds.ENTRY_DELETE, bootstrapFileName)),
+				"The published bootstrap file `" + bootstrapFileName + "` was removed while it was being rewritten: " +
+					events
+			);
+		}
+
+		/**
+		 * Asserts that the replacement of the bootstrap file arrived by a rename of a file staged in the same folder:
+		 * its creation directly follows the removal of a sibling that the rewrite created earlier.
+		 *
+		 * @param events            events reported for the catalog folder during the rewrite
+		 * @param bootstrapFileName name of the catalog's bootstrap file
+		 */
+		private void assertReplacedByRenameWithinFolder(
+			@Nonnull List<FolderEvent> events,
+			@Nonnull String bootstrapFileName
+		) {
+			final int arrival = events.lastIndexOf(
+				new FolderEvent(StandardWatchEventKinds.ENTRY_CREATE, bootstrapFileName)
+			);
+			assertTrue(
+				arrival >= 0,
+				"The bootstrap file `" + bootstrapFileName + "` was never replaced, so nothing was observed: " + events
+			);
+			final FolderEvent departure = arrival > 0 ? events.get(arrival - 1) : null;
+			assertTrue(
+				departure != null
+					&& departure.kind() == StandardWatchEventKinds.ENTRY_DELETE
+					&& !bootstrapFileName.equals(departure.name())
+					&& events.subList(0, arrival - 1)
+					.contains(new FolderEvent(StandardWatchEventKinds.ENTRY_CREATE, departure.name())),
+				"The replacement of `" + bootstrapFileName + "` must be renamed in from a file staged in the same " +
+					"folder, but the folder reported: " + events
+			);
+		}
+
+		/**
+		 * Skips the test unless the watch service reports events in the order the system calls ran, which only the
+		 * Linux one guarantees.
+		 */
+		private void assumeLinuxWatchService() {
+			assumeTrue(
+				System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("linux"),
+				"the observation relies on the Linux watch service, which reports events in system call order"
+			);
+		}
+
+		/**
+		 * One entry created in or removed from the watched folder.
+		 *
+		 * @param kind {@link StandardWatchEventKinds#ENTRY_CREATE} or {@link StandardWatchEventKinds#ENTRY_DELETE}
+		 * @param name name of the entry, relative to the folder
+		 */
+		private record FolderEvent(
+			@Nonnull WatchEvent.Kind<?> kind,
+			@Nonnull String name
+		) {
+
+			/**
+			 * Renders the event the way failure messages list it.
+			 *
+			 * @return the kind and the entry name, for example `ENTRY_CREATE catalog.boot`
+			 */
+			@Nonnull
+			@Override
+			public String toString() {
+				return this.kind.name() + " " + this.name;
+			}
+
+		}
+
+	}
+
+	/**
+	 * Covers a bootstrap rewrite whose rename succeeds while the folder sync that makes the rename durable fails.
+	 *
+	 * Once the rename has happened, the new record is the one every reader and every reload sees, so a failed sync can
+	 * no longer refuse publication. What it must still refuse is the confirm phase: until the folder is synced, a
+	 * power loss may bring the previous bootstrap file back, and that file names the data files the parked retirements
+	 * would delete.
+	 *
+	 * The failure needs no seam in the code under test. On POSIX a folder with mode `0300` - write and search, but no
+	 * read - still lets its owner create, rename and delete entries by name, while opening the folder itself, which is
+	 * how it is synced, is refused. Root is not bound by the mode, so each test checks that the folder really cannot be
+	 * opened and is skipped otherwise.
+	 */
+	@Nested
+	@DisplayName("Bootstrap rewrite in a folder that cannot be synced")
+	class UnsyncableFolderTest {
+		/**
+		 * Mode `0300`: entries may be created, renamed and deleted by name, but the folder itself cannot be opened.
+		 */
+		private static final Set<PosixFilePermission> WRITE_AND_SEARCH_ONLY =
+			PosixFilePermissions.fromString("-wx------");
+		/**
+		 * Name the relabel tests give the catalog. The folder's files keep the prefix they carry, so after the relabel
+		 * the catalog's name and its storage prefix differ.
+		 */
+		private static final String RELABELLED_CATALOG = "relabelledCatalog";
+		/**
+		 * Schema of the catalog under its relabelled name.
+		 */
+		private static final CatalogSchema RELABELLED_CATALOG_SCHEMA = CatalogSchema._internalBuild(
+			RELABELLED_CATALOG, NamingConvention.generate(RELABELLED_CATALOG), null,
+			EnumSet.allOf(CatalogEvolutionMode.class), EmptyEntitySchemaAccessor.INSTANCE
+		);
+
+		/**
+		 * Publishes a warm-up record while the folder cannot be synced, then an append on top of it, and finally a
+		 * record once the folder can be synced again. The file the warm-up record superseded must survive the first two
+		 * and be released by the third.
+		 *
+		 * @throws IOException when the folder permissions or the files cannot be read or changed
+		 */
+		@Test
+		@DisplayName("publishes a warm-up record whose folder sync fails, and deletes nothing until a sync succeeds")
+		void shouldPublishWarmUpRecordAndKeepRetiredFileUntilFolderSyncSucceeds() throws IOException {
+			final StorageOptions storageOptions = eagerCompactionStorageOptions(
+				false, StorageOptions.DEFAULT_TIME_TRAVEL_SIZE_LIMIT_BYTES
+			);
+			final TransactionOptions transactionOptions = eagerCheckpointTransactionOptions();
+			final StorageSettings storageSettings = new StorageSettings(storageOptions, transactionOptions);
+			try (
+				final DefaultCatalogPersistenceService ioService =
+					createPersistenceService(TEST_CATALOG, storageOptions, transactionOptions)
+			) {
+				final UUID catalogId = UUIDUtil.randomUUID();
+				final Path catalogFolder = ioService.getCatalogStoragePath();
+				final Path bootstrapFile = catalogFolder.resolve(getCatalogBootstrapFileName(TEST_CATALOG));
+				publishWarmUpState(ioService, catalogId);
+				final int fileIndexBefore = deserializeCatalogBootstrapRecord(storageSettings, bootstrapFile, 0)
+					.catalogFileIndex();
+				final Path retiredFile = catalogFolder.resolve(
+					CatalogPersistenceService.getCatalogDataStoreFileName(TEST_CATALOG, fileIndexBefore)
+				);
+				assertTrue(Files.exists(retiredFile), "The published catalog data file must exist before the test!");
+
+				final Set<PosixFilePermission> originalPermissions = takeReadPermissionAway(catalogFolder);
+				try {
+					// a warm-up flush compacts the catalog data file, which retires the file above, and rewrites the
+					// bootstrap file - the rename succeeds, the folder sync after it does not
+					assertDoesNotThrow(
+						() -> publishWarmUpState(ioService, catalogId),
+						"A folder sync failing after the rename must not fail a publication that has already happened!"
+					);
+					final CatalogBootstrap published =
+						deserializeCatalogBootstrapRecord(storageSettings, bootstrapFile, 0);
+					assertAll(
+						() -> assertEquals(
+							1, CatalogBootstrap.getRecordCount(Files.size(bootstrapFile)),
+							"The warm-up rewrite must have left exactly its own record!"
+						),
+						// proves the flush compacted, so the file above really was retired and parked
+						() -> assertEquals(fileIndexBefore + 1, published.catalogFileIndex()),
+						() -> assertTrue(
+							Files.exists(retiredFile),
+							"A retired file must be kept while the rename that superseded it may still be lost!"
+						)
+					);
+
+					// go-live appends into the renamed file; its confirm phase retries the owed sync, which still fails
+					assertDoesNotThrow(() -> ioService.goLive(1L));
+					assertTrue(
+						Files.exists(retiredFile),
+						"An append must not delete behind a rename whose folder sync is still owed!"
+					);
+				} finally {
+					Files.setPosixFilePermissions(catalogFolder, originalPermissions);
+				}
+
+				// the next publication can sync the folder again, which pays the owed sync and releases what waited
+				ioService.getStoragePartPersistenceService(2L)
+					.putStoragePart(2L, new CatalogSchemaStoragePart(CATALOG_SCHEMA));
+				ioService.storeHeader(
+					catalogId, CatalogState.ALIVE, 2L, 1, null, Collections.emptyList(),
+					new WarmUpDataStoreMemoryBuffer(ioService.getStoragePartPersistenceService(2L))
+				);
+				assertFalse(
+					Files.exists(retiredFile),
+					"Once the folder sync succeeds, the retirement parked behind it must be released!"
+				);
+			}
+		}
+
+		/**
+		 * Advances the history horizon while the folder cannot be synced, so the trim renames its replacement into
+		 * place and then fails. The purge that follows the trim must not run, and a retry with a syncable folder must
+		 * complete both. The retry is the decisive check: had the failed step recorded the horizon or the purge, the
+		 * retry would find nothing left to do and every generation would stay on disk.
+		 *
+		 * @throws IOException when the folder permissions or the files cannot be read or changed
+		 */
+		@Test
+		@DisplayName("skips the history purge behind a trim whose folder sync fails, and completes both on a retry")
+		void shouldSkipHistoryPurgeWhenFolderSyncFailsAfterTrim() throws IOException {
+			final StorageOptions storageOptions = eagerCompactionStorageOptions(
+				true, StorageOptions.DEFAULT_TIME_TRAVEL_SIZE_LIMIT_BYTES
+			);
+			final TransactionOptions transactionOptions = eagerCheckpointTransactionOptions();
+			final StorageSettings storageSettings = new StorageSettings(storageOptions, transactionOptions);
+			try (
+				final DefaultCatalogPersistenceService ioService =
+					createPersistenceService(TEST_CATALOG, storageOptions, transactionOptions)
+			) {
+				writeSeveralGenerations(ioService);
+				final Path catalogFolder = ioService.getCatalogStoragePath();
+				final Path bootstrapFile = catalogFolder.resolve(getCatalogBootstrapFileName(TEST_CATALOG));
+				final List<File> generations = listCatalogDataFiles();
+				// precondition - with time travel on, every compaction left its predecessor behind as history, which
+				// is what the purge would reclaim; without it "the purge did not run" would hold vacuously
+				assertTrue(
+					generations.size() > 2,
+					"expected several catalog data files to accumulate, got " + generations.size()
+				);
+				final long lastVersion = ioService.getLastCatalogVersion();
+
+				final Set<PosixFilePermission> originalPermissions = takeReadPermissionAway(catalogFolder);
+				try {
+					assertThrows(UnexpectedIOException.class, () -> ioService.advanceHistoryHorizon(lastVersion));
+					assertAll(
+						// the trim itself was published: only the record of the kept version is left
+						() -> assertEquals(1, CatalogBootstrap.getRecordCount(Files.size(bootstrapFile))),
+						() -> assertEquals(
+							lastVersion,
+							deserializeCatalogBootstrapRecord(storageSettings, bootstrapFile, 0).catalogVersion()
+						),
+						// every generation is still on disk - but a purge would leave them too: it lists the folder,
+						// which it cannot read, and deletes nothing. The retry below proves that no purge was recorded
+						() -> assertTrue(
+							generations.stream().allMatch(File::exists),
+							"The history purge must not run behind a trim whose folder sync failed!"
+						)
+					);
+				} finally {
+					Files.setPosixFilePermissions(catalogFolder, originalPermissions);
+				}
+
+				// a step that had recorded its progress would make this a no-op and leave every generation behind
+				assertDoesNotThrow(() -> ioService.advanceHistoryHorizon(lastVersion));
+				final List<File> remaining = listCatalogDataFiles();
+				assertEquals(
+					List.of(generations.getLast().getName()),
+					remaining.stream().map(File::getName).toList(),
+					"The retry must purge every generation the trimmed bootstrap file no longer reaches!"
+				);
+			}
+		}
+
+		/**
+		 * Relabels a warming-up catalog while its folder cannot be synced, and takes it live on the service the relabel
+		 * opened. The relabel's rewrite leaves the folder sync owed in the service it replaces, and the go-live retires
+		 * the file the relabel record names - so that file must survive until the new service has paid the debt.
+		 * Closing the new service right away tells withheld from released: it drops its parked retirements unrun, but
+		 * purges whatever it already handed over.
+		 *
+		 * @throws IOException when the folder permissions or the files cannot be read or changed
+		 */
+		@Test
+		@DisplayName("keeps the file a relabel record names while the replaced service still owes the folder sync")
+		void shouldKeepFileTheRelabelRecordNamesWhileReplacedServiceOwesFolderSync() throws IOException {
+			final StorageOptions storageOptions = eagerCompactionStorageOptions(
+				false, StorageOptions.DEFAULT_TIME_TRAVEL_SIZE_LIMIT_BYTES
+			);
+			final TransactionOptions transactionOptions = eagerCheckpointTransactionOptions();
+			try (
+				final DefaultCatalogPersistenceService ioService =
+					createPersistenceService(TEST_CATALOG, storageOptions, transactionOptions)
+			) {
+				publishWarmUpState(ioService, UUIDUtil.randomUUID());
+				final RelabelledCatalog relabelled = relabelAndGoLiveWhileFolderCannotBeSynced(
+					ioService, new StorageSettings(storageOptions, transactionOptions)
+				);
+
+				relabelled.service().close();
+				assertTrue(
+					Files.exists(relabelled.fileTheRelabelRecordNames()),
+					"The service a relabel opened must not release a retirement behind the rename the service it " +
+						"replaced could not sync!"
+				);
+			}
+		}
+
+		/**
+		 * The same relabel and go-live, followed by a publication once the folder can be synced again. That
+		 * publication pays the debt the new service inherited and hands the retired file over, so closing the service
+		 * then purges it.
+		 *
+		 * @throws IOException when the folder permissions or the files cannot be read or changed
+		 */
+		@Test
+		@DisplayName("releases that file once the service the relabel opened has synced the folder")
+		void shouldReleaseFileTheRelabelRecordNamesOnceFolderSyncSucceeds() throws IOException {
+			final StorageOptions storageOptions = eagerCompactionStorageOptions(
+				false, StorageOptions.DEFAULT_TIME_TRAVEL_SIZE_LIMIT_BYTES
+			);
+			final TransactionOptions transactionOptions = eagerCheckpointTransactionOptions();
+			try (
+				final DefaultCatalogPersistenceService ioService =
+					createPersistenceService(TEST_CATALOG, storageOptions, transactionOptions)
+			) {
+				final UUID catalogId = UUIDUtil.randomUUID();
+				publishWarmUpState(ioService, catalogId);
+				final RelabelledCatalog relabelled = relabelAndGoLiveWhileFolderCannotBeSynced(
+					ioService, new StorageSettings(storageOptions, transactionOptions)
+				);
+
+				try (
+					final CatalogPersistenceService<
+						LogFileRecordReference, CollectionFileReference, EntityCollectionFileHeader
+					> successor = relabelled.service()
+				) {
+					successor.getStoragePartPersistenceService(2L)
+						.putStoragePart(2L, new CatalogSchemaStoragePart(RELABELLED_CATALOG_SCHEMA));
+					successor.storeHeader(
+						catalogId, CatalogState.ALIVE, 2L, 1, null, Collections.emptyList(),
+						new WarmUpDataStoreMemoryBuffer(successor.getStoragePartPersistenceService(2L))
+					);
+				}
+				assertFalse(
+					Files.exists(relabelled.fileTheRelabelRecordNames()),
+					"Once the folder sync succeeds, the retirement the relabelled catalog parked must be released!"
+				);
+			}
+		}
+
+		/**
+		 * Relabels the warming-up catalog to {@link #RELABELLED_CATALOG} while its folder cannot be synced, then takes
+		 * it live on the service the relabel opened, still in that folder, and restores the folder's permissions.
+		 *
+		 * The folder cannot be listed either, so a service that tried to find the storage prefix by listing the folder
+		 * would see an empty one and fall back to the new catalog name - opening a second bootstrap file under it. The
+		 * folder must therefore still hold the original bootstrap file and no other.
+		 *
+		 * @param ioService       the service to relabel, with its warm-up state published at least once
+		 * @param storageSettings settings to read the bootstrap file with
+		 * @return the live service the relabel opened, and the file the relabel record names
+		 * @throws IOException when the folder permissions or the files cannot be read or changed
+		 */
+		@Nonnull
+		private RelabelledCatalog relabelAndGoLiveWhileFolderCannotBeSynced(
+			@Nonnull DefaultCatalogPersistenceService ioService,
+			@Nonnull StorageSettings storageSettings
+		) throws IOException {
+			final Path catalogFolder = ioService.getCatalogStoragePath();
+			final Path bootstrapFile = catalogFolder.resolve(getCatalogBootstrapFileName(TEST_CATALOG));
+			final Set<PosixFilePermission> originalPermissions = takeReadPermissionAway(catalogFolder);
+			final CatalogPersistenceService<
+				LogFileRecordReference, CollectionFileReference, EntityCollectionFileHeader
+			> successor;
+			final int relabelledFileIndex;
+			try {
+				// a warming-up relabel rewrites the bootstrap file at version zero; the rename succeeds and the folder
+				// sync after it fails, which the replaced service records as owed and then closes with
+				successor = assertDoesNotThrow(
+					() -> ioService.replaceWith(
+						0L,
+						RELABELLED_CATALOG,
+						NamingConvention.generate(RELABELLED_CATALOG),
+						RELABELLED_CATALOG_SCHEMA,
+						new WarmUpDataStoreMemoryBuffer(ioService.getStoragePartPersistenceService(0L)),
+						(done, total) -> {
+						}
+					)
+				);
+				relabelledFileIndex = deserializeCatalogBootstrapRecord(storageSettings, bootstrapFile, 0)
+					.catalogFileIndex();
+				assertDoesNotThrow(() -> successor.goLive(1L));
+			} finally {
+				Files.setPosixFilePermissions(catalogFolder, originalPermissions);
+			}
+			// the relabel renamed the catalog, not its files: the go-live appended to the one bootstrap file there is
+			final String[] bootstrapFiles = Objects.requireNonNull(
+				catalogFolder.toFile().list((dir, name) -> name.endsWith(CatalogPersistenceService.BOOT_FILE_SUFFIX))
+			);
+			assertArrayEquals(
+				new String[]{getCatalogBootstrapFileName(TEST_CATALOG)}, bootstrapFiles,
+				"The folder must hold exactly the bootstrap file named after its storage prefix, got " +
+					Arrays.toString(bootstrapFiles)
+			);
+			final CatalogBootstrap liveRecord = deserializeCatalogBootstrapRecord(
+				storageSettings, bootstrapFile, CatalogBootstrap.getPositionForRecord(1)
+			);
+			// proves the go-live compacted, so the file the relabel record names really was retired and parked
+			assertEquals(relabelledFileIndex + 1, liveRecord.catalogFileIndex());
+			return new RelabelledCatalog(
+				successor,
+				catalogFolder.resolve(
+					CatalogPersistenceService.getCatalogDataStoreFileName(TEST_CATALOG, relabelledFileIndex)
+				)
+			);
+		}
+
+		/**
+		 * The service a relabel opened, and the file the relabel record names.
+		 *
+		 * @param service                   the live service the relabel opened
+		 * @param fileTheRelabelRecordNames the catalog data file the relabel record names, retired by the go-live
+		 */
+		private record RelabelledCatalog(
+			@Nonnull CatalogPersistenceService<
+				LogFileRecordReference, CollectionFileReference, EntityCollectionFileHeader
+			> service,
+			@Nonnull Path fileTheRelabelRecordNames
+		) {
+		}
+
+		/**
+		 * Publishes the warm-up state the way a warm-up flush does: rewrites the catalog schema part, which leaves its
+		 * previous copy as waste, and stores the header at version zero.
+		 *
+		 * @param ioService the service under test
+		 * @param catalogId identifier of the catalog, the same on every flush
+		 */
+		private void publishWarmUpState(@Nonnull DefaultCatalogPersistenceService ioService, @Nonnull UUID catalogId) {
+			ioService.getStoragePartPersistenceService(0L)
+				.putStoragePart(0L, new CatalogSchemaStoragePart(CATALOG_SCHEMA));
+			ioService.storeHeader(
+				catalogId, CatalogState.WARMING_UP, 0L, 1, null, Collections.emptyList(),
+				new WarmUpDataStoreMemoryBuffer(ioService.getStoragePartPersistenceService(0L))
+			);
+		}
+
+		/**
+		 * Takes the read permission away from the folder, leaving write and search, and skips the test unless the
+		 * folder then really cannot be opened.
+		 *
+		 * @param folder the folder to restrict
+		 * @return the permissions to restore afterwards
+		 * @throws IOException when the permissions cannot be read or changed
+		 */
+		@Nonnull
+		private Set<PosixFilePermission> takeReadPermissionAway(@Nonnull Path folder) throws IOException {
+			assumeTrue(
+				Files.getFileStore(folder).supportsFileAttributeView(PosixFileAttributeView.class),
+				"POSIX permissions are needed to make a folder impossible to open"
+			);
+			final Set<PosixFilePermission> originalPermissions = Files.getPosixFilePermissions(folder);
+			Files.setPosixFilePermissions(folder, WRITE_AND_SEARCH_ONLY);
+			// checked directly, the way the folder sync opens it - inferring it from the user name proves nothing
+			final boolean stillOpens = canBeOpened(folder);
+			if (stillOpens) {
+				Files.setPosixFilePermissions(folder, originalPermissions);
+			}
+			assumeFalse(stillOpens, "the folder still opens without the read permission - running as root?");
+			return originalPermissions;
+		}
+
+		/**
+		 * Tells whether the folder can be opened the way a folder sync opens it.
+		 *
+		 * @param folder the folder to open
+		 * @return true when a read channel on the folder could be opened
+		 */
+		private boolean canBeOpened(@Nonnull Path folder) {
+			try (final FileChannel ignored = FileChannel.open(folder, StandardOpenOption.READ)) {
+				return true;
+			} catch (IOException e) {
+				return false;
+			}
 		}
 
 	}

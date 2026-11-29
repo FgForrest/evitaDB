@@ -51,6 +51,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -210,7 +211,7 @@ public class ExportFileService implements ExportService {
 			null,
 			"Export file service purging task",
 			scheduler,
-			this::purgeFiles,
+			this::purgeFilesLoggingFailure,
 			5, TimeUnit.MINUTES
 		);
 		this.purgeTask.schedule();
@@ -359,12 +360,18 @@ public class ExportFileService implements ExportService {
 		}
 	}
 
+	/**
+	 * Stops the periodic purge, runs one last purge pass and releases the folder lock. A failure of the last pass is
+	 * logged rather than thrown, so that it cannot keep the lock.
+	 *
+	 * @throws UnexpectedIOException when the folder lock cannot be released
+	 */
 	@Override
 	public void close() {
 		// stop purging task
 		IOUtils.closeQuietly(this.purgeTask::close);
-		// purge old files
-		purgeFiles();
+		// purge old files - guarded, so that a failing pass cannot keep the folder lock below from being released
+		purgeFilesLoggingFailure();
 		// release folder lock
 		IOUtils.close(
 			() -> new UnexpectedIOException(
@@ -375,6 +382,17 @@ public class ExportFileService implements ExportService {
 		);
 	}
 
+	/**
+	 * Purges the exported files in three steps: the files created before the threshold, then the orphaned entries in
+	 * the export folder last modified before it, then the oldest files until the folder fits its size limit.
+	 *
+	 * A file that cannot be deleted is logged and skipped, and a file another caller deleted first counts as purged,
+	 * so that one bad file cannot keep the pass from the remaining files and from its size trim. A directory in the
+	 * export folder is left alone, because the service creates none; any other old entry the service does not list,
+	 * a symbolic link included, is unlinked.
+	 *
+	 * @param thresholdDate files strictly older than this date are removed
+	 */
 	@Override
 	public void purgeFiles(@Nonnull OffsetDateTime thresholdDate) {
 		final Set<UUID> knownFiles = new HashSet<>(this.files.size());
@@ -382,12 +400,10 @@ public class ExportFileService implements ExportService {
 			.peek(it -> knownFiles.add(it.fileId()))
 			.filter(it -> it.created().isBefore(thresholdDate))
 			.toList();
-		filesToDelete.forEach(
-			it -> {
-				log.info("Purging file, because it has been created before {}: {}", thresholdDate, it);
-				deleteFile(it.fileId());
-			}
-		);
+		for (final FileForFetch it : filesToDelete) {
+			log.info("Purging file, because it has been created before {}: {}", thresholdDate, it);
+			purgeFile(it);
+		}
 
 		// then go through the directory files, that does not have metadata file and delete all that were created before the threshold
 		try (final Stream<Path> fileStream = Files.list(this.fsOptions.getDirectory())) {
@@ -395,11 +411,10 @@ public class ExportFileService implements ExportService {
 				.map(Path::normalize)
 				.filter(it -> !getUuidFromPath(it).map(knownFiles::contains).orElse(false))
 				.filter(it -> !this.folderLock.lockFilePath().equals(it))
+				// the service creates no directories, so one here is not its to delete; a link is unlinked like a file
+				.filter(it -> !Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS))
 				.filter(it -> FileUtils.getFileLastModifiedTime(it).map(lastModifiedDate -> lastModifiedDate.isBefore(thresholdDate)).orElse(true))
-				.forEach(it -> {
-					log.info("Purging temporary file, because it has been last modified before {}: {}", thresholdDate, it);
-					FileUtils.deleteFileIfExists(it);
-				});
+				.forEach(it -> purgeOrphanedEntry(it, thresholdDate));
 		} catch (IOException e) {
 			log.error("Failed to list files in the directory: {}", this.fsOptions.getDirectory(), e);
 		}
@@ -418,8 +433,9 @@ public class ExportFileService implements ExportService {
 					final long metadataFileSize = it.metadataPath(this.fsOptions.getDirectory())
 						.toFile()
 						.length();
-					deleteFile(it.fileId());
-					savedSize += it.totalSizeInBytes() + metadataFileSize;
+					if (purgeFile(it)) {
+						savedSize += it.totalSizeInBytes() + metadataFileSize;
+					}
 					// finish removing files if the directory size is below the limit
 					if (directorySize - savedSize <= this.fsOptions.getSizeLimitBytes()) {
 						break;
@@ -428,6 +444,67 @@ public class ExportFileService implements ExportService {
 			}
 		} catch (UnexpectedIOException e) {
 			log.error("Failed to calculate size of the directory: {}", this.fsOptions.getDirectory(), e);
+		}
+	}
+
+	/**
+	 * Deletes one file on behalf of the purge, which must carry on with the remaining files and with its size trim
+	 * whatever happens to this one.
+	 *
+	 * @param file the file to delete
+	 * @return true when the file is gone - deleted here, or already deleted by another caller - false when it could
+	 * not be deleted
+	 */
+	private boolean purgeFile(@Nonnull FileForFetch file) {
+		try {
+			deleteFile(file.fileId());
+			return true;
+		} catch (FileForFetchNotFoundException e) {
+			// another caller deleted the file after the purge chose it, which is what the purge wanted anyway
+			log.debug("File {} was deleted by another caller before the purge reached it.", file);
+			return true;
+		} catch (RuntimeException e) {
+			log.error("Failed to purge file {}, the purge carries on with the remaining files.", file, e);
+			return false;
+		}
+	}
+
+	/**
+	 * Deletes one orphaned entry of the export folder - a file or a link the service does not list - on behalf of the
+	 * purge. An entry that cannot be deleted is logged and skipped, so that it cannot keep the pass from the remaining
+	 * entries and from its size trim.
+	 *
+	 * @param entry         the orphaned entry to delete
+	 * @param thresholdDate the date the entry was last modified before, reported in the log
+	 */
+	private static void purgeOrphanedEntry(@Nonnull Path entry, @Nonnull OffsetDateTime thresholdDate) {
+		log.info("Purging temporary file, because it has been last modified before {}: {}", thresholdDate, entry);
+		try {
+			FileUtils.deleteFileIfExists(entry);
+		} catch (RuntimeException e) {
+			log.error("Failed to purge temporary file {}, the purge carries on with the remaining files.", entry, e);
+		}
+	}
+
+	/**
+	 * Runs one purge pass the way {@link #purgeFiles()} does, but logs a failure of the whole pass instead of throwing
+	 * it. The periodic purge is planned again only by its own run, and only when that run returns: a pass that threw
+	 * would stop the purge until the engine restarts, and in {@link #close()} it would keep the folder lock. The
+	 * per-file guards inside the pass still let it carry on past a single bad file; this guard catches what fails the
+	 * pass as a whole, such as an expiration too long for its cutoff to be a date, or an unchecked I/O error while the
+	 * listing of the export folder is being walked.
+	 *
+	 * @return `0`, the value a successful pass returns, so that the task plans its next run one full period after
+	 * this one and never sooner
+	 */
+	private long purgeFilesLoggingFailure() {
+		try {
+			return purgeFiles();
+		} catch (RuntimeException e) {
+			log.error(
+				"Purging the export files failed; whatever this pass did not delete stays until the next purge.", e
+			);
+			return 0L;
 		}
 	}
 

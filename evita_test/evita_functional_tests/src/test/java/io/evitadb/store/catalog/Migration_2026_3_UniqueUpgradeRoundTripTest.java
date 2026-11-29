@@ -782,7 +782,7 @@ class Migration_2026_3_UniqueUpgradeRoundTripTest implements EvitaTestSupport {
 					header.catalogId(), header.catalogName(), header.catalogState(),
 					header.lastEntityCollectionPrimaryKey()
 				);
-				service.recordBootstrap(catalogVersion, CATALOG, catalogFileIndex, null);
+				service.recordBootstrap(catalogVersion, catalogFileIndex, null);
 				return respelled;
 			}
 		);

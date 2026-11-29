@@ -372,7 +372,10 @@ public class DelayedAsyncTask implements Closeable {
 						scheduleWithDelayShorterBy(planWithShorterDelay);
 					} else {
 						// also reached when the run threw. A failed run must not leave its planned tick behind
-						// either, or `schedule()` can never plan another one and the task stays dead for good
+						// either, or `schedule()` can never plan another one and the task stays dead for good.
+						// A failed run is deliberately not planned again from here: the minimal gap is measured from
+						// the last successful run, so a body that keeps failing would run again without any pause.
+						// A body that only its own runs plan again must therefore catch its own failures
 						pause();
 					}
 				} finally {
