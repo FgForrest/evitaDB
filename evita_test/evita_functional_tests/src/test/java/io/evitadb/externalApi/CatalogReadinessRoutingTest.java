@@ -613,7 +613,11 @@ class CatalogReadinessRoutingTest implements EvitaTestSupport {
 				true, observabilityAddress, null, noTls, null, null, null, null, null, null, null,
 				catalogActivationTimeoutInMillis
 			);
+		// ten seconds, as in the other hand-wired server tests: the one-second production default can expire on a
+		// busy test runner, and a deadline that expires after the `200` headers cuts the body off mid-chunk, which
+		// the JDK client reports as "chunked transfer encoding, state: READING_LENGTH"
 		final ApiOptions.Builder apiOptions = ApiOptions.builder()
+			.requestTimeoutInMillis(10_000)
 			.certificate(CertificateOptions.builder().generateAndUseSelfSigned(false).build())
 			.enable(SystemProvider.CODE, new SystemOptions(address(ports[0])))
 			.enable(ObservabilityProvider.CODE, observabilityOptions)
