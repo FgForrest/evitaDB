@@ -385,7 +385,9 @@ public class DefaultCatalogPersistenceService
 	@Nonnull
 	private final AtomicReference<BootstrapWriteOnlyFileHandle> bootstrapWriteHandle;
 	/**
-	 * This lock synchronizes the access to the bootstrap file.
+	 * Serializes bootstrap publication and trimming. Trimming takes this lock under {@link #historyHorizonLock}.
+	 * Retirement handover can take {@link #cpsvLock} and the obsolete-file purge task's scheduling lock.
+	 * Publication releases the bootstrap lock before scheduling the time travel size guard.
 	 */
 	private final ReentrantLock bootstrapWriteLock = new ReentrantLock();
 	/**
@@ -398,16 +400,20 @@ public class DefaultCatalogPersistenceService
 	 * and a record naming version `V` must not be built from an index that has already absorbed `V+1`. A relabel takes
 	 * it too, so that none of those checkpoints can land behind its record: see {@link #publishRelabelledHeader}.
 	 *
-	 * Lives here rather than on {@link CheckpointCoordinator} because the state it guards is this service's -
-	 * {@link #deferredCheckpointBootstrap}, {@link #bootstrapUsed} and the catalog offset index. The coordinator is
-	 * handed the same instance so both paths take one lock, and it exists even when there is no coordinator, which
-	 * is what lets {@link #storeHeader} lock unconditionally instead of branching.
+	 * Lives here rather than on {@link CheckpointCoordinator} because the state it serialises against an owed
+	 * checkpoint is this service's - {@link #deferredCheckpointBootstrap}, {@link #bootstrapUsed} and the catalog
+	 * offset index. The coordinator is handed the same instance so both paths take one lock, and it exists even when
+	 * there is no coordinator, which is what lets {@link #storeHeader} lock unconditionally instead of branching.
 	 *
-	 * This is the outermost lock of this class, never acquired while another of them is held.
-	 * {@link #bootstrapWriteLock}, {@link #cpsvLock} and the write-handle locks are all taken beneath it, in that same
-	 * order on every path, and so is {@link #historyHorizonLock}, by the statistics read at the end of
-	 * {@link #storeHeader}. The only thing beneath it that takes it again is the coordinator, reentrantly, on the
-	 * thread that already holds it.
+	 * A checkpoint is owed only in ALIVE, so a warm-up publication has nothing to serialise against here:
+	 * {@link #goLive(long)} writes both the index and {@link #bootstrapUsed} without this lock. The warm-up
+	 * publishers - flushes, a relabel, the termination's own publication and go-live - are kept apart by the
+	 * catalog's warm-up publication lock and its publication barrier instead.
+	 *
+	 * This is the outermost lock of this class. The publication locks beneath it are ordered
+	 * {@link #bootstrapWriteLock}, {@link #cpsvLock}, then the write-handle locks when nested. Statistics,
+	 * inline size guard execution and inline WAL removal can also take {@link #historyHorizonLock} beneath it.
+	 * The coordinator can reacquire this lock reentrantly on the same thread.
 	 */
 	private final ReentrantLock checkpointLock = new ReentrantLock();
 	/**
@@ -521,15 +527,11 @@ public class DefaultCatalogPersistenceService
 	 * {@link #closed} beneath it, which is what makes the closed checks inside the two long-running paths conclusive
 	 * rather than best-effort.
 	 *
-	 * Lock order: {@link #bootstrapWriteLock} and {@link #cpsvLock} are taken beneath it, by way of
-	 * {@link #trimBootstrapFile(long)}. It is taken beneath only two other locks of this class:
-	 * {@link #checkpointLock}, by the statistics read {@link #computeRetainedHistoryBytes()} at the end of
-	 * {@link #storeHeader}, and {@link #walWriteLock}, when {@link #close()} closes a log that still has rotated-out
-	 * files to report. Neither of those two is ever taken while this one is held, so these edges form no cycle. It is
-	 * notably not taken from the commit thread's {@link #retireDataFile}, which runs under {@link #cpsvLock} and only
-	 * ever *schedules* the guard rather than driving it.
-	 * Moving the floor readers under this lock introduced no new edge - session close already took it a few
-	 * statements later through {@link #retentionStateChanged()}.
+	 * {@link #checkpointLock} and the WAL locks are never taken while this lock is held. Inline WAL removal
+	 * can take this lock under {@link #walWriteLock}, the WAL sync lock and the remover's scheduling and pending
+	 * removals locks. Trimming takes {@link #bootstrapWriteLock} and then {@link #cpsvLock} beneath this lock.
+	 * A deferred purge or sweep can take the scheduling lock of the {@link ObsoleteFileMaintainer} purge task.
+	 * The purge task's callbacks never acquire this lock.
 	 */
 	private final ReentrantLock historyHorizonLock = new ReentrantLock();
 	/**
@@ -543,8 +545,9 @@ public class DefaultCatalogPersistenceService
 	 */
 	private final AtomicLong pendingHistoryHorizonRequest = new AtomicLong(-1L);
 	/**
-	 * Enforces {@link StorageOptions#timeTravelSizeLimitBytes()} off the commit thread. `null` when the limit cannot
-	 * bind - either time travel is off, or the operator asked for no limit at all.
+	 * Reclaims unreachable files and enforces {@link StorageOptions#timeTravelSizeLimitBytes()} through the
+	 * scheduler, which may run it inline. Present even with an unlimited budget and `null` only when time travel
+	 * is off.
 	 */
 	@Nullable private final DelayedAsyncTask timeTravelSizeGuardTask;
 	/**
@@ -2756,6 +2759,8 @@ public class DefaultCatalogPersistenceService
 
 	@Override
 	public void goLive(long catalogVersion) {
+		// no `checkpointLock`: the catalog is still warming up, so no checkpoint is owed, and the catalog's warm-up
+		// publication lock and its publication barrier keep every other publisher of this service away
 		final CatalogOffsetIndexStoragePartPersistenceService storagePartPersistenceService = getStoragePartPersistenceService(
 			catalogVersion);
 		final CatalogHeader<LogFileRecordReference, CollectionFileReference> currentCatalogHeader = storagePartPersistenceService.getCatalogHeader(
@@ -4423,8 +4428,8 @@ public class DefaultCatalogPersistenceService
 			// the service reopened at the end of `replaceWith` would load the catalog under the name it had before the
 			// rename. Discarding it is right on the merits rather than merely expedient: the record written above
 			// already did what the owed checkpoint was for, since `prepareBootstrap` flushed the offset index and
-			// `writeCatalogBootstrap` forced the pending syncs at its fence - which is also where the time travel size
-			// guard is scheduled, so the history this record reveals is still accounted for and the discard drops a
+			// `writeCatalogBootstrap` forced the pending syncs at its fence - and it scheduled the time travel size
+			// guard after publishing, so the history this record reveals is still accounted for and the discard drops a
 			// duplicate publication rather than the bookkeeping that rides along with it. Skipping `walProcessedUntil`
 			// is harmless: the marker only decides which rotated-out log files may be deleted, so at worst they stay on
 			// disk for longer, and the reopened service seeds its own marker from the version of this record. The
@@ -4696,11 +4701,10 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Hands a data file over to {@link ObsoleteFileMaintainer} and schedules the time travel size guard.
+	 * Parks a data file's handover to {@link ObsoleteFileMaintainer} until its replacement is published.
 	 *
-	 * With time travel enabled the maintainer runs the removal lambda but skips the `delete()`, and that skipped delete
-	 * is the entire disk cost of the feature - which makes these call sites the only events that grow retained history
-	 * and therefore the only ones the guard needs to be driven by. No polling is needed.
+	 * With time travel enabled the maintainer runs the removal lambda and keeps the file as history. The
+	 * bootstrap publication schedules the size guard after handing over all eligible retirements.
 	 *
 	 * @param catalogVersion the last catalog version that may still use the file
 	 * @param path           path of the file being retired
@@ -4711,7 +4715,8 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Parks the retirement of a data file until the record superseding it is published.
+	 * Parks the retirement of a data file until the record superseding it is published. The action hands the
+	 * file to the maintainer when {@link #releaseUnpublishedRetirements(long)} runs it.
 	 *
 	 * @param catalogVersion       version of the round that supersedes the file; the retirement is released by the
 	 *                             first record at or above it
@@ -4734,10 +4739,9 @@ public class DefaultCatalogPersistenceService
 			new ParkedRetirement(
 				catalogVersion,
 				lastVersionUsingFile,
-				handedOverVersion -> {
-					this.obsoleteFileMaintainer.removeFileWhenNotUsed(handedOverVersion, path, removalLambda);
-					scheduleTimeTravelSizeGuard();
-				}
+				path,
+				handedOverVersion ->
+					this.obsoleteFileMaintainer.removeFileWhenNotUsed(handedOverVersion, path, removalLambda)
 			)
 		);
 	}
@@ -4749,6 +4753,14 @@ public class DefaultCatalogPersistenceService
 	 * pointer chain names the file that replaced it, so nothing a reload follows can reach the retired one. A round
 	 * that failed before publishing simply leaves its entries parked for the next successful one - the files it
 	 * wrote are unreferenced dead space until then, which costs disk and never correctness.
+	 *
+	 * **A runtime failure of a handover is never thrown.** The record is already durable, so a failure escaping here
+	 * would make its caller skip the bookkeeping that settles the publication: the service would keep reporting the
+	 * version before it, the checkpoint it settled would stay owed and be written again, and a ticker would record
+	 * checkpointing as broken. A handover failing with a `RuntimeException` is logged, and the release continues with
+	 * the next entry; an `Error` still propagates.
+	 *
+	 * @param publishedCatalogVersion the version of the durable bootstrap record
 	 */
 	private void releaseUnpublishedRetirements(long publishedCatalogVersion) {
 		ParkedRetirement retirement;
@@ -4759,7 +4771,25 @@ public class DefaultCatalogPersistenceService
 			// the maintainer keeps its list ordered by version, so a file that could be released a version earlier
 			// than the one handed over before it waits for that one instead - never the other way round
 			this.lastHandedOverVersion = Math.max(this.lastHandedOverVersion, retirement.lastVersionUsingFile());
-			retirement.action().accept(this.lastHandedOverVersion);
+			try {
+				retirement.action().accept(this.lastHandedOverVersion);
+			} catch (RuntimeException ex) {
+				// Polled before the action runs, and deliberately not put back: the handover is not idempotent - the
+				// maintainer registers the file before it schedules its purge, so a retry would hand the file over
+				// twice - and an entry that keeps failing at the head would hold back every retirement behind it.
+				// What the failure leaves depends on where it struck: an entry the maintainer already registered may
+				// still be purged normally, an eager removal lambda may have run only in part, and an entry never
+				// registered may leave its file on disk. Older retained records may still name the file.
+				// `purgeAllObsoleteFiles`, which runs when the catalog is loaded, or the size guard's sweep in
+				// `ObsoleteFileMaintainer#reclaimUnreachableFiles` may reclaim it later, but nothing guarantees it -
+				// with time travel off, a dropped collection's file survives the load.
+				log.error(
+					"Failed to hand the data file `{}` of catalog `{}`, retired by the round of version {}, over for " +
+						"removal; the bootstrap record of version {} that supersedes it stands, but the file may be " +
+						"left on disk.",
+					retirement.path(), this.catalogName, retirement.roundVersion(), publishedCatalogVersion, ex
+				);
+			}
 		}
 	}
 
@@ -4802,13 +4832,15 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Schedules the time travel size guard, unless it cannot bind at all (time travel off, or no limit configured).
+	 * Schedules the size guard when time travel is enabled, including with an unlimited budget.
+	 * Callers must leave {@link #bootstrapWriteLock} released because an inline run takes
+	 * {@link #historyHorizonLock}.
 	 */
 	private void scheduleTimeTravelSizeGuard() {
 		final DelayedAsyncTask theGuardTask = this.timeTravelSizeGuardTask;
 		// `close()` closes the guard task but leaves the field set, and scheduling a closed task throws. `trySchedule`
 		// is what keeps a late arrival - a task cancelled after its catalog went away - from throwing out of a
-		// tear-down path that has no business failing, or out of the commit thread retiring a data file. Reading a
+		// tear-down path that has no business failing, or out of the thread publishing a bootstrap record. Reading a
 		// `closed` flag here and then calling `schedule()` would not do it: the close can land between the two
 		if (theGuardTask != null) {
 			theGuardTask.trySchedule();
@@ -5028,7 +5060,9 @@ public class DefaultCatalogPersistenceService
 	 * Creates the task that reclaims unreachable data files and keeps retained history within
 	 * {@link StorageOptions#timeTravelSizeLimitBytes()}, or returns `null` when time travel is switched off entirely.
 	 * Compaction is the only event that grows history - with time travel enabled the compacted-away file is kept
-	 * instead of deleted - so the task is driven by compaction rather than polled.
+	 * instead of deleted - but that file becomes history only once the bootstrap record superseding it is published.
+	 * So the task is not polled: every completed bootstrap publication schedules it, and so do a lowered retention
+	 * floor and the opening of the catalog's storage.
 	 *
 	 * The task binds whenever time travel is on, including when the operator asked for an unlimited budget: the budget
 	 * is only half of what it does. Reclaiming files no retained bootstrap record can reach is a correctness property
@@ -5058,14 +5092,15 @@ public class DefaultCatalogPersistenceService
 
 	/**
 	 * Moves the history horizon up until the retained history fits into
-	 * {@link StorageOptions#timeTravelSizeLimitBytes()}. Runs off the commit thread on the guard task.
+	 * {@link StorageOptions#timeTravelSizeLimitBytes()}. Reclaims unreachable files even with an unlimited
+	 * budget. The scheduler may run the guard task on the submitting thread.
 	 *
 	 * Costs one directory listing (where `File.length()` is a stat, not a read) plus `O(log n)` catalog header reads,
 	 * because the retained size is monotone non-increasing in the horizon - see {@link TimeTravelRetention}.
 	 *
 	 * Package-private so a test can run it synchronously instead of racing the scheduler.
 	 *
-	 * @return always `-1`, the guard is scheduled by compaction and never re-plans itself
+	 * @return always `-1`, the guard never re-plans itself - {@link #createTimeTravelSizeGuardTask} names what does
 	 */
 	long enforceTimeTravelSizeLimit() {
 		// held across the measurement too, not just the advance: the bootstrap file is read record by record here and
@@ -5294,10 +5329,11 @@ public class DefaultCatalogPersistenceService
 	 * pin release draining a request the pin had refused, or the next load. The sync stays owed
 	 * ({@link #catalogFolderSyncOwed}) until one succeeds.
 	 *
-	 * @param catalogVersion the first catalog version that should remain in bootstrap file
-	 * @throws UnexpectedIOException when the replacement cannot be staged or renamed into place, which leaves the
-	 *                               published file untouched, or when the catalog folder cannot be synced after the
-	 *                               rename, which leaves the trimmed file published and the folder sync owed
+	 * @param catalogVersion the first catalog version that should remain in the bootstrap file
+	 * @throws UnexpectedIOException     when the replacement cannot be staged or renamed into place, which leaves the
+	 *                                   published file untouched, or when the catalog folder cannot be synced after
+	 *                                   the rename, which leaves the trimmed file published and the folder sync owed
+	 * @throws GenericEvitaInternalError if acquiring the bootstrap lock is interrupted; the interrupt flag is restored
 	 */
 	void trimBootstrapFile(long catalogVersion) {
 		// create tracking event
@@ -5309,47 +5345,53 @@ public class DefaultCatalogPersistenceService
 
 		try {
 			this.bootstrapWriteLock.lockInterruptibly();
-			final BootstrapWriteOnlyFileHandle originalBootstrapHandle = this.bootstrapWriteHandle.get();
-			final BootstrapWriteOnlyFileHandle newBootstrapHandle = createBootstrapTempWriteHandle();
 			try {
-				// copy all bootstrap records since the timestamp to the new file
-				copyAllNecessaryBootstrapRecords(
-					catalogVersion, originalBootstrapHandle.getTargetFile(), newBootstrapHandle);
+				final BootstrapWriteOnlyFileHandle originalBootstrapHandle = this.bootstrapWriteHandle.get();
+				final BootstrapWriteOnlyFileHandle newBootstrapHandle = createBootstrapTempWriteHandle();
+				try {
+					// copy the retained bootstrap records to the new file
+					copyAllNecessaryBootstrapRecords(
+						catalogVersion, originalBootstrapHandle.getTargetFile(), newBootstrapHandle
+					);
 
-				// now close both handles
-				originalBootstrapHandle.close();
-				newBootstrapHandle.close();
-			} catch (RuntimeException | Error e) {
-				closeStagedBootstrapHandleQuietly(newBootstrapHandle, e);
-				throw e;
-			}
-			// try to atomically rewrite original bootstrap file
-			FileUtils.rewriteTargetFileAtomically(
-				newBootstrapHandle.getTargetFile(), originalBootstrapHandle.getTargetFile());
-			// we should be the only writer here, so this should always pass
-			Assert.isPremiseValid(
-				this.bootstrapWriteHandle.compareAndSet(
-					originalBootstrapHandle,
-					createBootstrapWriteOnlyHandle(originalBootstrapHandle)
-				),
-				() -> new GenericEvitaInternalError(
-					"Failed to replace the bootstrap write handle in a critical section!")
-			);
-			// the rename is atomic but not yet durable - until the folder is synced, a power loss may bring the
-			// untrimmed file back after the caller has already purged the files only the dropped records reached.
-			// A failed sync throws, so the caller skips that purge; the debt stays recorded for this service's
-			// confirm phases
-			if (this.bootstrapStorageSettings.syncWrites()) {
-				this.catalogFolderSyncOwed = true;
-			}
-			syncCatalogFolderIfOwed();
-			// remove the persistence services of every generation that just fell below the retained history
-			final int obsoleteServiceCount = countObsoletePersistenceServices(
-				ArrayUtils.computeInsertPositionOfLongInOrderedArray(
-					catalogVersion, this.catalogPersistenceServiceVersions)
-			);
-			for (int i = 0; i < obsoleteServiceCount; i++) {
-				removeCatalogPersistenceServiceForVersion(this.catalogPersistenceServiceVersions[0]);
+					// now close both handles
+					originalBootstrapHandle.close();
+					newBootstrapHandle.close();
+				} catch (RuntimeException | Error e) {
+					closeStagedBootstrapHandleQuietly(newBootstrapHandle, e);
+					throw e;
+				}
+				// try to atomically rewrite original bootstrap file
+				FileUtils.rewriteTargetFileAtomically(
+					newBootstrapHandle.getTargetFile(), originalBootstrapHandle.getTargetFile()
+				);
+				// we should be the only writer here, so this should always pass
+				Assert.isPremiseValid(
+					this.bootstrapWriteHandle.compareAndSet(
+						originalBootstrapHandle,
+						createBootstrapWriteOnlyHandle(originalBootstrapHandle)
+					),
+					() -> new GenericEvitaInternalError(
+						"Failed to replace the bootstrap write handle in a critical section!")
+				);
+				// the rename is atomic but not yet durable - until the folder is synced, a power loss may bring the
+				// untrimmed file back after the caller has already purged the files only the dropped records
+				// reached. A failed sync throws, so the caller skips that purge; the debt stays recorded for this
+				// service's confirm phases
+				if (this.bootstrapStorageSettings.syncWrites()) {
+					this.catalogFolderSyncOwed = true;
+				}
+				syncCatalogFolderIfOwed();
+				// remove the persistence services of every generation that just fell below the retained history
+				final int obsoleteServiceCount = countObsoletePersistenceServices(
+					ArrayUtils.computeInsertPositionOfLongInOrderedArray(
+						catalogVersion, this.catalogPersistenceServiceVersions)
+				);
+				for (int i = 0; i < obsoleteServiceCount; i++) {
+					removeCatalogPersistenceServiceForVersion(this.catalogPersistenceServiceVersions[0]);
+				}
+			} finally {
+				this.bootstrapWriteLock.unlock();
 			}
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -5359,7 +5401,6 @@ public class DefaultCatalogPersistenceService
 				e
 			);
 		} finally {
-			this.bootstrapWriteLock.unlock();
 			// emit the event
 			event.finish().commit();
 		}
@@ -5574,8 +5615,17 @@ public class DefaultCatalogPersistenceService
 	 * ({@link #createBootstrapTempWriteHandle()}), synced, and renamed over the published file in one atomic step.
 	 * The catalog folder is synced right after the rename and before the confirm phase, so that the files the
 	 * previous record named are unlinked only once the record superseding them has reached the device (both syncs
-	 * follow `syncWrites`). A replacement that cannot be renamed into place fails before the confirm phase and
-	 * leaves the previously published record where it was.
+	 * follow `syncWrites`).
+	 *
+	 * **No runtime failure is thrown once the publication completes.** A failure of the fence, the write or the sync
+	 * of the record propagates unchanged: the record is not durable yet, and the caller must treat the publication as
+	 * failed. So does a version-0 replacement that cannot be renamed into place, which leaves the previously published
+	 * record where it was, and a failure to reopen the write handle after the replacement, although the record is
+	 * then in place. Once the publication completes, the caller's bookkeeping - the version it reports, the checkpoint
+	 * debt it settles - has to follow the record on disk, so the work that remains logs its failure instead of
+	 * throwing it: the folder sync its `UnexpectedIOException`, and the retirement handover in
+	 * {@link #releaseUnpublishedRetirements(long)} and the size guard scheduling any `RuntimeException`. An `Error`
+	 * still propagates.
 	 *
 	 * A folder sync that fails after the rename does not fail this method: the rename has already published the
 	 * record, so throwing would refuse nothing and only make the callers skip their own bookkeeping - in warm-up, a
@@ -5583,9 +5633,16 @@ public class DefaultCatalogPersistenceService
 	 * ({@link #catalogFolderSyncOwed}), and what is withheld is this service's deletion only: this and every later
 	 * confirm phase of this service keep the retirements parked until a retried sync succeeds.
 	 *
+	 * Once the publication completes, the time travel size guard is scheduled after {@link #bootstrapWriteLock} is
+	 * released: an inline executor runs the guard on the calling thread, and the guard takes
+	 * {@link #historyHorizonLock}, which {@link #advanceHistoryHorizon(long)} holds while it waits for the bootstrap
+	 * lock. A publication that fails before it completes releases no retirement and schedules no guard; the
+	 * retirements stay parked for the next publication that succeeds.
+	 *
 	 * @param catalogVersion  the version of the catalog
 	 * @param bootstrapRecord the bootstrap record to store
 	 * @return the stored CatalogBootstrap object
+	 * @throws GenericEvitaInternalError if acquiring the bootstrap write lock is interrupted
 	 */
 	@Nonnull
 	private CatalogBootstrap writeCatalogBootstrap(
@@ -5595,85 +5652,89 @@ public class DefaultCatalogPersistenceService
 		final Kryo kryo = this.walKryoPool.obtain();
 		try {
 			this.bootstrapWriteLock.lockInterruptibly();
-			// THE FENCE. A bootstrap record is a pointer into the data files, and it must never become durable
-			// before the bytes it addresses have. Forcing here rather than at the call sites makes that structural:
-			// every writer of a bootstrap record - trunk round, compaction, go-live, rename, restore - is covered,
-			// including ones added later that would never think to ask.
-			if (this.checkpointCoordinator != null) {
-				this.checkpointCoordinator.forcePendingSyncs();
-			}
-			final BootstrapWriteOnlyFileHandle originalBootstrapHandle = this.bootstrapWriteHandle.get();
-			final BootstrapWriteOnlyFileHandle bootstrapHandle = getOrCreateNewBootstrapTempWriteHandle(
-				catalogVersion, originalBootstrapHandle
-			);
-			final boolean staged = bootstrapHandle != originalBootstrapHandle;
+			boolean published = false;
 			try {
-				// append to the existing file (we will compact it when the WAL files are purged)
-				bootstrapHandle.checkAndExecuteAndSync(
-					"store bootstrap record",
-					() -> {
-					},
-					output -> serializeBootstrapRecord(output, bootstrapRecord).payload(),
-					(output, catalogBootstrap) -> catalogBootstrap
+				// THE FENCE. A bootstrap record is a pointer into the data files, and it must never become durable
+				// before the bytes it addresses have. Forcing here rather than at the call sites makes that structural:
+				// every writer of a bootstrap record - trunk round, compaction, go-live, rename, restore - is covered,
+				// including ones added later that would never think to ask.
+				if (this.checkpointCoordinator != null) {
+					this.checkpointCoordinator.forcePendingSyncs();
+				}
+				final BootstrapWriteOnlyFileHandle originalBootstrapHandle = this.bootstrapWriteHandle.get();
+				final BootstrapWriteOnlyFileHandle bootstrapHandle = getOrCreateNewBootstrapTempWriteHandle(
+					catalogVersion, originalBootstrapHandle
 				);
+				final boolean staged = bootstrapHandle != originalBootstrapHandle;
+				try {
+					// append to the existing file (we will compact it when the WAL files are purged)
+					bootstrapHandle.checkAndExecuteAndSync(
+						"store bootstrap record",
+						() -> {
+						},
+						output -> serializeBootstrapRecord(output, bootstrapRecord).payload(),
+						(output, catalogBootstrap) -> catalogBootstrap
+					);
+					if (staged) {
+						originalBootstrapHandle.close();
+						bootstrapHandle.close();
+					}
+				} catch (RuntimeException | Error e) {
+					// only a staged handle is this method's own to close: on the append path the handle is the live
+					// writer, and it stays exactly as it was
+					if (staged) {
+						closeStagedBootstrapHandleQuietly(bootstrapHandle, e);
+					}
+					throw e;
+				}
+
+				// replace the original handle with new one
 				if (staged) {
-					originalBootstrapHandle.close();
-					bootstrapHandle.close();
+					// try to atomically rewrite original bootstrap file
+					FileUtils.rewriteTargetFileAtomically(
+						bootstrapHandle.getTargetFile(), originalBootstrapHandle.getTargetFile()
+					);
+					// we should be the only writer here, so this should always pass
+					Assert.isPremiseValid(
+						this.bootstrapWriteHandle.compareAndSet(
+							originalBootstrapHandle,
+							createBootstrapWriteOnlyHandle(originalBootstrapHandle)
+						),
+						() -> new GenericEvitaInternalError(
+							"Failed to replace the bootstrap write handle in a critical section!")
+					);
+					// the rename is atomic but not yet durable - until the folder is synced, a power loss may bring
+					// the previous file back, and nothing below may unlink what that file still names
+					if (this.bootstrapStorageSettings.syncWrites()) {
+						this.catalogFolderSyncOwed = true;
+					}
 				}
-			} catch (RuntimeException | Error e) {
-				// only a staged handle is this method's own to close: on the append path the handle is the live
-				// writer, and it stays exactly as it was
-				if (staged) {
-					closeStagedBootstrapHandleQuietly(bootstrapHandle, e);
-				}
-				throw e;
-			}
 
-			// replace the original handle with new one
-			if (staged) {
-				// try to atomically rewrite original bootstrap file
-				FileUtils.rewriteTargetFileAtomically(
-					bootstrapHandle.getTargetFile(), originalBootstrapHandle.getTargetFile());
-				// we should be the only writer here, so this should always pass
-				Assert.isPremiseValid(
-					this.bootstrapWriteHandle.compareAndSet(
-						originalBootstrapHandle,
-						createBootstrapWriteOnlyHandle(originalBootstrapHandle)
-					),
-					() -> new GenericEvitaInternalError(
-						"Failed to replace the bootstrap write handle in a critical section!")
-				);
-				// the rename is atomic but not yet durable - until the folder is synced, a power loss may bring the
-				// previous file back, and nothing below may unlink what that file still names
-				if (this.bootstrapStorageSettings.syncWrites()) {
-					this.catalogFolderSyncOwed = true;
+				published = true;
+				// Settled once per publication, and before the size guard is scheduled: a guard that runs at once
+				// sweeps the folder on its own, and it must find a rename that has already been made durable
+				// wherever that was possible. A sync owed by an earlier rewrite is retried here as well - an append
+				// lands in the renamed file, so until that rename is durable this service must not release the
+				// files the previous bootstrap file names
+				final boolean supersededFilesMayGo = trySyncCatalogFolderIfOwed();
+
+				// THE CONFIRM PHASE. The record above is durable, so the pointer chain a reload follows now names the
+				// files this round wrote - and only now may the generation they superseded be unlinked. Deleting any
+				// earlier removes a file the previously published record still reaches, which no bootstrap write is
+				// needed to turn into an unloadable catalog. A rewrite whose folder sync is still owed is the
+				// exception to "durable": the previous file may come back, so the retirements stay parked until the
+				// sync succeeds
+				if (supersededFilesMayGo) {
+					releaseUnpublishedRetirements(bootstrapRecord.catalogVersion());
+				}
+			} finally {
+				this.bootstrapWriteLock.unlock();
+				if (published) {
+					// Publication exposes the retired generation to the guard.
+					// An inline guard acquires the history horizon lock, so schedule only after unlocking.
+					scheduleTimeTravelSizeGuardAfterPublication(bootstrapRecord.catalogVersion());
 				}
 			}
-			// Settled once per publication, and before the size guard is scheduled: a guard that runs at once sweeps
-			// the folder on its own, and it must find a rename that has already been made durable wherever that was
-			// possible. A sync owed by an earlier rewrite is retried here as well - an append lands in the renamed
-			// file, so until that rename is durable this service must not release the files the previous bootstrap
-			// file names
-			final boolean supersededFilesMayGo = trySyncCatalogFolderIfOwed();
-
-			// A retired generation only becomes history once the record that supersedes it is published, and that
-			// publication may be deferred long after the compaction that scheduled the guard from `retireDataFile`.
-			// Until then the newest published record still pins the retired file, so the guard counts it as active
-			// and sees no new history at all. Scheduling here - at the one point every bootstrap record passes
-			// through, deferred checkpoints included - is what makes the budget observe the generation that
-			// scheduling on retirement alone would skip.
-			scheduleTimeTravelSizeGuard();
-
-			// THE CONFIRM PHASE. The record above is durable, so the pointer chain a reload follows now names the
-			// files this round wrote - and only now may the generation they superseded be unlinked. Deleting any
-			// earlier removes a file the previously published record still reaches, which no bootstrap write is
-			// needed to turn into an unloadable catalog. A rewrite whose folder sync is still owed is the exception
-			// to "durable": the previous file may come back, so the retirements stay parked until the sync succeeds
-			if (supersededFilesMayGo) {
-				releaseUnpublishedRetirements(bootstrapRecord.catalogVersion());
-			}
-
-			return bootstrapRecord;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			throw new GenericEvitaInternalError(
@@ -5682,9 +5743,34 @@ public class DefaultCatalogPersistenceService
 				e
 			);
 		} finally {
-			this.bootstrapWriteLock.unlock();
 			this.walKryoPool.free(kryo);
 			log.debug("Catalog `{}` stored to `{}`.", this.storagePrefix, this.catalogStoragePath);
+		}
+		return bootstrapRecord;
+	}
+
+	/**
+	 * Schedules the time travel size guard after a bootstrap record was published, logging a runtime failure of the
+	 * submission instead of throwing it: the record is durable, and a failure escaping the publication would make its
+	 * caller skip the bookkeeping that settles it.
+	 *
+	 * Logging gives up nothing that could still run. {@link Scheduler} refuses a submission only once its executor is
+	 * shut down, and a shut-down executor accepts no new work - so the planned tick a refusal leaves set on the task,
+	 * which keeps later submissions from reaching the scheduler, holds back nothing. A guard that an inline executor
+	 * runs on this thread and that fails has already reset its planned tick in the `finally` of
+	 * `DelayedAsyncTask#runTask`, so the task stays schedulable.
+	 *
+	 * @param publishedCatalogVersion the version of the bootstrap record just published
+	 */
+	private void scheduleTimeTravelSizeGuardAfterPublication(long publishedCatalogVersion) {
+		try {
+			scheduleTimeTravelSizeGuard();
+		} catch (RuntimeException ex) {
+			log.error(
+				"Failed to schedule the time travel size guard of catalog `{}` after publishing version {}; the " +
+					"publication stands.",
+				this.catalogName, publishedCatalogVersion, ex
+			);
 		}
 	}
 
@@ -6392,16 +6478,18 @@ public class DefaultCatalogPersistenceService
 	/**
 	 * A data file retirement waiting for the bootstrap record that supersedes the file.
 	 *
-	 * @param roundVersion catalog version of the round that scheduled the retirement; a published record releases the
-	 *                     retirement once it names this version or a newer one
-	 * @param action       hands the file over to the {@link ObsoleteFileMaintainer}, given the last catalog version
-	 *                     that may still read the file at least; the version must not be lower than that of the
-	 *                     retirement handed over before it
+	 * @param roundVersion         catalog version of the round that scheduled the retirement; a published record
+	 *                             releases the retirement once it names this version or a newer one
 	 * @param lastVersionUsingFile the last catalog version that may still read the file
+	 * @param path                 path of the retired file, reported when its handover fails
+	 * @param action               hands the file over to the {@link ObsoleteFileMaintainer}, given the last catalog
+	 *                             version that may still read the file at least; the version must not be lower than
+	 *                             that of the retirement handed over before it
 	 */
 	private record ParkedRetirement(
 		long roundVersion,
 		long lastVersionUsingFile,
+		@Nonnull Path path,
 		@Nonnull LongConsumer action
 	) {}
 
