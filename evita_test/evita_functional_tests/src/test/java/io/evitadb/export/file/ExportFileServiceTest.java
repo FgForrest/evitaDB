@@ -28,13 +28,17 @@ import io.evitadb.api.configuration.ExportOptions;
 import io.evitadb.api.exception.FileForFetchNotFoundException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.core.executor.ImmediateScheduledThreadPoolExecutor;
+import io.evitadb.core.executor.PlanRecordingExecutor;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.dataType.PaginatedList;
 import io.evitadb.exception.UnexpectedIOException;
+import io.evitadb.export.LogEventHook;
 import io.evitadb.export.file.configuration.FileSystemExportOptions;
 import io.evitadb.spi.export.model.ExportFileHandle;
 import io.evitadb.spi.export.model.ExportFileSizeLimit;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.utils.FileUtils;
+import io.evitadb.utils.FolderLock;
 import io.evitadb.utils.UUIDUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,8 +53,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -66,6 +76,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.EXPORT;
 
@@ -79,6 +91,19 @@ import static io.evitadb.test.TestTags.EXPORT;
 @Tag(EXPORT)
 class ExportFileServiceTest implements EvitaTestSupport {
 	private static final String SUBDIR_NAME = "exportFileServiceTest";
+	/**
+	 * Name of a directory placed into the export folder by someone other than the service.
+	 */
+	private static final String FOREIGN_DIRECTORY = "foreign";
+	/**
+	 * Test folder outside the export folder, holding the target of a symbolic link placed into the export folder.
+	 */
+	private static final String OUTSIDE_SUBDIR_NAME = "exportFileServiceTestOutside";
+	/**
+	 * Export folder of a service whose every purge pass fails, kept apart so that a lock it fails to release cannot
+	 * reach the other tests.
+	 */
+	private static final String FAILING_PASS_SUBDIR_NAME = "exportFileServiceTestFailingPass";
 	private final FileSystemExportOptions exportOptions = FileSystemExportOptions.builder()
 		.sizeLimitBytes(1000)
 		.historyExpirationSeconds(60)
@@ -688,6 +713,317 @@ class ExportFileServiceTest implements EvitaTestSupport {
 
 		// Orphan should remain (it's newer than threshold)
 		assertTrue(Files.exists(orphanPath));
+	}
+
+	/**
+	 * The service creates regular files only, so a directory in the export folder is someone else's and the orphan
+	 * sweep must leave it alone, however old it is.
+	 *
+	 * @throws IOException when the directory cannot be prepared
+	 */
+	@Test
+	@DisplayName("Should keep a foreign directory however old it is")
+	void shouldKeepForeignDirectoryWhenPurging() throws IOException {
+		final Path foreignDirectory = Files.createDirectory(
+			this.exportOptions.getDirectory().resolve(FOREIGN_DIRECTORY)
+		);
+		Files.setLastModifiedTime(foreignDirectory, FileTime.fromMillis(0L));
+
+		this.exportService.purgeFiles(OffsetDateTime.now().minusMinutes(30));
+
+		assertTrue(
+			Files.isDirectory(foreignDirectory), "the service creates no directories, so it must not delete one"
+		);
+	}
+
+	/**
+	 * An old symbolic link in the export folder is an orphan like any other entry the service does not list, and the
+	 * sweep unlinks it, whether it points to a file or to a directory. Kept, a link to a file would count at its
+	 * target's size in the folder total, so a link to a large file outside the folder would make the size limit evict
+	 * every export on every pass.
+	 *
+	 * @throws IOException when the links, their targets or the export cannot be prepared
+	 */
+	@Test
+	@DisplayName("Should unlink old symbolic links, keeping their targets and every export")
+	void shouldUnlinkOldSymbolicLinkWhenPurging() throws IOException {
+		final FileForFetch export = writeFile("export.txt", null);
+		cleanTestSubDirectory(OUTSIDE_SUBDIR_NAME);
+		final Path outside = Files.createDirectories(getPathInTargetDirectory(OUTSIDE_SUBDIR_NAME));
+		try {
+			// twice the size limit of the export folder, and older than the purge threshold
+			final Path target = Files.write(outside.resolve("large.bin"), new byte[2000]);
+			Files.setLastModifiedTime(target, FileTime.fromMillis(0L));
+			final Path targetDirectory = Files.createDirectory(outside.resolve("directory"));
+			Files.setLastModifiedTime(targetDirectory, FileTime.fromMillis(0L));
+			final Path link = this.exportOptions.getDirectory().resolve("large-link.bin");
+			final Path directoryLink = this.exportOptions.getDirectory().resolve("directory-link");
+			try {
+				Files.createSymbolicLink(link, target);
+				Files.createSymbolicLink(directoryLink, targetDirectory);
+			} catch (UnsupportedOperationException | FileSystemException e) {
+				assumeTrue(false, "Symbolic links cannot be created here: " + e.getMessage());
+			}
+
+			this.exportService.purgeFiles(OffsetDateTime.now().minusMinutes(30));
+
+			assertAll(
+				() -> assertFalse(Files.exists(link, LinkOption.NOFOLLOW_LINKS), "the old link must be unlinked"),
+				() -> assertFalse(
+					Files.exists(directoryLink, LinkOption.NOFOLLOW_LINKS),
+					"an old link to a directory is not a directory of its own and must be unlinked too"
+				),
+				() -> assertTrue(Files.isRegularFile(target), "unlinking must leave the link's target alone"),
+				() -> assertTrue(Files.isDirectory(targetDirectory), "unlinking must leave a linked directory alone"),
+				() -> assertTrue(
+					this.exportService.getFile(export.fileId()).isPresent(), "the link must not evict an export"
+				)
+			);
+		} finally {
+			cleanTestSubDirectory(OUTSIDE_SUBDIR_NAME);
+		}
+	}
+
+	/**
+	 * The purge is planned once, by the constructor, and each later run is planned by the run before it. A run that
+	 * throws plans nothing, so a single failing run would stop the purge until the engine restarts. The tests run the
+	 * planned purge themselves and count its plans by identity.
+	 */
+	@Nested
+	@DisplayName("Periodic purge")
+	class PeriodicPurge {
+		/**
+		 * Creation time stamped on the files stored by a test; a day in the past, so the purge finds them expired.
+		 */
+		private final AtomicReference<OffsetDateTime> creationTime = new AtomicReference<>(
+			OffsetDateTime.now().minusDays(1)
+		);
+		/**
+		 * Executor recording the plans of the service under test; it never runs a task on its own.
+		 */
+		private PlanRecordingExecutor executor;
+		/**
+		 * The planned purge - the first and only task the service plans.
+		 */
+		private Runnable purge;
+
+		/**
+		 * Replaces the service of the outer set-up with one whose plans are recorded and whose files are created a
+		 * day in the past.
+		 */
+		@BeforeEach
+		void replaceServiceWithRecordedPlans() {
+			exportService.close();
+			this.executor = new PlanRecordingExecutor();
+			exportService = new ExportFileService(exportOptions, new Scheduler(this.executor), this.creationTime::get);
+			this.purge = this.executor.getFirstPlanned();
+		}
+
+		/**
+		 * Removes the foreign directory before the outer tear-down closes the service, and stops the executor.
+		 */
+		@AfterEach
+		void removeForeignDirectoryAndStopExecutor() {
+			// the service purges once more on close, and an unguarded purge failing at the foreign directory would
+			// keep the folder lock for every following test
+			final Path foreignDirectory = exportOptions.getDirectory().resolve(FOREIGN_DIRECTORY);
+			if (Files.exists(foreignDirectory)) {
+				FileUtils.deleteDirectory(foreignDirectory);
+			}
+			this.executor.shutdownNow();
+		}
+
+		/**
+		 * A foreign non-empty directory, older than the expiration, cannot be deleted. It must neither stop the purge
+		 * nor keep a pass from reaching its last step, the size trim.
+		 *
+		 * @throws IOException when the directory or the file cannot be prepared
+		 */
+		@Test
+		@DisplayName("should keep purging when the export folder holds a foreign non-empty directory")
+		void shouldKeepPurgingWhenExportFolderHoldsForeignDirectory() throws IOException {
+			final Path foreignDirectory = Files.createDirectory(
+				exportOptions.getDirectory().resolve(FOREIGN_DIRECTORY)
+			);
+			Files.writeString(foreignDirectory.resolve("child.bin"), "foreign content");
+			Files.setLastModifiedTime(foreignDirectory, FileTime.fromMillis(0L));
+
+			PlanRecordingExecutor.runAsScheduled(this.purge);
+			assertEquals(2, this.executor.countPlans(this.purge), "the purge must plan its next run");
+
+			final FileForFetch expired = writeFile("expired.txt", null);
+			// fresh files over the size limit, so the next pass has to get past the foreign directory to its size trim
+			this.creationTime.set(OffsetDateTime.now());
+			for (int i = 0; i < 5; i++) {
+				writeFileWithContent("fresh" + i + ".txt", null, new byte[300]);
+				this.creationTime.set(this.creationTime.get().plusSeconds(1));
+			}
+			this.purge.run();
+			assertTrue(exportService.getFile(expired.fileId()).isEmpty(), "the next purge must delete an expired file");
+			assertTrue(
+				FileUtils.getDirectorySize(exportOptions.getDirectory()) <= exportOptions.getSizeLimitBytes(),
+				"the next purge must get past the foreign directory and trim the folder to its size limit"
+			);
+		}
+
+		/**
+		 * A pass that fails as a whole - here because the expiration is too long for the cutoff to be a date - must
+		 * neither stop the purge nor keep the folder lock when the service closes. The service under test has a
+		 * folder and an executor of its own.
+		 *
+		 * @throws IOException when the folder of the service cannot be cleaned
+		 */
+		@Test
+		@DisplayName("should keep purging and release the folder lock on close when a whole purge pass fails")
+		void shouldKeepPurgingWhenWholePassFails() throws IOException {
+			cleanTestSubDirectory(FAILING_PASS_SUBDIR_NAME);
+			final Path folder = getPathInTargetDirectory(FAILING_PASS_SUBDIR_NAME);
+			// `now - historyExpirationSeconds` lies outside the supported range of dates, so every pass throws
+			final FileSystemExportOptions failingOptions = FileSystemExportOptions.builder(exportOptions)
+				.directory(folder)
+				.historyExpirationSeconds(Long.MAX_VALUE)
+				.build();
+			final PlanRecordingExecutor failingPassExecutor = new PlanRecordingExecutor();
+			try {
+				final ExportFileService failingService = new ExportFileService(
+					failingOptions, new Scheduler(failingPassExecutor)
+				);
+				final Runnable failingPurge = failingPassExecutor.getFirstPlanned();
+
+				PlanRecordingExecutor.runAsScheduled(failingPurge);
+
+				// one `assertAll`, so that the service is closed and its lock released even when the count is wrong
+				final int plans = failingPassExecutor.countPlans(failingPurge);
+				assertAll(
+					() -> assertEquals(2, plans, "the purge must plan its next run"),
+					() -> assertDoesNotThrow(failingService::close, "closing must not fail with the purge it runs"),
+					() -> assertDoesNotThrow(
+						() -> new FolderLock(folder).close(), "closing must release the folder lock"
+					)
+				);
+			} finally {
+				failingPassExecutor.shutdownNow();
+				cleanTestSubDirectory(FAILING_PASS_SUBDIR_NAME);
+			}
+		}
+
+		/**
+		 * Another caller - a client, a restore clean-up - deleting an expired file between the purge choosing it and
+		 * deleting it leaves the purge nothing to delete, which must not stop the purge.
+		 *
+		 * @throws IOException when the files cannot be stored
+		 */
+		@Test
+		@DisplayName("should keep purging when another caller deletes an expired file the purge is about to delete")
+		void shouldKeepPurgingWhenExpiredFileIsDeletedConcurrently() throws IOException {
+			final FileForFetch first = writeFile("first.txt", null);
+			final FileForFetch second = writeFile("second.txt", null);
+
+			// the newest file is listed first, so the purge reaches `second` before `first`
+			try (
+				final LogEventHook concurrentDelete = LogEventHook.attach(
+					ExportFileService.class, "Purging file, because it has been created before",
+					second.fileId().toString(), () -> exportService.deleteFile(second.fileId())
+				)
+			) {
+				PlanRecordingExecutor.runAsScheduled(this.purge);
+				concurrentDelete.assertActionCompleted("the concurrent delete of `second` inside the purge");
+			}
+
+			assertEquals(2, this.executor.countPlans(this.purge), "the purge must plan its next run");
+			assertTrue(exportService.getFile(first.fileId()).isEmpty(), "the purge must carry on with the next file");
+		}
+
+		/**
+		 * The same concurrent delete, landing while the purge trims the oldest files to fit the size limit.
+		 *
+		 * @throws IOException when the files cannot be stored
+		 */
+		@Test
+		@DisplayName("should keep purging when another caller deletes a file the size limit trims")
+		void shouldKeepPurgingWhenTrimmedFileIsDeletedConcurrently() throws IOException {
+			// fresh files - none expires, so only the size limit removes any
+			this.creationTime.set(OffsetDateTime.now());
+			final List<FileForFetch> stored = new ArrayList<>(5);
+			for (int i = 0; i < 5; i++) {
+				stored.add(writeFileWithContent("file" + i + ".txt", null, new byte[300]));
+				this.creationTime.set(this.creationTime.get().plusSeconds(1));
+			}
+			final FileForFetch oldest = stored.getFirst();
+
+			try (
+				final LogEventHook concurrentDelete = LogEventHook.attach(
+					ExportFileService.class, "Purging the oldest file, because the export directory grew too big",
+					oldest.fileId().toString(), () -> exportService.deleteFile(oldest.fileId())
+				)
+			) {
+				PlanRecordingExecutor.runAsScheduled(this.purge);
+				concurrentDelete.assertActionCompleted("the concurrent delete of the oldest file inside the purge");
+			}
+
+			assertEquals(2, this.executor.countPlans(this.purge), "the purge must plan its next run");
+			assertTrue(
+				FileUtils.getDirectorySize(exportOptions.getDirectory()) <= exportOptions.getSizeLimitBytes(),
+				"the purge must carry on trimming until the folder fits its size limit"
+			);
+		}
+
+		/**
+		 * A file the purge is not permitted to delete - here because the export folder is read-only - must be logged
+		 * and skipped, both when it is a listed export and when it is an orphaned entry, so that one such file cannot
+		 * keep the pass from the rest of the folder. Once the folder can be written again, the next pass deletes the
+		 * orphan the denied one could not.
+		 *
+		 * Root is not bound by the folder mode, so the test is skipped when the folder is still writable.
+		 *
+		 * @throws IOException when the files or the folder permissions cannot be prepared
+		 */
+		@Test
+		@DisplayName("should keep purging past files it is not permitted to delete")
+		void shouldKeepPurgingPastFilesItIsNotPermittedToDelete() throws IOException {
+			final Path folder = exportOptions.getDirectory();
+			assumeTrue(
+				Files.getFileStore(folder).supportsFileAttributeView(PosixFileAttributeView.class),
+				"POSIX permissions are needed to make the export folder read-only"
+			);
+			final FileForFetch expired = writeFile("expired.txt", null);
+			final Path orphan = Files.writeString(folder.resolve("orphan.txt"), "orphan content");
+			Files.setLastModifiedTime(orphan, FileTime.fromMillis(0L));
+			final OffsetDateTime threshold = OffsetDateTime.now().minusMinutes(30);
+
+			final Set<PosixFilePermission> originalPermissions = Files.getPosixFilePermissions(folder);
+			Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("r-x------"));
+			try {
+				assumeFalse(
+					Files.isWritable(folder), "the folder is writable without the permission - running as root?"
+				);
+				try (
+					final LogEventHook exportFailure = LogEventHook.attach(
+						ExportFileService.class, "Failed to purge file ", expired.fileId().toString(), () -> {
+						}
+					);
+					final LogEventHook orphanFailure = LogEventHook.attach(
+						ExportFileService.class, "Failed to purge temporary file ", orphan.getFileName().toString(),
+						() -> {
+						}
+					)
+				) {
+					assertDoesNotThrow(
+						() -> exportService.purgeFiles(threshold),
+						"a file the purge cannot delete must not end the pass"
+					);
+					exportFailure.assertActionCompleted("the logged failure to delete the expired export");
+					orphanFailure.assertActionCompleted("the logged failure to delete the orphan, after the export");
+				}
+			} finally {
+				Files.setPosixFilePermissions(folder, originalPermissions);
+			}
+
+			exportService.purgeFiles(threshold);
+			assertFalse(
+				Files.exists(orphan), "once the folder can be written again, the next pass must delete the orphan"
+			);
+		}
 	}
 
 	@Test
