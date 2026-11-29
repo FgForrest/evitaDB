@@ -33,6 +33,7 @@ import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
@@ -41,9 +42,11 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -65,6 +68,13 @@ public class FileUtils {
 	private static final Pattern WHITESPACE_FILE_NAME_CHARACTERS_PATTERN = Pattern.compile("\\s+");
 	private static final Pattern UNSUPPORTED_FILE_NAME_CHARACTERS_PATTERN = Pattern.compile("[+<>:\"/\\\\|?*]+");
 	private static final Pattern COLLAPSE_PATTERN = Pattern.compile("[_-]{2,}");
+	/**
+	 * Windows cannot open a directory as a file channel, so a directory cannot be synced there - see
+	 * {@link #syncDirectory(Path)}.
+	 */
+	private static final boolean DIRECTORY_SYNC_UNSUPPORTED = System.getProperty("os.name", "")
+		.toLowerCase(Locale.ROOT)
+		.startsWith("windows");
 
 	/**
 	 * Returns list of folders in Evita directory. Each folder is considered to be Evita catalog - name of the folder
@@ -226,12 +236,24 @@ public class FileUtils {
 
 
 	/**
-	 * Moves a source file to a target file, replacing the target file if it already exists.
-	 * This method ensures atomic move if supported by the underlying file system.
+	 * Replaces the target file with the source file in a single atomic rename, so that a reader - and a restart
+	 * after a crash - finds either the complete old target or the complete new one, never a gap and never a partial
+	 * copy.
 	 *
-	 * @param sourceFile the path of the source file to be moved
-	 * @param targetFile the path of the target file where the source file should be moved to
-	 * @throws UnexpectedIOException if an unexpected I/O error occurs during the file movement
+	 * There is deliberately no non-atomic fallback. When the file system cannot rename the source onto the target
+	 * atomically - typically because the two lie on different file stores - the non-atomic move the JDK offers
+	 * instead deletes the target first and then copies the source over it, without syncing the copy. That leaves no
+	 * target at all while it runs, and none whatsoever when the copy fails half-way. Refusing keeps the old target in
+	 * place instead, which is why callers must stage the source next to the target, in the same directory.
+	 *
+	 * The rename is atomic, but not by itself durable: it is certain to have reached the device only once the
+	 * directory holding the target is synced, which a caller that needs the replacement to survive a power loss does
+	 * with {@link #syncDirectory(Path)} afterwards.
+	 *
+	 * @param sourceFile the path of the file that replaces the target, staged in the target's directory
+	 * @param targetFile the path of the file to be replaced
+	 * @throws UnexpectedIOException if the file system cannot replace the target atomically (the target is left
+	 *                               untouched then) or the rename fails
 	 */
 	public static void rewriteTargetFileAtomically(
 		@Nonnull Path sourceFile,
@@ -243,22 +265,48 @@ public class FileUtils {
 				StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE
 			);
 		} catch (AtomicMoveNotSupportedException e) {
-			try {
-				Files.move(
-					sourceFile, targetFile,
-					StandardCopyOption.REPLACE_EXISTING
-				);
-			} catch (Exception fallbackException) {
-				throw new UnexpectedIOException(
-					"Failed to move temporary bootstrap file to the original location!",
-					"Failed to move temporary bootstrap file!",
-					fallbackException
-				);
-			}
+			throw new UnexpectedIOException(
+				"Cannot replace `" + targetFile + "` with `" + sourceFile + "` in a single atomic rename - the two " +
+					"most likely lie on different file stores. The target was left untouched.",
+				"Cannot replace the file in a single atomic rename!",
+				e
+			);
 		} catch (Exception e) {
 			throw new UnexpectedIOException(
 				"Failed to move temporary bootstrap file to the original location!",
 				"Failed to move temporary bootstrap file!",
+				e
+			);
+		}
+	}
+
+	/**
+	 * Makes the entries of the passed directory durable on the storage device: files created in it, renamed into
+	 * or out of it, or deleted from it.
+	 *
+	 * Syncing a file makes its *contents* durable, but not the directory entry that names it. Until the directory
+	 * itself is synced, a power loss may undo a rename that has long returned, leaving the old file under the name -
+	 * or, for a file created in place, no file at all. On POSIX systems the directory is synced by forcing a
+	 * descriptor opened on it.
+	 *
+	 * Windows cannot open a directory as a file channel, and the JDK offers no other way to sync one there, so on
+	 * Windows the call does nothing and the durability of the entries is left to the file system. Everywhere else
+	 * a directory that cannot be opened or forced is reported rather than skipped: a device that refuses the sync
+	 * gives no assurance that it has stored the entries either.
+	 *
+	 * @param directory the directory whose entries are to be made durable
+	 * @throws UnexpectedIOException if the directory cannot be opened or forced
+	 */
+	public static void syncDirectory(@Nonnull Path directory) {
+		if (DIRECTORY_SYNC_UNSUPPORTED) {
+			return;
+		}
+		try (final FileChannel directoryChannel = FileChannel.open(directory, StandardOpenOption.READ)) {
+			directoryChannel.force(true);
+		} catch (IOException e) {
+			throw new UnexpectedIOException(
+				"Failed to sync directory `" + directory + "`!",
+				"Failed to sync directory!",
 				e
 			);
 		}

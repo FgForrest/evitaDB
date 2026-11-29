@@ -41,6 +41,7 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Optional;
 import org.junit.jupiter.api.Tag;
 
@@ -371,6 +372,110 @@ class FileUtilsTest {
 
 			assertThrows(UnexpectedIOException.class, () -> FileUtils.renameOrReplaceFile(sourceFile, targetFile));
 		}
+	}
+
+	/**
+	 * Covers {@link FileUtils#rewriteTargetFileAtomically(Path, Path)}, which replaces a file in one atomic rename or
+	 * not at all.
+	 */
+	@Nested
+	@DisplayName("Atomic file replacement")
+	class AtomicFileReplacementTests {
+
+		/**
+		 * Checks that a source staged next to the target replaces it.
+		 *
+		 * @throws IOException when the files cannot be written or read
+		 */
+		@Test
+		@DisplayName("Should replace the target with the source staged in the same directory")
+		void shouldReplaceTargetWithSourceFromTheSameDirectory() throws IOException {
+			final Path sourceFile = FileUtilsTest.this.directoryTest.resolve("target.txt.tmp");
+			final Path targetFile = FileUtilsTest.this.directoryTest.resolve("target.txt");
+			Files.writeString(sourceFile, "new content");
+			Files.writeString(targetFile, "old content");
+
+			FileUtils.rewriteTargetFileAtomically(sourceFile, targetFile);
+
+			assertFalse(Files.exists(sourceFile));
+			assertEquals("new content", Files.readString(targetFile));
+		}
+
+		/**
+		 * Checks that a source on another file store - `/dev/shm`, when it is one - is refused, and that the refusal
+		 * leaves both the target and the source as they were.
+		 *
+		 * @throws IOException when the files cannot be written or read
+		 */
+		@Test
+		@DisplayName("Should refuse a source on another file store and leave the target untouched")
+		void shouldRefuseSourceOnAnotherFileStoreAndLeaveTargetUntouched() throws IOException {
+			final Path sharedMemory = Path.of("/dev/shm");
+			assumeTrue(
+				Files.isDirectory(sharedMemory) && Files.isWritable(sharedMemory),
+				"`/dev/shm` must be a writable directory"
+			);
+			assumeFalse(
+				Files.getFileStore(sharedMemory).equals(Files.getFileStore(FileUtilsTest.this.directoryTest)),
+				"`/dev/shm` must lie on another file store than the test directory"
+			);
+			final Path sourceFile = Files.createTempFile(sharedMemory, "target.txt", ".tmp");
+			try {
+				final Path targetFile = FileUtilsTest.this.directoryTest.resolve("target.txt");
+				Files.writeString(sourceFile, "new content");
+				Files.writeString(targetFile, "old content");
+
+				// a move across file stores deletes the target before it copies the source, and is no replacement in
+				// one step - for a file that must never be missing, refusing is the only safe answer
+				assertThrows(
+					UnexpectedIOException.class, () -> FileUtils.rewriteTargetFileAtomically(sourceFile, targetFile)
+				);
+				assertEquals("old content", Files.readString(targetFile));
+				assertTrue(Files.exists(sourceFile), "A refused replacement must not consume its source!");
+			} finally {
+				Files.deleteIfExists(sourceFile);
+			}
+		}
+
+	}
+
+	/**
+	 * Covers {@link FileUtils#syncDirectory(Path)}, which makes the entries of a directory durable.
+	 */
+	@Nested
+	@DisplayName("Directory sync")
+	class DirectorySyncTests {
+
+		/**
+		 * Checks that a directory holding a freshly written entry syncs without an error.
+		 *
+		 * @throws IOException when the entry cannot be written
+		 */
+		@Test
+		@DisplayName("Should sync an existing directory")
+		void shouldSyncAnExistingDirectory() throws IOException {
+			Files.writeString(FileUtilsTest.this.directoryTest.resolve("entry.txt"), "content");
+
+			assertDoesNotThrow(() -> FileUtils.syncDirectory(FileUtilsTest.this.directoryTest));
+		}
+
+		/**
+		 * Checks that a directory which cannot be opened - here one that does not exist - fails the sync instead of
+		 * being skipped.
+		 */
+		@Test
+		@DisplayName("Should report a directory it cannot open rather than skip the sync")
+		void shouldReportDirectoryItCannotOpen() {
+			// Windows cannot open any directory for a sync, so the call does nothing there by design
+			assumeFalse(
+				System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows"),
+				"directories are never synced on Windows"
+			);
+			final Path missingDirectory = FileUtilsTest.this.directoryTest.resolve("neverExisted");
+
+			assertThrows(UnexpectedIOException.class, () -> FileUtils.syncDirectory(missingDirectory));
+		}
+
 	}
 
 	@Nested
