@@ -484,7 +484,7 @@ public final class Catalog
 	 * caller return while the first is halfway through releasing collections - so the lock is what gives that
 	 * caller a completed termination to observe rather than merely a silent no-op.
 	 */
-	@Nonnull private final Object terminationLock = new Object();
+	@Nonnull private final ReentrantLock terminationLock = new ReentrantLock();
 	/**
 	 * Serializes the calls of this catalog's warm-up writer with the publication {@link #terminateInternally()}
 	 * performs, so that termination never publishes a state a call can still be changing, or one whose session close -
@@ -2400,16 +2400,17 @@ public final class Catalog
 	/**
 	 * {@inheritDoc}
 	 *
-	 * Idempotent, as {@link CatalogContract#terminate()} requires: a second call returns once the first has
-	 * finished, having done nothing itself. This used to be an `isPremiseValid(!isTerminated())` — a guard that
-	 * treated an ordinary concurrent shutdown as a programming error, because a catalog has two legitimate
-	 * terminators that race (see {@link #terminationLock}). The premise is why
-	 * `SetCatalogStateMutationOperator` wraps its own call in a `try`/`catch` that merely logs, while
-	 * `Evita#closeCatalogs` calls it unguarded and would have propagated the failure out of shutdown.
+	 * For a published lineage, terminate only the current instance named by the engine state, or the instance
+	 * that a lifecycle transition just detached. Successors created by go-live and ALIVE commits share the
+	 * catalog persistence service, transaction manager and continuing collections' persistence services.
+	 * Terminating the current instance closes these shared resources for the whole lineage.
+	 *
+	 * Concurrent calls on the same instance wait for the first call to finish and then return.
 	 */
 	@Override
 	public void terminate() {
-		synchronized (this.terminationLock) {
+		this.terminationLock.lock();
+		try {
 			if (isTerminated()) {
 				return;
 			}
@@ -2418,6 +2419,8 @@ public final class Catalog
 			} finally {
 				this.persistenceService.close();
 			}
+		} finally {
+			this.terminationLock.unlock();
 		}
 	}
 
