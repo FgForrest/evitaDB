@@ -50,17 +50,23 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.LongSummaryStatistics;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -342,15 +348,22 @@ public class ExportFileService implements ExportService {
 		}
 	}
 
+	/**
+	 * Deletes the payload, then its metadata, then removes the export from the in-memory listing.
+	 * If payload deletion fails, the metadata remains available to rebuild the listing on restart.
+	 *
+	 * @param fileId identifier of the export to delete
+	 * @throws FileForFetchNotFoundException when the export is absent from the listing
+	 * @throws UnexpectedIOException when either file cannot be deleted
+	 */
 	@Override
 	public void deleteFile(@Nonnull UUID fileId) throws FileForFetchNotFoundException {
 		try {
 			final FileForFetch file = getFile(fileId)
 				.orElseThrow(() -> new FileForFetchNotFoundException(fileId));
-			if (this.files.remove(file)) {
-				Files.deleteIfExists(file.metadataPath(this.fsOptions.getDirectory()));
-				Files.deleteIfExists(file.path(this.fsOptions.getDirectory()));
-			}
+			Files.deleteIfExists(file.path(this.fsOptions.getDirectory()));
+			Files.deleteIfExists(file.metadataPath(this.fsOptions.getDirectory()));
+			this.files.remove(file);
 		} catch (IOException e) {
 			throw new UnexpectedIOException(
 				"Failed to delete file: " + e.getMessage(),
@@ -389,7 +402,8 @@ public class ExportFileService implements ExportService {
 	 * A file that cannot be deleted is logged and skipped, and a file another caller deleted first counts as purged,
 	 * so that one bad file cannot keep the pass from the remaining files and from its size trim. A directory in the
 	 * export folder is left alone, because the service creates none; any other old entry the service does not list,
-	 * a symbolic link included, is unlinked.
+	 * a symbolic link included, is unlinked. A link's own modification time determines its age, and its target
+	 * contributes no bytes to the quota.
 	 *
 	 * @param thresholdDate files strictly older than this date are removed
 	 */
@@ -405,7 +419,8 @@ public class ExportFileService implements ExportService {
 			purgeFile(it);
 		}
 
-		// then go through the directory files, that does not have metadata file and delete all that were created before the threshold
+		// Remove unlisted entries older than the threshold.
+		final FileTime cutoff = FileTime.from(thresholdDate.toInstant());
 		try (final Stream<Path> fileStream = Files.list(this.fsOptions.getDirectory())) {
 			fileStream
 				.map(Path::normalize)
@@ -413,7 +428,7 @@ public class ExportFileService implements ExportService {
 				.filter(it -> !this.folderLock.lockFilePath().equals(it))
 				// the service creates no directories, so one here is not its to delete; a link is unlinked like a file
 				.filter(it -> !Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS))
-				.filter(it -> FileUtils.getFileLastModifiedTime(it).map(lastModifiedDate -> lastModifiedDate.isBefore(thresholdDate)).orElse(true))
+				.filter(it -> isExpiredOrphan(it, cutoff))
 				.forEach(it -> purgeOrphanedEntry(it, thresholdDate));
 		} catch (IOException e) {
 			log.error("Failed to list files in the directory: {}", this.fsOptions.getDirectory(), e);
@@ -421,7 +436,7 @@ public class ExportFileService implements ExportService {
 
 		try {
 			// then check the size of the directory and delete oldest files until the directory size is below the limit
-			final long directorySize = FileUtils.getDirectorySize(this.fsOptions.getDirectory());
+			final long directorySize = getExportDirectorySize(this.fsOptions.getDirectory());
 			// delete the oldest files until the directory size is below the limit
 			if (directorySize > this.fsOptions.getSizeLimitBytes()) {
 				final List<FileForFetch> filesByCreationDate = this.files.stream()
@@ -442,9 +457,72 @@ public class ExportFileService implements ExportService {
 					}
 				}
 			}
-		} catch (UnexpectedIOException e) {
+		} catch (IOException e) {
 			log.error("Failed to calculate size of the directory: {}", this.fsOptions.getDirectory(), e);
 		}
+	}
+
+	/**
+	 * Checks the age of an orphan using the directory entry's own attributes.
+	 *
+	 * @param entry the unlisted directory entry
+	 * @param cutoff modification times strictly before this are expired
+	 * @return true when the entry is old enough to purge or its attributes cannot be read
+	 */
+	private static boolean isExpiredOrphan(@Nonnull Path entry, @Nonnull FileTime cutoff) {
+		try {
+			return Files.getLastModifiedTime(entry, LinkOption.NOFOLLOW_LINKS).compareTo(cutoff) < 0;
+		} catch (IOException e) {
+			// Keep the sweep's best-effort deletion when an orphan's attributes cannot be read.
+			return true;
+		}
+	}
+
+	/**
+	 * Measures the regular files under the export directory without following symbolic links.
+	 *
+	 * @param directory the export directory
+	 * @return bytes occupied by regular files, or zero when the directory is absent
+	 * @throws IOException when an existing entry cannot be read
+	 */
+	private static long getExportDirectorySize(@Nonnull Path directory) throws IOException {
+		final LongSummaryStatistics sizes = new LongSummaryStatistics();
+		Files.walkFileTree(directory, new SimpleFileVisitor<>() {
+			/**
+			 * Accounts for regular files using the attributes supplied by the no-follow walk.
+			 *
+			 * @param file visited entry
+			 * @param attributes attributes of the entry
+			 * @return the result directing the walk to continue
+			 */
+			@Nonnull
+			@Override
+			public FileVisitResult visitFile(@Nonnull Path file, @Nonnull BasicFileAttributes attributes) {
+				if (attributes.isRegularFile()) {
+					sizes.accept(attributes.size());
+				}
+				return FileVisitResult.CONTINUE;
+			}
+
+			/**
+			 * Continues when a concurrent deletion removes an entry before it can be visited.
+			 *
+			 * @param file entry that could not be visited
+			 * @param failure the IO failure encountered by the walk
+			 * @return the result directing the walk to continue past a missing entry
+			 * @throws IOException when the failure has a different cause
+			 */
+			@Nonnull
+			@Override
+			public FileVisitResult visitFileFailed(@Nonnull Path file, @Nonnull IOException failure)
+				throws IOException {
+				if (failure instanceof NoSuchFileException) {
+					return FileVisitResult.CONTINUE;
+				}
+				throw failure;
+			}
+		});
+		return sizes.getSum();
 	}
 
 	/**

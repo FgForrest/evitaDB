@@ -678,6 +678,53 @@ class ExportS3ServiceTest {
 	}
 
 	/**
+	 * Concurrent removal of the file chosen by the size trim satisfies the quota without producing an error.
+	 *
+	 * @throws IOException when the files cannot be stored or the service cannot be closed
+	 */
+	@Test
+	@DisplayName("Should plan the next purge without errors when a size trim file is removed concurrently")
+	void shouldPlanNextPurgeWhenSizeTrimFileIsRemovedConcurrently() throws IOException {
+		this.exportService.close();
+		this.exportOptions = S3ExportOptions.builder(this.exportOptions)
+			.historyExpirationSeconds(TimeUnit.DAYS.toSeconds(1))
+			.build();
+		final PlanRecordingExecutor executor = new PlanRecordingExecutor();
+		this.exportService = createExportService(executor);
+		final Runnable purge = executor.getFirstPlanned();
+		final FileForFetch oldest = writeLargeFile("oldest.txt", 600);
+		final FileForFetch newest = writeLargeFile("newest.txt", 600);
+
+		final Logger serviceLogger = (Logger) LoggerFactory.getLogger(ExportS3Service.class);
+		final ListAppender<ILoggingEvent> purgeLog = new ListAppender<>();
+		purgeLog.start();
+		serviceLogger.addAppender(purgeLog);
+		try (
+			final LogEventHook concurrentRemoval = LogEventHook.attach(
+				ExportS3Service.class, "Purging the oldest file from S3, because the storage grew too big",
+				oldest.fileId().toString(), () -> this.exportService.deleteFile(oldest.fileId())
+			)
+		) {
+			PlanRecordingExecutor.runAsScheduled(purge);
+			concurrentRemoval.assertActionCompleted("the concurrent removal inside the size trim");
+		} finally {
+			serviceLogger.detachAppender(purgeLog);
+			purgeLog.stop();
+		}
+
+		assertAll(
+			() -> assertEquals(
+				List.of(), purgeLog.list.stream()
+					.filter(event -> event.getLevel() == Level.ERROR)
+					.map(ILoggingEvent::getFormattedMessage)
+					.toList()
+			),
+			() -> assertEquals(2, executor.countPlans(purge), "the purge must plan its next run"),
+			() -> assertTrue(this.exportService.getFile(newest.fileId()).isPresent(), "the quota is already met")
+		);
+	}
+
+	/**
 	 * A pass that fails as a whole - here because the expiration is too long for the cutoff to be a date - must
 	 * neither stop the purge nor make closing the service fail before it closes the S3 client.
 	 *

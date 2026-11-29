@@ -53,15 +53,16 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -737,10 +738,7 @@ class ExportFileServiceTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * An old symbolic link in the export folder is an orphan like any other entry the service does not list, and the
-	 * sweep unlinks it, whether it points to a file or to a directory. Kept, a link to a file would count at its
-	 * target's size in the folder total, so a link to a large file outside the folder would make the size limit evict
-	 * every export on every pass.
+	 * Old links must be removed even if their targets have been modified recently.
 	 *
 	 * @throws IOException when the links, their targets or the export cannot be prepared
 	 */
@@ -751,19 +749,15 @@ class ExportFileServiceTest implements EvitaTestSupport {
 		cleanTestSubDirectory(OUTSIDE_SUBDIR_NAME);
 		final Path outside = Files.createDirectories(getPathInTargetDirectory(OUTSIDE_SUBDIR_NAME));
 		try {
-			// twice the size limit of the export folder, and older than the purge threshold
 			final Path target = Files.write(outside.resolve("large.bin"), new byte[2000]);
-			Files.setLastModifiedTime(target, FileTime.fromMillis(0L));
 			final Path targetDirectory = Files.createDirectory(outside.resolve("directory"));
-			Files.setLastModifiedTime(targetDirectory, FileTime.fromMillis(0L));
+			final FileTime recent = FileTime.from(OffsetDateTime.now().toInstant());
+			Files.setLastModifiedTime(target, recent);
+			Files.setLastModifiedTime(targetDirectory, recent);
 			final Path link = this.exportOptions.getDirectory().resolve("large-link.bin");
 			final Path directoryLink = this.exportOptions.getDirectory().resolve("directory-link");
-			try {
-				Files.createSymbolicLink(link, target);
-				Files.createSymbolicLink(directoryLink, targetDirectory);
-			} catch (UnsupportedOperationException | FileSystemException e) {
-				assumeTrue(false, "Symbolic links cannot be created here: " + e.getMessage());
-			}
+			createSymbolicLink(link, target, FileTime.fromMillis(0L));
+			createSymbolicLink(directoryLink, targetDirectory, FileTime.fromMillis(0L));
 
 			this.exportService.purgeFiles(OffsetDateTime.now().minusMinutes(30));
 
@@ -779,6 +773,58 @@ class ExportFileServiceTest implements EvitaTestSupport {
 					this.exportService.getFile(export.fileId()).isPresent(), "the link must not evict an export"
 				)
 			);
+		} finally {
+			cleanTestSubDirectory(OUTSIDE_SUBDIR_NAME);
+		}
+	}
+
+	/**
+	 * A newly created link must remain even when its target is older than the threshold.
+	 *
+	 * @throws IOException when the link or its target cannot be prepared
+	 */
+	@Test
+	@DisplayName("Should keep a fresh symbolic link to an old file")
+	void shouldKeepFreshSymbolicLinkToOldFile() throws IOException {
+		cleanTestSubDirectory(OUTSIDE_SUBDIR_NAME);
+		final Path outside = Files.createDirectories(getPathInTargetDirectory(OUTSIDE_SUBDIR_NAME));
+		try {
+			final Path target = Files.writeString(outside.resolve("old.txt"), "content");
+			Files.setLastModifiedTime(target, FileTime.fromMillis(0L));
+			final Path link = this.exportOptions.getDirectory().resolve("fresh-link.txt");
+			final FileTime recent = FileTime.from(OffsetDateTime.now().truncatedTo(ChronoUnit.MINUTES).toInstant());
+			createSymbolicLink(link, target, recent);
+
+			this.exportService.purgeFiles(OffsetDateTime.now().minusMinutes(30));
+
+			assertTrue(Files.isSymbolicLink(link), "the link's own modification time is fresh");
+		} finally {
+			cleanTestSubDirectory(OUTSIDE_SUBDIR_NAME);
+		}
+	}
+
+	/**
+	 * A fresh link can remain in the folder without charging its target to the export quota.
+	 *
+	 * @throws IOException when the link, its target or the export cannot be prepared
+	 */
+	@Test
+	@DisplayName("Should exclude a preserved symbolic link's target from the quota")
+	void shouldExcludeSymbolicLinkTargetFromQuota() throws IOException {
+		final FileForFetch export = writeFile("export.txt", null);
+		cleanTestSubDirectory(OUTSIDE_SUBDIR_NAME);
+		final Path outside = Files.createDirectories(getPathInTargetDirectory(OUTSIDE_SUBDIR_NAME));
+		try {
+			final Path target = Files.write(outside.resolve("large.bin"), new byte[2000]);
+			final FileTime recent = FileTime.from(OffsetDateTime.now().truncatedTo(ChronoUnit.MINUTES).toInstant());
+			Files.setLastModifiedTime(target, FileTime.fromMillis(0L));
+			final Path link = this.exportOptions.getDirectory().resolve("fresh-link.bin");
+			createSymbolicLink(link, target, recent);
+
+			this.exportService.purgeFiles(OffsetDateTime.now().minusMinutes(30));
+
+			assertTrue(Files.isSymbolicLink(link));
+			assertTrue(this.exportService.getFile(export.fileId()).isPresent(), "the link must not evict the export");
 		} finally {
 			cleanTestSubDirectory(OUTSIDE_SUBDIR_NAME);
 		}
@@ -1026,6 +1072,66 @@ class ExportFileServiceTest implements EvitaTestSupport {
 		}
 	}
 
+	/**
+	 * Denied deletion leaves the export listed and readable, so the caller can retry once permissions allow it.
+	 *
+	 * @throws IOException when the export or the folder permissions cannot be prepared
+	 */
+	@Test
+	@DisplayName("Should keep an export listed and fetchable when deletion is denied")
+	void shouldKeepExportListedAndFetchableWhenDeletionIsDenied() throws IOException {
+		final Path folder = this.exportOptions.getDirectory();
+		assumeTrue(
+			Files.getFileStore(folder).supportsFileAttributeView(PosixFileAttributeView.class),
+			"POSIX permissions are needed to make the export folder read-only"
+		);
+		final FileForFetch export = writeFile("protected.txt", null);
+		final Set<PosixFilePermission> originalPermissions = Files.getPosixFilePermissions(folder);
+		Files.setPosixFilePermissions(folder, PosixFilePermissions.fromString("r-x------"));
+		try {
+			assumeFalse(Files.isWritable(folder), "the folder is still writable with read-only permissions");
+			assertThrows(UnexpectedIOException.class, () -> this.exportService.deleteFile(export.fileId()));
+			assertEquals(1, this.exportService.listFilesToFetch(1, 20, Set.of()).getTotalRecordCount());
+			try (final InputStream input = this.exportService.fetchFile(export.fileId())) {
+				assertEquals("testFileContent", new String(input.readAllBytes(), StandardCharsets.UTF_8));
+			}
+		} finally {
+			Files.setPosixFilePermissions(folder, originalPermissions);
+		}
+
+		this.exportService.deleteFile(export.fileId());
+		assertEquals(0, this.exportService.listFilesToFetch(1, 20, Set.of()).getTotalRecordCount());
+		assertFalse(Files.exists(export.path(folder)));
+		assertFalse(Files.exists(export.metadataPath(folder)));
+	}
+
+	/**
+	 * Verifies that a payload deletion failure leaves enough metadata to find the export again after restart.
+	 *
+	 * @throws IOException when the payload cannot be replaced with a non-empty directory
+	 */
+	@Test
+	@DisplayName("Should keep an export listed after restart when its payload cannot be deleted")
+	void shouldKeepExportListedAfterRestartWhenPayloadDeletionFails() throws IOException {
+		final FileForFetch export = writeFile("protected.txt", null);
+		final Path payload = export.path(this.exportOptions.getDirectory());
+		Files.delete(payload);
+		Files.createDirectory(payload);
+		final Path child = Files.createFile(payload.resolve("child"));
+
+		assertThrows(UnexpectedIOException.class, () -> this.exportService.deleteFile(export.fileId()));
+		this.exportService.close();
+		this.exportService = new ExportFileService(this.exportOptions, this.scheduler);
+		assertEquals(
+			List.of(export.fileId()),
+			this.exportService.listFilesToFetch(1, 20, Set.of()).getData().stream().map(FileForFetch::fileId).toList()
+		);
+
+		Files.delete(child);
+		this.exportService.deleteFile(export.fileId());
+		assertFalse(this.exportService.getFile(export.fileId()).isPresent());
+	}
+
 	@Test
 	@DisplayName("Should delete oldest files when size limit exceeded")
 	void shouldDeleteOldestFilesWhenSizeLimitExceeded() throws IOException {
@@ -1200,6 +1306,35 @@ class ExportFileServiceTest implements EvitaTestSupport {
 			os.write(content);
 		}
 		return handle.fileForFetchFuture().getNow(null);
+	}
+
+	/**
+	 * Creates a symbolic link and verifies that its modification time can be set independently of its target.
+	 * Skips the test when the file system cannot provide those capabilities.
+	 *
+	 * @param link path of the new link
+	 * @param target path to which the link points
+	 * @param lastModified modification time of the link itself
+	 */
+	private static void createSymbolicLink(
+		@Nonnull Path link, @Nonnull Path target, @Nonnull FileTime lastModified
+	) {
+		try {
+			Files.createSymbolicLink(link, target);
+			final FileTime originalTargetTime = Files.getLastModifiedTime(target);
+			final BasicFileAttributeView linkAttributes =
+				Files.getFileAttributeView(link, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+			assumeTrue(linkAttributes != null, "The link has no no-follow basic attribute view");
+			linkAttributes.setTimes(lastModified, null, null);
+			final FileTime linkTime = Files.getLastModifiedTime(link, LinkOption.NOFOLLOW_LINKS);
+			final FileTime targetTime = Files.getLastModifiedTime(target);
+			assumeTrue(
+				lastModified.equals(linkTime) && originalTargetTime.equals(targetTime) && !linkTime.equals(targetTime),
+				"The link must have the requested modification time and leave its target's time unchanged"
+			);
+		} catch (UnsupportedOperationException | IOException e) {
+			assumeTrue(false, "Cannot set and verify a symbolic link's own modification time: " + e.getMessage());
+		}
 	}
 
 }
