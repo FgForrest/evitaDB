@@ -166,7 +166,7 @@ final class LegacyOwnerSortImages {
 					header.walFileReference(), collectionFileIndex, header.catalogId(), header.catalogName(),
 					header.catalogState(), header.lastEntityCollectionPrimaryKey()
 				);
-				service.recordBootstrap(catalogVersion, catalogName, catalogFileIndex, null);
+				service.recordBootstrap(catalogVersion, catalogFileIndex, null);
 				return written;
 			}
 		);

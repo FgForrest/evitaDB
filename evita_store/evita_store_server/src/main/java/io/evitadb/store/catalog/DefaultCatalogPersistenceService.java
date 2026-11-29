@@ -360,7 +360,7 @@ public class DefaultCatalogPersistenceService
 	/**
 	 * Wall-clock time (epoch millis, {@link #CURRENT_TIME_MILLIS}) at which the catalog data file was last compacted.
 	 * Backs the {@code minCompactionIntervalMilliseconds} cadence gate for the catalog-file compaction trigger in
-	 * {@link #prepareBootstrap(long, String, int, long, DataStoreMemoryBuffer)}.
+	 * {@link #prepareBootstrap(long, int, long, DataStoreMemoryBuffer)}.
 	 */
 	@Getter(AccessLevel.PACKAGE)
 	private long lastCatalogCompactionAtMillis = getNowEpochMillis();
@@ -1708,7 +1708,7 @@ public class DefaultCatalogPersistenceService
 		this.warmUpVersionCardinality = 1;
 
 		if (initialCatalogBootstrap.fileLocation() == null) {
-			this.bootstrapUsed = recordBootstrap(catalogVersion, this.catalogName, 0, null);
+			this.bootstrapUsed = recordBootstrap(catalogVersion, 0, null);
 		} else {
 			this.bootstrapUsed = initialCatalogBootstrap;
 		}
@@ -2387,7 +2387,7 @@ public class DefaultCatalogPersistenceService
 			// first we need to execute transition to alive state
 			if (catalogState == CatalogState.ALIVE && catalogVersion == 0L) {
 				this.bootstrapUsed = recordBootstrap(
-					catalogVersion, this.catalogName, this.bootstrapUsed.catalogFileIndex(), dataStoreMemoryBuffer);
+					catalogVersion, this.bootstrapUsed.catalogFileIndex(), dataStoreMemoryBuffer);
 				catalogVersion = 1L;
 			}
 			// first store all entity collection headers if they differ
@@ -2438,7 +2438,6 @@ public class DefaultCatalogPersistenceService
 			final CatalogBootstrap deferredBootstrap = this.deferredCheckpointBootstrap;
 			final CatalogBootstrap preparedBootstrap = prepareBootstrap(
 				catalogVersion,
-				this.storagePrefix,
 				// build on the newest record there is, written or not - a compaction inside a deferred round bumped
 				// the file index in that record while `bootstrapUsed` still names the file from before it. Using
 				// `bootstrapUsed` here reuses an index a previous round already took, and the compaction copy then
@@ -2459,7 +2458,7 @@ public class DefaultCatalogPersistenceService
 				return;
 			}
 
-			this.bootstrapUsed = writeCatalogBootstrap(catalogVersion, this.storagePrefix, preparedBootstrap);
+			this.bootstrapUsed = writeCatalogBootstrap(catalogVersion, preparedBootstrap);
 			this.deferredCheckpointBootstrap = null;
 
 			// notify WAL that the new version was successfully stored
@@ -2721,7 +2720,6 @@ public class DefaultCatalogPersistenceService
 
 		this.bootstrapUsed = recordBootstrap(
 			catalogVersion,
-			this.catalogName,
 			this.bootstrapUsed.catalogFileIndex(),
 			null
 		);
@@ -4333,9 +4331,8 @@ public class DefaultCatalogPersistenceService
 				catalogHeader.lastEntityCollectionPrimaryKey()
 			);
 
-			// the bootstrap keeps being written under the prefix the folder's files already carry - the files are
-			// not renamed, so naming this record after the incoming catalog would address a `<newName>.boot` that
-			// does not exist and leave the real one holding a stale pointer
+			// the files are not renamed, so this service keeps the prefix they already carry and the record lands in
+			// the same bootstrap file, under the name a reload derives from that prefix
 			// Built on the newest record there is, written or deferred - a compaction inside a deferred round bumped
 			// the file index in that record while `bootstrapUsed` still names the file from before it, and a record
 			// built on the older one publishes that stale file index next to the new offset index location. It must
@@ -4344,10 +4341,8 @@ public class DefaultCatalogPersistenceService
 			final CatalogBootstrap deferredBootstrap = this.deferredCheckpointBootstrap;
 			writeCatalogBootstrap(
 				newCatalogVersion,
-				this.storagePrefix,
 				prepareBootstrap(
 					newCatalogVersion,
-					this.storagePrefix,
 					(deferredBootstrap == null ? this.bootstrapUsed : deferredBootstrap).catalogFileIndex(),
 					getNowEpochMillis(),
 					dataStoreMemoryBuffer,
@@ -4397,7 +4392,7 @@ public class DefaultCatalogPersistenceService
 			"A checkpoint is owed but no bootstrap record was prepared for it!"
 		);
 		final long catalogVersion = preparedBootstrap.catalogVersion();
-		this.bootstrapUsed = writeCatalogBootstrap(catalogVersion, this.storagePrefix, preparedBootstrap);
+		this.bootstrapUsed = writeCatalogBootstrap(catalogVersion, preparedBootstrap);
 		this.deferredCheckpointBootstrap = null;
 		final CatalogWriteAheadLog theCatalogWal = this.catalogWal;
 		if (theCatalogWal != null) {
@@ -4410,7 +4405,6 @@ public class DefaultCatalogPersistenceService
 	 * Records a bootstrap in the catalog.
 	 *
 	 * @param catalogVersion        the version of the catalog
-	 * @param storagePrefix        prefix the catalog's files are named with
 	 * @param catalogFileIndex      the index of the catalog file
 	 * @param dataStoreMemoryBuffer the data store memory buffer
 	 * @return the recorded CatalogBootstrap object
@@ -4418,12 +4412,10 @@ public class DefaultCatalogPersistenceService
 	@Nonnull
 	CatalogBootstrap recordBootstrap(
 		long catalogVersion,
-		@Nonnull String storagePrefix,
 		int catalogFileIndex,
 		@Nullable DataStoreMemoryBuffer dataStoreMemoryBuffer
 	) {
-		return recordBootstrap(
-			catalogVersion, storagePrefix, catalogFileIndex, getNowEpochMillis(), dataStoreMemoryBuffer);
+		return recordBootstrap(catalogVersion, catalogFileIndex, getNowEpochMillis(), dataStoreMemoryBuffer);
 	}
 
 	/**
@@ -4434,7 +4426,6 @@ public class DefaultCatalogPersistenceService
 	 * lives in the former, so it has to run on the thread that wrote the storage parts being pointed at.
 	 *
 	 * @param catalogVersion        the version of the catalog
-	 * @param storagePrefix        prefix the catalog's files are named with
 	 * @param catalogFileIndex      the index of the catalog file
 	 * @param timestamp             the timestamp of the boot record
 	 * @param dataStoreMemoryBuffer the data store memory buffer
@@ -4443,16 +4434,13 @@ public class DefaultCatalogPersistenceService
 	@Nonnull
 	CatalogBootstrap recordBootstrap(
 		long catalogVersion,
-		@Nonnull String storagePrefix,
 		int catalogFileIndex,
 		long timestamp,
 		@Nullable DataStoreMemoryBuffer dataStoreMemoryBuffer
 	) {
 		return writeCatalogBootstrap(
 			catalogVersion,
-			storagePrefix,
-			prepareBootstrap(
-				catalogVersion, storagePrefix, catalogFileIndex, timestamp, dataStoreMemoryBuffer)
+			prepareBootstrap(catalogVersion, catalogFileIndex, timestamp, dataStoreMemoryBuffer)
 		);
 	}
 
@@ -4465,8 +4453,11 @@ public class DefaultCatalogPersistenceService
 	 * while a round is midway through writing `V+1` fails that assertion - and would otherwise have produced a record
 	 * naming `V` while addressing `V+1`. Deferring the *write* of the record is safe; deferring this is not.
 	 *
+	 * The compacted file and the file it retires are named with {@link #storagePrefix}, because that is the name a
+	 * reload derives from the file index in the record. The catalog name would do only until a rename or replace
+	 * parts it from the prefix - after that, a record whose compaction went by the name is unloadable.
+	 *
 	 * @param catalogVersion        the version of the catalog
-	 * @param storagePrefix        prefix the catalog's files are named with
 	 * @param catalogFileIndex      the index of the catalog file to build upon
 	 * @param timestamp             the timestamp of the boot record
 	 * @param dataStoreMemoryBuffer the data store memory buffer
@@ -4475,13 +4466,11 @@ public class DefaultCatalogPersistenceService
 	@Nonnull
 	private CatalogBootstrap prepareBootstrap(
 		long catalogVersion,
-		@Nonnull String storagePrefix,
 		int catalogFileIndex,
 		long timestamp,
 		@Nullable DataStoreMemoryBuffer dataStoreMemoryBuffer
 	) {
-		return prepareBootstrap(
-			catalogVersion, storagePrefix, catalogFileIndex, timestamp, dataStoreMemoryBuffer, true);
+		return prepareBootstrap(catalogVersion, catalogFileIndex, timestamp, dataStoreMemoryBuffer, true);
 	}
 
 	/**
@@ -4490,12 +4479,11 @@ public class DefaultCatalogPersistenceService
 	 * @param allowCompaction `false` for a record written at an already flushed version that moves no data, such as
 	 *                        a catalog relabel: compaction registers a new offset index service under the version,
 	 *                        which is already taken there
-	 * @see #prepareBootstrap(long, String, int, long, DataStoreMemoryBuffer)
+	 * @see #prepareBootstrap(long, int, long, DataStoreMemoryBuffer)
 	 */
 	@Nonnull
 	private CatalogBootstrap prepareBootstrap(
 		long catalogVersion,
-		@Nonnull String storagePrefix,
 		int catalogFileIndex,
 		long timestamp,
 		@Nullable DataStoreMemoryBuffer dataStoreMemoryBuffer,
@@ -4526,7 +4514,7 @@ public class DefaultCatalogPersistenceService
 			);
 
 			final int newCatalogFileIndex = catalogFileIndex + 1;
-			final String compactedFileName = getCatalogDataStoreFileName(storagePrefix, newCatalogFileIndex);
+			final String compactedFileName = getCatalogDataStoreFileName(this.storagePrefix, newCatalogFileIndex);
 			final OffsetIndexDescriptor compactedDescriptor;
 			try (
 				final FileOutputStream compactedFileStream = new FileOutputStream(
@@ -4598,7 +4586,7 @@ public class DefaultCatalogPersistenceService
 
 				retireDataFile(
 					catalogVersion,
-					this.catalogStoragePath.resolve(getCatalogDataStoreFileName(storagePrefix, catalogFileIndex)),
+					this.catalogStoragePath.resolve(getCatalogDataStoreFileName(this.storagePrefix, catalogFileIndex)),
 					() -> removeCatalogPersistenceServiceForVersion(currentVersion)
 				);
 
@@ -5394,7 +5382,7 @@ public class DefaultCatalogPersistenceService
 			final PersistentStorageDescriptor flushedDescriptor = storagePartPersistenceService.flush(catalogVersion);
 
 			writeCatalogBootstrap(
-				catalogVersion, this.storagePrefix,
+				catalogVersion,
 				new CatalogBootstrap(
 					catalogVersion,
 					bootstrapUsed.catalogFileIndex(),
@@ -5442,18 +5430,16 @@ public class DefaultCatalogPersistenceService
 
 	/**
 	 * Method stores solely the {@link CatalogBootstrap} record to the catalog bootstrap file. You probably want to use
-	 * more high-level method {@link #recordBootstrap(long, String, int, long, DataStoreMemoryBuffer)} or
+	 * more high-level method {@link #recordBootstrap(long, int, long, DataStoreMemoryBuffer)} or
 	 * {@link #storeHeader(UUID, CatalogState, long, int, TransactionMutation, List, DataStoreMemoryBuffer)} instead.
 	 *
 	 * @param catalogVersion  the version of the catalog
-	 * @param storagePrefix  prefix the catalog's files are named with
 	 * @param bootstrapRecord the bootstrap record to store
 	 * @return the stored CatalogBootstrap object
 	 */
 	@Nonnull
 	private CatalogBootstrap writeCatalogBootstrap(
 		long catalogVersion,
-		@Nonnull String storagePrefix,
 		@Nonnull CatalogBootstrap bootstrapRecord
 	) {
 		final Kryo kryo = this.walKryoPool.obtain();
@@ -5468,7 +5454,7 @@ public class DefaultCatalogPersistenceService
 			}
 			final BootstrapWriteOnlyFileHandle originalBootstrapHandle = this.bootstrapWriteHandle.get();
 			final BootstrapWriteOnlyFileHandle bootstrapHandle = getOrCreateNewBootstrapTempWriteHandle(
-				catalogVersion, storagePrefix, originalBootstrapHandle
+				catalogVersion, originalBootstrapHandle
 			);
 
 			// append to the existing file (we will compact it when the WAL files are purged)
@@ -5523,7 +5509,7 @@ public class DefaultCatalogPersistenceService
 		} finally {
 			this.bootstrapWriteLock.unlock();
 			this.walKryoPool.free(kryo);
-			log.debug("Catalog `{}` stored to `{}`.", storagePrefix, this.catalogStoragePath);
+			log.debug("Catalog `{}` stored to `{}`.", this.storagePrefix, this.catalogStoragePath);
 		}
 	}
 
@@ -5799,7 +5785,6 @@ public class DefaultCatalogPersistenceService
 		final OffsetIndexDescriptor flushedDescriptor = storagePartPersistenceService.flush(catalogHeader.version());
 		this.bootstrapUsed = writeCatalogBootstrap(
 			catalogHeader.version(),
-			this.storagePrefix,
 			new CatalogBootstrap(
 				catalogHeader.version(),
 				this.bootstrapUsed.catalogFileIndex(),
@@ -5881,7 +5866,6 @@ public class DefaultCatalogPersistenceService
 	 * a new file handle is created and returned. Otherwise, the original bootstrap handle is returned.
 	 *
 	 * @param catalogVersion          The version of the catalog.
-	 * @param storagePrefix          prefix the catalog's files are named with
 	 * @param originalBootstrapHandle The original bootstrap handle.
 	 * @return The write handle for catalog persistence.
 	 * @throws UnexpectedIOException If an error occurs while creating the temporary bootstrap file.
@@ -5889,11 +5873,10 @@ public class DefaultCatalogPersistenceService
 	@Nonnull
 	private BootstrapWriteOnlyFileHandle getOrCreateNewBootstrapTempWriteHandle(
 		long catalogVersion,
-		@Nonnull String storagePrefix,
 		@Nonnull BootstrapWriteOnlyFileHandle originalBootstrapHandle
 	) {
 		if (catalogVersion == 0) {
-			return createBootstrapTempWriteHandle(storagePrefix);
+			return createBootstrapTempWriteHandle(this.storagePrefix);
 		} else {
 			return originalBootstrapHandle;
 		}

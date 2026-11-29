@@ -474,8 +474,7 @@ class Migration_2026_3_RangeCompanionUpgradeTest implements EvitaTestSupport {
 					header.walFileReference(), references, header.catalogId(), header.catalogName(),
 					header.catalogState(),
 					header.lastEntityCollectionPrimaryKey());
-				service.recordBootstrap(version, "ranges",
-					lastBootstrap(configuration, "ranges").catalogFileIndex(), null);
+				service.recordBootstrap(version, lastBootstrap(configuration, "ranges").catalogFileIndex(), null);
 				return new Image(configuration, index, root, rows, valueIds);
 			});
 			test.accept(image);

@@ -250,7 +250,7 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 				parts.writeCatalogHeader(6, version, service.getCatalogStoragePath(), header.walFileReference(),
 					header.collectionFileIndex(), header.catalogId(), catalog, header.catalogState(),
 					header.lastEntityCollectionPrimaryKey());
-				return service.recordBootstrap(version, catalog, fileIndex, null);
+				return service.recordBootstrap(version, fileIndex, null);
 			});
 			OfflineCatalogImages.appendBootstrapRecord(configuration, catalog, new CatalogBootstrap(
 				6, legacyBootstrap.catalogVersion(), legacyBootstrap.catalogFileIndex(), legacyBootstrap.timestamp(),

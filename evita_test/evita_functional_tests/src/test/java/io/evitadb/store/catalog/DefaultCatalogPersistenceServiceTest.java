@@ -679,7 +679,7 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 			for (int i = 0; i < 12; i++) {
 				final int catalogVersion = i + 2;
 				DefaultCatalogPersistenceService.CURRENT_TIME_MILLIS.set(() -> startTime.plusHours(catalogVersion).toInstant().toEpochMilli());
-				ioService.recordBootstrap(catalogVersion, catalogName, 0, null);
+				ioService.recordBootstrap(catalogVersion, 0, null);
 
 				final File tempFile = File.createTempFile("test", ".tmp");
 				final OffHeapWithFileBackupReference walReference = OffHeapWithFileBackupReference.withFilePath(
@@ -886,7 +886,7 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 
 			for (int i = 0; i < 12; i++) {
 				final int catalogVersion = i + 2;
-				ioService.recordBootstrap(catalogVersion, catalogName, 0, null);
+				ioService.recordBootstrap(catalogVersion, 0, null);
 
 				final File tempFile = File.createTempFile("test", ".tmp");
 				final OffHeapWithFileBackupReference walReference = OffHeapWithFileBackupReference.withFilePath(
@@ -952,10 +952,10 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 			);
 
 			// version 2 is recorded twice - the second record materialises the version instead of producing it
-			ioService.recordBootstrap(1L, catalogName, 0, null);
-			ioService.recordBootstrap(2L, catalogName, 0, null);
-			ioService.recordBootstrap(2L, catalogName, 0, null);
-			ioService.recordBootstrap(3L, catalogName, 0, null);
+			ioService.recordBootstrap(1L, 0, null);
+			ioService.recordBootstrap(2L, 0, null);
+			ioService.recordBootstrap(2L, 0, null);
+			ioService.recordBootstrap(3L, 0, null);
 
 			for (final TimeFlow timeFlow : TimeFlow.values()) {
 				final PaginatedList<MaterializedVersionBlock> catalogVersions =
@@ -988,7 +988,7 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 			final OffsetDateTime timestamp = OffsetDateTime.now();
 			for (int i = 0; i < 12; i++) {
 				ioService.recordBootstrap(
-					i + 1, catalogName, 0,
+					i + 1, 0,
 					timestamp.plusMinutes(i).toInstant().toEpochMilli(),
 					null
 				);

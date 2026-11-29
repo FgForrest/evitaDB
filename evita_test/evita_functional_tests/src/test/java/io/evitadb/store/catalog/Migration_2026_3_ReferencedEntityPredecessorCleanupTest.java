@@ -192,7 +192,7 @@ class Migration_2026_3_ReferencedEntityPredecessorCleanupTest implements EvitaTe
 				header.walFileReference(), collections, header.catalogId(), header.catalogName(),
 				header.catalogState(), header.lastEntityCollectionPrimaryKey()
 			);
-			service.recordBootstrap(version, CATALOG, catalogFileIndex, null);
+			service.recordBootstrap(version, catalogFileIndex, null);
 			return image;
 		});
 	}
