@@ -50,15 +50,11 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -66,7 +62,6 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
-import java.util.LongSummaryStatistics;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -436,7 +431,7 @@ public class ExportFileService implements ExportService {
 
 		try {
 			// then check the size of the directory and delete oldest files until the directory size is below the limit
-			final long directorySize = getExportDirectorySize(this.fsOptions.getDirectory());
+			final long directorySize = FileUtils.getDirectorySize(this.fsOptions.getDirectory());
 			// delete the oldest files until the directory size is below the limit
 			if (directorySize > this.fsOptions.getSizeLimitBytes()) {
 				final List<FileForFetch> filesByCreationDate = this.files.stream()
@@ -457,7 +452,7 @@ public class ExportFileService implements ExportService {
 					}
 				}
 			}
-		} catch (IOException e) {
+		} catch (UnexpectedIOException e) {
 			log.error("Failed to calculate size of the directory: {}", this.fsOptions.getDirectory(), e);
 		}
 	}
@@ -476,53 +471,6 @@ public class ExportFileService implements ExportService {
 			// Keep the sweep's best-effort deletion when an orphan's attributes cannot be read.
 			return true;
 		}
-	}
-
-	/**
-	 * Measures the regular files under the export directory without following symbolic links.
-	 *
-	 * @param directory the export directory
-	 * @return bytes occupied by regular files, or zero when the directory is absent
-	 * @throws IOException when an existing entry cannot be read
-	 */
-	private static long getExportDirectorySize(@Nonnull Path directory) throws IOException {
-		final LongSummaryStatistics sizes = new LongSummaryStatistics();
-		Files.walkFileTree(directory, new SimpleFileVisitor<>() {
-			/**
-			 * Accounts for regular files using the attributes supplied by the no-follow walk.
-			 *
-			 * @param file visited entry
-			 * @param attributes attributes of the entry
-			 * @return the result directing the walk to continue
-			 */
-			@Nonnull
-			@Override
-			public FileVisitResult visitFile(@Nonnull Path file, @Nonnull BasicFileAttributes attributes) {
-				if (attributes.isRegularFile()) {
-					sizes.accept(attributes.size());
-				}
-				return FileVisitResult.CONTINUE;
-			}
-
-			/**
-			 * Continues when a concurrent deletion removes an entry before it can be visited.
-			 *
-			 * @param file entry that could not be visited
-			 * @param failure the IO failure encountered by the walk
-			 * @return the result directing the walk to continue past a missing entry
-			 * @throws IOException when the failure has a different cause
-			 */
-			@Nonnull
-			@Override
-			public FileVisitResult visitFileFailed(@Nonnull Path file, @Nonnull IOException failure)
-				throws IOException {
-				if (failure instanceof NoSuchFileException) {
-					return FileVisitResult.CONTINUE;
-				}
-				throw failure;
-			}
-		});
-		return sizes.getSum();
 	}
 
 	/**

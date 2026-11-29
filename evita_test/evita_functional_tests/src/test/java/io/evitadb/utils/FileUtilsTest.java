@@ -30,6 +30,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nonnull;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -227,6 +228,114 @@ class FileUtilsTest {
 			long actualSize = FileUtils.getDirectorySize(FileUtilsTest.this.directoryTest);
 
 			assertEquals(expectedSize, actualSize);
+		}
+
+		@Test
+		@DisplayName("Should not count a linked file at its target's size")
+		void shouldNotCountLinkedFileAtItsTargetSize() throws IOException {
+			final Path file = Files.write(FileUtilsTest.this.directoryTest.resolve("file.txt"), "Hello".getBytes());
+			final Path outside = createOutsideDirectory();
+			try {
+				final Path target = Files.write(outside.resolve("large.bin"), new byte[2000]);
+				createSymbolicLinkOrSkip(FileUtilsTest.this.directoryTest.resolve("link.bin"), target);
+
+				assertEquals(Files.size(file), FileUtils.getDirectorySize(FileUtilsTest.this.directoryTest));
+			} finally {
+				FileUtils.deleteDirectory(outside);
+			}
+		}
+
+		@Test
+		@DisplayName("Should not enter a linked directory")
+		void shouldNotEnterLinkedDirectory() throws IOException {
+			final Path file = Files.write(FileUtilsTest.this.directoryTest.resolve("file.txt"), "Hello".getBytes());
+			final Path outside = createOutsideDirectory();
+			try {
+				Files.write(outside.resolve("large.bin"), new byte[2000]);
+				createSymbolicLinkOrSkip(FileUtilsTest.this.directoryTest.resolve("directory-link"), outside);
+
+				assertEquals(Files.size(file), FileUtils.getDirectorySize(FileUtilsTest.this.directoryTest));
+			} finally {
+				FileUtils.deleteDirectory(outside);
+			}
+		}
+
+		@Test
+		@DisplayName("Should measure a directory named through a link at its target")
+		void shouldMeasureDirectoryNamedThroughLinkAtItsTarget() throws IOException {
+			final Path file = Files.write(FileUtilsTest.this.directoryTest.resolve("file.txt"), "Hello".getBytes());
+			final Path outside = createOutsideDirectory();
+			try {
+				final Path link = outside.resolve("directory-link");
+				createSymbolicLinkOrSkip(link, FileUtilsTest.this.directoryTest);
+
+				assertEquals(Files.size(file), FileUtils.getDirectorySize(link));
+			} finally {
+				FileUtils.deleteDirectory(outside);
+			}
+		}
+
+		@Test
+		@DisplayName("Should report zero for a directory that does not exist")
+		void shouldReportZeroForDirectoryThatDoesNotExist() {
+			assertEquals(0L, FileUtils.getDirectorySize(FileUtilsTest.this.directoryTest.resolve("neverExisted")));
+		}
+
+		@Test
+		@DisplayName("Refuses to report a directory it could not even look at as empty")
+		void shouldFailWhenTheMeasuredDirectoryCannotBeRead() throws IOException {
+			// `Files.exists` answers FALSE both for "not there" and for "cannot tell", so a directory hidden behind
+			// a parent without traversal must fail the measurement instead of reading as an empty one
+			final Path unreadable = FileUtilsTest.this.directoryTest.resolve("unreadable");
+			Files.createDirectories(unreadable);
+			Files.write(unreadable.resolve("payload.txt"), "Hello".getBytes());
+			assumeTrue(
+				Files.getFileStore(unreadable).supportsFileAttributeView(PosixFileAttributeView.class),
+				"POSIX permissions are required to make a directory unreadable"
+			);
+
+			Files.setPosixFilePermissions(
+				FileUtilsTest.this.directoryTest, PosixFilePermissions.fromString("rw-------")
+			);
+			try {
+				assumeFalse(
+					Files.exists(unreadable), "running as root - permissions do not restrict traversal"
+				);
+
+				assertThrows(UnexpectedIOException.class, () -> FileUtils.getDirectorySize(unreadable));
+			} finally {
+				// restore traversal so the fixture can be cleaned up
+				Files.setPosixFilePermissions(
+					FileUtilsTest.this.directoryTest, PosixFilePermissions.fromString("rwx------")
+				);
+			}
+		}
+
+		/**
+		 * Creates an empty directory next to the test directory, for link targets that must lie outside it.
+		 *
+		 * @return the created directory
+		 * @throws IOException when the directory cannot be created
+		 */
+		@Nonnull
+		private Path createOutsideDirectory() throws IOException {
+			final Path outside = FileUtilsTest.this.tmpFolder.resolve("directoryTestOutside");
+			FileUtils.deleteDirectory(outside);
+			return Files.createDirectories(outside);
+		}
+
+		/**
+		 * Creates a symbolic link, or skips the test on a platform that does not let the test create one.
+		 *
+		 * @param link   the link to create
+		 * @param target the entry the link points at
+		 */
+		private void createSymbolicLinkOrSkip(@Nonnull Path link, @Nonnull Path target) {
+			try {
+				Files.createSymbolicLink(link, target);
+			} catch (UnsupportedOperationException | IOException e) {
+				assumeTrue(false, "Cannot create a symbolic link: " + e.getMessage());
+			}
 		}
 	}
 
