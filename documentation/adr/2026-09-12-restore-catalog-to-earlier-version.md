@@ -1,7 +1,7 @@
 ---
 title: Restore a live catalog to an earlier version by composing backup, restore, activate and replace
 date: 2026-09-12
-updated: 2026-11-05 02:30
+updated: 2026-11-30 10:55
 status: accepted
 kind: feature
 issues: [1553]
@@ -9,7 +9,7 @@ prs: []
 areas: [evita_api/io.evitadb.api, evita_engine/io.evitadb.core.management, evita_external_api/evita_external_api_grpc]
 supersedes: []
 superseded-by: []
-relates: [2026-08-06-catalog-folder-decoupling, 2026-08-06-time-travel-disk-budget, 2026-10-08-cdc-resume-position-carries-catalog-identity, 2026-11-05-backup-stops-at-the-export-limit]
+relates: [2026-08-06-catalog-folder-decoupling, 2026-08-06-time-travel-disk-budget, 2026-10-08-cdc-resume-position-carries-catalog-identity, 2026-11-05-backup-stops-at-the-export-limit, 2026-11-30-engine-global-catalog-folder-generation]
 ---
 
 # Restore a live catalog to an earlier version by composing backup, restore, activate and replace
@@ -197,7 +197,8 @@ straight off the collection size — an off-by-one restore fails rather than loo
   itself and is refused, even though the name it collides with leaves the set in the same act. The
   replace path had never reached that code before and so had never shown it; the rename path had, and
   was wrong for as long as it existed.
-- **Follow-up ([#1573](https://github.com/FgForrest/evitaDB/issues/1573)): make the folder generation
+- **Done (2026-11-30)** in `2026-11-30-engine-global-catalog-folder-generation`.
+  **Follow-up ([#1573](https://github.com/FgForrest/evitaDB/issues/1573)): make the folder generation
   engine-global instead of per-name.** The asymmetry recorded
   below — a minted name may be retired, a client-chosen one may not — is a rule a future reader can
   get wrong, and it exists only because the counter is keyed by name. One engine-wide counter removes
@@ -230,6 +231,13 @@ straight off the collection size — an off-by-one restore fails rather than loo
   `UnusableCatalog#getCatalogId` throws, and a corrupted target is precisely when getting this wrong
   costs most; the question being asked is whether the catalog was *substituted*, not whether it is
   well. A folder token answers it for a catalog in any state.
+  **Superseded in part (2026-11-30)** by `2026-11-30-engine-global-catalog-folder-generation`, as follows.
+  - The per-name counters and the scratch-name retirement described below are gone. One engine-wide counter
+    makes a token unique in the process for any name.
+  - The "bounded by the process" premise turned out to hold only for tokens the boot seed covered. A token the
+    engine state still named but whose folder was absent, such as a missing catalog's binding or a drained
+    tombstone, could be drawn again after a restart. The seed now covers every such token.
+
   **That required making folder generations monotonic**, which is a change to pre-existing engine
   behaviour and the part most likely to surprise. A token is `name_generation`, and the generation
   came from a counter that was *retired* once a name's last tombstone was discharged — so a catalog
