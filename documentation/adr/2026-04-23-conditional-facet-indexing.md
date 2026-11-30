@@ -5,7 +5,7 @@ updated: 2026-11-30 08:55
 status: accepted
 kind: feature
 issues: [8, 1734]
-prs: [1136]
+prs: [1136, 2111]
 areas: [evita_api/src/main/java/io/evitadb/api/requestResponse/mutation, evita_engine/src/main/java/io/evitadb/core/expression, evita_engine/src/main/java/io/evitadb/core/catalog, evita_engine/src/main/java/io/evitadb/index/mutation]
 supersedes: []
 superseded-by: []

@@ -146,7 +146,7 @@ filename date that disagrees with `date:`.
 | 2026-05-27 | [Range-typed source attributes and an array-shaped bucketed() annotation for reference histograms](2026-05-27-range-and-multi-histogram-schema.md) | feature | accepted | #1161, PR #1192, PR #1247, PR #1248, PR #1249 |
 | 2026-05-06 | [Expose reference histograms via ReferenceSummary plus a first-class histogramHaving constraint, with group-scoped baseline relaxation](2026-05-06-reference-histogram-statistics.md) | feature | accepted | #8, PR #1136, PR #1150 |
 | 2026-04-23 | [Conditionally index per-reference attribute histograms via a dedicated HistogramIndex family](2026-04-23-bucketed-histogram-indexing.md) | feature | accepted | #8, PR #1136 |
-| 2026-04-23 | [Conditional (partial) facet indexing via schema-compiled expression triggers, not per-mutation full-entity evaluation](2026-04-23-conditional-facet-indexing.md) | feature | accepted | #8, #1734, PR #1136 |
+| 2026-04-23 | [Conditional (partial) facet indexing via schema-compiled expression triggers, not per-mutation full-entity evaluation](2026-04-23-conditional-facet-indexing.md) | feature | accepted | #8, #1734, PR #1136, PR #2111 |
 | 2026-03-15 | [Replace JavaDocCopy with an LLM-generated JavaDoc summarizer for QueryConstraints](2026-03-15-javadoc-summarizer.md) | infrastructure | accepted | — |
 
 <!-- ADR-INDEX:END -->
