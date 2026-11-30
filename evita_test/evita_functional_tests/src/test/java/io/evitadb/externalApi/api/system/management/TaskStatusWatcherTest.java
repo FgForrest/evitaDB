@@ -83,6 +83,10 @@ class TaskStatusWatcherTest {
 	private final UUID taskId = UUIDUtil.randomUUID();
 	private final AtomicReference<Optional<TaskStatus<?, ?>>> currentStatus = new AtomicReference<>(Optional.empty());
 	private final AtomicReference<RuntimeException> lookupFailure = new AtomicReference<>();
+	/**
+	 * Status the next lookup switches to after answering - lets a test change the status exactly between two polls.
+	 */
+	private final AtomicReference<Optional<TaskStatus<?, ?>>> statusAfterNextLookup = new AtomicReference<>();
 	private ScheduledThreadPoolExecutor schedulerExecutor;
 	private ExecutorService deliveryExecutor;
 	private TaskStatusWatcher watcher;
@@ -119,7 +123,12 @@ class TaskStatusWatcherTest {
 				if (failure != null) {
 					throw failure;
 				}
-				return this.currentStatus.get();
+				final Optional<TaskStatus<?, ?>> answer = this.currentStatus.get();
+				final Optional<TaskStatus<?, ?>> next = this.statusAfterNextLookup.getAndSet(null);
+				if (next != null) {
+					this.currentStatus.set(next);
+				}
+				return answer;
 			}
 		);
 		this.deliveryExecutor = Executors.newSingleThreadExecutor(
@@ -258,9 +267,12 @@ class TaskStatusWatcherTest {
 		@DisplayName("should survive a single poll that does not find the task")
 		void shouldSurviveASinglePollThatDoesNotFindTheTask() throws Exception {
 			final RecordingSubscriber subscriber = new RecordingSubscriber(Long.MAX_VALUE);
-			// the first (synchronous) poll misses, the task appears before the timer polls again
+			// the first (synchronous) poll misses and the task appears right after it, before the next poll - set
+			// from within the lookup, because a test thread setting it races the poll task on a loaded machine
+			TaskStatusWatcherTest.this.statusAfterNextLookup.set(
+				Optional.of(status(TaskSimplifiedState.RUNNING, 10, null))
+			);
 			TaskStatusWatcherTest.this.watcher.watch(TaskStatusWatcherTest.this.taskId).subscribe(subscriber);
-			TaskStatusWatcherTest.this.currentStatus.set(Optional.of(status(TaskSimplifiedState.RUNNING, 10, null)));
 
 			subscriber.awaitItems(1);
 			assertNull(subscriber.error.get());
