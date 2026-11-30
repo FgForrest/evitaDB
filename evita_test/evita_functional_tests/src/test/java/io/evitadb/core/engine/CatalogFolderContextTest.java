@@ -150,9 +150,14 @@ class CatalogFolderContextTest {
 	@DisplayName("Exclusive folder claims")
 	class ExclusiveClaims {
 
+		/**
+		 * Checks that one caller cannot displace a folder another caller still intends to bind.
+		 *
+		 * @param storageDirectory root for the reserved folder
+		 */
 		@Test
 		@DisplayName("Refuses a second allocation while the first is still outstanding")
-		void shouldRefuseASecondAllocationWhileTheFirstIsOutstanding(@TempDir Path storageDirectory) {
+		void shouldRefuseASecondAllocationWhileTheFirstIsOutstanding(@Nonnull @TempDir Path storageDirectory) {
 			// Two operations materialising one name is what used to corrupt silently: the second `put` displaced
 			// the first's claim, and the first then read the second's token back out of the map and bound its
 			// catalog to a folder somebody else was still writing into, leaving its own data unreferenced.
@@ -166,9 +171,7 @@ class CatalogFolderContextTest {
 				ConcurrentCatalogMaterializationException.class,
 				() -> context.allocateFolderFor("products")
 			);
-			// and the first claim is untouched - the refusal must not have disturbed what it holds. Asserted
-			// against the returned token rather than a literal `products_1`, because the generation counter in
-			// the fixture is shared across the class and therefore depends on method execution order
+			// Refusal must preserve the existing claim so its holder can still publish the binding.
 			assertEquals(first.folderId(), context.folderIdForBinding("products"));
 		}
 
@@ -229,6 +232,43 @@ class CatalogFolderContextTest {
 			assertNotEquals(products.folderId(), orders.folderId());
 			assertEquals(products.folderId(), context.folderIdForBinding("products"));
 			assertEquals(orders.folderId(), context.folderIdForBinding("orders"));
+		}
+
+	}
+
+	/**
+	 * Verifies that one counter, started at the boot seed, numbers the folders of every catalog name.
+	 */
+	@Nested
+	@DisplayName("Folder generations")
+	class FolderGenerations {
+
+		/**
+		 * Checks that the first draw lands just above the seed and that later draws continue the same sequence
+		 * for another name and for a name whose earlier claim was released.
+		 *
+		 * @param storageDirectory root whose only directory seeds the counter
+		 * @throws IOException if the seeding directory cannot be created
+		 */
+		@Test
+		@DisplayName("Continues one sequence above the seed across names and released claims")
+		void shouldDrawAboveTheSeedFromOneSequenceForAllNames(
+			@Nonnull @TempDir Path storageDirectory
+		) throws IOException {
+			// the fixture seeds its counter from the directories under the root, as boot does from its disk scan
+			Files.createDirectory(storageDirectory.resolve("legacy_41"));
+			final CatalogFolderContext context = TestCatalogFolderContexts.onDirectory(
+				storageDirectory, catalogName -> null
+			);
+
+			final CatalogFolderReservation products = context.allocateFolderFor("products");
+			products.close();
+			final CatalogFolderReservation orders = context.allocateFolderFor("orders");
+			final CatalogFolderReservation productsAgain = context.allocateFolderFor("products");
+
+			assertEquals(new CatalogFolderId("products_42"), products.folderId());
+			assertEquals(new CatalogFolderId("orders_43"), orders.folderId());
+			assertEquals(new CatalogFolderId("products_44"), productsAgain.folderId());
 		}
 
 	}

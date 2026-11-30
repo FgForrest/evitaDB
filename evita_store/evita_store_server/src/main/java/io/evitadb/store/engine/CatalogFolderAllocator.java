@@ -25,7 +25,10 @@ package io.evitadb.store.engine;
 
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService;
+import io.evitadb.spi.store.engine.model.CatalogFolderBinding;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
+import io.evitadb.spi.store.engine.model.EngineState;
+import io.evitadb.spi.store.engine.model.RetiredFolder;
 import io.evitadb.utils.FileUtils;
 import lombok.extern.slf4j.Slf4j;
 
@@ -35,16 +38,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 
 /**
  * Creates the directory a catalog's data will live in, and hands back the opaque token that names it.
  *
- * The generation is drawn from an engine-scoped counter supplied by the caller — the allocator is deliberately
- * ignorant of where the numbers come from, which is what keeps it testable without an engine and keeps the
- * storage layer free of a dependency on engine internals.
+ * The caller supplies generations from a counter shared across the engine. The allocator draws once per
+ * attempt and formats the resulting folder token, so storage can allocate and adopt without depending on
+ * engine internals.
  *
  * **The directory creation is the test.** There is no `Files.exists` pre-check, because that method answers
  * `false` both when a path is absent and when its existence cannot be determined — it reports an
@@ -66,10 +67,15 @@ public class CatalogFolderAllocator {
 	/**
 	 * How many candidate names are tried before allocation is declared impossible.
 	 *
-	 * Generous enough that exhausting it means something is systematically wrong rather than unlucky — the
-	 * counter only ever moves forward, so distinct attempts never collide with each other.
+	 * The shared counter produces a distinct generation for each attempt, so a run of failures points to a
+	 * filesystem problem or occupied directory names.
 	 */
 	public static final int MAX_ALLOCATION_ATTEMPTS = 16;
+
+	/**
+	 * Lets persisted tokens reserve generations beyond the integer range while leaving room for subsequent draws.
+	 */
+	private static final long PERSISTED_GENERATION_LIMIT = Long.MAX_VALUE / 2;
 
 	private CatalogFolderAllocator() {
 		// utility class, never instantiated
@@ -94,7 +100,7 @@ public class CatalogFolderAllocator {
 	public static CatalogFolderId allocate(
 		@Nonnull Path storageDirectory,
 		@Nonnull String catalogName,
-		@Nonnull IntSupplier generationSupplier
+		@Nonnull LongSupplier generationSupplier
 	) {
 		IOException lastFailure = null;
 		for (int attempt = 1; attempt <= MAX_ALLOCATION_ATTEMPTS; attempt++) {
@@ -104,7 +110,7 @@ public class CatalogFolderAllocator {
 			// let a catalog name like `/tmp/x` create a directory and its marker outside the storage root, then
 			// throw and leave both behind. This ordering makes an illegal name fail before any side effect.
 			final CatalogFolderId folderId = new CatalogFolderId(
-				catalogName + '_' + generationSupplier.getAsInt()
+				catalogName + '_' + generationSupplier.getAsLong()
 			);
 			final String folderName = folderId.id();
 			final Path folder = storageDirectory.resolve(folderName);
@@ -155,7 +161,7 @@ public class CatalogFolderAllocator {
 	 * A cosmetic debt either way, and far cheaper than refusing to adopt a catalog whose data is perfectly
 	 * readable.
 	 *
-	 * A generation is burned per attempt, exactly as in {@link #allocate(Path, String, IntSupplier)} and for the
+	 * A generation is burned per attempt, exactly as in {@link #allocate(Path, String, LongSupplier)} and for the
 	 * same reason: retrying the same name after every restart would wedge the migration forever on a name the
 	 * filesystem refuses to free.
 	 *
@@ -170,7 +176,7 @@ public class CatalogFolderAllocator {
 		@Nonnull Path storageDirectory,
 		@Nonnull CatalogFolderId folderId,
 		@Nonnull String catalogName,
-		@Nonnull IntSupplier generationSupplier
+		@Nonnull LongSupplier generationSupplier
 	) {
 		final Path source = storageDirectory.resolve(folderId.id());
 		IOException lastFailure = null;
@@ -178,7 +184,7 @@ public class CatalogFolderAllocator {
 			// constructed before the move for the reason given in `allocate` - the token is what proves the
 			// target is a single segment inside the storage root, so it has to exist before anything moves
 			final CatalogFolderId adoptedId = new CatalogFolderId(
-				catalogName + '_' + generationSupplier.getAsInt()
+				catalogName + '_' + generationSupplier.getAsLong()
 			);
 			final String folderName = adoptedId.id();
 			try {
@@ -260,39 +266,58 @@ public class CatalogFolderAllocator {
 	}
 
 	/**
-	 * Scans the storage directory and reports the highest generation observed per catalog name.
-	 *
-	 * Parsing lives here because this class owns the `<catalogName>_<generation>` convention that produced the
-	 * names — a second parser elsewhere would be free to disagree with the formatter about what a suffix is.
-	 *
-	 * Folder names carrying no numeric suffix are skipped: they are legacy or hand-placed folders, which by
-	 * definition never came from this allocator and so say nothing about which numbers it has handed out.
+	 * Finds the boot seed across the filesystem and persisted engine state. Bindings and tombstones count up to
+	 * {@code Long.MAX_VALUE / 2} even when their folders are gone. The directory scan counts up to
+	 * {@link Integer#MAX_VALUE} to keep stray names from lifting the counter above that range. An existing
+	 * directory still burns a generation if allocation tries to use its name.
 	 *
 	 * @param storageDirectory root directory catalogs are stored under
-	 * @return highest generation seen per catalog name; never null, possibly empty
+	 * @param engineState       persisted snapshot retaining bindings and tombstones
+	 * @return highest canonical generation within its source's limit, or zero when there is none
 	 */
-	@Nonnull
-	public static Map<String, Integer> observedPeaks(@Nonnull Path storageDirectory) {
-		final Map<String, Integer> peaks = new HashMap<>();
+	public static long observedPeak(@Nonnull Path storageDirectory, @Nonnull EngineState<?> engineState) {
+		long peak = 0;
 		for (final Path directory : FileUtils.listDirectories(storageDirectory)) {
-			final String folderName = directory.getFileName().toString();
-			final int lastUnderscore = folderName.lastIndexOf('_');
-			if (lastUnderscore <= 0 || lastUnderscore == folderName.length() - 1) {
-				// no separator, nothing before it, or nothing after it - not a name this allocator produced
-				continue;
-			}
-			final int generation;
-			try {
-				generation = Integer.parseInt(folderName.substring(lastUnderscore + 1));
-			} catch (NumberFormatException ex) {
-				// a catalog legitimately named `my_catalog` lands here - not our shape, and not an error
-				continue;
-			}
-			if (generation > 0) {
-				peaks.merge(folderName.substring(0, lastUnderscore), generation, Math::max);
-			}
+			peak = Math.max(peak, parseGeneration(directory.getFileName().toString(), Integer.MAX_VALUE));
 		}
-		return peaks;
+		for (final CatalogFolderBinding binding : engineState.catalogFolders()) {
+			peak = Math.max(peak, parseGeneration(binding.folderId().id(), PERSISTED_GENERATION_LIMIT));
+		}
+		for (final RetiredFolder retiredFolder : engineState.retiredFolders()) {
+			peak = Math.max(peak, parseGeneration(retiredFolder.folderId().id(), PERSISTED_GENERATION_LIMIT));
+		}
+		return peak;
+	}
+
+	/**
+	 * Parses the generation after the last underscore, ignoring the catalog prefix. A source-specific limit
+	 * lets persisted tokens reserve larger generations while capping the effect of stray directories.
+	 *
+	 * @param folderName name or token to inspect
+	 * @param limit      largest generation accepted from this source
+	 * @return positive ASCII decimal generation without leading zeros and within the limit, or zero otherwise
+	 */
+	private static long parseGeneration(@Nonnull String folderName, long limit) {
+		final int separator = folderName.lastIndexOf('_');
+		final int suffixStart = separator + 1;
+		if (separator <= 0 || suffixStart == folderName.length() || folderName.charAt(suffixStart) == '0') {
+			return 0;
+		}
+		final long limitBeforeDigit = limit / 10;
+		final long lastDigitLimit = limit % 10;
+		long generation = 0;
+		for (int i = suffixStart; i < folderName.length(); i++) {
+			final char digit = folderName.charAt(i);
+			if (digit < '0' || digit > '9') {
+				return 0;
+			}
+			final int digitValue = digit - '0';
+			if (generation > limitBeforeDigit || (generation == limitBeforeDigit && digitValue > lastDigitLimit)) {
+				return 0;
+			}
+			generation = generation * 10 + digitValue;
+		}
+		return generation;
 	}
 
 	/**

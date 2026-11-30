@@ -29,7 +29,6 @@ import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.spi.store.engine.EnginePersistenceService;
 import io.evitadb.spi.store.engine.model.CatalogFolderBinding;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
-import io.evitadb.spi.store.engine.model.CatalogGenerationPeak;
 import io.evitadb.spi.store.engine.model.EngineState;
 import io.evitadb.spi.store.engine.model.RetiredFolder;
 import io.evitadb.store.engine.EngineKryoConfigurer;
@@ -248,8 +247,11 @@ class EngineStateSerializerTest {
 		assertEquals(0, deserialized.missingCatalogs().length);
 	}
 
+	/**
+	 * Ensures a restart can recover renamed bindings and the folders still awaiting deletion.
+	 */
 	@Test
-	@DisplayName("EngineState with folder bindings, tombstones and generation peaks")
+	@DisplayName("EngineState with folder bindings and tombstones")
 	void shouldSerializeAndDeserializeEngineStateWithFolderState() {
 		// The catalog-to-folder mapping is the engine state's sole authority for where a catalog's data lives —
 		// if it does not survive a round trip, a restart silently loses track of every renamed catalog.
@@ -273,12 +275,14 @@ class EngineStateSerializerTest {
 					new RetiredFolder("products", new CatalogFolderId("products_2"))
 				}
 			)
-			.generationPeaks(new CatalogGenerationPeak[]{new CatalogGenerationPeak("products", 5)})
 			.build();
 
 		assertSerializationRound(engineState);
 	}
 
+	/**
+	 * Ensures legacy bootstraps retain access to each catalog through its implicit folder name.
+	 */
 	@Test
 	@DisplayName("Pre-folder-map payload deserializes with identity bindings substituted")
 	void shouldDeserializePreFolderMapEngineStateAndSubstituteIdentityBindings() {
@@ -335,7 +339,6 @@ class EngineStateSerializerTest {
 
 		// Nothing had been allocated or retired under that layout.
 		assertEquals(0, deserialized.retiredFolders().length);
-		assertEquals(0, deserialized.generationPeaks().length);
 	}
 
 	/**

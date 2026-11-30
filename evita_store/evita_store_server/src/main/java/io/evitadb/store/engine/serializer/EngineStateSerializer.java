@@ -30,7 +30,6 @@ import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.spi.store.engine.EnginePersistenceService;
 import io.evitadb.spi.store.engine.model.CatalogFolderBinding;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
-import io.evitadb.spi.store.engine.model.CatalogGenerationPeak;
 import io.evitadb.spi.store.engine.model.EngineState;
 import io.evitadb.spi.store.engine.model.RetiredFolder;
 import io.evitadb.store.model.reference.LogFileRecordReference;
@@ -49,14 +48,21 @@ import java.time.OffsetDateTime;
  * - Introduction timestamp
  * - WAL file reference
  * - Active, inactive, read-only, and missing catalogs
- * - Catalog-to-folder bindings, retired folders awaiting deletion and per-catalog generation peaks
+ * - Catalog-to-folder bindings and retired folders awaiting deletion
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 public class EngineStateSerializer extends Serializer<EngineState> {
 
+	/**
+	 * Persists the engine snapshot so boot can reopen the bound folders and drain retired ones.
+	 *
+	 * @param kryo        serializer for nested objects
+	 * @param output      output for the bootstrap payload
+	 * @param engineState engine snapshot to persist
+	 */
 	@Override
-	public void write(Kryo kryo, Output output, EngineState engineState) {
+	public void write(@Nonnull Kryo kryo, @Nonnull Output output, @Nonnull EngineState engineState) {
 		// Write basic engine state properties
 		output.writeVarInt(engineState.storageProtocolVersion(), true);
 		output.writeVarLong(engineState.version(), true);
@@ -119,18 +125,19 @@ public class EngineStateSerializer extends Serializer<EngineState> {
 			output.writeString(retiredFolder.catalogName());
 			output.writeString(retiredFolder.folderId().id());
 		}
-
-		// Write the generation peaks — highest folder generation ever handed out per catalog name
-		output.writeVarInt(engineState.generationPeaks().length, true);
-		for (final CatalogGenerationPeak peak : engineState.generationPeaks()) {
-			output.writeString(peak.catalogName());
-			output.writeVarInt(peak.peak(), true);
-		}
 	}
 
+	/**
+	 * Reconstructs the snapshot from the bootstrap payload, preserving the tokens needed on boot.
+	 *
+	 * @param kryo   serializer for nested objects
+	 * @param input  input carrying the bootstrap payload
+	 * @param aClass type supplied by Kryo
+	 * @return persisted engine snapshot
+	 */
 	@Nonnull
 	@Override
-	public EngineState read(Kryo kryo, Input input, Class<? extends EngineState> aClass) {
+	public EngineState read(@Nonnull Kryo kryo, @Nonnull Input input, @Nonnull Class<? extends EngineState> aClass) {
 		// Read basic engine state properties
 		final int storageProtocolVersion = input.readVarInt(true);
 		final long version = input.readVarLong(true);
@@ -202,14 +209,6 @@ public class EngineStateSerializer extends Serializer<EngineState> {
 			retiredFolders[i] = new RetiredFolder(catalogName, new CatalogFolderId(input.readString()));
 		}
 
-		// Read the generation peaks
-		final int generationPeaksCount = input.readVarInt(true);
-		final CatalogGenerationPeak[] generationPeaks = new CatalogGenerationPeak[generationPeaksCount];
-		for (int i = 0; i < generationPeaksCount; i++) {
-			final String catalogName = input.readString();
-			generationPeaks[i] = new CatalogGenerationPeak(catalogName, input.readVarInt(true));
-		}
-
 		// Create and return a new EngineState with the read values
 		return new EngineState<>(
 			storageProtocolVersion,
@@ -221,8 +220,7 @@ public class EngineStateSerializer extends Serializer<EngineState> {
 			readOnlyCatalogs,
 			missingCatalogs,
 			catalogFolders,
-			retiredFolders,
-			generationPeaks
+			retiredFolders
 		);
 	}
 }
