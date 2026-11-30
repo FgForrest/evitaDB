@@ -1025,12 +1025,24 @@ public final class Catalog
 		this.expressionTriggerRegistry = new TransactionalReference<>(CatalogExpressionTriggerRegistry.EMPTY);
 	}
 
+	/**
+	 * Creates a catalog version from committed transactional state.
+	 *
+	 * @param catalogVersion the committed version
+	 * @param catalogState the state of the catalog
+	 * @param catalogIndex the committed live catalog index
+	 * @param archiveCatalogIndex the committed archive catalog index, if present
+	 * @param entityCollections the committed entity collections
+	 * @param expressionTriggerRegistry the registry merged from the transaction
+	 * @param previousCatalogVersion the catalog version supplying the shared services and schema
+	 */
 	Catalog(
 		long catalogVersion,
 		@Nonnull CatalogState catalogState,
 		@Nonnull CatalogIndex catalogIndex,
 		@Nullable CatalogIndex archiveCatalogIndex,
 		@Nonnull Collection<EntityCollection> entityCollections,
+		@Nonnull CatalogExpressionTriggerRegistry expressionTriggerRegistry,
 		@Nonnull Catalog previousCatalogVersion
 	) {
 		this(
@@ -1040,11 +1052,25 @@ public final class Catalog
 			archiveCatalogIndex,
 			entityCollections,
 			previousCatalogVersion.persistenceService,
+			expressionTriggerRegistry,
 			previousCatalogVersion,
 			false
 		);
 	}
 
+	/**
+	 * Reattaches collections to a new catalog version and initializes their schemas when requested.
+	 *
+	 * @param catalogVersion the version of the new catalog
+	 * @param catalogState the state of the new catalog
+	 * @param catalogIndex the live catalog index to attach
+	 * @param archiveCatalogIndex the archive catalog index to attach, if present
+	 * @param entityCollections the entity collections to attach
+	 * @param persistenceService the persistence service of the new version
+	 * @param expressionTriggerRegistry the initial registry, rebuilt from the attached schemas when requested
+	 * @param previousCatalogVersion the catalog version supplying the shared services and schema
+	 * @param initSchemas whether to initialize collection schemas and rebuild the expression trigger registry
+	 */
 	Catalog(
 		long catalogVersion,
 		@Nonnull CatalogState catalogState,
@@ -1052,6 +1078,7 @@ public final class Catalog
 		@Nullable CatalogIndex archiveCatalogIndex,
 		@Nonnull Collection<EntityCollection> entityCollections,
 		@Nonnull CatalogPersistenceService<LogRecordReference, CollectionReference, EntityCollectionHeader> persistenceService,
+		@Nonnull CatalogExpressionTriggerRegistry expressionTriggerRegistry,
 		@Nonnull Catalog previousCatalogVersion,
 		boolean initSchemas
 	) {
@@ -1106,9 +1133,7 @@ public final class Catalog
 		this.entityCollectionsByPrimaryKey = new TransactionalMap<>(
 			newEntityCollectionsIndex, EntityCollection.class, Function.identity());
 		this.entitySchemaIndex = new TransactionalMap<>(newEntitySchemaIndex);
-		this.expressionTriggerRegistry = new TransactionalReference<>(
-			previousCatalogVersion.getExpressionTriggerRegistry()
-		);
+		this.expressionTriggerRegistry = new TransactionalReference<>(expressionTriggerRegistry);
 		this.lastPersistedSchemaVersion = previousCatalogVersion.lastPersistedSchemaVersion;
 		// finally attach every collection to this instance of the catalog
 		for (EntityCollection entityCollection : entityCollections) {
@@ -1613,6 +1638,7 @@ public final class Catalog
 								this.archiveCatalogIndex.get().createShallowCopyWithResetDirtyFlag(),
 							newCollections,
 							newIoService,
+							getExpressionTriggerRegistry(),
 							this,
 							true
 						);
@@ -1733,6 +1759,7 @@ public final class Catalog
 						this.archiveCatalogIndex.get().createShallowCopyWithResetDirtyFlag(),
 					newCollections,
 					this.persistenceService,
+					getExpressionTriggerRegistry(),
 					this,
 					true
 				);
@@ -2660,6 +2687,12 @@ public final class Catalog
 		this.expressionTriggerRegistry.removeLayer(transactionalLayer);
 	}
 
+	/**
+	 * Unlike the inherited contract, returns this catalog itself when the transaction left no layer of its own on the
+	 * catalog and merging hands back the very instances this catalog already holds - catalog indexes, collections and
+	 * expression trigger registry alike. The `layer` argument is not read - the catalog resolves its own layer from
+	 * `transactionalLayer`.
+	 */
 	@Nonnull
 	@Override
 	public Catalog createCopyWithMergedTransactionalMemory(
@@ -2773,7 +2806,11 @@ public final class Catalog
 				.orElse(null);
 		transactionalLayer.removeTransactionalMemoryLayerIfExists(this.entityCollectionsByPrimaryKey);
 		transactionalLayer.removeTransactionalMemoryLayerIfExists(this.entitySchemaIndex);
-		transactionalLayer.removeTransactionalMemoryLayerIfExists(this.expressionTriggerRegistry);
+		// Carry forward the registry built by the transaction. A full rebuild would walk every schema
+		// on every commit, and its factories could reject a definition after the WAL is durable,
+		// when the commit can no longer be refused.
+		final CatalogExpressionTriggerRegistry mergedExpressionTriggerRegistry =
+			transactionalLayer.getStateCopyWithCommittedChanges(this.expressionTriggerRegistry).orElseThrow();
 
 		if (transactionalChanges != null) {
 			final StoragePartPersistenceService<?> storagePartPersistenceService = this.persistenceService.getStoragePartPersistenceService(
@@ -2792,11 +2829,14 @@ public final class Catalog
 				possiblyUpdatedCatalogIndex,
 				possiblyUpdatedArchiveCatalogIndex,
 				possiblyUpdatedCollections.values(),
+				mergedExpressionTriggerRegistry,
 				this
 			);
 		} else {
+			// A bound transaction can still see its merged registry, so compare with the committed value.
 			if (possiblyUpdatedCatalogIndex != this.catalogIndex ||
 				possiblyUpdatedArchiveCatalogIndex != theArchiveCatalogIndex ||
+				mergedExpressionTriggerRegistry != this.expressionTriggerRegistry.get(null) ||
 				possiblyUpdatedCollections
 					.entrySet()
 					.stream()
@@ -2808,6 +2848,7 @@ public final class Catalog
 					possiblyUpdatedCatalogIndex,
 					possiblyUpdatedArchiveCatalogIndex,
 					possiblyUpdatedCollections.values(),
+					mergedExpressionTriggerRegistry,
 					this
 				);
 			} else {
