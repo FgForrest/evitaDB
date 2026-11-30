@@ -49,6 +49,7 @@ import java.time.OffsetDateTime;
  * - WAL file reference
  * - Active, inactive, read-only, and missing catalogs
  * - Catalog-to-folder bindings and retired folders awaiting deletion
+ * - A reserved section that is always written empty and skipped on read
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
@@ -125,6 +126,10 @@ public class EngineStateSerializer extends Serializer<EngineState> {
 			output.writeString(retiredFolder.catalogName());
 			output.writeString(retiredFolder.folderId().id());
 		}
+
+		// Write the reserved section, always empty. Engine states written earlier under this serial version carry
+		// it and must stay readable, so it stays in the layout until the next serial version change drops it.
+		output.writeVarInt(0, true);
 	}
 
 	/**
@@ -207,6 +212,13 @@ public class EngineStateSerializer extends Serializer<EngineState> {
 		for (int i = 0; i < retiredFoldersCount; i++) {
 			final String catalogName = input.readString();
 			retiredFolders[i] = new RetiredFolder(catalogName, new CatalogFolderId(input.readString()));
+		}
+
+		// Skip the reserved section (see write); each entry is a name followed by a number
+		final int reservedCount = input.readVarInt(true);
+		for (int i = 0; i < reservedCount; i++) {
+			input.readString();
+			input.readVarInt(true);
 		}
 
 		// Create and return a new EngineState with the read values

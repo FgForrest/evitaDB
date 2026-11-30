@@ -1,7 +1,7 @@
 ---
 title: Number catalog folders from one engine-wide counter seeded from every token the engine state names
 date: 2026-11-30
-updated: 2026-11-30 11:08
+updated: 2026-11-30 12:05
 status: accepted
 kind: refactor
 issues: [1573]
@@ -18,8 +18,9 @@ A catalog folder is named `<catalogName>_<generation>`, and its token doubles as
 of a catalog. The generation now comes from **one engine-wide counter** instead of one counter per catalog name.
 At boot that counter is seeded above every generation that the persisted engine state names (every binding,
 including those of missing catalogs, and every tombstone), not only above the folders found on disk. The per-name
-map, its retirement rule for the restore's scratch names, and the never-written `generationPeaks` field of the
-engine state are gone.
+map and its retirement rule for the restore's scratch names are gone, and so is the never-written `generationPeaks`
+field of the engine state. Its serialized section stays behind, always empty, so that data written by development
+snapshots still loads.
 
 ## Why
 
@@ -128,10 +129,18 @@ Option C is the natural extension if durable identity is ever needed. After this
   purpose.
 - **Invariant:** every token the engine state names must feed the seed. A new place that persists a folder token
   outside bindings and tombstones has to be added there, or its token can be drawn again after a restart.
-- **Format:** `EngineState.generationPeaks` and its serializer section are removed **without** a `serialVersionUID`
-  bump. The field was added in the same unreleased version, which had already bumped the UID once. Engine states
-  written by development snapshots of that version therefore do not load; snapshot formats are not guaranteed
-  stable. The released readers (`EngineStateSerializer_2025_6`, `_2026_1`, `_2026_2`) are unchanged.
+- **Format:** `EngineState.generationPeaks` leaves the model, but its section stays in the serialized layout. It is
+  always written empty and skipped on read, and the `serialVersionUID` is unchanged, so an engine state written by a
+  development snapshot of this version loads as it is. The released readers (`EngineStateSerializer_2025_6`,
+  `_2026_1`, `_2026_2`) are unchanged. Dropping the section under the same UID was tried first and rejected on
+  measurement:
+  - a snapshot's bootstrap fails at boot with `CorruptedRecordException: Invalid checksum`, because the unread
+    section shifts where the record's checksum is read, and the engine does not start at all;
+  - removing the engine bootstrap and the engine WAL by hand starts the engine empty, with the existing catalog
+    folders left on disk and ignored.
+
+  Snapshot formats carry no compatibility promise, but a deployment running a snapshot could then be repaired only
+  by hand and at the cost of its catalogs, while the empty section costs one byte.
 
 ## Verification
 
@@ -145,6 +154,11 @@ Option C is the natural extension if durable identity is ever needed. After this
   token above that range, surviving a restart, a drop and a recreate, was drawn again: `products_2147483648`.
 - **Counterfactual.** With the seed reduced to the directory scan, the rename-alias and drained-tombstone tests fail
   again.
+- **Snapshot data.** Storage written by a build of `0bd3d86e15` (a live catalog with one transaction, a warm-up
+  catalog and a dropped catalog) boots twice on this change, with one engine mutation in between, and both catalogs
+  come back with their entities. Without the reserved section the first boot fails with `Invalid checksum`.
+  `EngineStateSerializerTest#shouldSkipEntriesOfTheReservedSection` covers the skip and fails when the skip loop is
+  removed.
 - **Unit level:**
   - `CatalogFolderAllocatorTest.BootSeed`: each source alone, the maximum across sources, both limits on both sides,
     and the canonical grammar;
@@ -162,6 +176,8 @@ Option C is the natural extension if durable identity is ever needed. After this
     only once it has ten or more digits, which requires a legacy folder or catalog name with a long numeric tail.
   - Tokens that no state names and no folder carries can be drawn again after a restart. This is harmless while
     expectations stay in-process.
+- **Follow-up:** the next `EngineState` serial version change drops the reserved section. The backward-compatible
+  reader of this layout then keeps skipping it.
 - **Parked, existing and not made worse:**
   - restore cleanup checks the scratch binding and then deletes by name in a separate step (`PublishRestoredCatalogTask#cleanUp`);
   - the boot inventory divergence is computed before forward WAL replay and applied after it;
@@ -180,4 +196,4 @@ Option C is the natural extension if durable identity is ever needed. After this
 
 - **2026-09-14:** follow-up recorded in the restore ADR, issue #1573 filed.
 - **2026-11-30:** analysed and reviewed adversarially. The boot-seed redraw defect was found and reproduced, and the
-  change was implemented in PR #2114.
+  change was implemented in PR #2114. A boot test on snapshot data kept the removed field's section in the layout.

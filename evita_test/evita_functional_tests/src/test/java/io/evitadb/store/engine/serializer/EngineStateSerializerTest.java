@@ -281,6 +281,60 @@ class EngineStateSerializerTest {
 	}
 
 	/**
+	 * Ensures an engine state whose reserved section holds entries still loads with every other field intact.
+	 */
+	@Test
+	@DisplayName("Payload with entries in the reserved section deserializes")
+	void shouldSkipEntriesOfTheReservedSection() {
+		// Engine states written earlier under this serial version may carry name and number pairs in the section
+		// the writer now leaves empty. The reader must consume them exactly: anything left unread misplaces the
+		// record's checksum, and the engine refuses to boot.
+		final OffsetDateTime introducedAt = OffsetDateTime.parse("2026-11-30T10:30:00+01:00");
+		final ByteArrayOutputStream os = new ByteArrayOutputStream(4_096);
+		try (final Output output = new Output(os, 4_096)) {
+			output.writeVarInt(1, true);
+			output.writeVarLong(2L, true);
+			this.kryo.writeObject(output, introducedAt);
+			// no WAL reference
+			output.writeBoolean(false);
+			writeStringArray(output, new String[]{"orders"});
+			writeStringArray(output, new String[0]);
+			writeStringArray(output, new String[0]);
+			writeStringArray(output, new String[0]);
+			// one binding
+			output.writeVarInt(1, true);
+			output.writeString("orders");
+			output.writeString("orders_3");
+			// one tombstone
+			output.writeVarInt(1, true);
+			output.writeString("orders");
+			output.writeString("orders_2");
+			// two entries in the reserved section
+			output.writeVarInt(2, true);
+			output.writeString("orders");
+			output.writeVarInt(3, true);
+			output.writeString("products");
+			output.writeVarInt(7, true);
+		}
+		final byte[] payload = os.toByteArray();
+
+		final EngineState<?> deserialized;
+		try (final Input input = new Input(payload)) {
+			deserialized = new EngineStateSerializer().read(this.kryo, input, EngineState.class);
+			assertEquals(payload.length, input.position(), "The reader must consume the reserved section completely.");
+		}
+
+		assertEquals(2L, deserialized.version());
+		assertEquals(introducedAt, deserialized.introducedAt());
+		assertArrayEquals(new String[]{"orders"}, deserialized.activeCatalogs());
+		assertEquals(new CatalogFolderId("orders_3"), deserialized.boundFolderIdFor("orders"));
+		assertArrayEquals(
+			new RetiredFolder[]{new RetiredFolder("orders", new CatalogFolderId("orders_2"))},
+			deserialized.retiredFolders()
+		);
+	}
+
+	/**
 	 * Ensures legacy bootstraps retain access to each catalog through its implicit folder name.
 	 */
 	@Test
