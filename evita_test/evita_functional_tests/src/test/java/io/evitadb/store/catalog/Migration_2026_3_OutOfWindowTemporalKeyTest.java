@@ -2014,7 +2014,7 @@ class Migration_2026_3_OutOfWindowTemporalKeyTest implements EvitaTestSupport {
 					header.walFileReference(), collectionFileIndex, header.catalogId(), header.catalogName(),
 					header.catalogState(), header.lastEntityCollectionPrimaryKey()
 				);
-				service.recordBootstrap(catalogVersion, CATALOG, catalogFileIndex, null);
+				service.recordBootstrap(catalogVersion, catalogFileIndex, null);
 				return stamped;
 			}
 		);

@@ -390,7 +390,7 @@ class Migration_2026_3_GroupedHistogramCleanupTest implements EvitaTestSupport {
 			catalogParts.writeCatalogHeader(PersistenceService.STORAGE_PROTOCOL_VERSION, version,
 				service.getCatalogStoragePath(), header.walFileReference(), references, header.catalogId(),
 				header.catalogName(), header.catalogState(), header.lastEntityCollectionPrimaryKey());
-			service.recordBootstrap(version, CATALOG, catalogFileIndex, null);
+			service.recordBootstrap(version, catalogFileIndex, null);
 			return new LegacyImage(List.copyOf(groupedIds), List.copyOf(footprint));
 		});
 	}

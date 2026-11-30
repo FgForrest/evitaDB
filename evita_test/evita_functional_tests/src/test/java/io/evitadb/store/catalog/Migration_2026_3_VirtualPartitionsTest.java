@@ -1740,7 +1740,7 @@ class Migration_2026_3_VirtualPartitionsTest implements EvitaTestSupport {
 					header.walFileReference(), collectionFileIndex, header.catalogId(), header.catalogName(),
 					header.catalogState(), header.lastEntityCollectionPrimaryKey()
 				);
-				service.recordBootstrap(catalogVersion, GENERATED_CATALOG, catalogFileIndex, null);
+				service.recordBootstrap(catalogVersion, catalogFileIndex, null);
 				return conversions;
 			}
 		);
@@ -1799,7 +1799,7 @@ class Migration_2026_3_VirtualPartitionsTest implements EvitaTestSupport {
 					header.walFileReference(), collectionFileIndex, header.catalogId(), header.catalogName(),
 					header.catalogState(), header.lastEntityCollectionPrimaryKey()
 				);
-				service.recordBootstrap(catalogVersion, GENERATED_CATALOG, catalogFileIndex, null);
+				service.recordBootstrap(catalogVersion, catalogFileIndex, null);
 				return Boolean.TRUE;
 			}
 		);

@@ -27,6 +27,7 @@ import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.util.Pool;
 import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.configuration.TransactionOptions;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.requestResponse.mutation.CatalogBoundMutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.core.executor.Scheduler;
@@ -35,6 +36,7 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService;
 import io.evitadb.spi.store.catalog.wal.VersionSource;
 import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException;
+import io.evitadb.spi.store.engine.exception.WriteAheadLogCorruptedException.WalKind;
 import io.evitadb.store.checksum.Checksum;
 import io.evitadb.store.checksum.Crc32CChecksumFactory;
 import io.evitadb.store.kryo.ObservableOutputKeeper;
@@ -66,6 +68,14 @@ import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
@@ -106,6 +116,11 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 	 */
 	private static final LongConsumer NO_HISTORY_HORIZON_ADVANCE = catalogVersion -> {
 	};
+	/**
+	 * Name of the file that keeps the directory {@link #blockWalFileDeletion(Path)} puts at a WAL file's path
+	 * non-empty, so deleting that path fails.
+	 */
+	private static final String DELETION_BLOCKER_FILE_NAME = "keep";
 
 	private final Path walDirectory = getTestDirectory().resolve(getClass().getSimpleName());
 	private final Pool<Kryo> catalogKryoPool = new Pool<>(false, false, 1) {
@@ -254,11 +269,66 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 		int walFileCountKept,
 		@Nonnull LongConsumer historyHorizonAdvancer
 	) {
+		return createTestWal(
+			this.walDirectory, catalogVersion, logFileRecordReference, walFileSizeBytes, walFileCountKept,
+			historyHorizonAdvancer
+		);
+	}
+
+	/**
+	 * Creates a test WAL in a separate storage folder so it can rotate independently of the default fixture.
+	 *
+	 * @param storageFolder          the folder the log writes its WAL files to
+	 * @param catalogVersion         the catalog version the log resumes from
+	 * @param logFileRecordReference the reference the log is opened against
+	 * @param walFileSizeBytes       the maximum size of each WAL file in bytes
+	 * @param walFileCountKept       how many WAL files rotation leaves unqueued for removal
+	 * @param historyHorizonAdvancer invoked with the first version rotation leaves reachable; pass
+	 *                               {@link #NO_HISTORY_HORIZON_ADVANCE} rather than `null`
+	 * @return a configured CatalogWriteAheadLog instance, which the caller closes
+	 */
+	@Nonnull
+	private CatalogWriteAheadLog createTestWal(
+		@Nonnull Path storageFolder,
+		long catalogVersion,
+		@Nonnull LogFileRecordReference logFileRecordReference,
+		long walFileSizeBytes,
+		int walFileCountKept,
+		@Nonnull LongConsumer historyHorizonAdvancer
+	) {
+		return createTestWal(
+			storageFolder, catalogVersion, logFileRecordReference, walFileSizeBytes, walFileCountKept,
+			historyHorizonAdvancer, Mockito.mock(Scheduler.class)
+		);
+	}
+
+	/**
+	 * Creates a test WAL in a separate storage folder with a caller-supplied scheduler for its background tasks.
+	 *
+	 * @param storageFolder          the folder the log writes its WAL files to
+	 * @param catalogVersion         the catalog version the log resumes from
+	 * @param logFileRecordReference the reference the log is opened against
+	 * @param walFileSizeBytes       the maximum size of each WAL file in bytes
+	 * @param walFileCountKept       how many WAL files rotation leaves unqueued for removal
+	 * @param historyHorizonAdvancer callback for the first retained version
+	 * @param scheduler              scheduler for WAL background tasks, owned by the caller
+	 * @return a configured CatalogWriteAheadLog instance, which the caller closes
+	 */
+	@Nonnull
+	private CatalogWriteAheadLog createTestWal(
+		@Nonnull Path storageFolder,
+		long catalogVersion,
+		@Nonnull LogFileRecordReference logFileRecordReference,
+		long walFileSizeBytes,
+		int walFileCountKept,
+		@Nonnull LongConsumer historyHorizonAdvancer,
+		@Nonnull Scheduler scheduler
+	) {
 		return new CatalogWriteAheadLog(
 			catalogVersion,
 			TEST_CATALOG,
 			logFileRecordReference,
-			this.walDirectory,
+			storageFolder,
 			this.catalogKryoPool,
 			new StorageSettings(
 				StorageOptions.builder()
@@ -269,9 +339,126 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 					.walFileCountKept(walFileCountKept)
 					.build()
 			),
-			Mockito.mock(Scheduler.class),
+			scheduler,
 			historyHorizonAdvancer
 		);
+	}
+
+	/**
+	 * Parks a scheduled command inside its future so cancelling the future cannot prevent the command from running.
+	 */
+	private static final class GatedScheduledExecutor extends ScheduledThreadPoolExecutor {
+		/**
+		 * Counted down when a gated run begins, before it waits on {@link #gate}.
+		 */
+		private final CountDownLatch started = new CountDownLatch(1);
+		/**
+		 * Released by the test to let the parked run go on to its command.
+		 */
+		private final CountDownLatch gate = new CountDownLatch(1);
+		/**
+		 * Counted down when the gated run ends, whether its command completed, threw, or never ran.
+		 */
+		private final CountDownLatch finished = new CountDownLatch(1);
+		/**
+		 * Set when the gated command returned normally.
+		 */
+		private final AtomicBoolean commandCompleted = new AtomicBoolean();
+		/**
+		 * Holds what a gated run threw, including the timeout of waiting on {@link #gate}.
+		 */
+		private final AtomicReference<Throwable> commandFailure = new AtomicReference<>();
+		/**
+		 * Switches {@link #schedule(Runnable, long, TimeUnit)} from zero-delay setup runs to gated runs. Volatile
+		 * because the test thread sets it while the worker may schedule the follow-up of a finishing run.
+		 */
+		private volatile boolean armed;
+
+		/**
+		 * Creates a single daemon worker so an immediate submission can drain earlier remover runs.
+		 */
+		private GatedScheduledExecutor() {
+			super(1, runnable -> {
+				final Thread thread = new Thread(runnable, "test-wal-remover");
+				thread.setDaemon(true);
+				return thread;
+			});
+		}
+
+		/**
+		 * Runs setup submissions without delay and wraps submissions made after the test arms the gate.
+		 *
+		 * @param command the scheduled command
+		 * @param delay   the delay before the future starts
+		 * @param unit    the unit of the delay
+		 * @return the future which runs the command, including the gate when armed
+		 */
+		@Nonnull
+		@Override
+		public ScheduledFuture<?> schedule(@Nonnull Runnable command, long delay, @Nonnull TimeUnit unit) {
+			if (!this.armed) {
+				return super.schedule(command, 0, unit);
+			}
+			return super.schedule(() -> {
+				try {
+					this.started.countDown();
+					if (!this.gate.await(30, TimeUnit.SECONDS)) {
+						throw new TimeoutException("The test did not release the WAL remover");
+					}
+					command.run();
+					this.commandCompleted.set(true);
+				} catch (Throwable ex) {
+					this.commandFailure.set(ex);
+					if (ex instanceof InterruptedException) {
+						Thread.currentThread().interrupt();
+					}
+				} finally {
+					this.finished.countDown();
+				}
+			}, delay, unit);
+		}
+	}
+
+	/**
+	 * Makes deleting a WAL file fail: the file moves aside and a non-empty directory takes its path. A directory is
+	 * used rather than file permissions, which a test running on Windows or as root cannot rely on.
+	 * {@link #restoreBlockedWalFile(Path)} undoes it.
+	 *
+	 * @param walFile the WAL file whose deletion must fail
+	 * @throws IOException if the file cannot be moved aside or the directory cannot be created
+	 */
+	private static void blockWalFileDeletion(@Nonnull Path walFile) throws IOException {
+		Files.move(walFile, getMovedAsidePath(walFile));
+		Files.createDirectory(walFile);
+		Files.createFile(walFile.resolve(DELETION_BLOCKER_FILE_NAME));
+	}
+
+	/**
+	 * Undoes {@link #blockWalFileDeletion(Path)}: removes the directory and moves the WAL file back. Does nothing when
+	 * the file was never moved aside, so a `finally` block may call it whether or not the block was reached.
+	 *
+	 * @param walFile the WAL file whose deletion was blocked
+	 * @throws IOException if the directory cannot be removed or the file cannot be moved back
+	 */
+	private static void restoreBlockedWalFile(@Nonnull Path walFile) throws IOException {
+		final Path movedWalFile = getMovedAsidePath(walFile);
+		if (Files.exists(movedWalFile)) {
+			Files.deleteIfExists(walFile.resolve(DELETION_BLOCKER_FILE_NAME));
+			Files.deleteIfExists(walFile);
+			Files.move(movedWalFile, walFile);
+		}
+	}
+
+	/**
+	 * Returns where {@link #blockWalFileDeletion(Path)} keeps a WAL file. Both index discovery and rotation list only
+	 * names ending in the WAL suffix, so the log does not see the moved file.
+	 *
+	 * @param walFile the WAL file to move aside
+	 * @return the sibling path the file is moved to
+	 */
+	@Nonnull
+	private static Path getMovedAsidePath(@Nonnull Path walFile) {
+		return walFile.resolveSibling(walFile.getFileName() + ".aside");
 	}
 
 	/**
@@ -589,6 +776,49 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 				exception.getMessage().contains(orphanWalPath.toFile().getName()),
 				"Exception message should identify the offending file: " + exception.getMessage()
 			);
+		}
+
+		/**
+		 * Verifies that the open file supplies the tail position when the path length is overstated by
+		 * eight bytes on the first lookup and zero on later lookups.
+		 */
+		@Test
+		@DisplayName("should take the tail position from the open WAL file when the path length changes")
+		void shouldTakeTailPositionFromOpenFileWhenPathLengthChanges() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("tail-position")
+			);
+
+			try (final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 10, NO_HISTORY_HORIZON_ADVANCE
+			)) {
+				appendUntilWalFileAppears(wal, walDirectory.resolve(getWalFileName(TEST_CATALOG, 1)), 3L);
+
+				final File firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0)).toFile();
+				final AbstractMutationLog.FirstAndLastVersionsInWalFile expected =
+					AbstractMutationLog.getFirstAndLastVersionsFromWalFile(firstWalFile, WalKind.CATALOG);
+				final File disappearingPath = new File(firstWalFile.getPath()) {
+					private boolean lengthRead;
+
+					/**
+					 * Reports the real length plus eight bytes on the first lookup and zero on later lookups.
+					 */
+					@Override
+					public long length() {
+						if (this.lengthRead) {
+							return 0L;
+						}
+						this.lengthRead = true;
+						return super.length() + 8L;
+					}
+				};
+
+				assertEquals(
+					expected,
+					AbstractMutationLog.getFirstAndLastVersionsFromWalFile(disappearingPath, WalKind.CATALOG)
+				);
+			}
 		}
 	}
 
@@ -1491,6 +1721,299 @@ class CatalogWriteAheadLogTest implements EvitaTestSupport {
 			cleanTestSubDirectory(CatalogWriteAheadLogTest.class.getSimpleName());
 			CatalogWriteAheadLogTest.this.walDirectory.toFile().mkdirs();
 			CatalogWriteAheadLogTest.this.tested = createTestWal();
+		}
+
+		/**
+		 * Verifies that a processed version reported after the log closed is accepted, deletes no file inline and
+		 * submits no removal to the scheduler. Files 0 and 1 are queued but not yet due when the log closes, so they
+		 * survive its final removal pass and stay queued. The version that makes them due arrives only afterwards, the
+		 * way a catalog publication still in flight while the catalog closes reports it. The scheduler is a mock that
+		 * runs nothing, so the existence checks catch only a deletion made inside the call itself; the check that the
+		 * call left the scheduler untouched catches a removal submitted to run later.
+		 *
+		 * @throws IOException if fixture setup or closing the log fails
+		 */
+		@Test
+		@DisplayName("should accept a processed version after close without deleting or submitting a removal")
+		void shouldDeleteNoWalFileWhenProcessedVersionArrivesAfterClose() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("processed-after-close")
+			);
+			final Path firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			final Path secondWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 1));
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final Scheduler scheduler = Mockito.mock(Scheduler.class);
+			final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, NO_HISTORY_HORIZON_ADVANCE, scheduler
+			);
+			final long firstVersionOfThirdFile;
+			// the processed version is still 0 at close, so the final removal pass finds neither queued file due
+			try (wal) {
+				appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+				// each removal is due at its file's last version plus one, so this version makes files 0 and 1 due
+				firstVersionOfThirdFile = wal.getFirstVersionOf(2);
+			}
+			assertTrue(Files.exists(firstWalFile), "test setup: file 0 must survive close while it is not due");
+			assertTrue(Files.exists(secondWalFile), "test setup: file 1 must survive close while it is not due");
+			// rotation submitted the remover through this mock, so it is the scheduler the log submits to
+			Mockito.verify(scheduler, Mockito.atLeastOnce())
+				.schedule(Mockito.any(Runnable.class), Mockito.anyLong(), Mockito.any(TimeUnit.class));
+			Mockito.clearInvocations(scheduler);
+
+			assertDoesNotThrow(
+				() -> wal.walProcessedUntil(firstVersionOfThirdFile),
+				"A processed version reported after close must be accepted"
+			);
+			assertAll(
+				() -> assertTrue(Files.exists(firstWalFile), "A closed log deleted file 0"),
+				() -> assertTrue(Files.exists(secondWalFile), "A closed log deleted file 1"),
+				() -> Mockito.verifyNoInteractions(scheduler)
+			);
+		}
+
+		/**
+		 * Verifies that a closed log refuses to open a committed-mutation stream in either direction with
+		 * {@link InstanceTerminatedException}, which is what a change-capture catch-up that passed its activity check
+		 * before the catalog closed must receive. The refusal must also come before the stream acquires anything: the
+		 * caller gets no stream to close, so a Kryo taken before the refusal never returns to the pool.
+		 *
+		 * @throws IOException if fixture setup or closing the log fails
+		 */
+		@Test
+		@DisplayName("should refuse to open a committed-mutation stream once the log is closed")
+		void shouldRefuseCommittedMutationStreamWhenLogIsClosed() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("stream-after-close")
+			);
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, NO_HISTORY_HORIZON_ADVANCE
+			);
+			final RotatedWal rotated;
+			try (wal) {
+				rotated = appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+			}
+			// prime the pool so a leaked Kryo shows as one free instance fewer, which a zero baseline cannot show
+			final Pool<Kryo> pool = CatalogWriteAheadLogTest.this.catalogKryoPool;
+			pool.free(pool.obtain());
+			final int freeKryoBeforeRefusal = pool.getFree();
+			assertTrue(freeKryoBeforeRefusal > 0, "test setup: the pool must hold a free Kryo for a leak to show");
+
+			assertAll(
+				() -> assertThrows(
+					InstanceTerminatedException.class,
+					() -> wal.getCommittedMutationStream(1L),
+					"A closed log must refuse a forward stream"
+				),
+				() -> assertThrows(
+					InstanceTerminatedException.class,
+					() -> wal.getCommittedLiveMutationStream(1L, 3L, VersionSource.INTERNAL),
+					"A closed log must refuse a live forward stream"
+				),
+				() -> assertThrows(
+					InstanceTerminatedException.class,
+					() -> wal.getCommittedReversedMutationStream(rotated.lastVersion()),
+					"A closed log must refuse a reverse stream"
+				)
+			);
+			assertEquals(
+				freeKryoBeforeRefusal, pool.getFree(),
+				"A refused read kept a Kryo from the pool: the refusal must come before the stream acquires one"
+			);
+		}
+
+		/**
+		 * Verifies that later rotations leave a queued file to the version-gated remover.
+		 */
+		@Test
+		@DisplayName("should keep a queued WAL file until its transactions are processed even after another rotation")
+		void shouldKeepQueuedWalFileWhenLogRotatesAgain() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("queued-removal")
+			);
+			final Path firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			final Path thirdWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 2));
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+
+			try (final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, NO_HISTORY_HORIZON_ADVANCE
+			)) {
+				final RotatedWal rotated = appendUntilWalFileAppears(wal, thirdWalFile, 3L);
+				final long firstVersionInSecondFile = wal.getFirstVersionOf(1);
+				// File 0 is queued. Make a repeated tail read see a stub and take the orphan deletion path.
+				Files.write(firstWalFile, new byte[8]);
+
+				for (long version = rotated.lastVersion() + 1; version <= rotated.lastVersion() + 500; version++) {
+					final TransactionWithData txData = createTestTransaction((int) (version - 1), 200);
+					wal.append(txData.mutation(), txData.data());
+					if (Files.exists(fourthWalFile)) {
+						break;
+					}
+				}
+				assertTrue(Files.exists(fourthWalFile), "The log must rotate again after file 0 is queued");
+				assertTrue(Files.exists(firstWalFile), "File 0 must stay on disk until its transactions are processed");
+
+				wal.walProcessedUntil(firstVersionInSecondFile);
+			}
+
+			assertFalse(Files.exists(firstWalFile), "The queued removal must purge file 0 once it is fully processed");
+		}
+
+		/**
+		 * Verifies that the WAL can reopen when both removal passes fail to delete the oldest file.
+		 *
+		 * @throws IOException if fixture setup or cleanup fails
+		 */
+		@Test
+		@DisplayName("should reopen the log after the removal of its oldest rotated file failed")
+		void shouldReopenWalWhenRemovalOfOldestRotatedFileFails() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("failed-oldest-removal")
+			);
+			final Path firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			final Path secondWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 1));
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final RotatedWal rotated;
+			try (final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, NO_HISTORY_HORIZON_ADVANCE
+			)) {
+				rotated = appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+				// The first version of file 2 makes files 0 and 1 due.
+				wal.walProcessedUntil(wal.getFirstVersionOf(2));
+				blockWalFileDeletion(firstWalFile);
+				wal.removeWalFiles();
+				// Closing the log runs a second pass while file 0's deletion is still blocked.
+			} finally {
+				restoreBlockedWalFile(firstWalFile);
+			}
+
+			assertAll(
+				() -> assertDoesNotThrow(() -> {
+					try (final CatalogWriteAheadLog reopened = createTestWal(
+						walDirectory, 3L, rotated.capturedReference(), 4_096L, 2, NO_HISTORY_HORIZON_ADVANCE
+					)) {
+						assertNotNull(reopened);
+					}
+				}, "The log must reopen after the removal of its oldest rotated file failed"),
+				() -> assertTrue(Files.exists(secondWalFile), "File 1 must survive both removal passes")
+			);
+		}
+
+		/**
+		 * Verifies that a remover already running when the WAL closes cannot delete files or advance the history
+		 * horizon after close returns. Files 0 and 1 are due, and a non-empty directory at file 1's path makes the
+		 * final synchronous pass delete file 0 and fail at file 1. The test restores file 1 before releasing the
+		 * parked remover.
+		 *
+		 * @throws Exception if fixture setup or a bounded wait fails
+		 */
+		@Test
+		@DisplayName("should leave WAL files and the history horizon alone after the log closes")
+		void shouldLeaveWalFilesAndHistoryHorizonAloneWhenRemoverResumesAfterClose() throws Exception {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("removal-after-close")
+			);
+			final Path firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			final Path secondWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 1));
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final AtomicInteger historyHorizonAdvances = new AtomicInteger();
+			final GatedScheduledExecutor executor = new GatedScheduledExecutor();
+			try {
+				try {
+					try (final CatalogWriteAheadLog wal = createTestWal(
+						walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+						4_096L, 2, ignored -> historyHorizonAdvances.incrementAndGet(), new Scheduler(executor)
+					)) {
+						appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+						// With setup delays disabled, a barrier on the single worker drains rotation's remover runs.
+						// A run still executing when rotation last scheduled the remover enqueues one more behind
+						// the barrier, so the barrier repeats until the worker finds the queue empty while running it.
+						boolean drained = false;
+						for (int attempt = 0; attempt < 10 && !drained; attempt++) {
+							drained = executor.submit(() -> executor.getQueue().isEmpty()).get(30, TimeUnit.SECONDS);
+						}
+						assertTrue(drained, "Earlier remover runs must be drained before arming");
+						executor.armed = true;
+						// Each removal is due at its file's last version plus one, so the first version of file 2
+						// makes files 0 and 1 due.
+						wal.walProcessedUntil(wal.getFirstVersionOf(2));
+						assertTrue(executor.started.await(30, TimeUnit.SECONDS), "The due WAL remover must start");
+						assertTrue(Files.exists(firstWalFile), "File 0 must be queued and still exist before close");
+						assertTrue(Files.exists(secondWalFile), "File 1 must be queued and still exist before close");
+						// Close's own removal pass must fail at file 1.
+						blockWalFileDeletion(secondWalFile);
+					}
+					assertFalse(Files.exists(firstWalFile), "Close's final removal pass must delete file 0");
+					assertTrue(Files.isDirectory(secondWalFile), "Close must fail to delete the directory at file 1");
+				} finally {
+					restoreBlockedWalFile(secondWalFile);
+				}
+
+				final int advancesAtClose = historyHorizonAdvances.get();
+				executor.gate.countDown();
+				assertTrue(executor.finished.await(30, TimeUnit.SECONDS), "The late WAL remover wrapper must finish");
+				assertNull(executor.commandFailure.get(), "The late WAL remover must not throw");
+				assertTrue(executor.commandCompleted.get(), "The late WAL remover command must complete");
+				assertAll(
+					() -> assertTrue(Files.exists(secondWalFile), "File 1 was deleted after close returned"),
+					() -> assertEquals(
+						advancesAtClose, historyHorizonAdvances.get(),
+						"The history horizon advanced after close returned"
+					)
+				);
+			} finally {
+				executor.shutdownNow();
+				assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS), "The WAL remover executor must stop");
+			}
+		}
+
+		/**
+		 * Verifies that closing the WAL a second time runs no removal pass: a due file the first close failed to
+		 * delete survives the second close, and the history horizon does not move again.
+		 *
+		 * @throws IOException if fixture setup or closing the log fails
+		 */
+		@Test
+		@DisplayName("should run no removal pass when the log is closed a second time")
+		void shouldNotRunRemovalPassWhenLogIsClosedTwice() throws IOException {
+			final Path walDirectory = Files.createDirectory(
+				CatalogWriteAheadLogTest.this.walDirectory.resolve("repeated-close")
+			);
+			final Path firstWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 0));
+			final Path secondWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 1));
+			final Path fourthWalFile = walDirectory.resolve(getWalFileName(TEST_CATALOG, 3));
+			final AtomicInteger historyHorizonAdvances = new AtomicInteger();
+			final int advancesAtFirstClose;
+			try (final CatalogWriteAheadLog wal = createTestWal(
+				walDirectory, 0L, new LogFileRecordReference(index -> getWalFileName(TEST_CATALOG, index)),
+				4_096L, 2, ignored -> historyHorizonAdvances.incrementAndGet()
+			)) {
+				appendUntilWalFileAppears(wal, fourthWalFile, 3L);
+				// Files 0 and 1 are queued, and the first version of file 2 makes both due.
+				wal.walProcessedUntil(wal.getFirstVersionOf(2));
+				try {
+					blockWalFileDeletion(secondWalFile);
+					wal.close();
+					assertFalse(Files.exists(firstWalFile), "The first close's removal pass must delete file 0");
+					assertTrue(Files.isDirectory(secondWalFile), "The first close must fail to delete file 1");
+				} finally {
+					restoreBlockedWalFile(secondWalFile);
+				}
+				advancesAtFirstClose = historyHorizonAdvances.get();
+				// Leaving the block closes the log a second time, with file 1 deletable again.
+			}
+
+			assertAll(
+				() -> assertTrue(Files.exists(secondWalFile), "The second close deleted file 1"),
+				() -> assertEquals(
+					advancesAtFirstClose, historyHorizonAdvances.get(),
+					"The second close advanced the history horizon"
+				)
+			);
 		}
 
 		@Test

@@ -310,7 +310,7 @@ class IndexingExpressionInputLoadTest implements EvitaTestSupport {
 					header.walFileReference(), collectionFileIndex, header.catalogId(), header.catalogName(),
 					header.catalogState(), header.lastEntityCollectionPrimaryKey()
 				);
-				service.recordBootstrap(catalogVersion, TEST_CATALOG, catalogFileIndex, null);
+				service.recordBootstrap(catalogVersion, catalogFileIndex, null);
 				return Boolean.TRUE;
 			}
 		);
