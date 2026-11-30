@@ -260,6 +260,14 @@ public final class Evita implements EvitaContract {
 	@Getter
 	private final Scheduler serviceExecutor;
 	/**
+	 * Last place in the engine WAL order of the schema notifications of each persistent catalog folder. Successive
+	 * transaction managers of one folder - a catalog deactivated and activated again - queue here, so that their
+	 * schema records reach the engine WAL in the order their rounds reached the live view. An entry leaves the map once
+	 * the round holding the last place has ended its submission. See {@link #reserveSchemaSubmission}.
+	 */
+	private final Map<CatalogFolderId, CompletableFuture<Void>> schemaSubmissionTails =
+		CollectionUtils.createConcurrentHashMap(16);
+	/**
 	 * Transaction manager that is responsible for managing engine transactions in the evitaDB engine.
 	 */
 	@Getter private final EngineTransactionManager engineTransactionManager;
@@ -986,6 +994,33 @@ public final class Evita implements EvitaContract {
 			engineMutation,
 			progressObserver
 		);
+	}
+
+	/**
+	 * Takes the next place in the engine WAL order of the schema notifications of a catalog folder. A publishing
+	 * round takes it before it moves the live view and waits for the returned predecessor afterwards, before it
+	 * submits its notifications. The rounds of one transaction manager are already serialized by its propagation
+	 * lock; the order matters across the managers that serve one folder in turn, because the retired one may still be
+	 * submitting when the reactivated one publishes its first round.
+	 *
+	 * @param folder   persistent folder the publishing catalog is bound to
+	 * @param finished completes, normally or exceptionally, once the round's submission attempt has ended
+	 * @return future that completes once every earlier round of the folder has ended its submission attempt
+	 */
+	@Nonnull
+	public CompletableFuture<Void> reserveSchemaSubmission(
+		@Nonnull CatalogFolderId folder, @Nonnull CompletableFuture<Void> finished
+	) {
+		final CompletableFuture<Void> tail = new CompletableFuture<>();
+		final CompletableFuture<Void> previous = this.schemaSubmissionTails.put(folder, tail);
+		final CompletableFuture<Void> predecessor =
+			previous == null ? CompletableFuture.completedFuture(null) : previous;
+		// the place passes on once this round and every round before it have ended, whatever their outcome
+		predecessor.runAfterBoth(finished.handle((ignored, failure) -> null), () -> {
+			this.schemaSubmissionTails.remove(folder, tail);
+			tail.complete(null);
+		});
+		return predecessor;
 	}
 
 	@Override
