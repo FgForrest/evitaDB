@@ -21,35 +21,32 @@
  *   limitations under the License.
  */
 
-package io.evitadb.externalApi.rest.api.system.model;
+package io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher;
 
-import io.evitadb.externalApi.api.model.PropertyDescriptor;
+import graphql.schema.DataFetchingEnvironment;
+import io.evitadb.api.task.Task;
+import io.evitadb.core.Evita;
+import io.evitadb.externalApi.graphql.api.system.model.RestoreCatalogFromFileMutationHeaderDescriptor;
 
-import java.util.UUID;
-
-import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nonNull;
-import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nullable;
+import javax.annotation.Nonnull;
 
 /**
- * Path and query parameters of the file endpoints of the system API.
+ * Restores a catalog from a file stored in the export storage of the server.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */
-public interface FilesHeaderDescriptor {
+public class RestoreCatalogFromFileMutatingDataFetcher extends TaskCreatingMutatingDataFetcher {
 
-	PropertyDescriptor FILE_ID = PropertyDescriptor.builder()
-		.name("fileId")
-		.description("""
-			Id of the file.
-			""")
-		.type(nonNull(UUID.class))
-		.build();
-	PropertyDescriptor ORIGIN = PropertyDescriptor.builder()
-		.name("origin")
-		.description("""
-			Returns only files of the given origin, e.g. `BackupTask` or `FullBackupTask`. Repeat the parameter to match
-			several origins. All files by default.
-			""")
-		.type(nullable(String[].class))
-		.build();
+	public RestoreCatalogFromFileMutatingDataFetcher(@Nonnull Evita evita) {
+		super(evita);
+	}
+
+	@Nonnull
+	@Override
+	protected Task<?, ?> startTask(@Nonnull DataFetchingEnvironment environment) {
+		return this.evita.management().restoreCatalog(
+			getRequiredArgument(environment, RestoreCatalogFromFileMutationHeaderDescriptor.CATALOG_NAME),
+			getRequiredArgument(environment, RestoreCatalogFromFileMutationHeaderDescriptor.FILE_ID)
+		);
+	}
 }

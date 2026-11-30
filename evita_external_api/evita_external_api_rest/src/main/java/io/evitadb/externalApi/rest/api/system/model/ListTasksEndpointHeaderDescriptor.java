@@ -26,39 +26,15 @@ package io.evitadb.externalApi.rest.api.system.model;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
 import io.evitadb.externalApi.api.model.PropertyDescriptor;
 
-import java.util.UUID;
-
-import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nonNull;
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nullable;
 
 /**
- * Path and query parameters of the task endpoints of the system API.
+ * Parameters of the endpoint listing server tasks (`GET /tasks`).
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */
-public interface TasksHeaderDescriptor {
+public interface ListTasksEndpointHeaderDescriptor extends PageEndpointHeaderDescriptor {
 
-	PropertyDescriptor TASK_ID = PropertyDescriptor.builder()
-		.name("taskId")
-		.description("""
-			Id of the task.
-			""")
-		.type(nonNull(UUID.class))
-		.build();
-	PropertyDescriptor PAGE_NUMBER = PropertyDescriptor.builder()
-		.name("pageNumber")
-		.description("""
-			Number of the page to return, indexed from 1. Defaults to 1.
-			""")
-		.type(nullable(Integer.class))
-		.build();
-	PropertyDescriptor PAGE_SIZE = PropertyDescriptor.builder()
-		.name("pageSize")
-		.description("""
-			Number of records per page. Defaults to 20.
-			""")
-		.type(nullable(Integer.class))
-		.build();
 	PropertyDescriptor TASK_TYPE = PropertyDescriptor.builder()
 		.name("taskType")
 		.description("""

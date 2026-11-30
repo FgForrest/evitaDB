@@ -23,30 +23,32 @@
 
 package io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher;
 
-import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.evitadb.externalApi.graphql.api.resolver.dataFetcher.ReadDataFetcher;
-import lombok.RequiredArgsConstructor;
+import io.evitadb.core.Evita;
+import io.evitadb.core.transaction.engine.EngineMutationProgressStatus;
+import io.evitadb.externalApi.graphql.api.system.model.EngineMutationProgressQueryHeaderDescriptor;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import java.util.function.Function;
 
 /**
- * Read-only data fetcher of a management field (tasks, files) of the system API, delegating to a function. Marked as
- * {@link ReadDataFetcher}, so that it runs on the request executor.
+ * Returns the polled status of an engine operation, or `null` for an unknown or expired id.
  *
- * @param <T> type of the fetched value
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */
-@RequiredArgsConstructor
-public class ManagementReadDataFetcher<T> implements DataFetcher<T>, ReadDataFetcher {
+public class EngineMutationProgressDataFetcher extends ManagementDataFetcher<EngineMutationProgressStatus> {
 
-	@Nonnull private final Function<DataFetchingEnvironment, T> fetcher;
+	public EngineMutationProgressDataFetcher(@Nonnull Evita evita) {
+		super(evita);
+	}
 
 	@Nullable
 	@Override
-	public T get(DataFetchingEnvironment environment) {
-		return this.fetcher.apply(environment);
+	public EngineMutationProgressStatus get(DataFetchingEnvironment environment) {
+		return this.evita
+			.getEngineMutationProgressStatus(
+				getRequiredArgument(environment, EngineMutationProgressQueryHeaderDescriptor.PROGRESS_ID)
+			)
+			.orElse(null);
 	}
 }

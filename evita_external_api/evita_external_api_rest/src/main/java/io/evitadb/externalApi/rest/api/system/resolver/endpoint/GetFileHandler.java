@@ -27,7 +27,7 @@ import com.linecorp.armeria.common.HttpMethod;
 import io.evitadb.externalApi.http.EndpointResponse;
 import io.evitadb.externalApi.http.NotFoundEndpointResponse;
 import io.evitadb.externalApi.http.SuccessEndpointResponse;
-import io.evitadb.externalApi.rest.api.system.model.FilesHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.GetFileEndpointHeaderDescriptor;
 import io.evitadb.externalApi.rest.io.RestEndpointExecutionContext;
 
 import javax.annotation.Nonnull;
@@ -54,7 +54,8 @@ public class GetFileHandler extends ManagementHandler {
 	protected CompletableFuture<EndpointResponse> doHandleRequest(
 		@Nonnull RestEndpointExecutionContext executionContext
 	) {
-		final UUID fileId = (UUID) getParametersFromRequest(executionContext).get(FilesHeaderDescriptor.FILE_ID.name());
+		final UUID fileId = (UUID) getParametersFromRequest(executionContext)
+			.get(GetFileEndpointHeaderDescriptor.FILE_ID.name());
 		executionContext.requestExecutedEvent().finishInputDeserialization();
 		return executionContext.executeAsyncInRequestThreadPool(
 			() -> measured(

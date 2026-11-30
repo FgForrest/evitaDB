@@ -21,32 +21,40 @@
  *   limitations under the License.
  */
 
-package io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher;
+package io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher;
 
-import graphql.schema.DataFetcher;
 import graphql.schema.DataFetchingEnvironment;
-import io.evitadb.externalApi.graphql.api.resolver.dataFetcher.WriteDataFetcher;
-import lombok.RequiredArgsConstructor;
+import io.evitadb.api.exception.FileForFetchNotFoundException;
+import io.evitadb.core.Evita;
+import io.evitadb.externalApi.graphql.api.system.model.DeleteFileMutationHeaderDescriptor;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
-import java.util.function.Function;
+import java.util.UUID;
 
 /**
- * Data fetcher of a management mutation (backup, restore, cancellation, deletion) of the system API, delegating to
- * a function. Marked as {@link WriteDataFetcher}, so that it runs on the transaction executor.
+ * Deletes a file of the export storage. Returns whether the file existed and was deleted.
  *
- * @param <T> type of the fetched value
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */
-@RequiredArgsConstructor
-public class ManagementWriteDataFetcher<T> implements DataFetcher<T>, WriteDataFetcher {
+public class DeleteFileMutatingDataFetcher extends ManagementMutatingDataFetcher<Boolean> {
 
-	@Nonnull private final Function<DataFetchingEnvironment, T> fetcher;
+	public DeleteFileMutatingDataFetcher(@Nonnull Evita evita) {
+		super(evita);
+	}
 
-	@Nullable
+	@Nonnull
 	@Override
-	public T get(DataFetchingEnvironment environment) {
-		return this.fetcher.apply(environment);
+	public Boolean get(DataFetchingEnvironment environment) {
+		final UUID fileId = getRequiredArgument(environment, DeleteFileMutationHeaderDescriptor.FILE_ID);
+		if (this.evita.management().getFileToFetch(fileId).isEmpty()) {
+			return false;
+		}
+		try {
+			this.evita.management().deleteFile(fileId);
+			return true;
+		} catch (FileForFetchNotFoundException ex) {
+			// removed by the retention of the export storage meanwhile
+			return false;
+		}
 	}
 }

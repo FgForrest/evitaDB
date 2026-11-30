@@ -32,7 +32,7 @@ import io.evitadb.externalApi.http.EndpointResponse;
 import io.evitadb.externalApi.http.MimeTypes;
 import io.evitadb.externalApi.http.NotFoundEndpointResponse;
 import io.evitadb.externalApi.http.SuccessEndpointResponse;
-import io.evitadb.externalApi.rest.api.system.model.RestoreUploadHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.RestoreCatalogUploadEndpointHeaderDescriptor;
 import io.evitadb.externalApi.rest.io.RestEndpointExecutionContext;
 
 import javax.annotation.Nonnull;
@@ -75,10 +75,12 @@ public class RestoreCatalogUploadHandler extends ManagementHandler {
 		@Nonnull RestEndpointExecutionContext executionContext
 	) {
 		final Map<String, Object> parameters = getParametersFromRequest(executionContext);
-		final String catalogName = (String) parameters.get(RestoreUploadHeaderDescriptor.CATALOG_NAME.name());
-		final long totalSizeInBytes = (Long) parameters.get(RestoreUploadHeaderDescriptor.TOTAL_SIZE_IN_BYTES.name());
-		final UUID fileId = (UUID) parameters.get(RestoreUploadHeaderDescriptor.FILE_ID.name());
-		final Long offset = (Long) parameters.get(RestoreUploadHeaderDescriptor.OFFSET.name());
+		final String catalogName = (String)
+			parameters.get(RestoreCatalogUploadEndpointHeaderDescriptor.CATALOG_NAME.name());
+		final long totalSizeInBytes = (Long)
+			parameters.get(RestoreCatalogUploadEndpointHeaderDescriptor.TOTAL_SIZE_IN_BYTES.name());
+		final UUID fileId = (UUID) parameters.get(RestoreCatalogUploadEndpointHeaderDescriptor.FILE_ID.name());
+		final Long offset = (Long) parameters.get(RestoreCatalogUploadEndpointHeaderDescriptor.OFFSET.name());
 		return readRawRequestBodyBytes(executionContext)
 			.thenCompose(chunk -> {
 				executionContext.requestExecutedEvent().finishInputDeserialization();

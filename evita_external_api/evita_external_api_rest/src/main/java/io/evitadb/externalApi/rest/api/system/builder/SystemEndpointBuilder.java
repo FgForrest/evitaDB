@@ -47,12 +47,17 @@ import io.evitadb.externalApi.rest.api.openApi.OpenApiVoid;
 import io.evitadb.externalApi.rest.api.resolver.endpoint.OpenApiSpecificationHandler;
 import io.evitadb.externalApi.rest.api.system.model.BackupCatalogRequestDescriptor;
 import io.evitadb.externalApi.rest.api.system.model.CatalogsHeaderDescriptor;
-import io.evitadb.externalApi.rest.api.system.model.EngineMutationProgressRequestDescriptor;
-import io.evitadb.externalApi.rest.api.system.model.FilesHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.CancelTaskEndpointHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.DeleteFileEndpointHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.DownloadFileEndpointHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.GetEngineMutationProgressEndpointHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.GetFileEndpointHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.GetTaskEndpointHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.ListFilesEndpointHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.ListTasksEndpointHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.RestoreCatalogUploadEndpointHeaderDescriptor;
 import io.evitadb.externalApi.rest.api.system.model.RestoreCatalogRequestDescriptor;
 import io.evitadb.externalApi.rest.api.system.model.RestoreCatalogToVersionRequestDescriptor;
-import io.evitadb.externalApi.rest.api.system.model.RestoreUploadHeaderDescriptor;
-import io.evitadb.externalApi.rest.api.system.model.TasksHeaderDescriptor;
 import io.evitadb.externalApi.rest.api.system.model.CreateCatalogRequestDescriptor;
 import io.evitadb.externalApi.rest.api.system.model.LivenessDescriptor;
 import io.evitadb.externalApi.rest.api.system.model.SystemRootDescriptor;
@@ -335,7 +340,7 @@ public class SystemEndpointBuilder {
 				.staticItem(SystemRootDescriptor.GET_ENGINE_MUTATION_PROGRESS.urlPathItem())
 				.staticItem(PROGRESS_PATH_ITEM)
 				.paramItem(
-					EngineMutationProgressRequestDescriptor.PROGRESS_ID
+					GetEngineMutationProgressEndpointHeaderDescriptor.PROGRESS_ID
 						.to(this.operationPathParameterBuilderTransformer)
 				))
 			.method(HttpMethod.GET)
@@ -421,10 +426,10 @@ public class SystemEndpointBuilder {
 			.method(HttpMethod.POST)
 			.operationId(SystemRootDescriptor.RESTORE_CATALOG_UPLOAD.operation())
 			.description(SystemRootDescriptor.RESTORE_CATALOG_UPLOAD.description())
-			.queryParameter(queryParameter(RestoreUploadHeaderDescriptor.CATALOG_NAME))
-			.queryParameter(queryParameter(RestoreUploadHeaderDescriptor.TOTAL_SIZE_IN_BYTES))
-			.queryParameter(queryParameter(RestoreUploadHeaderDescriptor.FILE_ID))
-			.queryParameter(queryParameter(RestoreUploadHeaderDescriptor.OFFSET))
+			.queryParameter(queryParameter(RestoreCatalogUploadEndpointHeaderDescriptor.CATALOG_NAME))
+			.queryParameter(queryParameter(RestoreCatalogUploadEndpointHeaderDescriptor.TOTAL_SIZE_IN_BYTES))
+			.queryParameter(queryParameter(RestoreCatalogUploadEndpointHeaderDescriptor.FILE_ID))
+			.queryParameter(queryParameter(RestoreCatalogUploadEndpointHeaderDescriptor.OFFSET))
 			.requestBody(OpenApiBinary.INSTANCE)
 			.requestBodyMediaType(MimeTypes.APPLICATION_OCTET_STREAM)
 			.successResponse(typeRefTo(RestoreUploadResultDescriptor.THIS.name()))
@@ -443,10 +448,10 @@ public class SystemEndpointBuilder {
 			.method(HttpMethod.GET)
 			.operationId(SystemRootDescriptor.LIST_TASKS.operation())
 			.description(SystemRootDescriptor.LIST_TASKS.description())
-			.queryParameter(queryParameter(TasksHeaderDescriptor.PAGE_NUMBER))
-			.queryParameter(queryParameter(TasksHeaderDescriptor.PAGE_SIZE))
-			.queryParameter(queryParameter(TasksHeaderDescriptor.TASK_TYPE))
-			.queryParameter(queryParameter(TasksHeaderDescriptor.STATE))
+			.queryParameter(queryParameter(ListTasksEndpointHeaderDescriptor.PAGE_NUMBER))
+			.queryParameter(queryParameter(ListTasksEndpointHeaderDescriptor.PAGE_SIZE))
+			.queryParameter(queryParameter(ListTasksEndpointHeaderDescriptor.TASK_TYPE))
+			.queryParameter(queryParameter(ListTasksEndpointHeaderDescriptor.STATE))
 			.successResponse(nonNull(typeRefTo(TaskStatusPageDescriptor.THIS.name())))
 			.handler(ListTasksHandler::new)
 			.build();
@@ -460,7 +465,7 @@ public class SystemEndpointBuilder {
 		return newSystemEndpoint()
 			.path(p -> p
 				.staticItem(SystemRootDescriptor.GET_TASK.urlPathItem())
-				.paramItem(TasksHeaderDescriptor.TASK_ID.to(this.operationPathParameterBuilderTransformer)))
+				.paramItem(GetTaskEndpointHeaderDescriptor.TASK_ID.to(this.operationPathParameterBuilderTransformer)))
 			.method(HttpMethod.GET)
 			.operationId(SystemRootDescriptor.GET_TASK.operation())
 			.description(SystemRootDescriptor.GET_TASK.description())
@@ -477,7 +482,9 @@ public class SystemEndpointBuilder {
 		return newSystemEndpoint()
 			.path(p -> p
 				.staticItem(SystemRootDescriptor.CANCEL_TASK.urlPathItem())
-				.paramItem(TasksHeaderDescriptor.TASK_ID.to(this.operationPathParameterBuilderTransformer)))
+				.paramItem(
+					CancelTaskEndpointHeaderDescriptor.TASK_ID.to(this.operationPathParameterBuilderTransformer)
+				))
 			.method(HttpMethod.DELETE)
 			.operationId(SystemRootDescriptor.CANCEL_TASK.operation())
 			.description(SystemRootDescriptor.CANCEL_TASK.description())
@@ -514,9 +521,9 @@ public class SystemEndpointBuilder {
 			.method(HttpMethod.GET)
 			.operationId(SystemRootDescriptor.LIST_FILES.operation())
 			.description(SystemRootDescriptor.LIST_FILES.description())
-			.queryParameter(queryParameter(TasksHeaderDescriptor.PAGE_NUMBER))
-			.queryParameter(queryParameter(TasksHeaderDescriptor.PAGE_SIZE))
-			.queryParameter(queryParameter(FilesHeaderDescriptor.ORIGIN))
+			.queryParameter(queryParameter(ListFilesEndpointHeaderDescriptor.PAGE_NUMBER))
+			.queryParameter(queryParameter(ListFilesEndpointHeaderDescriptor.PAGE_SIZE))
+			.queryParameter(queryParameter(ListFilesEndpointHeaderDescriptor.ORIGIN))
 			.successResponse(nonNull(typeRefTo(FileForFetchPageDescriptor.THIS.name())))
 			.handler(ListFilesHandler::new)
 			.build();
@@ -530,7 +537,7 @@ public class SystemEndpointBuilder {
 		return newSystemEndpoint()
 			.path(p -> p
 				.staticItem(SystemRootDescriptor.GET_FILE.urlPathItem())
-				.paramItem(FilesHeaderDescriptor.FILE_ID.to(this.operationPathParameterBuilderTransformer)))
+				.paramItem(GetFileEndpointHeaderDescriptor.FILE_ID.to(this.operationPathParameterBuilderTransformer)))
 			.method(HttpMethod.GET)
 			.operationId(SystemRootDescriptor.GET_FILE.operation())
 			.description(SystemRootDescriptor.GET_FILE.description())
@@ -547,7 +554,9 @@ public class SystemEndpointBuilder {
 		return newSystemEndpoint()
 			.path(p -> p
 				.staticItem(SystemRootDescriptor.DOWNLOAD_FILE.urlPathItem())
-				.paramItem(FilesHeaderDescriptor.FILE_ID.to(this.operationPathParameterBuilderTransformer))
+				.paramItem(
+					DownloadFileEndpointHeaderDescriptor.FILE_ID.to(this.operationPathParameterBuilderTransformer)
+				)
 				.staticItem(CONTENT_PATH_ITEM))
 			.method(HttpMethod.GET)
 			.operationId(SystemRootDescriptor.DOWNLOAD_FILE.operation())
@@ -566,7 +575,9 @@ public class SystemEndpointBuilder {
 		return newSystemEndpoint()
 			.path(p -> p
 				.staticItem(SystemRootDescriptor.DELETE_FILE.urlPathItem())
-				.paramItem(FilesHeaderDescriptor.FILE_ID.to(this.operationPathParameterBuilderTransformer)))
+				.paramItem(
+					DeleteFileEndpointHeaderDescriptor.FILE_ID.to(this.operationPathParameterBuilderTransformer)
+				))
 			.method(HttpMethod.DELETE)
 			.operationId(SystemRootDescriptor.DELETE_FILE.operation())
 			.description(SystemRootDescriptor.DELETE_FILE.description())

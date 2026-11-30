@@ -28,7 +28,7 @@ import io.evitadb.api.exception.FileForFetchNotFoundException;
 import io.evitadb.externalApi.http.EndpointResponse;
 import io.evitadb.externalApi.http.NotFoundEndpointResponse;
 import io.evitadb.externalApi.http.SuccessEndpointResponse;
-import io.evitadb.externalApi.rest.api.system.model.FilesHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.DeleteFileEndpointHeaderDescriptor;
 import io.evitadb.externalApi.rest.io.RestEndpointExecutionContext;
 
 import javax.annotation.Nonnull;
@@ -60,7 +60,8 @@ public class DeleteFileHandler extends ManagementHandler {
 	protected CompletableFuture<EndpointResponse> doHandleRequest(
 		@Nonnull RestEndpointExecutionContext executionContext
 	) {
-		final UUID fileId = (UUID) getParametersFromRequest(executionContext).get(FilesHeaderDescriptor.FILE_ID.name());
+		final UUID fileId = (UUID) getParametersFromRequest(executionContext)
+			.get(DeleteFileEndpointHeaderDescriptor.FILE_ID.name());
 		executionContext.requestExecutedEvent().finishInputDeserialization();
 		return executionContext.executeAsyncInRequestThreadPool(
 			() -> measured(

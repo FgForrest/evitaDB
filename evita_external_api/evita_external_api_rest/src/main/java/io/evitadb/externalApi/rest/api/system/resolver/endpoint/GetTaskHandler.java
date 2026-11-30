@@ -27,7 +27,7 @@ import com.linecorp.armeria.common.HttpMethod;
 import io.evitadb.externalApi.http.EndpointResponse;
 import io.evitadb.externalApi.http.NotFoundEndpointResponse;
 import io.evitadb.externalApi.http.SuccessEndpointResponse;
-import io.evitadb.externalApi.rest.api.system.model.TasksHeaderDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.GetTaskEndpointHeaderDescriptor;
 import io.evitadb.externalApi.rest.io.RestEndpointExecutionContext;
 
 import javax.annotation.Nonnull;
@@ -54,7 +54,8 @@ public class GetTaskHandler extends ManagementHandler {
 	protected CompletableFuture<EndpointResponse> doHandleRequest(
 		@Nonnull RestEndpointExecutionContext executionContext
 	) {
-		final UUID taskId = (UUID) getParametersFromRequest(executionContext).get(TasksHeaderDescriptor.TASK_ID.name());
+		final UUID taskId = (UUID) getParametersFromRequest(executionContext)
+			.get(GetTaskEndpointHeaderDescriptor.TASK_ID.name());
 		executionContext.requestExecutedEvent().finishInputDeserialization();
 		return executionContext.executeAsyncInRequestThreadPool(
 			() -> measured(

@@ -27,7 +27,7 @@ import com.linecorp.armeria.common.HttpMethod;
 import io.evitadb.externalApi.http.EndpointResponse;
 import io.evitadb.externalApi.http.NotFoundEndpointResponse;
 import io.evitadb.externalApi.http.SuccessEndpointResponse;
-import io.evitadb.externalApi.rest.api.system.model.EngineMutationProgressRequestDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.GetEngineMutationProgressEndpointHeaderDescriptor;
 import io.evitadb.externalApi.rest.io.RestEndpointExecutionContext;
 
 import javax.annotation.Nonnull;
@@ -56,7 +56,7 @@ public class GetEngineMutationProgressHandler extends ManagementHandler {
 		@Nonnull RestEndpointExecutionContext executionContext
 	) {
 		final UUID progressId = (UUID) getParametersFromRequest(executionContext)
-			.get(EngineMutationProgressRequestDescriptor.PROGRESS_ID.name());
+			.get(GetEngineMutationProgressEndpointHeaderDescriptor.PROGRESS_ID.name());
 		executionContext.requestExecutedEvent().finishInputDeserialization();
 		return executionContext.executeAsyncInRequestThreadPool(
 			() -> measured(

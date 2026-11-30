@@ -23,32 +23,21 @@
 
 package io.evitadb.externalApi.rest.api.system.resolver.endpoint;
 
-import com.linecorp.armeria.common.HttpMethod;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.evitadb.api.task.TaskStatus;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
 import io.evitadb.dataType.PaginatedList;
-import io.evitadb.externalApi.http.EndpointResponse;
-import io.evitadb.externalApi.http.SuccessEndpointResponse;
-import io.evitadb.externalApi.rest.api.system.model.TasksHeaderDescriptor;
-import io.evitadb.externalApi.rest.exception.RestInvalidArgumentException;
-import io.evitadb.externalApi.rest.io.RestEndpointExecutionContext;
+import io.evitadb.externalApi.rest.api.system.model.ListTasksEndpointHeaderDescriptor;
 
 import javax.annotation.Nonnull;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * Returns a page of statuses of the tasks known to the server (`GET /tasks`), optionally filtered by type and state.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */
-public class ListTasksHandler extends ManagementHandler {
-	/**
-	 * Page size used when the client asks for none.
-	 */
-	public static final int DEFAULT_PAGE_SIZE = 20;
+public class ListTasksHandler extends ManagementPageHandler<TaskStatus<?, ?>> {
 
 	/**
 	 * Creates the instance.
@@ -59,50 +48,22 @@ public class ListTasksHandler extends ManagementHandler {
 
 	@Nonnull
 	@Override
-	protected CompletableFuture<EndpointResponse> doHandleRequest(
-		@Nonnull RestEndpointExecutionContext executionContext
+	protected PaginatedList<TaskStatus<?, ?>> fetchPage(
+		@Nonnull Map<String, Object> parameters,
+		int pageNumber,
+		int pageSize
 	) {
-		final Map<String, Object> parameters = getParametersFromRequest(executionContext);
-		executionContext.requestExecutedEvent().finishInputDeserialization();
-		final int pageNumber = Optional.ofNullable((Integer) parameters.get(TasksHeaderDescriptor.PAGE_NUMBER.name()))
-			.orElse(1);
-		final int pageSize = Optional.ofNullable((Integer) parameters.get(TasksHeaderDescriptor.PAGE_SIZE.name()))
-			.orElse(DEFAULT_PAGE_SIZE);
-		final String[] taskTypes = (String[]) parameters.get(TasksHeaderDescriptor.TASK_TYPE.name());
-		final TaskSimplifiedState[] states = Optional.ofNullable(
-				(TaskSimplifiedState[]) parameters.get(TasksHeaderDescriptor.STATE.name())
-			)
-			.orElse(new TaskSimplifiedState[0]);
-		verifyPage(pageNumber, pageSize);
-		return executionContext.executeAsyncInRequestThreadPool(
-			() -> measured(
-				executionContext,
-				() -> {
-					final PaginatedList<TaskStatus<?, ?>> page = getEvita().management()
-						.listTaskStatuses(pageNumber, pageSize, taskTypes, states);
-					return new SuccessEndpointResponse(this.serializer.serializePage(page, this.serializer::serialize));
-				}
-			)
+		final String[] taskTypes = (String[]) parameters.get(ListTasksEndpointHeaderDescriptor.TASK_TYPE.name());
+		final TaskSimplifiedState[] states =
+			(TaskSimplifiedState[]) parameters.get(ListTasksEndpointHeaderDescriptor.STATE.name());
+		return getEvita().management().listTaskStatuses(
+			pageNumber, pageSize, taskTypes, states == null ? new TaskSimplifiedState[0] : states
 		);
-	}
-
-	/**
-	 * Refuses a page number or size below 1.
-	 *
-	 * @param pageNumber requested page number
-	 * @param pageSize   requested page size
-	 */
-	static void verifyPage(int pageNumber, int pageSize) {
-		if (pageNumber < 1 || pageSize < 1) {
-			throw new RestInvalidArgumentException(
-				"Page number and page size must be at least 1, but were " + pageNumber + " and " + pageSize + "."
-			);
-		}
 	}
 
 	@Nonnull
 	@Override
-	public Set<HttpMethod> getSupportedHttpMethods() {
-		return Set.of(HttpMethod.GET);
+	protected ObjectNode serializeRecord(@Nonnull TaskStatus<?, ?> record) {
+		return this.serializer.serialize(record);
 	}
 }

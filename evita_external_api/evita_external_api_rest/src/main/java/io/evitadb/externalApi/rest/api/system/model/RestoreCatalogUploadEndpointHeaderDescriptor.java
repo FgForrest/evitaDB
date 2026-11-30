@@ -31,12 +31,13 @@ import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescript
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nullable;
 
 /**
- * Query parameters of one chunk of an uploaded backup archive. They travel in the query because the body of the
- * request is the binary chunk itself.
+ * Query parameters of the endpoint accepting one chunk of an uploaded backup archive
+ * (`POST /catalogs-async/restore-upload`). They travel in the query because the body of the request is the binary
+ * chunk itself.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */
-public interface RestoreUploadHeaderDescriptor {
+public interface RestoreCatalogUploadEndpointHeaderDescriptor {
 
 	PropertyDescriptor CATALOG_NAME = PropertyDescriptor.builder()
 		.name("catalogName")

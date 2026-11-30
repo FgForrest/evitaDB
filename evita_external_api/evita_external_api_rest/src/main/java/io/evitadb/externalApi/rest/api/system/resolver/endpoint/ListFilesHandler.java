@@ -23,29 +23,23 @@
 
 package io.evitadb.externalApi.rest.api.system.resolver.endpoint;
 
-import com.linecorp.armeria.common.HttpMethod;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.dataType.PaginatedList;
-import io.evitadb.externalApi.http.EndpointResponse;
-import io.evitadb.externalApi.http.SuccessEndpointResponse;
-import io.evitadb.externalApi.rest.api.system.model.FilesHeaderDescriptor;
-import io.evitadb.externalApi.rest.api.system.model.TasksHeaderDescriptor;
-import io.evitadb.externalApi.rest.io.RestEndpointExecutionContext;
+import io.evitadb.externalApi.rest.api.system.model.ListFilesEndpointHeaderDescriptor;
 
 import javax.annotation.Nonnull;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * Returns a page of files of the export storage (`GET /files`), optionally filtered by origin.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */
-public class ListFilesHandler extends ManagementHandler {
+public class ListFilesHandler extends ManagementPageHandler<FileForFetch> {
 
 	/**
 	 * Creates the instance.
@@ -56,34 +50,20 @@ public class ListFilesHandler extends ManagementHandler {
 
 	@Nonnull
 	@Override
-	protected CompletableFuture<EndpointResponse> doHandleRequest(
-		@Nonnull RestEndpointExecutionContext executionContext
+	protected PaginatedList<FileForFetch> fetchPage(
+		@Nonnull Map<String, Object> parameters,
+		int pageNumber,
+		int pageSize
 	) {
-		final Map<String, Object> parameters = getParametersFromRequest(executionContext);
-		executionContext.requestExecutedEvent().finishInputDeserialization();
-		final int pageNumber = Optional.ofNullable((Integer) parameters.get(TasksHeaderDescriptor.PAGE_NUMBER.name()))
-			.orElse(1);
-		final int pageSize = Optional.ofNullable((Integer) parameters.get(TasksHeaderDescriptor.PAGE_SIZE.name()))
-			.orElse(ListTasksHandler.DEFAULT_PAGE_SIZE);
-		final Set<String> origins = Optional.ofNullable((String[]) parameters.get(FilesHeaderDescriptor.ORIGIN.name()))
-			.map(it -> (Set<String>) new HashSet<>(Arrays.asList(it)))
-			.orElse(Set.of());
-		ListTasksHandler.verifyPage(pageNumber, pageSize);
-		return executionContext.executeAsyncInRequestThreadPool(
-			() -> measured(
-				executionContext,
-				() -> {
-					final PaginatedList<FileForFetch> page = getEvita().management()
-						.listFilesToFetch(pageNumber, pageSize, origins);
-					return new SuccessEndpointResponse(this.serializer.serializePage(page, this.serializer::serialize));
-				}
-			)
+		final String[] origins = (String[]) parameters.get(ListFilesEndpointHeaderDescriptor.ORIGIN.name());
+		return getEvita().management().listFilesToFetch(
+			pageNumber, pageSize, origins == null ? Set.of() : new HashSet<>(Arrays.asList(origins))
 		);
 	}
 
 	@Nonnull
 	@Override
-	public Set<HttpMethod> getSupportedHttpMethods() {
-		return Set.of(HttpMethod.GET);
+	protected ObjectNode serializeRecord(@Nonnull FileForFetch record) {
+		return this.serializer.serialize(record);
 	}
 }
