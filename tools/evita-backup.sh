@@ -111,7 +111,9 @@ api_base() {
 
 # Runs a GraphQL document with variables (JSON) and prints `data`; fails on errors.
 gql() {
-	local query="$1" variables="${2:-{\}}" body response
+	local query="$1" variables="${2-}" body response
+	# no `${2:-{\}}` - the bash 3.2 of macOS keeps the backslash and sends `{\}` as the variables
+	[[ -n "$variables" ]] || variables='{}'
 	body=$(jq -n --arg q "$query" --argjson v "$variables" '{query: $q, variables: $v}')
 	http -X POST -H 'Content-Type: application/json' -H 'Accept: application/json' \
 		--data-binary "$body" "$(api_base)"
@@ -306,7 +308,7 @@ upload_archive() {
 	size=$(file_size "$file")
 	chunk=$(mktemp)
 	while (( offset < size )); do
-		dd if="$file" of="$chunk" bs="$CHUNK_SIZE" skip="$index" count=1 status=none
+		dd if="$file" of="$chunk" bs="$CHUNK_SIZE" skip="$index" count=1 2>/dev/null
 		attempt=0
 		while true; do
 			query="name=$catalog&totalSizeInBytes=$size&offset=$offset"
