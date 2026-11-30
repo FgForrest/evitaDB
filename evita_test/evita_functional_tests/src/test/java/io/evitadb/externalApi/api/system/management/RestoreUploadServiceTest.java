@@ -53,9 +53,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -415,6 +417,24 @@ class RestoreUploadServiceTest implements EvitaTestSupport {
 		}
 
 		@Test
+		@DisplayName("should report an upload whose archive has gone as not found")
+		void shouldReportAnUploadWhoseArchiveHasGoneAsNotFound() throws IOException {
+			final RestoreUploadResult first = RestoreUploadServiceTest.this.service.acceptChunk(
+				RESTORED_CATALOG, RestoreUploadServiceTest.this.archive.length, null, 0L, chunk(0, CHUNK_SIZE)
+			);
+			// what the purge of an abandoned upload does between the lookup of its task and the read of its size
+			Files.delete(RestoreUploadServiceTest.this.paths.work().resolve(first.fileId() + ".zip"));
+
+			assertThrows(
+				FileForFetchNotFoundException.class,
+				() -> RestoreUploadServiceTest.this.service.acceptChunk(
+					RESTORED_CATALOG, RestoreUploadServiceTest.this.archive.length, first.fileId(),
+					(long) CHUNK_SIZE, chunk(CHUNK_SIZE, CHUNK_SIZE * 2)
+				)
+			);
+		}
+
+		@Test
 		@DisplayName("should refuse a chunk naming a different catalog than the upload")
 		void shouldRefuseAChunkNamingADifferentCatalog() {
 			final RestoreUploadResult first = RestoreUploadServiceTest.this.service.acceptChunk(
@@ -498,6 +518,139 @@ class RestoreUploadServiceTest implements EvitaTestSupport {
 			);
 
 			assertNotEquals(first.fileId(), second.fileId());
+		}
+	}
+
+	@Nested
+	@DisplayName("Overlapping chunks")
+	class OverlappingChunks {
+
+		/**
+		 * Uploads the chunks before the given offset and returns the id of the upload.
+		 *
+		 * @param until exclusive end of the uploaded part, a multiple of the chunk size
+		 * @return id of the upload
+		 */
+		@Nonnull
+		private UUID uploadUntil(int until) {
+			UUID fileId = null;
+			for (int from = 0; from < until; from += CHUNK_SIZE) {
+				fileId = RestoreUploadServiceTest.this.service.acceptChunk(
+					RESTORED_CATALOG, RestoreUploadServiceTest.this.archive.length, fileId, (long) from,
+					chunk(from, from + CHUNK_SIZE)
+				).fileId();
+			}
+			return fileId;
+		}
+
+		/**
+		 * Uploads the chunks from the given offset to the end and returns the result of the last one.
+		 *
+		 * @param fileId id of the upload
+		 * @param from   offset of the first chunk to upload
+		 * @return result of the last chunk
+		 */
+		@Nonnull
+		private RestoreUploadResult uploadFrom(@Nonnull UUID fileId, int from) {
+			final byte[] archive = RestoreUploadServiceTest.this.archive;
+			RestoreUploadResult result = null;
+			for (int offset = from; offset < archive.length; offset += CHUNK_SIZE) {
+				result = RestoreUploadServiceTest.this.service.acceptChunk(
+					RESTORED_CATALOG, archive.length, fileId, (long) offset,
+					chunk(offset, Math.min(offset + CHUNK_SIZE, archive.length))
+				);
+			}
+			return Objects.requireNonNull(result);
+		}
+
+		/**
+		 * Runs two chunks for the same offset so that they overlap deterministically: the first one passes all checks
+		 * and stops right before it writes, the second one is accepted completely meanwhile, and only then the first
+		 * one writes - over the bytes of the second one.
+		 *
+		 * @param fileId id of the upload
+		 * @param offset offset both chunks start at
+		 * @param first  content of the chunk that writes last
+		 * @param second content of the chunk that is accepted while the first one waits
+		 */
+		private void overlap(@Nonnull UUID fileId, int offset, @Nonnull byte[] first, @Nonnull byte[] second)
+			throws Exception {
+			final CountDownLatch entered = new CountDownLatch(1);
+			final CountDownLatch release = new CountDownLatch(1);
+			final RestoreUploadChunk heldChunk = new RestoreUploadChunk() {
+				@Override
+				public long length() {
+					return first.length;
+				}
+
+				@Override
+				public void writeTo(@Nonnull OutputStream outputStream) throws IOException {
+					entered.countDown();
+					try {
+						assertTrue(release.await(30, TimeUnit.SECONDS), "The held chunk was never released.");
+					} catch (InterruptedException e) {
+						Thread.currentThread().interrupt();
+						throw new IOException(e);
+					}
+					outputStream.write(first);
+				}
+			};
+			final CompletableFuture<RestoreUploadResult> held = CompletableFuture.supplyAsync(
+				() -> RestoreUploadServiceTest.this.service.acceptChunk(
+					RESTORED_CATALOG, RestoreUploadServiceTest.this.archive.length, fileId, (long) offset, heldChunk
+				)
+			);
+			assertTrue(entered.await(30, TimeUnit.SECONDS), "The held chunk did not start writing.");
+
+			final RestoreUploadResult overtaking = RestoreUploadServiceTest.this.service.acceptChunk(
+				RESTORED_CATALOG, RestoreUploadServiceTest.this.archive.length, fileId, (long) offset,
+				RestoreUploadChunk.of(second)
+			);
+			assertEquals(offset + (long) second.length, overtaking.read());
+
+			release.countDown();
+			assertEquals(offset + (long) first.length, held.get(30, TimeUnit.SECONDS).read());
+		}
+
+		@Test
+		@DisplayName("should restore the catalog when a chunk and its repetition overlap")
+		void shouldRestoreWhenAChunkAndItsRepetitionOverlap() throws Exception {
+			final int offset = 2 * CHUNK_SIZE;
+			final UUID fileId = uploadUntil(offset);
+			final byte[] content =
+				Arrays.copyOfRange(RestoreUploadServiceTest.this.archive, offset, offset + CHUNK_SIZE);
+
+			// the same bytes written twice at the same position leave the archive intact
+			overlap(fileId, offset, content, content.clone());
+			final RestoreUploadResult last = uploadFrom(fileId, offset + CHUNK_SIZE);
+
+			assertEquals(TaskSimplifiedState.FINISHED, awaitTask(last).simplifiedState());
+			assertEquals(
+				Optional.of(CatalogState.INACTIVE),
+				RestoreUploadServiceTest.this.evita.getCatalogState(RESTORED_CATALOG)
+			);
+			assertEquals(List.of(), archivesInWorkDirectory());
+		}
+
+		@Test
+		@DisplayName("should fail the restore cleanly when overlapping chunks carry different bytes")
+		void shouldFailTheRestoreCleanlyWhenOverlappingChunksDiffer() throws Exception {
+			final int offset = 2 * CHUNK_SIZE;
+			final UUID fileId = uploadUntil(offset);
+			final byte[] content =
+				Arrays.copyOfRange(RestoreUploadServiceTest.this.archive, offset, offset + CHUNK_SIZE);
+			final byte[] damaged = content.clone();
+			for (int i = 0; i < damaged.length; i++) {
+				damaged[i] = (byte) ~damaged[i];
+			}
+
+			// the chunk that writes last wins - here the one with the wrong bytes, so the archive is damaged
+			overlap(fileId, offset, damaged, content);
+			final RestoreUploadResult last = uploadFrom(fileId, offset + CHUNK_SIZE);
+
+			assertEquals(TaskSimplifiedState.FAILED, awaitTask(last).simplifiedState());
+			assertFalse(RestoreUploadServiceTest.this.evita.getCatalogNames().contains(RESTORED_CATALOG));
+			assertEquals(List.of(), archivesInWorkDirectory());
 		}
 	}
 

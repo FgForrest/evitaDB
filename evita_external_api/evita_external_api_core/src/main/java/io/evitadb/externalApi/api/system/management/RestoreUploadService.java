@@ -47,6 +47,7 @@ import java.io.OutputStream;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Objects;
@@ -254,11 +255,9 @@ public class RestoreUploadService {
 		}
 
 		final Path archive = resolveArchive(fileId);
-		if (!Files.exists(archive)) {
-			// the task was purged as abandoned and its file deleted between the lookup and now
-			throw new FileForFetchNotFoundException(fileId);
-		}
-		final long currentSize = sizeOf(archive);
+		// a missing file means the task was purged as abandoned and its file deleted between the lookup and now -
+		// read in one call, so the file cannot disappear between a check and the read
+		final long currentSize = sizeOf(fileId, archive);
 		if (offset != null && offset != currentSize) {
 			// written as a subtraction, so that a huge offset cannot overflow into "already accepted"
 			if (offset <= currentSize - chunk.length()) {
@@ -386,12 +385,16 @@ public class RestoreUploadService {
 	/**
 	 * Returns the size of the archive.
 	 *
+	 * @param fileId  id of the upload, reported when the archive no longer exists
 	 * @param archive path of the archive
 	 * @return size in bytes
+	 * @throws FileForFetchNotFoundException when the archive no longer exists
 	 */
-	private static long sizeOf(@Nonnull Path archive) {
+	private static long sizeOf(@Nonnull UUID fileId, @Nonnull Path archive) {
 		try {
 			return Files.size(archive);
+		} catch (NoSuchFileException e) {
+			throw new FileForFetchNotFoundException(fileId);
 		} catch (IOException e) {
 			throw new UnexpectedIOException(
 				"Failed to read the size of the uploaded archive `" + archive + "`: " + e.getMessage(),
