@@ -535,6 +535,16 @@ public class EngineTransactionManager implements Closeable {
 	}
 
 	/**
+	 * Checks whether the caller holds the engine state lock. A session termination hook can hold this lock while
+	 * an engine operation closes sessions. Other in-flight operations may need the lock to finish.
+	 *
+	 * @return `true` when the calling thread holds the engine state lock
+	 */
+	public boolean isStateLockHeldByCurrentThread() {
+		return this.engineStateLock.isHeldByCurrentThread();
+	}
+
+	/**
 	 * Retrieves a stream of committed mutations starting with a {@link TransactionMutation} that will transition
 	 * the engine to the given version. The stream goes through all the mutations in this transaction and continues
 	 * forward with next transaction after that until the end of the WAL.

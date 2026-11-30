@@ -1292,11 +1292,21 @@ public final class Evita implements EvitaContract {
 	 * Terminates Evita instance, releases all resources, locks and cleans memory.
 	 * This method is idempotent and may be called multiple times. Only first call is really processed and others are
 	 * ignored.
+	 *
+	 * If the caller holds the engine state lock, as a session termination hook can, teardown runs on a separate
+	 * thread and this method returns before it finishes. In-flight engine operations need the caller's lock to
+	 * finish. The storage folder stays locked until teardown releases it.
 	 */
 	@Override
 	public void close() {
 		if (this.active.compareAndSet(true, false)) {
-			closeInternal();
+			if (this.engineTransactionManager.isStateLockHeldByCurrentThread()) {
+				// a daemon, so a release that never finishes cannot keep the process alive; a process that exits
+				// meanwhile leaves the storage as a crash does, at its last published state
+				Thread.ofPlatform().daemon().name("evita-close").start(this::closeInternal);
+			} else {
+				closeInternal();
+			}
 		}
 	}
 
