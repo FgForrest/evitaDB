@@ -28,5 +28,5 @@ package io.evitadb.externalApi.graphql.api.system.model;
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */
-public interface FullBackupCatalogMutationHeaderDescriptor extends ManagedCatalogHeaderDescriptor {
+public interface FullBackupCatalogMutationHeaderDescriptor extends CatalogNameMutationHeaderDescriptor {
 }

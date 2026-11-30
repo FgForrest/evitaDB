@@ -48,7 +48,7 @@ public class BackupCatalogMutatingDataFetcher extends TaskCreatingMutatingDataFe
 	@Nonnull
 	@Override
 	protected Task<?, ?> startTask(@Nonnull DataFetchingEnvironment environment) {
-		final String catalogName = getRequiredArgument(environment, BackupCatalogMutationHeaderDescriptor.CATALOG_NAME);
+		final String catalogName = getRequiredArgument(environment, BackupCatalogMutationHeaderDescriptor.NAME);
 		final Boolean includingWal = getArgument(environment, BackupCatalogMutationHeaderDescriptor.INCLUDING_WAL);
 		return this.managementService.backupCatalog(
 				catalogName,

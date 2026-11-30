@@ -933,7 +933,7 @@ public class SystemGraphQLSchemaBuilder extends FinalGraphQLSchemaBuilder<GraphQ
 		registerManagementMutationField(
 			SystemRootDescriptor.BACKUP_CATALOG,
 			List.of(
-				BackupCatalogMutationHeaderDescriptor.CATALOG_NAME,
+				BackupCatalogMutationHeaderDescriptor.NAME,
 				BackupCatalogMutationHeaderDescriptor.PAST_MOMENT,
 				BackupCatalogMutationHeaderDescriptor.CATALOG_VERSION,
 				BackupCatalogMutationHeaderDescriptor.INCLUDING_WAL
@@ -942,13 +942,13 @@ public class SystemGraphQLSchemaBuilder extends FinalGraphQLSchemaBuilder<GraphQ
 		);
 		registerManagementMutationField(
 			SystemRootDescriptor.FULL_BACKUP_CATALOG,
-			List.of(FullBackupCatalogMutationHeaderDescriptor.CATALOG_NAME),
+			List.of(FullBackupCatalogMutationHeaderDescriptor.NAME),
 			new FullBackupCatalogMutatingDataFetcher(this.evita)
 		);
 		registerManagementMutationField(
 			SystemRootDescriptor.RESTORE_CATALOG_FROM_FILE,
 			List.of(
-				RestoreCatalogFromFileMutationHeaderDescriptor.CATALOG_NAME,
+				RestoreCatalogFromFileMutationHeaderDescriptor.NAME,
 				RestoreCatalogFromFileMutationHeaderDescriptor.FILE_ID
 			),
 			new RestoreCatalogFromFileMutatingDataFetcher(this.evita)
@@ -956,7 +956,7 @@ public class SystemGraphQLSchemaBuilder extends FinalGraphQLSchemaBuilder<GraphQ
 		registerManagementMutationField(
 			SystemRootDescriptor.RESTORE_CATALOG_TO_VERSION,
 			List.of(
-				RestoreCatalogToVersionMutationHeaderDescriptor.CATALOG_NAME,
+				RestoreCatalogToVersionMutationHeaderDescriptor.NAME,
 				RestoreCatalogToVersionMutationHeaderDescriptor.PAST_MOMENT,
 				RestoreCatalogToVersionMutationHeaderDescriptor.CATALOG_VERSION,
 				RestoreCatalogToVersionMutationHeaderDescriptor.TARGET_CATALOG_NAME

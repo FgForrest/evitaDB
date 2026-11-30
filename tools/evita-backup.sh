@@ -169,11 +169,11 @@ start_backup() {
 		printf '%s' "$data"
 	else
 		if [[ "$FULL" == true ]]; then
-			data=$(gql 'mutation($c: String!) { t: fullBackupCatalog(catalogName: $c) { taskId } }' \
+			data=$(gql 'mutation($c: String!) { t: fullBackupCatalog(name: $c) { taskId } }' \
 				"$(jq -n --arg c "$catalog" '{c: $c}')") || return 1
 		else
 			data=$(gql 'mutation($c: String!, $w: Boolean) {
-				t: backupCatalog(catalogName: $c, includingWal: $w) { taskId } }' \
+				t: backupCatalog(name: $c, includingWal: $w) { taskId } }' \
 				"$(jq -n --arg c "$catalog" --argjson w "$INCLUDE_WAL" '{c: $c, w: $w}')") || return 1
 		fi
 		jq -c '.t' <<<"$data"
@@ -309,7 +309,7 @@ upload_archive() {
 		dd if="$file" of="$chunk" bs="$CHUNK_SIZE" skip="$index" count=1 status=none
 		attempt=0
 		while true; do
-			query="catalogName=$catalog&totalSizeInBytes=$size&offset=$offset"
+			query="name=$catalog&totalSizeInBytes=$size&offset=$offset"
 			[[ -n "$fileId" ]] && query="$query&fileId=$fileId"
 			http -X POST -H 'Content-Type: application/octet-stream' -H 'Accept: application/json' \
 				--data-binary @"$chunk" "$(api_base)/catalogs-async/restore-upload?$query"

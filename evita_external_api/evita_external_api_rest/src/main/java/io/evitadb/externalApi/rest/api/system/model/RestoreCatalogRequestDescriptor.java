@@ -45,8 +45,8 @@ public interface RestoreCatalogRequestDescriptor {
 			""")
 		.type(nonNull(UUID.class))
 		.build();
-	PropertyDescriptor CATALOG_NAME = PropertyDescriptor.builder()
-		.name("catalogName")
+	PropertyDescriptor NAME = PropertyDescriptor.builder()
+		.name("name")
 		.description("""
 			Name of the catalog to restore into. Must not denote an existing catalog.
 			""")
@@ -58,6 +58,6 @@ public interface RestoreCatalogRequestDescriptor {
 		.description("""
 			Parameters of a restore of a catalog from a backup archive stored on the server.
 			""")
-		.staticProperties(List.of(FILE_ID, CATALOG_NAME))
+		.staticProperties(List.of(FILE_ID, NAME))
 		.build();
 }

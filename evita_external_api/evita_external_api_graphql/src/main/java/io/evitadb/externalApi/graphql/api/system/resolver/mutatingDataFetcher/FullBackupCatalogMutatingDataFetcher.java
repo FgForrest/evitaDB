@@ -49,7 +49,7 @@ public class FullBackupCatalogMutatingDataFetcher extends TaskCreatingMutatingDa
 	@Override
 	protected Task<?, ?> startTask(@Nonnull DataFetchingEnvironment environment) {
 		final String catalogName = getRequiredArgument(
-			environment, FullBackupCatalogMutationHeaderDescriptor.CATALOG_NAME
+			environment, FullBackupCatalogMutationHeaderDescriptor.NAME
 		);
 		return this.managementService.fullBackupCatalog(catalogName)
 			.orElseThrow(() -> catalogNotFound(catalogName));

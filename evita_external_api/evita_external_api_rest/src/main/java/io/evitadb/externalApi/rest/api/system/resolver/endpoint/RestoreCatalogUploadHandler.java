@@ -76,7 +76,7 @@ public class RestoreCatalogUploadHandler extends ManagementHandler {
 	) {
 		final Map<String, Object> parameters = getParametersFromRequest(executionContext);
 		final String catalogName = (String)
-			parameters.get(RestoreCatalogUploadEndpointHeaderDescriptor.CATALOG_NAME.name());
+			parameters.get(RestoreCatalogUploadEndpointHeaderDescriptor.NAME.name());
 		final long totalSizeInBytes = (Long)
 			parameters.get(RestoreCatalogUploadEndpointHeaderDescriptor.TOTAL_SIZE_IN_BYTES.name());
 		final UUID fileId = (UUID) parameters.get(RestoreCatalogUploadEndpointHeaderDescriptor.FILE_ID.name());

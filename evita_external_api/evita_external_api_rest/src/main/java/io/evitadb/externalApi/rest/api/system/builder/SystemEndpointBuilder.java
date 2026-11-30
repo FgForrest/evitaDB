@@ -426,7 +426,7 @@ public class SystemEndpointBuilder {
 			.method(HttpMethod.POST)
 			.operationId(SystemRootDescriptor.RESTORE_CATALOG_UPLOAD.operation())
 			.description(SystemRootDescriptor.RESTORE_CATALOG_UPLOAD.description())
-			.queryParameter(queryParameter(RestoreCatalogUploadEndpointHeaderDescriptor.CATALOG_NAME))
+			.queryParameter(queryParameter(RestoreCatalogUploadEndpointHeaderDescriptor.NAME))
 			.queryParameter(queryParameter(RestoreCatalogUploadEndpointHeaderDescriptor.TOTAL_SIZE_IN_BYTES))
 			.queryParameter(queryParameter(RestoreCatalogUploadEndpointHeaderDescriptor.FILE_ID))
 			.queryParameter(queryParameter(RestoreCatalogUploadEndpointHeaderDescriptor.OFFSET))

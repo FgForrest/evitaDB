@@ -97,11 +97,11 @@ backups.
 
 | Operation | REST | GraphQL |
 |---|---|---|
-| backup (snapshot, optionally PIT or with WAL) | `POST /catalogs-async/{name}/actions/backup` with `{pastMoment?, catalogVersion?, includingWal?}` | `mutation backupCatalog(catalogName, pastMoment, catalogVersion, includingWal)` |
-| full backup | `POST /catalogs-async/{name}/actions/full-backup` | `mutation fullBackupCatalog(catalogName)` |
-| restore from a file stored on the server | `POST /catalogs-async/restore` with `{fileId, catalogName}` | `mutation restoreCatalogFromFile(catalogName, fileId)` |
+| backup (snapshot, optionally PIT or with WAL) | `POST /catalogs-async/{name}/actions/backup` with `{pastMoment?, catalogVersion?, includingWal?}` | `mutation backupCatalog(name, pastMoment, catalogVersion, includingWal)` |
+| full backup | `POST /catalogs-async/{name}/actions/full-backup` | `mutation fullBackupCatalog(name)` |
+| restore from a file stored on the server | `POST /catalogs-async/restore` with `{fileId, name}` | `mutation restoreCatalogFromFile(name, fileId)` |
 | restore from a file of the client | `POST /catalogs-async/restore-upload` (chunks, see below) | the same plain HTTP route under `/gql/system` |
-| restore to a past version | `POST /catalogs-async/{name}/actions/restore-to-version` with `{pastMoment?, catalogVersion?, targetCatalogName?}` | `mutation restoreCatalogToVersion(catalogName, pastMoment, catalogVersion, targetCatalogName)` |
+| restore to a past version | `POST /catalogs-async/{name}/actions/restore-to-version` with `{pastMoment?, catalogVersion?, targetCatalogName?}` | `mutation restoreCatalogToVersion(name, pastMoment, catalogVersion, targetCatalogName)` |
 | task status | `GET /tasks/{taskId}`, `GET /tasks?taskType=..&state=..&pageNumber=..&pageSize=..` | `query task(taskId)`, `query tasks(taskTypes, states, pageNumber, pageSize)` |
 | task status changes | WebSocket `GET /tasks/progress` with the payload `{"taskId": "..."}` | `subscription onTaskStatusChange(taskId)` |
 | cancel a task | `DELETE /tasks/{taskId}` | `mutation cancelTask(taskId)` |
@@ -165,14 +165,14 @@ Request bodies are limited by `api.maxEntitySizeInBytes` (2 MB by default; a lar
 backup archive is uploaded in chunks - e.g. of 1 MB, sent one after another:
 
 ```plain
-POST /rest/system/catalogs-async/restore-upload?catalogName=evita&totalSizeInBytes=5242880&offset=0
+POST /rest/system/catalogs-async/restore-upload?name=evita&totalSizeInBytes=5242880&offset=0
 Content-Type: application/octet-stream
 
 <first chunk>
 ```
 
 The response carries the `fileId` of the upload, the number of bytes received so far (`read`) and the status of the
-restore `task`. Every following chunk carries the same `catalogName` and `totalSizeInBytes`, the `fileId`, and the
+restore `task`. Every following chunk carries the same `name` and `totalSizeInBytes`, the `fileId`, and the
 `offset` it starts at. The restore starts on its own once the received bytes reach `totalSizeInBytes`.
 
 The `offset` makes repeating a chunk safe: a chunk the server has already received is acknowledged without being

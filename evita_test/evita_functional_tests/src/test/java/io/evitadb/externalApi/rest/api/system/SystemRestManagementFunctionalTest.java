@@ -281,7 +281,7 @@ class SystemRestManagementFunctionalTest extends RestEndpointFunctionalTest
 		tester.test(SYSTEM_URL)
 			.urlPathSuffix("/catalogs-async/restore")
 			.httpMethod(Request.METHOD_POST)
-			.requestBody("{\"fileId\": \"%s\", \"catalogName\": \"restoredUnknown\"}", UUID.randomUUID())
+			.requestBody("{\"fileId\": \"%s\", \"name\": \"restoredUnknown\"}", UUID.randomUUID())
 			.executeAndThen()
 			.statusCode(404);
 	}
@@ -322,7 +322,7 @@ class SystemRestManagementFunctionalTest extends RestEndpointFunctionalTest
 			final byte[] chunk = Arrays.copyOfRange(archive, from, Math.min(archive.length, from + chunkSize));
 			final ExtractableResponse<Response> response = tester.test(SYSTEM_URL)
 				.urlPathSuffix(
-					"/catalogs-async/restore-upload?catalogName=" + restoredCatalog +
+					"/catalogs-async/restore-upload?name=" + restoredCatalog +
 						"&totalSizeInBytes=" + archive.length + "&offset=" + from +
 						(fileId == null ? "" : "&fileId=" + fileId)
 				)
@@ -344,7 +344,7 @@ class SystemRestManagementFunctionalTest extends RestEndpointFunctionalTest
 		final int lastFrom = (archive.length - 1) / chunkSize * chunkSize;
 		tester.test(SYSTEM_URL)
 			.urlPathSuffix(
-				"/catalogs-async/restore-upload?catalogName=" + restoredCatalog + "&totalSizeInBytes=" +
+				"/catalogs-async/restore-upload?name=" + restoredCatalog + "&totalSizeInBytes=" +
 					archive.length + "&offset=" + lastFrom + "&fileId=" + fileId
 			)
 			.httpMethod(Request.METHOD_POST)
@@ -362,7 +362,7 @@ class SystemRestManagementFunctionalTest extends RestEndpointFunctionalTest
 	@DisplayName("should refuse a chunk over the maximum request size with 413 naming the limit")
 	void shouldRefuseOversizedChunk(RestTester tester) {
 		tester.test(SYSTEM_URL)
-			.urlPathSuffix("/catalogs-async/restore-upload?catalogName=tooLarge&totalSizeInBytes=10000000")
+			.urlPathSuffix("/catalogs-async/restore-upload?name=tooLarge&totalSizeInBytes=10000000")
 			.httpMethod(Request.METHOD_POST)
 			.contentTypeHeader(MimeTypes.APPLICATION_OCTET_STREAM)
 			.binaryRequestBody(new byte[3 * 1024 * 1024])
@@ -379,7 +379,7 @@ class SystemRestManagementFunctionalTest extends RestEndpointFunctionalTest
 		final String taskId = tester.test(SYSTEM_URL)
 			.urlPathSuffix("/catalogs-async/restore")
 			.httpMethod(Request.METHOD_POST)
-			.requestBody("{\"fileId\": \"%s\", \"catalogName\": \"%s\"}", backup.fileId(), restoredCatalog)
+			.requestBody("{\"fileId\": \"%s\", \"name\": \"%s\"}", backup.fileId(), restoredCatalog)
 			.executeAndThen()
 			.statusCode(202)
 			.body("taskType", containsString("RestoreTask"))
@@ -391,7 +391,7 @@ class SystemRestManagementFunctionalTest extends RestEndpointFunctionalTest
 		tester.test(SYSTEM_URL)
 			.urlPathSuffix("/catalogs-async/restore")
 			.httpMethod(Request.METHOD_POST)
-			.requestBody("{\"fileId\": \"%s\", \"catalogName\": \"%s\"}", backup.fileId(), restoredCatalog)
+			.requestBody("{\"fileId\": \"%s\", \"name\": \"%s\"}", backup.fileId(), restoredCatalog)
 			.executeAndThen()
 			.statusCode(400);
 
@@ -528,7 +528,7 @@ class SystemRestManagementFunctionalTest extends RestEndpointFunctionalTest
 				.urlPathSuffix("/catalogs-async/restore")
 				.httpMethod(Request.METHOD_POST)
 				.requestBody(
-					"{\"fileId\": \"%s\", \"catalogName\": \"%s\"}",
+					"{\"fileId\": \"%s\", \"name\": \"%s\"}",
 					((FileForFetch) backup.result()).fileId(), restoredCatalog
 				)
 				.executeAndThen()

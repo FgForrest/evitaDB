@@ -65,10 +65,10 @@ public class RestoreCatalogHandler extends ManagementHandler {
 		getParametersFromRequest(executionContext);
 		return parseRequestBody(executionContext, RestoreCatalogRequestDto.class)
 			.thenCompose(request -> {
-				if (request.fileId() == null || request.catalogName() == null) {
+				if (request.fileId() == null || request.name() == null) {
 					throw new RestInvalidArgumentException(
 						"Both `" + RestoreCatalogRequestDescriptor.FILE_ID.name() + "` and `" +
-							RestoreCatalogRequestDescriptor.CATALOG_NAME.name() + "` are required."
+							RestoreCatalogRequestDescriptor.NAME.name() + "` are required."
 					);
 				}
 				executionContext.requestExecutedEvent().finishInputDeserialization();
@@ -79,7 +79,7 @@ public class RestoreCatalogHandler extends ManagementHandler {
 							try {
 								return taskAccepted(
 									executionContext,
-									getEvita().management().restoreCatalog(request.catalogName(), request.fileId())
+									getEvita().management().restoreCatalog(request.name(), request.fileId())
 								);
 							} catch (FileForFetchNotFoundException ex) {
 								return new NotFoundEndpointResponse();

@@ -255,7 +255,7 @@ public interface SystemRootDescriptor {
 		.urlPathItem("catalogs-async")
 		.description("""
 			Restores a catalog from a backup archive stored on the server (e.g. the result of a backup) under the name
-			`catalogName`, which must not denote an existing catalog. The restored catalog is `INACTIVE` and has to be
+			`name`, which must not denote an existing catalog. The restored catalog is `INACTIVE` and has to be
 			activated.
 
 			%s

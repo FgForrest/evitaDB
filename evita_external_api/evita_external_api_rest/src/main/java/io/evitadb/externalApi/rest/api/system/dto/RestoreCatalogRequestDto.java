@@ -31,11 +31,11 @@ import java.util.UUID;
  * {@link io.evitadb.externalApi.rest.api.system.model.RestoreCatalogRequestDescriptor}.
  *
  * @param fileId      id of the backup archive
- * @param catalogName name of the catalog to restore into
+ * @param name        name of the catalog to restore into
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */
 public record RestoreCatalogRequestDto(
 	@Nullable UUID fileId,
-	@Nullable String catalogName
+	@Nullable String name
 ) {
 }

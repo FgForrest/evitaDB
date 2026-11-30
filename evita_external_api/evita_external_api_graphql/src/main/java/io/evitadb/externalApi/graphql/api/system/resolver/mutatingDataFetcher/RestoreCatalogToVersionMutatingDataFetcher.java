@@ -45,7 +45,7 @@ public class RestoreCatalogToVersionMutatingDataFetcher extends TaskCreatingMuta
 	@Override
 	protected Task<?, ?> startTask(@Nonnull DataFetchingEnvironment environment) {
 		return this.evita.management().restoreCatalogToVersion(
-			getRequiredArgument(environment, RestoreCatalogToVersionMutationHeaderDescriptor.CATALOG_NAME),
+			getRequiredArgument(environment, RestoreCatalogToVersionMutationHeaderDescriptor.NAME),
 			getArgument(environment, RestoreCatalogToVersionMutationHeaderDescriptor.PAST_MOMENT),
 			getLongArgument(environment, RestoreCatalogToVersionMutationHeaderDescriptor.CATALOG_VERSION),
 			getArgument(environment, RestoreCatalogToVersionMutationHeaderDescriptor.TARGET_CATALOG_NAME)

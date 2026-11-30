@@ -1,7 +1,7 @@
 ---
 title: The REST and GraphQL system APIs back up and restore catalogs as server tasks with a generic task and file API, binary transfers over plain HTTP routes and a chunked upload shared with gRPC
 date: 2026-11-26
-updated: 2026-11-27 12:30
+updated: 2026-11-30 10:00
 status: accepted
 kind: feature
 issues: [627]
@@ -55,6 +55,7 @@ push but no poll, server tasks have a `taskId` with poll but no push.
 | A request that created a task cancels it when its response is not delivered (`EndpointExecutionContext#addUndeliveredResponseCallback`, wired in `EndpointHandler#serve` and through the GraphQL context) | Either the client has the `taskId`, or the work does not go on - otherwise a client retrying after a timeout starts the operation twice |
 | Engine operations get a poll endpoint: `GET /catalogs-async/progress/{progressId}` and `query engineMutationProgress`, backed by `Evita#getEngineMutationProgressStatus` | The backup script needs a reliable completion signal for activation and replace; reading does not extend retention |
 | Paths: every asynchronous operation lives under `/catalogs-async/` (the ones creating a task answer `202`; an upload chunk answers `200` with the upload state, and only the last one creates work); restore and upload have their own literal paths without `{name}` (`/catalogs-async/restore`, `/catalogs-async/restore-upload`) | A `{name}` segment under `/catalogs-async/` always denotes an existing catalog (#995 convention); literals are routed before `{name}` (tested with a catalog named `restore`) |
+| The catalog is named by `name` in REST and GraphQL (`backupCatalog(name: …)`, `{"fileId", "name"}`, `restore-upload?name=…`), while gRPC keeps `catalogName` | It is the convention of both system APIs since 0.9 (`catalog`, `renameCatalog`, `deleteCatalogIfExists`, the `{name}` path and the `name` of `CreateCatalogRequest`) and of all engine mutations of #995 (`createNewCatalog`, `makeCatalogAlive`, ...); each API stays consistent with itself |
 | GraphQL mutations carry no `...WithProgress` suffix | The suffix means "returns a `progressId` for `onEngineMutationProgressChange`"; these return a `TaskStatus` observed by `onTaskStatusChange` |
 
 ## Rejected outright
@@ -78,6 +79,7 @@ push but no poll, server tasks have a `taskId` with poll but no push.
 | Client-generated upload ids | A repeated **first** chunk cannot be recognized (the client has no `fileId` yet); it starts a second upload and the first one is discarded by the 10-minute purge of waiting tasks. Accepted as a known limitation | Orphaned first chunks of large uploads become a disk problem |
 | A lock around chunk writes (global, striped, or per `fileId`) | It only resolves rare races of a chunk with its own retry, whose worst outcome is an error and a new upload, never damaged data (the restore publishes nothing until the archive unpacked; a damaged archive is tested to fail the restore). A per-id lock would also need a map with cleanup | Concurrent chunks of one upload become a supported use case |
 | Renaming `catalogName` to `targetCatalogName` for restores | gRPC would need a new field and a deprecation (a plain rename breaks generated clients including evitaLab and JSON transcoding); consistency across APIs is worth more | - |
+| Naming the catalog `catalogName` in REST and GraphQL too, as in the Java API and gRPC | Either the new fields would differ from the rest of the system API (`createCatalog(name:)` next to `backupCatalog(catalogName:)`), or the released GraphQL fields (`catalog`, `renameCatalog`, `deleteCatalogIfExists`) and the REST `{name}` would have to be renamed - a breaking change needing deprecated aliases. The released `onCatalogChange(catalogName:)` stays the one exception | The system APIs get a new major version |
 | Restoring over an existing catalog | Kept refused as in gRPC and evitaLab; replacing is a separate, explicit step (`--on-conflict replace` in the script uses restore + activate + `replace`) | - |
 | `Content-Disposition` with only `filename*=UTF-8''…` | `curl -J` does not read it; catalog names are ASCII classifiers, so the plain quoted form suffices | Non-ASCII file names appear |
 

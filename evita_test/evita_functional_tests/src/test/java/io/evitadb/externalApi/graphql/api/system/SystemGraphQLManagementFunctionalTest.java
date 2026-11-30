@@ -123,7 +123,7 @@ public class SystemGraphQLManagementFunctionalTest extends SystemGraphQLEndpoint
 	void shouldBackUpDownloadAndDelete(Evita evita, GraphQLTester tester) throws Exception {
 		final String taskId = tester.test(SYSTEM_URL)
 			.document(
-				"mutation { backupCatalog(catalogName: \"%s\", includingWal: false) %s }", TEST_CATALOG, TASK_SELECTION
+				"mutation { backupCatalog(name: \"%s\", includingWal: false) %s }", TEST_CATALOG, TASK_SELECTION
 			)
 			.executeAndExpectOkAndThen()
 			.body("data.backupCatalog.taskType", equalTo("BackupTask"))
@@ -196,7 +196,7 @@ public class SystemGraphQLManagementFunctionalTest extends SystemGraphQLEndpoint
 		evita.makeCatalogImmutable(catalogName);
 		try {
 			tester.test(SYSTEM_URL)
-				.document("mutation { backupCatalog(catalogName: \"%s\") { taskId } }", catalogName)
+				.document("mutation { backupCatalog(name: \"%s\") { taskId } }", catalogName)
 				.executeAndExpectErrorsAndThen();
 		} finally {
 			evita.makeCatalogMutable(catalogName);
@@ -225,7 +225,7 @@ public class SystemGraphQLManagementFunctionalTest extends SystemGraphQLEndpoint
 				.post(
 					systemUrl(
 						tester,
-						"/catalogs-async/restore-upload?catalogName=" + restoredCatalog + "&totalSizeInBytes=" +
+						"/catalogs-async/restore-upload?name=" + restoredCatalog + "&totalSizeInBytes=" +
 							archive.length + "&offset=" + from + (fileId == null ? "" : "&fileId=" + fileId)
 					)
 				)
@@ -247,7 +247,7 @@ public class SystemGraphQLManagementFunctionalTest extends SystemGraphQLEndpoint
 		final FileForFetch backup = evita.management().backupCatalog(TEST_CATALOG, null, null, false).join();
 		final String restoreTaskId = tester.test(SYSTEM_URL)
 			.document(
-				"mutation { restoreCatalogFromFile(catalogName: \"gqlRestoredFromFile\", fileId: \"%s\") { taskId } }",
+				"mutation { restoreCatalogFromFile(name: \"gqlRestoredFromFile\", fileId: \"%s\") { taskId } }",
 				backup.fileId()
 			)
 			.executeAndExpectOkAndThen()
@@ -259,7 +259,7 @@ public class SystemGraphQLManagementFunctionalTest extends SystemGraphQLEndpoint
 
 		final String versionTaskId = tester.test(SYSTEM_URL)
 			.document(
-				"mutation { restoreCatalogToVersion(catalogName: \"%s\", " +
+				"mutation { restoreCatalogToVersion(name: \"%s\", " +
 					"targetCatalogName: \"gqlRestoredToVersion\") " +
 					"{ taskId } }",
 				TEST_CATALOG
@@ -344,7 +344,7 @@ public class SystemGraphQLManagementFunctionalTest extends SystemGraphQLEndpoint
 	@DisplayName("should stream the status of a task through a subscription")
 	void shouldStreamTaskStatus(Evita evita, GraphQLTester tester) throws Exception {
 		final String taskId = tester.test(SYSTEM_URL)
-			.document("mutation { fullBackupCatalog(catalogName: \"%s\") { taskId } }", TEST_CATALOG)
+			.document("mutation { fullBackupCatalog(name: \"%s\") { taskId } }", TEST_CATALOG)
 			.executeAndExpectOkAndThen()
 			.extract()
 			.path("data.fullBackupCatalog.taskId");

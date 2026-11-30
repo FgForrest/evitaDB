@@ -45,7 +45,7 @@ public class RestoreCatalogFromFileMutatingDataFetcher extends TaskCreatingMutat
 	@Override
 	protected Task<?, ?> startTask(@Nonnull DataFetchingEnvironment environment) {
 		return this.evita.management().restoreCatalog(
-			getRequiredArgument(environment, RestoreCatalogFromFileMutationHeaderDescriptor.CATALOG_NAME),
+			getRequiredArgument(environment, RestoreCatalogFromFileMutationHeaderDescriptor.NAME),
 			getRequiredArgument(environment, RestoreCatalogFromFileMutationHeaderDescriptor.FILE_ID)
 		);
 	}

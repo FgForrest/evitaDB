@@ -400,7 +400,7 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 					.urlPathSuffix("/catalogs-async/restore")
 					.httpMethod(RestTester.Request.METHOD_POST)
 					.requestBody(
-						"{\"fileId\": \"%s\", \"catalogName\": \"restSlowFromFile\"}",
+						"{\"fileId\": \"%s\", \"name\": \"restSlowFromFile\"}",
 						SystemManagementSlowWorkTest.this.backup.fileId()
 					)
 					.executeAndThen()
@@ -412,7 +412,7 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 				taskIds.add(
 					tester.test(SYSTEM_URL)
 						.urlPathSuffix(
-							"/catalogs-async/restore-upload?catalogName=restSlowFromUpload&totalSizeInBytes=" +
+							"/catalogs-async/restore-upload?name=restSlowFromUpload&totalSizeInBytes=" +
 								archive.length
 						)
 						.httpMethod(RestTester.Request.METHOD_POST)
@@ -450,14 +450,14 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 			try {
 				taskIds.add(
 					tester.test(SYSTEM_URL)
-						.document("mutation { backupCatalog(catalogName: \"%s\") { taskId } }", CATALOG)
+						.document("mutation { backupCatalog(name: \"%s\") { taskId } }", CATALOG)
 						.executeAndExpectOkAndThen()
 						.extract()
 						.path("data.backupCatalog.taskId")
 				);
 				taskIds.add(
 					tester.test(SYSTEM_URL)
-						.document("mutation { fullBackupCatalog(catalogName: \"%s\") { taskId } }", CATALOG)
+						.document("mutation { fullBackupCatalog(name: \"%s\") { taskId } }", CATALOG)
 						.executeAndExpectOkAndThen()
 						.extract()
 						.path("data.fullBackupCatalog.taskId")
@@ -465,7 +465,7 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 				taskIds.add(
 					tester.test(SYSTEM_URL)
 						.document(
-							"mutation { restoreCatalogToVersion(catalogName: \"%s\", " +
+							"mutation { restoreCatalogToVersion(name: \"%s\", " +
 								"targetCatalogName: \"gqlSlowToVersion\") { taskId } }",
 							CATALOG
 						)
@@ -475,7 +475,7 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 				);
 				final String restoreFromFileTaskId = tester.test(SYSTEM_URL)
 					.document(
-						"mutation { restoreCatalogFromFile(catalogName: \"gqlSlowFromFile\", fileId: \"%s\") " +
+						"mutation { restoreCatalogFromFile(name: \"gqlSlowFromFile\", fileId: \"%s\") " +
 							"{ taskId } }",
 						SystemManagementSlowWorkTest.this.backup.fileId()
 					)
@@ -491,7 +491,7 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 						.when()
 						.post(
 							tester.getBaseUrl() + "/" + SYSTEM_URL +
-								"/catalogs-async/restore-upload?catalogName=gqlSlowFromUpload&totalSizeInBytes=" +
+								"/catalogs-async/restore-upload?name=gqlSlowFromUpload&totalSizeInBytes=" +
 								archive.length
 						)
 						.then()

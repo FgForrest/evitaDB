@@ -34,8 +34,8 @@ import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescript
  */
 public interface RestoreCatalogFromFileMutationHeaderDescriptor extends FileIdHeaderDescriptor {
 
-	PropertyDescriptor CATALOG_NAME = PropertyDescriptor.builder()
-		.name("catalogName")
+	PropertyDescriptor NAME = PropertyDescriptor.builder()
+		.name("name")
 		.description("""
 			Name of the catalog to restore into. Must not denote an existing catalog.
 			""")

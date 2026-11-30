@@ -39,8 +39,8 @@ import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescript
  */
 public interface RestoreCatalogUploadEndpointHeaderDescriptor {
 
-	PropertyDescriptor CATALOG_NAME = PropertyDescriptor.builder()
-		.name("catalogName")
+	PropertyDescriptor NAME = PropertyDescriptor.builder()
+		.name("name")
 		.description("""
 			Name of the catalog the archive is restored into. Must not denote an existing catalog. Send the same name
 			with every chunk.

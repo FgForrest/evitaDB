@@ -68,7 +68,7 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Plain HTTP route next to the GraphQL system API accepting one chunk of an uploaded backup archive
  * (`POST /gql/system/catalogs-async/restore-upload`) - GraphQL cannot transfer binary data. The contract is the same
- * as of the REST endpoint: the body is the binary chunk, `catalogName`, `totalSizeInBytes`, `fileId` and `offset`
+ * as of the REST endpoint: the body is the binary chunk, `name`, `totalSizeInBytes`, `fileId` and `offset`
  * travel in the query, and the response is a JSON object with `fileId`, `read` and the status of the restore `task`.
  * The protocol itself is implemented by {@link RestoreUploadService}, shared by all APIs.
  *
@@ -78,7 +78,7 @@ public class GraphQLRestoreUploadHandler extends EndpointHandler<GraphQLSchemaEn
 	/**
 	 * Names of the query parameters, the same as of the REST endpoint.
 	 */
-	public static final String CATALOG_NAME_PARAMETER = "catalogName";
+	public static final String NAME_PARAMETER = "name";
 	public static final String TOTAL_SIZE_IN_BYTES_PARAMETER = "totalSizeInBytes";
 	public static final String FILE_ID_PARAMETER = "fileId";
 	public static final String OFFSET_PARAMETER = "offset";
@@ -111,7 +111,7 @@ public class GraphQLRestoreUploadHandler extends EndpointHandler<GraphQLSchemaEn
 		@Nonnull GraphQLSchemaEndpointExecutionContext executionContext
 	) {
 		final QueryParams query = QueryParams.fromQueryString(executionContext.serviceRequestContext().query());
-		final String catalogName = requiredParameter(query, CATALOG_NAME_PARAMETER);
+		final String catalogName = requiredParameter(query, NAME_PARAMETER);
 		final long totalSizeInBytes = parseLong(requiredParameter(query, TOTAL_SIZE_IN_BYTES_PARAMETER));
 		final String fileIdValue = query.get(FILE_ID_PARAMETER);
 		final UUID fileId = fileIdValue == null ? null : parseUuid(fileIdValue);

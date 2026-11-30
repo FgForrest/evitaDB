@@ -33,7 +33,7 @@ import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescript
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */
 public interface BackupCatalogMutationHeaderDescriptor extends
-	ManagedCatalogHeaderDescriptor, CatalogVersionHeaderDescriptor {
+	CatalogNameMutationHeaderDescriptor, CatalogVersionHeaderDescriptor {
 
 	PropertyDescriptor INCLUDING_WAL = PropertyDescriptor.builder()
 		.name("includingWal")
