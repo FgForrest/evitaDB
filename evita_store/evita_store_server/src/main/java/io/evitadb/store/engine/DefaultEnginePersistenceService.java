@@ -84,13 +84,12 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
-import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 
 import static io.evitadb.store.offsetIndex.model.StorageRecord.read;
@@ -1440,7 +1439,7 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	@Override
 	public CatalogFolderId allocateCatalogFolder(
 		@Nonnull String catalogName,
-		@Nonnull IntSupplier generationSupplier
+		@Nonnull LongSupplier generationSupplier
 	) {
 		return CatalogFolderAllocator.allocate(
 			this.storageSettings.storageDirectory(), catalogName, generationSupplier
@@ -1452,7 +1451,7 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	public CatalogFolderId adoptCatalogFolder(
 		@Nonnull CatalogFolderId folderId,
 		@Nonnull String catalogName,
-		@Nonnull IntSupplier generationSupplier
+		@Nonnull LongSupplier generationSupplier
 	) {
 		return CatalogFolderAllocator.adopt(
 			this.storageSettings.storageDirectory(), folderId, catalogName, generationSupplier
@@ -1464,10 +1463,9 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		CatalogFolderAllocator.writeCatalogNameMarker(pathOf(folderId), catalogName);
 	}
 
-	@Nonnull
 	@Override
-	public Map<String, Integer> observedFolderGenerationPeaks() {
-		return CatalogFolderAllocator.observedPeaks(this.storageSettings.storageDirectory());
+	public long observedFolderGenerationPeak() {
+		return CatalogFolderAllocator.observedPeak(this.storageSettings.storageDirectory(), this.engineState);
 	}
 
 	@Override
