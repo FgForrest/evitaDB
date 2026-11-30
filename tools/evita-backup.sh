@@ -93,8 +93,13 @@ file_size() { wc -c < "$1" | tr -d ' '; }
 http() {
 	local out
 	out=$(mktemp)
-	HTTP_STATUS=$(curl "${CURL_OPTS[@]}" -o "$out" -w '%{http_code}' "$@") || HTTP_STATUS="000"
-	HTTP_BODY=$(cat "$out")
+	if HTTP_STATUS=$(curl "${CURL_OPTS[@]}" -o "$out" -w '%{http_code}' "$@"); then
+		HTTP_BODY=$(cat "$out")
+	else
+		# curl printed the reason to stderr; the body says what failed, so that no error ends up empty
+		HTTP_STATUS="000"
+		HTTP_BODY="no response from ${*: -1}"
+	fi
 	rm -f "$out"
 }
 
@@ -120,7 +125,9 @@ gql() {
 	response=$HTTP_BODY
 	if [[ "$HTTP_STATUS" != 200 ]] ||
 		[[ "$(jq -r 'has("errors") and (.errors | length > 0)' <<<"$response")" == true ]]; then
-		set_error "$(jq -r '[.errors[]?.message] | join("; ")' <<<"$response" 2>/dev/null || printf '%s' "$response")"
+		local message
+		message=$(jq -r '[.errors[]?.message] | join("; ")' <<<"$response" 2>/dev/null)
+		set_error "${message:-HTTP $HTTP_STATUS: $response}"
 		return 1
 	fi
 	jq -c '.data' <<<"$response"
@@ -357,10 +364,10 @@ do_backup() {
 	started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 	stamp=$(date -u +%Y-%m-%dT%H-%M-%SZ)
 	target="$DIR/$stamp"
+	# the folder is created only once the server answered, so a failed start leaves no empty backup behind
+	catalogs=$(list_catalogs) || die "cannot list catalogs: $(last_error)"
 	mkdir -p "$target" || die "cannot create $target"
 	log "Backing up into $target"
-
-	catalogs=$(list_catalogs) || die "cannot list catalogs: $(last_error)"
 	while read -r name state readOnly unusable; do
 		[[ -z "$name" ]] && continue
 		if (( ${#CATALOGS[@]} > 0 )) && ! printf '%s\n' "${CATALOGS[@]}" | grep -qxF "$name"; then
@@ -451,12 +458,13 @@ choose_snapshot() {
 	log "Available backups (choose one with --snapshot):"
 	for choice in "${snapshots[@]}"; do
 		if [[ -f "$DIR/$choice/manifest.json" ]]; then
-			jq -r --arg s "$choice" '"  \($s): \(.catalogs | length) catalogs, " +
+			jq -r --arg s "$choice" '"  \($s): \(.catalogs | length) " +
+				(if (.catalogs | length) == 1 then "catalog" else "catalogs" end) + ", " +
 				(if .full then "full" else "snapshot" end) + ", " +
 				(if ([.catalogs[].status] | all(. == "ok")) then "complete" else "INCOMPLETE" end)' \
 				"$DIR/$choice/manifest.json" >&2
 		else
-			log "  $choice: no manifest"
+			printf '  %s: no manifest\n' "$choice" >&2
 		fi
 	done
 	if [[ -t 0 && -t 2 ]]; then
