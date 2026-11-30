@@ -5,7 +5,7 @@ updated: 2026-11-30 11:08
 status: accepted
 kind: refactor
 issues: [1573]
-prs: []
+prs: [2114]
 areas: [evita_engine/src/main/java/io/evitadb/core/engine, evita_engine/src/main/java/io/evitadb/spi/store/engine, evita_store/evita_store_server/src/main/java/io/evitadb/store/engine, evita_engine/src/main/java/io/evitadb/core/sequence]
 supersedes: []
 superseded-by: []
@@ -180,4 +180,4 @@ Option C is the natural extension if durable identity is ever needed. After this
 
 - **2026-09-14:** follow-up recorded in the restore ADR, issue #1573 filed.
 - **2026-11-30:** analysed and reviewed adversarially. The boot-seed redraw defect was found and reproduced, and the
-  change was implemented.
+  change was implemented in PR #2114.
