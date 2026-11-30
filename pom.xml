@@ -150,13 +150,13 @@
 		<grpc.version>1.85.1</grpc.version>
 		<bouncyCastle.version>1.86</bouncyCastle.version>
 		<swagger.version>2.2.55</swagger.version>
-		<armeria.version>1.43.0</armeria.version>
+		<armeria.version>1.43.1</armeria.version>
 		<prometheus.version>1.10.0</prometheus.version>
 		<micrometer.version>1.17.2</micrometer.version>
 		<byteBuddy.version>1.18.17</byteBuddy.version>
 		<graphql.version>26.2</graphql.version>
 		<caffeine.version>3.3.1</caffeine.version>
-		<okhttp.version>5.5.0</okhttp.version>
+		<okhttp.version>5.5.1</okhttp.version>
 		<opentelemetry.version>1.67.0</opentelemetry.version>
 		<opentelemetry.semconv.version>1.43.0</opentelemetry.semconv.version>
 		<minio.version>8.6.0</minio.version>
@@ -353,7 +353,7 @@
 			<dependency>
 				<groupId>org.apache.commons</groupId>
 				<artifactId>commons-lang3</artifactId>
-				<version>3.20.0</version>
+				<version>3.22.0</version>
 			</dependency>
 			<!--
 				Import the JUnit BOM so every junit-jupiter-* and junit-platform-*
