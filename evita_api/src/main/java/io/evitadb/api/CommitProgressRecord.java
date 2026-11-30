@@ -35,6 +35,7 @@ import java.time.OffsetDateTime;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 
 /**
@@ -187,41 +188,69 @@ public class CommitProgressRecord implements CommitProgress {
 	 * Routing every completion through this single-file queue makes listener-firing order match stage
 	 * order too, for any consumer, regardless of executor timing.
 	 *
-	 * **Access**: only ever read or written inside the `synchronized` {@link #enqueueCompletion} — never
-	 * a plain {@link java.util.concurrent.atomic.AtomicReference} with a `updateAndGet`/`getAndUpdate`
+	 * **Access**: guarded by {@link #sequenceLock} in {@link #enqueueCompletion}. Avoid a plain
+	 * {@link java.util.concurrent.atomic.AtomicReference} with a `updateAndGet`/`getAndUpdate`
 	 * style compare-and-swap, because the update here has a side effect (`thenRunAsync` registers a real
 	 * listener on `previous`). A CAS-based update re-invokes its function on every lost race, and a lost
 	 * attempt's already-registered listener cannot be un-registered — it fires later against a stale
 	 * chain link regardless, reintroducing the exact out-of-order-firing bug this queue exists to prevent.
-	 * A monitor makes the append a single, un-retried critical section instead.
+	 * A lock makes the append a single, un-retried critical section instead.
 	 */
 	private CompletableFuture<Void> completionSequencer = CompletableFuture.completedFuture(null);
+
+	/**
+	 * Guards every read and write of {@link #completionSequencer} without pinning virtual threads.
+	 */
+	private final ReentrantLock sequenceLock = new ReentrantLock();
 
 	/**
 	 * Appends `stage.complete(commitVersions)` to the serial {@link #completionSequencer}, guaranteeing it
 	 * runs only once every previously queued stage completion — and, transitively, every listener already
 	 * registered on that earlier stage — has finished. Never blocks the caller on the queued work itself:
-	 * the whole queue runs on `executor`; `synchronized` here only guards the (sub-microsecond) append of
+	 * the whole queue runs on `executor`; {@link #sequenceLock} only guards the (sub-microsecond) append of
 	 * one more link, not the eventual `stage.complete(...)` call.
+	 *
+	 * When `terminate` is set, the position in the queue is taken before the {@link #terminationSequence} runs on
+	 * the caller's thread. Completion of the stage waits for that sequence to exit.
 	 *
 	 * @param stage          the stage to complete once its turn in the queue arrives
 	 * @param commitVersions the versions to complete `stage` with
 	 * @param executor       the executor the queued action (and its rejection recovery) runs on
+	 * @param terminate      whether the {@link #terminationSequence} runs before the stage completes
 	 */
-	private synchronized void enqueueCompletion(
+	private void enqueueCompletion(
 		@Nonnull CompletableFuture<CommitVersions> stage,
 		@Nonnull CommitVersions commitVersions,
-		@Nonnull Executor executor
+		@Nonnull Executor executor,
+		boolean terminate
 	) {
-		this.completionSequencer = this.completionSequencer
-			.thenRunAsync(() -> stage.complete(commitVersions), executor)
-			.exceptionally(ex -> {
-				// the executor rejected the task (shutdown / saturated queue) — complete the stage
-				// immediately so the pipeline can still terminate, and recover here so a rejection
-				// can never poison the queue for later stages
-				stage.complete(commitVersions);
-				return null;
-			});
+		// the stage completes only after the termination sequence has returned, so its link waits for that too
+		final CompletableFuture<Void> terminated = terminate ? new CompletableFuture<>() : null;
+		this.sequenceLock.lock();
+		try {
+			final CompletableFuture<Void> previous = terminated == null ?
+				this.completionSequencer :
+				this.completionSequencer.runAfterBoth(terminated, Functions.noOpRunnable());
+			this.completionSequencer = previous
+				.thenRunAsync(() -> stage.complete(commitVersions), executor)
+				.exceptionally(ex -> {
+					// the executor rejected the task (shutdown / saturated queue) — complete the stage
+					// immediately so the pipeline can still terminate, and recover here so a rejection
+					// can never poison the queue for later stages
+					stage.complete(commitVersions);
+					return null;
+				});
+		} finally {
+			this.sequenceLock.unlock();
+		}
+		if (terminated != null) {
+			// outside the lock: the hook is client code and may take as long as it likes
+			try {
+				invokeTerminationSequence(commitVersions, null);
+			} finally {
+				terminated.complete(null);
+			}
+		}
 	}
 
 	/**
@@ -421,8 +450,12 @@ public class CommitProgressRecord implements CommitProgress {
 	 * running before stage N+1's `complete()` call begins, even if stage N was still pending when stage
 	 * N+1 was requested. See {@link #completionSequencer} for why this is necessary.
 	 *
+	 * While a stage's termination sequence runs, later completion requests on this record queue behind it.
+	 * Each record reserves its own queue position when its stage is requested. Other records released by the
+	 * same WAL force may still receive a visibility request before their WAL completion is queued.
+	 *
 	 * **Fallback**: If the executor rejects a queued task, that stage is completed immediately instead
-	 * (see {@link #enqueueCompletion(CompletableFuture, CommitVersions, Executor)}).
+	 * (see {@link #enqueueCompletion(CompletableFuture, CommitVersions, Executor, boolean)}).
 	 *
 	 * **Use Cases**
 	 *
@@ -438,32 +471,14 @@ public class CommitProgressRecord implements CommitProgress {
 	 */
 	public void complete(
 		@Nonnull CommitBehavior commitBehavior, @Nonnull CommitVersions commitVersions, @Nonnull Executor executor) {
-		switch (commitBehavior) {
-			case WAIT_FOR_CONFLICT_RESOLUTION -> {
-				if (!this.onConflictResolved.isDone()) {
-					if (this.terminationStage == CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION) {
-						invokeTerminationSequence(commitVersions, null);
-					}
-					enqueueCompletion(this.onConflictResolved, commitVersions, executor);
-				}
-			}
-			case WAIT_FOR_WAL_PERSISTENCE -> {
-				if (!this.onWalAppended.isDone()) {
-					if (this.terminationStage == CommitBehavior.WAIT_FOR_WAL_PERSISTENCE) {
-						invokeTerminationSequence(commitVersions, null);
-					}
-					enqueueCompletion(this.onWalAppended, commitVersions, executor);
-				}
-			}
-			case WAIT_FOR_CHANGES_VISIBLE -> {
-				if (!this.onChangesVisible.isDone()) {
-					if (this.terminationStage == CommitBehavior.WAIT_FOR_CHANGES_VISIBLE) {
-						invokeTerminationSequence(commitVersions, null);
-					}
-					enqueueCompletion(this.onChangesVisible, commitVersions, executor);
-				}
-			}
+		final CompletableFuture<CommitVersions> stage = switch (commitBehavior) {
+			case WAIT_FOR_CONFLICT_RESOLUTION -> this.onConflictResolved;
+			case WAIT_FOR_WAL_PERSISTENCE -> this.onWalAppended;
+			case WAIT_FOR_CHANGES_VISIBLE -> this.onChangesVisible;
 			default -> throw new IllegalArgumentException("Unsupported commit behavior: " + commitBehavior);
+		};
+		if (!stage.isDone()) {
+			enqueueCompletion(stage, commitVersions, executor, this.terminationStage == commitBehavior);
 		}
 	}
 
