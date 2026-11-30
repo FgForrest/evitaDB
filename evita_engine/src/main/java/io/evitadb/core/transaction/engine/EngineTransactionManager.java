@@ -526,6 +526,18 @@ public class EngineTransactionManager implements Closeable {
 	}
 
 	/**
+	 * Returns the current status of the engine mutation tracked under `progressId`. See
+	 * {@link EngineMutationProgressRegistry#getStatus(UUID)}.
+	 *
+	 * @param progressId id of the operation, as returned by {@link Progress#progressId()}
+	 * @return the status, empty for an unknown or expired id
+	 */
+	@Nonnull
+	public Optional<EngineMutationProgressStatus> getEngineMutationProgressStatus(@Nonnull UUID progressId) {
+		return this.progressRegistry.getStatus(progressId);
+	}
+
+	/**
 	 * Returns internal system executor that is used for executing asynchronous engine level tasks.
 	 * @return the executor that is used for executing asynchronous engine level tasks
 	 */

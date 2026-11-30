@@ -21,7 +21,7 @@
  *   limitations under the License.
  */
 
-package io.evitadb.externalApi.grpc.utils;
+package io.evitadb.externalApi.utils;
 
 import com.linecorp.armeria.common.util.TimeoutMode;
 import com.linecorp.armeria.server.ServiceRequestContext;
@@ -32,12 +32,20 @@ import javax.annotation.Nonnull;
 import java.time.Duration;
 
 /**
- * Utility methods for managing Armeria request timeouts on long-lived / streaming gRPC calls.
+ * Utility methods for managing Armeria request timeouts on long-lived / streaming calls of any external API - gRPC
+ * streams as well as streamed HTTP responses such as a file download.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
-public class GrpcTimeoutUtil {
+public class RequestTimeoutUtil {
+	/**
+	 * Default budget of silence a streamed response may make no progress for before it is abandoned, used by APIs
+	 * that do not make it configurable (milliseconds). Equal to the default of the gRPC
+	 * `api.endpoints.gRPC.streamingRequestTimeoutInMillis` option.
+	 */
+	public static final long DEFAULT_STREAMING_REQUEST_TIMEOUT_IN_MILLIS = 300_000L;
+
 
 	/**
 	 * Reads the call's configured request timeout, to be captured **once before** a streaming loop and
@@ -103,14 +111,12 @@ public class GrpcTimeoutUtil {
 	 * {@link TimeoutMode#SET_FROM_NOW} uniquely rejects a zero/negative duration with an
 	 * {@link IllegalArgumentException}, so re-arming must be skipped in that case.
 	 *
-	 * A disabled timeout is *not* the default here, and it is worth being precise because the opposite
-	 * is easy to assume. With `useClientTimeoutHeader(true)`, `FramedGrpcService` overrides the context's
-	 * timeout **only when the request actually carries a `grpc-timeout` header**; absent one it leaves
-	 * the server's own `api.requestTimeoutInMillis` in force (1 s code default, 2 s in the shipped
-	 * configuration). So a client that sets no deadline at all - a browser over gRPC-Web, most obviously -
-	 * gets the *shortest* budget of anyone, which is exactly why the re-arm cannot be treated as an
-	 * optimisation for well-behaved clients. A genuinely disabled timeout arises from an explicit
-	 * `grpc-timeout: 0` or from configuration.
+	 * Whether the timeout is disabled depends on the API and the client, so the caller must never assume either
+	 * way. For framed gRPC with `useClientTimeoutHeader(true)` the length of the timeout is decided by the client
+	 * alone - a call without a `grpc-timeout` header has the request timeout cleared (Armeria 1.43), and a unary
+	 * call is not bounded by the server's `api.requestTimeoutInMillis` while it is being processed at all, because
+	 * the deferred response is subscribed - and the timeout scheduled - only once it completes. The HTTP APIs
+	 * (REST, GraphQL) keep `api.requestTimeoutInMillis` in force, so a streamed response there must be re-armed.
 	 *
 	 * The budget passed here must come from {@link #captureRequestTimeoutMillis(ServiceRequestContext)}
 	 * called *before* the loop - never from `serviceContext.requestTimeoutMillis()` read inside it. See

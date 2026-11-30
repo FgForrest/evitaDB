@@ -38,8 +38,10 @@ import io.evitadb.utils.Assert;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem.HttpMethod;
+import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.StringSchema;
 import io.swagger.v3.oas.models.parameters.RequestBody;
 import io.swagger.v3.oas.models.responses.ApiResponse;
 import io.swagger.v3.oas.models.responses.ApiResponses;
@@ -108,6 +110,15 @@ public abstract class OpenApiEndpoint<HC extends RestHandlingContext> {
 	@Nonnull protected final Function<HC, RestEndpointHandler<HC>> handlerBuilder;
 
 	/**
+	 * Media type of the request body, {@link MimeTypes#APPLICATION_JSON} unless the endpoint accepts binary data.
+	 */
+	@Nonnull protected final String requestBodyMediaType;
+	/**
+	 * Media type of the success response, {@link MimeTypes#APPLICATION_JSON} unless the endpoint returns binary data.
+	 */
+	@Nonnull protected final String successResponseMediaType;
+
+	/**
 	 * Instantiate a new handler for this particular endpoint with passed data.
 	 *
 	 * @param objectMapper for parsing request bodies and serializing responses
@@ -140,7 +151,7 @@ public abstract class OpenApiEndpoint<HC extends RestHandlingContext> {
 		operation.parameters(this.parameters.stream().map(OpenApiEndpointParameter::toParameter).toList());
 
 		if (this.requestBody != null) {
-			operation.requestBody(createRequestBody(this.requestBody));
+			operation.requestBody(createRequestBody(this.requestBody, this.requestBodyMediaType));
 		}
 
 		final ApiResponses responses = new ApiResponses();
@@ -153,19 +164,26 @@ public abstract class OpenApiEndpoint<HC extends RestHandlingContext> {
 				)
 			);
 		} else if (this.successResponse instanceof OpenApiAccepted acceptedResponse) {
-			responses.addApiResponse(
-				STATUS_CODE_ACCEPTED,
-				createResponse(
-					"Request was accepted, it is processed in the background.",
-					acceptedResponse.getWrappedType()
-				)
+			final ApiResponse response = createResponse(
+				"Request was accepted, it is processed in the background.",
+				acceptedResponse.getWrappedType()
 			);
+			if (acceptedResponse.getLocationDescription() != null) {
+				response.addHeaderObject(
+					"Location",
+					new Header()
+						.description(acceptedResponse.getLocationDescription())
+						.schema(new StringSchema())
+				);
+			}
+			responses.addApiResponse(STATUS_CODE_ACCEPTED, response);
 		} else {
 			responses.addApiResponse(
 				STATUS_CODE_OK,
 				createResponse(
 					"Request was successful.",
-					this.successResponse
+					this.successResponse,
+					this.successResponseMediaType
 				)
 			);
 		}
@@ -201,12 +219,12 @@ public abstract class OpenApiEndpoint<HC extends RestHandlingContext> {
 	}
 
 	@Nonnull
-	protected RequestBody createRequestBody(@Nonnull OpenApiSimpleType type) {
+	protected RequestBody createRequestBody(@Nonnull OpenApiSimpleType type, @Nonnull String mediaType) {
 		return new RequestBody()
 			.content(
 				new Content()
 					.addMediaType(
-						MimeTypes.APPLICATION_JSON,
+						mediaType,
 						new MediaType()
 							.schema(type.toSchema())
 					)
@@ -215,6 +233,15 @@ public abstract class OpenApiEndpoint<HC extends RestHandlingContext> {
 
 	@Nonnull
 	protected ApiResponse createResponse(@Nonnull String description, @Nullable OpenApiSimpleType type) {
+		return createResponse(description, type, MimeTypes.APPLICATION_JSON);
+	}
+
+	@Nonnull
+	protected ApiResponse createResponse(
+		@Nonnull String description,
+		@Nullable OpenApiSimpleType type,
+		@Nonnull String mediaType
+	) {
 		final ApiResponse response = new ApiResponse()
 			.description(description);
 		if (type != null) {
@@ -222,7 +249,7 @@ public abstract class OpenApiEndpoint<HC extends RestHandlingContext> {
 				.content(
 					new Content()
 						.addMediaType(
-							MimeTypes.APPLICATION_JSON,
+							mediaType,
 							new MediaType()
 								.schema(type.toSchema())
 						)

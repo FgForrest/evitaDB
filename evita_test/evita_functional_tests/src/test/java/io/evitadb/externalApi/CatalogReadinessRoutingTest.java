@@ -40,6 +40,7 @@ import io.evitadb.api.configuration.ThreadPoolOptions;
 import io.evitadb.api.observability.ReadinessState;
 import io.evitadb.core.Evita;
 import io.evitadb.externalApi.api.system.ProbesProvider.CatalogRoutingSettlement;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.externalApi.configuration.ApiOptions;
 import io.evitadb.externalApi.configuration.CertificateOptions;
 import io.evitadb.externalApi.configuration.HeaderOptions;
@@ -868,7 +869,13 @@ class CatalogReadinessRoutingTest implements EvitaTestSupport {
 			@Nonnull GraphQLOptions graphQLConfig,
 			@Nonnull AtomicReference<RegistrationGate> gate
 		) {
-			super(evita, headers, graphQLConfig);
+			super(
+				evita, headers, graphQLConfig,
+				new TaskStatusWatcher(
+					evita.management(), evita.getServiceExecutor(), Runnable::run,
+					TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+				)
+			);
 			this.gate = gate;
 		}
 
@@ -954,7 +961,13 @@ class CatalogReadinessRoutingTest implements EvitaTestSupport {
 			@Nonnull RestOptions restOptions,
 			@Nonnull AtomicReference<RegistrationGate> gate
 		) {
-			super(evita, headerOptions, restOptions);
+			super(
+				evita, headerOptions, restOptions,
+				new TaskStatusWatcher(
+					evita.management(), evita.getServiceExecutor(), Runnable::run,
+					TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+				)
+			);
 			this.gate = gate;
 		}
 

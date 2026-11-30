@@ -28,9 +28,10 @@ import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescriptor.nonNull;
 
 /**
- * Descriptor for header arguments of the engine mutations of {@link SystemRootDescriptor} that target a single catalog
- * by its name: create, activate, deactivate, delete, make alive, make immutable and make mutable, in both their
- * blocking and `...WithProgress` variants.
+ * Descriptor for header arguments of the mutations of {@link SystemRootDescriptor} that target a single catalog by its
+ * name: the engine mutations (create, activate, deactivate, delete, make alive, make immutable and make mutable, in
+ * both their blocking and `...WithProgress` variants) and, as the ancestor of their own descriptors, the backups and
+ * the restore to an earlier version.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2026
  */

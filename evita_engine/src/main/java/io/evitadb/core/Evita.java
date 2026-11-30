@@ -1359,6 +1359,20 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
+	 * Returns the current status of an engine operation - running with its percentage, or its outcome once
+	 * finished - for clients that poll for it rather than subscribe via
+	 * {@link #subscribeToEngineMutationProgress(UUID)}. A finished outcome is available for the configured retention
+	 * and reading it does not extend it.
+	 *
+	 * @param progressId id of the operation, as returned by {@link Progress#progressId()}
+	 * @return the status, empty for an unknown or expired id
+	 */
+	@Nonnull
+	public Optional<EngineMutationProgressStatus> getEngineMutationProgressStatus(@Nonnull UUID progressId) {
+		return this.engineTransactionManager.getEngineMutationProgressStatus(progressId);
+	}
+
+	/**
 	 * Creates a new CatalogContract instance using the provided catalog schema and other dependencies.
 	 *
 	 * @param catalogSchema the schema definition for the catalog; must not be null

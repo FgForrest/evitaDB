@@ -25,6 +25,7 @@ package io.evitadb.externalApi.grpc.utils;
 
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.externalApi.grpc.exception.StalledGrpcStreamException;
+import io.evitadb.externalApi.utils.RequestTimeoutUtil;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.netty.channel.EventLoop;
 import lombok.extern.slf4j.Slf4j;
@@ -247,10 +248,10 @@ public final class GrpcOutboundGate {
 		// however, is the streaming budget rather than the call's own request timeout. Read here rather
 		// than in the loop because `attach` runs synchronously from the service method, before any
 		// message and therefore before any re-arm has rewritten the stored value - see
-		// `GrpcTimeoutUtil#captureRequestTimeoutMillis` for why that matters.
+		// `RequestTimeoutUtil#captureRequestTimeoutMillis` for why that matters.
 		this.streamBudgetMillis = this.serviceContext == null ?
 			0L :
-			GrpcTimeoutUtil.resolveStreamingBudgetMillis(
+			RequestTimeoutUtil.resolveStreamingBudgetMillis(
 				this.serviceContext, stallTimeoutMillis + STALL_DETECTION_GRACE_MILLIS
 			);
 	}
@@ -367,7 +368,7 @@ public final class GrpcOutboundGate {
 	 */
 	private boolean grantNextMessageWindow() {
 		if (this.serviceContext != null) {
-			GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(this.serviceContext, this.streamBudgetMillis);
+			RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(this.serviceContext, this.streamBudgetMillis);
 		}
 		return true;
 	}

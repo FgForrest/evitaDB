@@ -28,6 +28,7 @@ import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.exception.CatalogGoingLiveException;
 import io.evitadb.core.Evita;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.graphql.GraphQLManager;
 import io.evitadb.externalApi.graphql.api.catalog.SystemGraphQLRefreshingObserver;
@@ -298,7 +299,13 @@ class CatalogRoutingSettlementTest implements EvitaTestSupport {
 					return super.isParallelize();
 				}
 			};
-			final GraphQLManager manager = new GraphQLManager(evita, HEADERS, options) {
+			final GraphQLManager manager = new GraphQLManager(
+			evita, HEADERS, options,
+			new TaskStatusWatcher(
+				evita.management(), evita.getServiceExecutor(), Runnable::run,
+				TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+			)
+		) {
 				/**
 				 * Leaves the initial CDC publication owed so the test can trigger it explicitly.
 				 *
@@ -357,7 +364,13 @@ class CatalogRoutingSettlementTest implements EvitaTestSupport {
 				}
 			}
 		);
-		final RestManager manager = new RestManager(evita, headers, new RestOptions(HOST)) {
+		final RestManager manager = new RestManager(
+			evita, headers, new RestOptions(HOST),
+			new TaskStatusWatcher(
+				evita.management(), evita.getServiceExecutor(), Runnable::run,
+				TaskStatusWatcher.DEFAULT_POLL_INTERVAL_MILLIS
+			)
+		) {
 			/**
 			 * Leaves the initial CDC publication owed so the test can trigger it explicitly.
 			 *
