@@ -284,11 +284,11 @@ structure details required for the schema definition:
         <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceContract.java</SourceClass> type
         to provide access to price for sale of the entity.
     </dd>
-    <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AccompaniedPrice.java</SourceClass></dt>
+    <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/AccompanyingPrice.java</SourceClass></dt>
     <dd>
         Annotation can be placed on method returning
         <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceContract.java</SourceClass> type
-        to provide access to additional price computed long with price for sale of the entity. There might be multiple
+        to provide access to additional price computed along with price for sale of the entity. There might be multiple
         such prices that are differentiated by their `name` attribute.
     </dd>
     <dt><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/annotation/ReferenceRef.java</SourceClass></dt>
