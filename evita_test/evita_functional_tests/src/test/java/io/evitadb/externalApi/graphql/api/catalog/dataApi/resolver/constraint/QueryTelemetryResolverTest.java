@@ -27,7 +27,6 @@ import graphql.schema.DataFetchingFieldSelectionSet;
 import graphql.schema.SelectedField;
 import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.require.QueryTelemetry;
-import io.evitadb.api.query.require.QueryTelemetryContent;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ExtraResultsDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.QueryTelemetryNodeDescriptor;
 import io.evitadb.externalApi.graphql.api.resolver.SelectionSetAggregator;
@@ -40,6 +39,8 @@ import javax.annotation.Nonnull;
 import java.util.List;
 import java.util.Optional;
 
+import static io.evitadb.api.query.QueryConstraints.plan;
+import static io.evitadb.api.query.QueryConstraints.queryTelemetry;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.GRAPHQL;
 import static io.evitadb.test.TestTags.REQUIRE;
@@ -54,13 +55,13 @@ import static org.mockito.Mockito.when;
  * Tests for {@link QueryTelemetryResolver}, which is the only place the GraphQL API decides *how much* telemetry to
  * ask the engine for.
  *
- * This is unit-level on purpose. GraphQL has no field argument for the level - selecting the `plan` field is itself
+ * This is unit-level on purpose. GraphQL has no field argument for the parts - selecting the `plan` field is itself
  * the opt-in - so the negative half of the contract, "a client that does not select `plan` never pays for one", is
  * not reachable over the wire: a wire test cannot assert the absence of a field it did not select in the first place.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
-@DisplayName("Query telemetry level derived from the GraphQL selection set")
+@DisplayName("Query telemetry parts derived from the GraphQL selection set")
 @Tag(GRAPHQL)
 @Tag(EXTERNAL_API)
 @Tag(REQUIRE)
@@ -111,7 +112,7 @@ class QueryTelemetryResolverTest {
 		}
 
 		@Test
-		@DisplayName("should resolve the timings level when the plan field is not selected")
+		@DisplayName("should resolve a bare queryTelemetry when the plan field is not selected")
 		void shouldResolveTimingsWhenPlanNotSelected() {
 			final Optional<RequireConstraint> resolved =
 				QueryTelemetryResolver.getInstance().resolve(aggregatorOf(List.of(telemetryField(false))));
@@ -120,22 +121,23 @@ class QueryTelemetryResolverTest {
 			// without selecting the plan must not charge the query for rendering one
 			assertTrue(resolved.isPresent());
 			final QueryTelemetry constraint = (QueryTelemetry) resolved.get();
-			assertEquals(QueryTelemetryContent.TIMINGS, constraint.getContent());
+			assertEquals(queryTelemetry(), constraint);
 			assertFalse(constraint.isPlanRequested());
 		}
 
 		@Test
-		@DisplayName("should resolve the plan level when the plan field is selected")
+		@DisplayName("should resolve the plan child when the plan field is selected")
 		void shouldResolvePlanWhenPlanSelected() {
 			final Optional<RequireConstraint> resolved =
 				QueryTelemetryResolver.getInstance().resolve(aggregatorOf(List.of(telemetryField(true))));
 
 			assertTrue(resolved.isPresent());
+			assertEquals(queryTelemetry(plan()), resolved.get());
 			assertTrue(((QueryTelemetry) resolved.get()).isPlanRequested());
 		}
 
 		@Test
-		@DisplayName("should resolve the plan level when any one of several selections asks for it")
+		@DisplayName("should resolve the plan child when any one of several selections asks for it")
 		void shouldResolvePlanWhenAnySelectionAsksForIt() {
 			// the same extra-result field can be selected more than once - through fragments, or under aliases -
 			// so the decision is taken across all of them rather than from whichever happens to come first

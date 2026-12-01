@@ -29,14 +29,20 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.Set;
+
+import static io.evitadb.externalApi.rest.api.openApi.OpenApiAnyOf.anyOf;
 import static io.evitadb.externalApi.rest.api.openApi.OpenApiArray.arrayOf;
 import static io.evitadb.externalApi.rest.api.openApi.OpenApiProperty.newProperty;
 import static io.evitadb.externalApi.rest.api.openApi.OpenApiScalar.scalarFrom;
 import static io.evitadb.externalApi.rest.api.openApi.OpenApiScalarTest.writeApiObjectToOneLine;
+import static io.evitadb.externalApi.rest.api.openApi.OpenApiTypeReference.typeRefTo;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.REST;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * Tests that {@link OpenApiProperty#getSchema()} keeps the type readable by request handling and serializable by
@@ -99,5 +105,51 @@ class OpenApiPropertyTest {
 
 		assertEquals("string", schema.getType());
 		assertEquals("type: string", writeApiObjectToOneLine(schema));
+	}
+
+	/**
+	 * A property that may take several types lists them in the order a reader tries them. A typed alternative needs
+	 * the 3.1 type set next to the 3.0 type, the same as a plain scalar; a reference has no type, so it gains none.
+	 */
+	@Test
+	@DisplayName("Should declare anyOf alternatives in order when property may take several types")
+	void shouldDeclareAnyOfAlternativesInOrderWhenPropertyMayTakeSeveralTypes() {
+		final Schema<?> schema = newProperty()
+			.name("queryTelemetry")
+			.description("Telemetry of the query.")
+			.type(anyOf(typeRefTo("QueryTelemetryContainer"), scalarFrom(Boolean.class)))
+			.build()
+			.getSchema();
+
+		assertEquals("Telemetry of the query.", schema.getDescription());
+		assertNull(schema.getDeprecated());
+		final List<Schema> alternatives = schema.getAnyOf();
+		assertEquals(2, alternatives.size());
+		final Schema<?> reference = alternatives.get(0);
+		assertEquals("#/components/schemas/QueryTelemetryContainer", reference.get$ref());
+		assertNull(reference.getType());
+		assertNull(reference.getTypes());
+		final Schema<?> scalar = alternatives.get(1);
+		assertEquals("boolean", scalar.getType());
+		assertEquals(Set.of("boolean"), scalar.getTypes());
+	}
+
+	/**
+	 * The deprecation flag of a property that may take several types sits on the property, not on its alternatives.
+	 */
+	@Test
+	@DisplayName("Should mark anyOf property deprecated when it has a deprecation notice")
+	void shouldMarkAnyOfPropertyDeprecatedWhenItHasDeprecationNotice() {
+		final Schema<?> schema = newProperty()
+			.name("queryTelemetry")
+			.deprecationNotice("Use something else.")
+			.type(anyOf(typeRefTo("QueryTelemetryContainer"), scalarFrom(Boolean.class)))
+			.build()
+			.getSchema();
+
+		assertEquals(Boolean.TRUE, schema.getDeprecated());
+		for (Schema<?> alternative : schema.getAnyOf()) {
+			assertNull(alternative.getDeprecated());
+		}
 	}
 }

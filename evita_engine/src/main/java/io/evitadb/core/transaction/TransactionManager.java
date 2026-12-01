@@ -2043,9 +2043,9 @@ public class TransactionManager implements Closeable {
 	}
 
 	/**
-	 * Returns the current catalog instance that is visible as living catalog instance to all the queries.
+	 * Returns the current published catalog instance.
 	 *
-	 * @return the living catalog instance visible to all queries, `null` once this manager has been closed
+	 * @return the living catalog instance, `null` once this manager has been closed
 	 */
 	@Nullable
 	public Catalog getLivingCatalog() {
@@ -2055,7 +2055,7 @@ public class TransactionManager implements Closeable {
 	/**
 	 * Returns the living catalog for work that cannot proceed without one.
 	 *
-	 * @return the living catalog instance visible to all queries
+	 * @return the living catalog instance
 	 * @throws CatalogPublicationSkippedException when the live view has been retired
 	 * @throws InstanceTerminatedException when this manager has already been closed
 	 */

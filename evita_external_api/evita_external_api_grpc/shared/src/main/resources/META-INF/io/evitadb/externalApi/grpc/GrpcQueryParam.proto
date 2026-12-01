@@ -112,12 +112,6 @@ message GrpcQueryParam {
     // A query that leaves the argument out simply carries no placeholder for it, so no entry of this arm is sent at
     // all and the requirement keeps its own default, `MATCHING`.
     GrpcHierarchyParentsBehaviour hierarchyParentsBehaviour = 28;
-    // Binds a `GrpcQueryTelemetryContent` enum parameter into the query, used by the `queryTelemetry` requirement to
-    // select whether the query profile carries the formula plan alongside the timings.
-    //
-    // A query that asks for the default level, `TIMINGS`, carries no placeholder for it, so no entry of this arm is
-    // sent at all - in practice the arm only ever carries `PLAN`.
-    GrpcQueryTelemetryContent queryTelemetryContent = 29;
 
     // Binds a list of string parameters into the query, e.g. used with `inSet`-style constraints such
     // as `attributeInSet` over string-typed attributes.
@@ -186,4 +180,12 @@ message GrpcQueryParam {
     // that accept multiple scopes (live, archived) at once.
     GrpcEntityScopeArray scopeArrayValue = 122;
   }
+
+  // 29 held `queryTelemetryContent`, the level of detail of the `queryTelemetry` requirement. It never shipped in a
+  // release: the requirement asks for the parts of its profile with child constraints instead - `plan()` for the
+  // formula plan - which travel inside the query text and need no parameter arm at all. Kept reserved rather than
+  // reused so a client built against a pre-release proto is refused rather than being quietly given a different
+  // parameter.
+  reserved 29;
+  reserved "queryTelemetryContent";
 }

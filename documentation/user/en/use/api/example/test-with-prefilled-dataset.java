@@ -1,4 +1,4 @@
-@ExtendWith(DbInstanceParameterResolver.class)
+@ExtendWith(EvitaParameterResolver.class)
 public class PrefilledDataSetTest {
 	private static final String DATA_SET_WITH_A_FEW_DATA = "dataSetWithAFewData";
 	private static final String ENTITY_BRAND = "Brand";

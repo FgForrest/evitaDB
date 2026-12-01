@@ -473,6 +473,11 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	 * This method iterates through the specified range of the workspace array and clears entries
 	 * with boundary values less than the specified boundary.
 	 *
+	 * The start index moves to the first retained entry, or past the segment when the whole segment was cleared. The
+	 * end index moves only when the whole segment was cleared and the segment ends at the end index, which leaves the
+	 * buffer empty. The tail segment of a wrapped buffer ends at the array end instead, so clearing it whole keeps the
+	 * head segment for the caller to clear next.
+	 *
 	 * @param fromIndex the starting index of the segment to clear (inclusive)
 	 * @param toIndex the ending index of the segment to clear (exclusive)
 	 * @param boundary the boundary value up to which entries should be cleared
@@ -494,7 +499,9 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 			}
 		}
 		this.startIndex = toIndex % this.workspace.length;
-		if (toIndex >= this.endIndex) {
+		// only a segment ending where the data ends leaves the buffer empty - the tail segment of a wrapped buffer
+		// ends at the array end while the head segment still holds data up to `endIndex`, which must survive
+		if (toIndex == this.endIndex) {
 			this.endIndex = this.startIndex;
 		}
 		return false;
@@ -527,12 +534,12 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	 * Copies data elements from a specific range in the buffer to the target queue.
 	 * Only data elements with boundaries less than or equal to the effective end boundary are copied.
 	 * The copying stops if any of the following conditions are met:
-	 * <ul>
-	 *   <li>A data element with a boundary greater than the effective end boundary is encountered</li>
-	 *   <li>The target queue refuses to accept a data element (returns false from offer)</li>
-	 *   <li>The end of the specified range is reached</li>
-	 *   <li>The end of the workspace array is reached</li>
-	 * </ul>
+	 *
+	 * - A data element with a boundary greater than the effective end boundary is encountered
+	 * - An empty slot is encountered
+	 * - The target queue refuses to accept a data element (returns false from offer)
+	 * - The end of the specified range is reached
+	 * - The end of the workspace array is reached
 	 *
 	 * @param from the starting index in the buffer (inclusive)
 	 * @param to the ending index in the buffer (exclusive)
@@ -543,18 +550,18 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	private Optional<DATA> copyTo(int from, int to, @Nonnull Queue<DATA> target) {
 		boolean continueCopy = true;
 		int index = from;
-		DATA currentData = null;
 		DATA lastData = null;
 		int copiedNow = 0;
 		while (continueCopy) {
-			lastData = currentData;
-			currentData = this.workspace[index];
+			final DATA currentData = this.workspace[index];
 			// stop if we reach `to` index or if the data element boundary exceeds the effective end boundary
 			final boolean shouldCopyData = index++ < to &&
 				currentData != null &&
 				this.boundaryExtractor.apply(currentData).compareTo(this.effectiveEnd) <= 0;
-			// offer data to the target queue
+			// offer data to the target queue - an accepted element is the last one copied so far, also when the copy
+			// ends with it at the last slot of the array and no further iteration runs
 			if (shouldCopyData && target.offer(currentData)) {
+				lastData = currentData;
 				copiedNow++;
 				continueCopy = index < this.workspace.length;
 			} else {

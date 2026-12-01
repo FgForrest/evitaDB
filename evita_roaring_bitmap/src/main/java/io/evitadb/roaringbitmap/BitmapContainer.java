@@ -131,7 +131,7 @@ public final class BitmapContainer extends Container implements Cloneable {
 	 */
 	private BitmapContainer(final int newCardinality, @Nonnull final long[] newBitmap) {
 		this.cardinality = newCardinality;
-		this.bitmap = Arrays.copyOf(newBitmap, newBitmap.length);
+		this.bitmap = newBitmap.clone();
 	}
 
 	/**
@@ -2778,10 +2778,15 @@ final class ReverseBitmapContainerCharIterator implements PeekableCharIterator {
 	@Override
 	public void advanceIfNeeded(final char maxval) {
 		if (maxval < (this.position + 1) * 64) {
+			long currentWord;
 			if (maxval < this.position * 64) {
 				this.position = maxval / 64;
+				currentWord = this.bitmap[this.position];
+			} else {
+				// the bound lies in the current word: mask what is left of it, since reloading the
+				// word from the bitmap would bring back the values already returned
+				currentWord = this.word;
 			}
-			long currentWord = this.bitmap[this.position];
 			currentWord &= ~0L >>> (63 - (maxval & 63));
 			// descend through empty words, loading word 0 too, so that a value stored there is not
 			// skipped

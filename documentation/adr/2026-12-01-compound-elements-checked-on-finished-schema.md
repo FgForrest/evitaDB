@@ -1,7 +1,7 @@
 ---
 title: Compound elements must be comparable, checked once on the finished entity schema where a change touches them
 date: 2026-12-01
-updated: 2026-12-01 17:57
+updated: 2026-12-02 00:20
 status: accepted
 kind: fix
 issues: [2049]
@@ -208,6 +208,14 @@ ordering, the `api/functional/schema` package, hierarchy placement, warm-up roll
   gRPC could never even return such a schema (`EvitaDataTypesConverter` has no mapping for it). Guarding the
   reflected route would put a type check into schema binding, which also runs at startup over published schemas, so
   the guard would cost a startup risk to cover a case that does not occur. Revisit only if such a catalog turns up.
+- **Known gap, open (#2143): a raw compound declaration on a bound reflected reference over an inherited element is
+  not checked.** A `CreateSortableAttributeCompoundSchemaMutation` that declares a compound on a reflected reference
+  over an attribute the reflection inherits (for example a `ReferencedEntityPredecessor`) is accepted: the reference
+  mutation rebuilds the reflection without its inherited attributes, so the finished-schema check cannot find the
+  element and skips it, and the reflected-reference refresh restores the attribute only afterwards. The schema
+  builder refuses the same declaration, so the gap affects raw mutations - the gRPC, GraphQL and REST schema APIs and
+  WAL replay. Found after this record was accepted; the fix belongs to the finished-schema check (validate against a
+  binding of the reflection that is never exchanged), not to a new per-mutation check.
 
 ## Timeline
 
