@@ -1,7 +1,7 @@
 ---
 title: Compound elements must be comparable, checked once on the finished entity schema where a change touches them
 date: 2026-12-01
-updated: 2026-12-01 10:39
+updated: 2026-12-01 17:57
 status: accepted
 kind: fix
 issues: [2049]
@@ -22,13 +22,17 @@ relates:
 
 # Compound elements must be comparable, checked once on the finished entity schema where a change touches them
 
-The schema accepted a sortable attribute compound with an element of type `Predecessor`,
-`ReferencedEntityPredecessor` or `Expression`. None of them is `Comparable`, so the compound's sort index cannot
+The schema accepted a sortable attribute compound with an element of type `Predecessor` or
+`ReferencedEntityPredecessor`. Neither is `Comparable`, so the compound's sort index cannot
 order them, and every write that gave the compound a value failed in `SortIndex#assertComparable`. That included a
 write that set only the compound's other, comparable element. Such a compound is now refused when it is defined. The
 schema builder refuses it, and the engine refuses it once more on the finished entity schema, after all child
 mutations of one entity schema update have been applied and before the schema is exchanged. The engine check covers
 only the compounds the update actually affects.
+
+`Expression` belongs to the query expression language. It was never intended as an attribute type, but schema
+definitions previously accepted it by consulting the query data-type set. Attribute definitions now refuse
+`Expression` and `Expression[]`.
 
 ## Why
 
@@ -94,6 +98,9 @@ declaration that creates the compound or changes its elements, so an unchanged r
 still passes. A catalog-level type change of a global attribute is checked against each consuming entity's actual
 attribute type before the cascade is emitted, so a single such change is refused before any collection takes it.
 
+A local compound rename on a reflected reference looks up its origin among the original declarations on that
+reference. A new local compound therefore cannot take the rename exemption of a matching inherited compound.
+
 **WARM_UP batches are not made atomic for this refusal.** In a warming-up catalog, a multi-mutation catalog batch
 refused partway through keeps the changes of the collections exchanged before the refusal. The bulk phase has no
 transactions, and `documentation/user/en/deep-dive/bulk-vs-incremental-indexing.md` names a refused schema change as a
@@ -120,21 +127,24 @@ batch, which grows with every new refusal.
   description, deprecation notice, indexed scopes and elements), a retype of one of its elements, or creating the
   attribute that fills one of its empty slots. Retyping the non-comparable element to a comparable type is accepted,
   and removing the compound always works; those are the two ways out.
-- The check ignores the compound's indexed scopes. A compound indexed in no scope has no sort index, so writes into it
-  succeeded before this change; it is now refused at definition like any other, and un-indexing a legacy compound is
-  refused as a definition change. **Open:** whether to exempt such compounds by gating the check on
-  `isIndexedInAnyScope()` (in `checkCompounds`, `checkGlobalTypeChange` and the builder call) is a maintainer
-  decision that has not been made yet.
+- The maintainer kept the same check for every compound. A compound exists to make several attributes sortable,
+  so one indexed in no scope serves no purpose. The ordinary definition checks apply, and a refusal when
+  committing the schema change is acceptable. Un-indexing a legacy compound counts as a definition change.
 - `GlobalAttributeSchemaMutation#replaceAttributeIfDifferent` holds the cascade precheck.
 - The catalog preflight runs the compound check where its inputs are already current
   (`EntityCollection#verifySchemaMutationsApplicable`).
-- **Loading a persisted schema never runs these checks.** Kryo rebuilds the DTOs through `_internalBuild`, and startup
-  binding exchanges the bound schema directly. WAL replay does run them: replaying a crash-left tail that holds such a
-  definition is refused. The maintainer accepted this, because that compound could never hold a value.
+- `EvitaDataTypes#isSupportedAttributeType` is used by attribute creation and retyping mutations and by the
+  annotation analyzer. Entity, reference and global attribute builders use the creation mutations. Implicit
+  attribute creation under `EvolutionMode.ADDING_ATTRIBUTES` uses the entity builder on the first write.
+- Kryo reconstructs persisted schema DTOs through `_internalBuild`, and startup binding exchanges the bound
+  schema directly. The already published definitions survive loading, and opening a builder for a stored
+  `Expression` attribute still works. WAL replay processes schema mutations. It refuses attribute definitions
+  of type `Expression` when the WAL deserializers reconstruct the creation or type-change mutations, and refuses
+  invalid compound definitions through the finished-schema check.
 
 ## Verification
 
-`SortableCompoundWithNonComparableElementTest` (evita_functional_tests, 53 tests) covers refusal cases and accepted
+`SortableCompoundWithNonComparableElementTest` (evita_functional_tests, 49 tests) covers refusal cases and accepted
 counterparts:
 
 - builder and raw definitions at entity and reference level;
@@ -143,6 +153,8 @@ counterparts:
 - global type change in warm-up and in ALIVE, including a consumer whose copy diverged from the global definition;
 - deferred global attachment;
 - rename into a slot;
+- a local compound renamed after replacing a matching inherited legacy compound (refused), and a reflected
+  reference renaming its own declared legacy compound (accepted);
 - the rename-then-retype and retype-then-remove sequences, which are accepted;
 - `[enable, disable]` hierarchy in one update;
 - a warm-up update that enables hierarchy and is then refused by the accelerator check leaves no root nodes, and a
@@ -151,26 +163,51 @@ counterparts:
 A published legacy compound written through `OfflineCatalogImages` survives a reload, an unrelated change, a reference
 rename, a reference renamed and back in one update, a compound rename, a chain of compound renames and an unchanged
 builder re-declaration. It can be removed (entity and reference level, builder and raw mutation, after which a write
-into its former elements succeeds), and its non-comparable element can be retyped to `Integer`. A rename combined with
-a retype to a non-comparable type is still refused.
+into its former elements succeeds and returns both stored values), and its non-comparable element can be retyped
+to `Integer`. A rename combined with a retype to a non-comparable type is still refused.
 
-`SortableAttributeCompoundSchemaValidatorTest` (15 tests, no engine) covers the comparability predicate for every
-supported and refused type, and the global type-change precheck: refused, comparable retype, unchanged type and an
-attribute outside every compound.
+`SortableAttributeCompoundSchemaValidatorTest` (14 tests, no engine) covers the comparability predicate, including
+both predecessor types, and the global type-change precheck for refused and comparable retypes, unchanged types,
+and attributes outside every compound.
+
+`ExpressionAttributeTypeTest` covers the entity builder, raw entity and reference creation, raw global creation,
+retyping, arrays, implicit evolution and annotated entity and reference models. The eight original cases failed
+before the new guard and passed with it; the annotated reference case was added later and also fails once both
+the analyzer check and the creation mutation check are disabled. `EvitaDataTypesTest` checks
+`isSupportedAttributeType` directly. `IndexingExpressionInputLoadTest#shouldLoadCatalogWithStoredExpressionAttribute`
+reopened a published catalog in ALIVE and opened a builder for the stored attribute. The load class passed all 13
+cases.
 
 Counterfactuals:
 
-- With the shared rejection disabled, every refusal case fails and every control passes.
-- With the rename exemption disabled, the three single-rename legacy cases fail. With the origin not followed through
-  a chain, the chained compound rename and the reference renamed back fail.
-- With the builder exemption disabled, the two unchanged re-declarations fail.
-- With the precheck's unchanged-type guard removed and every compound checked, the two no-op precheck tests fail.
-- With every compound of a changed owner treated as affected, the reference-level removal and retype of a legacy
-  compound fail (the entity-level ones are covered by the unchanged-reference short-circuit instead).
+- Disabling the attribute type guard made all eight refusal tests fail again.
+- Resolving the reflected local rename against effective compounds made its regression test fail again, and
+  making the declared-origin lookup return nothing made the accepted declared rename fail.
+- Disabling the shared compound refusal made all 24 refusal cases fail and left all 38 controls passing.
+- Disabling the rename exemption broke all three single-rename legacy cases.
+- Following only the last rename broke both chain cases, the chained compound rename and the reference renamed
+  back to its original name.
+- Removing the builder exemption broke both unchanged re-declarations. Checking all consumer compounds in the
+  global precheck without the unchanged-type guard broke both no-op precheck cases.
+- Treating every compound of a changed owner as affected broke both reference-level removals and the reference
+  retype. The three entity-level counterparts passed.
 
-The neighbouring tests pass: 67 classes, 1,123 tests, 0 failures, 1 skipped. They cover schema builders, schema
-mutations and their API converters, compound indexing and ordering, the `api/functional/schema` package, hierarchy
-placement, warm-up rollback, `EvitaTest` and `EvitaApiFunctionalTest`.
+The final JDK 21 run reported 1,450 tests across 72 classes, with zero failures, zero errors and one existing
+skip. It combined the neighbouring selection with the attribute creation mutation, model analyzer and data-type
+tests. The neighbouring selection covers schema builders, schema mutations and API converters, compound indexing and
+ordering, the `api/functional/schema` package, hierarchy placement, warm-up rollback, `EvitaTest` and
+`EvitaApiFunctionalTest`. Counts came from Surefire XML written after the run started.
+
+## Consequences & open follow-ups
+
+- **Known gap, deliberately left unguarded: an `Expression` attribute that is already stored can still reach a new
+  place without the attribute type check.** `UseGlobalAttributeSchemaMutation` copies a stored global attribute into
+  a collection that attaches it for the first time, and a new reflected reference with `withAttributesInherited(...)`
+  takes over a stored reference attribute through schema binding. Both need a catalog that already defines an
+  `Expression` attribute. The maintainer confirmed that none does: the type was never meant for attributes, and
+  gRPC could never even return such a schema (`EvitaDataTypesConverter` has no mapping for it). Guarding the
+  reflected route would put a type check into schema binding, which also runs at startup over published schemas, so
+  the guard would cost a startup risk to cover a case that does not occur. Revisit only if such a catalog turns up.
 
 ## Timeline
 

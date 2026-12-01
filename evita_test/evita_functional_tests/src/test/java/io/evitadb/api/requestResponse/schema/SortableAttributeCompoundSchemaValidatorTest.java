@@ -33,7 +33,6 @@ import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaTypeMutation;
 import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.ReferencedEntityPredecessor;
-import io.evitadb.dataType.expression.Expression;
 import io.evitadb.test.Entities;
 import io.evitadb.utils.NamingConvention;
 import org.junit.jupiter.api.DisplayName;
@@ -125,8 +124,8 @@ class SortableAttributeCompoundSchemaValidatorTest {
 		 * @throws AssertionError when the type is classified as comparable
 		 */
 		@ParameterizedTest
-		@ValueSource(classes = {Predecessor.class, ReferencedEntityPredecessor.class, Expression.class})
-		@DisplayName("Predecessor, ReferencedEntityPredecessor and Expression are not comparable")
+		@ValueSource(classes = {Predecessor.class, ReferencedEntityPredecessor.class})
+		@DisplayName("Predecessor and ReferencedEntityPredecessor are not comparable")
 		void shouldClassifyTypeAsNonComparableWhenSortIndexCannotOrderIt(@Nonnull Class<?> type) {
 			assertFalse(SortableAttributeCompoundSchemaValidator.isSortComparable(type));
 		}
@@ -185,11 +184,11 @@ class SortableAttributeCompoundSchemaValidatorTest {
 		@DisplayName("An unchanged type leaves a stored non-comparable element alone")
 		void shouldIgnoreGlobalTypeChangeWhenConsumerTypeIsUnchanged() {
 			final EntitySchemaContract consumer =
-				withAttributeType(createConsumer(), ATTRIBUTE_ORDER, Expression.class);
+				withAttributeType(createConsumer(), ATTRIBUTE_ORDER, Predecessor.class);
 
 			assertDoesNotThrow(
 				() -> SortableAttributeCompoundSchemaValidator.checkGlobalTypeChange(
-					consumer, ATTRIBUTE_ORDER, Expression.class
+					consumer, ATTRIBUTE_ORDER, Predecessor.class
 				)
 			);
 		}
@@ -203,7 +202,7 @@ class SortableAttributeCompoundSchemaValidatorTest {
 		@DisplayName("An attribute outside every compound may change to any type")
 		void shouldIgnoreGlobalTypeChangeWhenAttributeIsNotCompoundElement() {
 			final EntitySchemaContract consumer =
-				withAttributeType(createConsumer(), ATTRIBUTE_ORDER, Expression.class);
+				withAttributeType(createConsumer(), ATTRIBUTE_ORDER, Predecessor.class);
 
 			assertDoesNotThrow(
 				() -> SortableAttributeCompoundSchemaValidator.checkGlobalTypeChange(

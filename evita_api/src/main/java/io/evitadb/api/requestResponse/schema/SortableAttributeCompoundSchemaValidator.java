@@ -49,7 +49,7 @@ import java.util.Set;
  * Refuses sortable attribute compounds whose sort index could not order their elements. The sort index of a compound
  * compares the values of all its elements, so every element must be primitive, `Comparable`, `Currency` or `Locale` -
  * the rule `SortIndex#assertComparable` applies to each element type when the sort index of the compound is built.
- * Attributes of type `Predecessor`, `ReferencedEntityPredecessor` or `Expression` fail it.
+ * Attributes of type `Predecessor` or `ReferencedEntityPredecessor` fail it.
  *
  * The schema builder checks a compound it creates, a global attribute type change is checked against every consuming
  * entity before it cascades, and `EntityCollection#updateSchema` checks the finished entity schema once, after all
@@ -260,13 +260,44 @@ public final class SortableAttributeCompoundSchemaValidator {
 			if (hasStaleElement(compound, staleAttributes)) {
 				continue;
 			}
-			final String originalName = compoundOrigins.getOrDefault(compound.getName(), compound.getName());
 			final SortableAttributeCompoundSchemaContract originalCompound =
-				originalName == null ? null : originalCompounds.get(originalName);
+				findOriginalCompound(original, updated, compound.getName(), originalCompounds, compoundOrigins);
 			if (isAffected(originalCompound, compound, originalAttributes, updatedAttributes)) {
 				checkElementTypes(compound, updatedAttributes);
 			}
 		}
+	}
+
+	/**
+	 * Finds the definition a finished compound had in the original scope, following a rename to its original name.
+	 *
+	 * @param original the original scope, if it existed
+	 * @param updated the finished scope
+	 * @param compoundName the name of the finished compound
+	 * @param originalCompounds the compounds of the original scope by name
+	 * @param compoundOrigins original names by current compound name, with null for a removed definition
+	 * @return the original definition, or null when the compound has none
+	 */
+	@Nullable
+	private static SortableAttributeCompoundSchemaContract findOriginalCompound(
+		@Nullable SortableAttributeCompoundSchemaProvider<?, ?> original,
+		@Nonnull SortableAttributeCompoundSchemaProvider<?, ?> updated,
+		@Nonnull String compoundName,
+		@Nonnull Map<String, ? extends SortableAttributeCompoundSchemaContract> originalCompounds,
+		@Nonnull Map<String, String> compoundOrigins
+	) {
+		final String originalName = compoundOrigins.getOrDefault(compoundName, compoundName);
+		if (originalName == null) {
+			return null;
+		}
+		if (original instanceof ReflectedReferenceSchema originalReference &&
+			updated instanceof ReflectedReferenceSchema updatedReference &&
+			compoundOrigins.containsKey(compoundName) &&
+			updatedReference.getDeclaredSortableAttributeCompound(compoundName).isPresent()) {
+			// Local renames can only trace back to declarations on the same reflected reference.
+			return originalReference.getDeclaredSortableAttributeCompound(originalName).orElse(null);
+		}
+		return originalCompounds.get(originalName);
 	}
 
 	/**

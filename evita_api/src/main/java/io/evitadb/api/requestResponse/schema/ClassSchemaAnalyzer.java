@@ -311,24 +311,28 @@ public class ClassSchemaAnalyzer {
 	}
 
 	/**
-	 * Verifies the data type of a given class.
+	 * Resolves the type of an annotated attribute, mapping enum attributes to strings.
 	 *
-	 * @param theType the class representing the data type
-	 * @param <T>     the generic type of the data type
-	 * @return the verified class representing the data type
+	 * @param attributeName the name of the attribute being defined
+	 * @param type the class representing the attribute type
+	 * @param <T> the generic type of the attribute
+	 * @return the verified attribute type
+	 * @throws InvalidSchemaMutationException when the attribute type is unsupported
 	 */
 	@Nonnull
-	private static <T> Class<T> verifyDataType(@Nonnull Class<T> theType) {
+	private static <T> Class<T> verifyAttributeType(@Nonnull String attributeName, @Nonnull Class<T> type) {
 		// user enums are always represented as String, which is naturally supported
-		if (theType.isEnum()) {
+		if (type.isEnum()) {
 			//noinspection unchecked
 			return (Class<T>) String.class;
 		}
-		Assert.isTrue(
-			EvitaDataTypes.isSupportedTypeOrItsArray(theType),
-			"Default value type `" + theType + "` must implement Serializable or must be an enum type!"
-		);
-		return theType;
+		if (!EvitaDataTypes.isSupportedAttributeType(type)) {
+			throw new InvalidSchemaMutationException(
+				"For attribute `" + attributeName + "`, `" + type.getSimpleName() +
+					"` is not a supported attribute type!"
+			);
+		}
+		return type;
 	}
 
 	/**
@@ -1399,6 +1403,7 @@ public class ClassSchemaAnalyzer {
 	 *
 	 * @param catalogBuilder the catalog schema builder
 	 * @param entityBuilder  the entity schema builder
+	 * @throws InvalidSchemaMutationException when an annotated schema definition is invalid
 	 */
 	private void analyzeMembers(
 		@Nonnull CatalogSchemaBuilder catalogBuilder,
@@ -1420,8 +1425,8 @@ public class ClassSchemaAnalyzer {
 				final Attribute attributeAnnotation = member.getAnnotation(Attribute.class);
 				if (attributeAnnotation != null) {
 					final String attributeName = getNameOrElse(attributeAnnotation.name(), member::getName);
-					final Class<?> returnedType = verifyDataType(
-						getReturnedTypeFromMember(this.modelClass, member)
+					final Class<?> returnedType = verifyAttributeType(
+						attributeName, getReturnedTypeFromMember(this.modelClass, member)
 					);
 					@SuppressWarnings("unchecked") final Class<? extends Serializable> attributeType = (Class<? extends Serializable>) returnedType;
 					final Serializable defaultValue = member.getDefaultValue(this.modelClass);
@@ -1777,6 +1782,7 @@ public class ClassSchemaAnalyzer {
 	 * @param referenceType             the class type being analyzed
 	 * @param relationAttributesDefined map tracking already defined attributes to detect duplicates
 	 * @param editor                    the reference schema editor
+	 * @throws InvalidSchemaMutationException when an annotated attribute definition is invalid
 	 */
 	private void analyzeReferenceMembers(
 		@Nonnull Class<?> referenceType,
@@ -1788,7 +1794,7 @@ public class ClassSchemaAnalyzer {
 				final Attribute attributeAnnotation = member.getAnnotation(Attribute.class);
 				if (attributeAnnotation != null) {
 					final String attributeName = getNameOrElse(attributeAnnotation.name(), member::getName);
-					final Class<?> memberType = verifyDataType(member.getType(referenceType));
+					final Class<?> memberType = verifyAttributeType(attributeName, member.getType(referenceType));
 					@SuppressWarnings("unchecked") final Class<? extends Serializable> attributeType = (Class<? extends Serializable>) memberType;
 					final Serializable defaultValue = member.getDefaultValue(referenceType);
 					defineAttribute(

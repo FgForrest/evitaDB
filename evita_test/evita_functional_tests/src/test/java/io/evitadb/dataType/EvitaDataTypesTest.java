@@ -32,6 +32,7 @@ import io.evitadb.dataType.data.DataItemMap;
 import io.evitadb.dataType.data.DataItemValue;
 import io.evitadb.dataType.exception.InconvertibleDataTypeException;
 import io.evitadb.dataType.exception.UnsupportedDataTypeException;
+import io.evitadb.dataType.expression.Expression;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.store.shared.kryo.KryoFactory;
 import io.evitadb.utils.CollectionUtils;
@@ -2295,6 +2296,34 @@ class EvitaDataTypesTest {
 					Float[].class
 				)
 			);
+		}
+
+		/**
+		 * Accepts supported types and their arrays, `Predecessor` included, as attribute types.
+		 *
+		 * @throws AssertionError when a supported type or its array is refused
+		 */
+		@Test
+		@DisplayName("should accept supported types and their arrays as attribute types")
+		void shouldAcceptSupportedTypeAsAttributeTypeWhenItIsNotExpression() {
+			assertTrue(EvitaDataTypes.isSupportedAttributeType(String.class));
+			assertTrue(EvitaDataTypes.isSupportedAttributeType(String[].class));
+			assertTrue(EvitaDataTypes.isSupportedAttributeType(Integer[].class));
+			assertTrue(EvitaDataTypes.isSupportedAttributeType(Predecessor.class));
+		}
+
+		/**
+		 * Refuses `Expression`, which the general type check accepts for queries, and types no check supports.
+		 *
+		 * @throws AssertionError when an expression, an expression array or an unsupported type is accepted
+		 */
+		@Test
+		@DisplayName("should refuse expressions, their arrays and unsupported types as attribute types")
+		void shouldRefuseAttributeTypeWhenItIsExpressionOrUnsupported() {
+			assertFalse(EvitaDataTypes.isSupportedAttributeType(Expression.class));
+			assertFalse(EvitaDataTypes.isSupportedAttributeType(Expression[].class));
+			assertFalse(EvitaDataTypes.isSupportedAttributeType(Float[].class));
+			assertFalse(EvitaDataTypes.isSupportedAttributeType(Object.class));
 		}
 
 		@Test

@@ -27,10 +27,10 @@ import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.ServerOptions;
-import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.exception.SchemaAlteringException;
 import io.evitadb.api.exception.SortableAttributeCompoundSchemaException;
+import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.schema.AttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.Cardinality;
@@ -46,6 +46,7 @@ import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaCont
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaProvider;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
+import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateGlobalAttributeSchemaMutation;
@@ -61,6 +62,8 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceS
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.
+	ModifyReflectedReferenceAttributeInheritanceSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSortableAttributeCompoundSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.sortableAttributeCompound.
 	CreateSortableAttributeCompoundSchemaMutation;
@@ -72,7 +75,6 @@ import io.evitadb.core.Evita;
 import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.ReferencedEntityPredecessor;
 import io.evitadb.dataType.Scope;
-import io.evitadb.dataType.expression.Expression;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.store.catalog.OfflineCatalogImages;
 import io.evitadb.test.Entities;
@@ -99,6 +101,7 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 import static io.evitadb.api.query.QueryConstraints.attributeContentAll;
+import static io.evitadb.api.query.QueryConstraints.referenceContentWithAttributes;
 import static io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator.SUBSTRING_SEARCH;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.INDEXING;
@@ -159,13 +162,6 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 
 		/** Verifies refusal when the compound would contain an unsupported element. */
 		@Test
-		@DisplayName("Entity builder refuses a compound with an Expression element")
-		void shouldRefuseEntityCompoundInBuilderWithExpression() {
-			refuseEntityCompoundInBuilder(Expression.class);
-		}
-
-		/** Verifies refusal when the compound would contain an unsupported element. */
-		@Test
 		@DisplayName("Reference builder refuses a compound with a Predecessor element")
 		void shouldRefuseReferenceCompoundInBuilderWithPredecessor() {
 			refuseReferenceCompoundInBuilder(Predecessor.class);
@@ -176,13 +172,6 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		@DisplayName("Reference builder refuses a compound with a ReferencedEntityPredecessor element")
 		void shouldRefuseReferenceCompoundInBuilderWithReferencedEntityPredecessor() {
 			refuseReferenceCompoundInBuilder(ReferencedEntityPredecessor.class);
-		}
-
-		/** Verifies refusal when the compound would contain an unsupported element. */
-		@Test
-		@DisplayName("Reference builder refuses a compound with an Expression element")
-		void shouldRefuseReferenceCompoundInBuilderWithExpression() {
-			refuseReferenceCompoundInBuilder(Expression.class);
 		}
 	}
 
@@ -200,13 +189,6 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 
 		/** Verifies refusal when the compound would contain an unsupported element. */
 		@Test
-		@DisplayName("Raw entity compound definition is refused with an Expression element")
-		void shouldRefuseRawEntityCompoundWithExpression() {
-			refuseRawEntityCompound(Expression.class);
-		}
-
-		/** Verifies refusal when the compound would contain an unsupported element. */
-		@Test
 		@DisplayName("Raw reference compound definition is refused with a Predecessor element")
 		void shouldRefuseRawReferenceCompoundWithPredecessor() {
 			refuseRawReferenceCompound(Predecessor.class);
@@ -217,13 +199,6 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		@DisplayName("Raw reference compound definition is refused with a ReferencedEntityPredecessor element")
 		void shouldRefuseRawReferenceCompoundWithReferencedEntityPredecessor() {
 			refuseRawReferenceCompound(ReferencedEntityPredecessor.class);
-		}
-
-		/** Verifies refusal when the compound would contain an unsupported element. */
-		@Test
-		@DisplayName("Raw reference compound definition is refused with an Expression element")
-		void shouldRefuseRawReferenceCompoundWithExpression() {
-			refuseRawReferenceCompound(Expression.class);
 		}
 
 		/** Verifies refusal when the compound would contain an unsupported element. */
@@ -253,7 +228,7 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 			});
 			final String source = "source";
 			final String reflected = "reflected";
-			assertCompoundRefused(Expression.class, session -> session.updateEntitySchema(
+			assertCompoundRefused(Predecessor.class, session -> session.updateEntitySchema(
 				new ModifyEntitySchemaMutation(
 					Entities.PRODUCT,
 					new CreateReflectedReferenceSchemaMutation(
@@ -264,7 +239,7 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 						ATTRIBUTE_CODE, null, null, null, null, null, false, true, false, String.class, null, 0
 					)),
 					new ModifyReferenceAttributeSchemaMutation(reflected, new CreateAttributeSchemaMutation(
-						ATTRIBUTE_ORDER, null, null, null, null, null, false, true, false, Expression.class, null, 0
+						ATTRIBUTE_ORDER, null, null, null, null, null, false, true, false, Predecessor.class, null, 0
 					)),
 					new ModifyReferenceSortableAttributeCompoundSchemaMutation(reflected, createCompoundMutation()),
 					new CreateReferenceSchemaMutation(
@@ -319,9 +294,9 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		@Test
 		@DisplayName("Raw update refuses an unsupported global attribute attached after its compound")
 		void shouldRefuseDeferredGlobalAttributeAttachment() {
-			final ModifyEntitySchemaMutation mutation = prepareDeferredGlobalAttributeAttachment(Expression.class);
+			final ModifyEntitySchemaMutation mutation = prepareDeferredGlobalAttributeAttachment(Predecessor.class);
 			final SealedEntitySchema before = readProductSchema();
-			assertCompoundRefused(Expression.class, session -> session.updateEntitySchema(mutation));
+			assertCompoundRefused(Predecessor.class, session -> session.updateEntitySchema(mutation));
 			assertEquals(before, readProductSchema());
 		}
 
@@ -352,9 +327,9 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		@ValueSource(booleans = {false, true})
 		@DisplayName("Raw update refuses to rename an unsupported attribute into a deferred compound slot")
 		void shouldRefuseDeferredAttributeRename(boolean reference) {
-			final ModifyEntitySchemaMutation mutation = prepareDeferredRename(Expression.class, reference);
+			final ModifyEntitySchemaMutation mutation = prepareDeferredRename(Predecessor.class, reference);
 			final SealedEntitySchema before = readProductSchema();
-			assertCompoundRefused(Expression.class, session -> session.updateEntitySchema(mutation));
+			assertCompoundRefused(Predecessor.class, session -> session.updateEntitySchema(mutation));
 			assertEquals(before, readProductSchema());
 		}
 
@@ -396,7 +371,7 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		@DisplayName("An attribute renamed into a compound can become comparable within the same mutation")
 		void shouldAcceptDeferredRenameFollowedByRetype(boolean reference) {
 			final LocalEntitySchemaMutation[] rename =
-				prepareDeferredRename(Expression.class, reference).getSchemaMutations();
+				prepareDeferredRename(Predecessor.class, reference).getSchemaMutations();
 			final LocalEntitySchemaMutation[] mutations = Arrays.copyOf(rename, rename.length + 1);
 			final ModifyAttributeSchemaTypeMutation retype =
 				new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Integer.class, 0);
@@ -428,12 +403,12 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 			SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
 				session.updateEntitySchema(new ModifyEntitySchemaMutation(
 					Entities.PRODUCT,
-					new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Expression.class, 0),
+					new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Predecessor.class, 0),
 					new RemoveSortableAttributeCompoundSchemaMutation(COMPOUND_CODE_ORDER)
 				));
 			});
 			final SealedEntitySchema schema = readProductSchema();
-			assertEquals(Expression.class, schema.getAttribute(ATTRIBUTE_ORDER).orElseThrow().getType());
+			assertEquals(Predecessor.class, schema.getAttribute(ATTRIBUTE_ORDER).orElseThrow().getType());
 			assertFalse(schema.getSortableAttributeCompound(COMPOUND_CODE_ORDER).isPresent());
 		}
 	}
@@ -446,27 +421,23 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		/**
 		 * Verifies that a warm-up catalog retains the original type in the catalog and both consumers.
 		 *
-		 * @param type the unsupported type to request
 		 * @throws AssertionError if the change is accepted or any schema changes type
 		 */
-		@ParameterizedTest
-		@ValueSource(classes = {Expression.class, Predecessor.class})
+		@Test
 		@DisplayName("Warm-up refuses the global type change before updating either consumer")
-		void shouldPreserveGlobalAttributeTypesWhenWarmingUp(@Nonnull Class<? extends Serializable> type) {
-			assertGlobalTypeChangeRefused(type, CatalogState.WARMING_UP);
+		void shouldPreserveGlobalAttributeTypesWhenWarmingUp() {
+			assertGlobalTypeChangeRefused(Predecessor.class, CatalogState.WARMING_UP);
 		}
 
 		/**
 		 * Verifies that a transactional catalog retains the original type in the catalog and both consumers.
 		 *
-		 * @param type the unsupported type to request
 		 * @throws AssertionError if the change is accepted or any schema changes type
 		 */
-		@ParameterizedTest
-		@ValueSource(classes = {Expression.class, Predecessor.class})
+		@Test
 		@DisplayName("An alive catalog refuses the global type change and preserves both consumers")
-		void shouldPreserveGlobalAttributeTypesWhenAlive(@Nonnull Class<? extends Serializable> type) {
-			assertGlobalTypeChangeRefused(type, CatalogState.ALIVE);
+		void shouldPreserveGlobalAttributeTypesWhenAlive() {
+			assertGlobalTypeChangeRefused(Predecessor.class, CatalogState.ALIVE);
 		}
 
 		/**
@@ -480,7 +451,7 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 			final List<SealedEntitySchema> before =
 				SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
 					session.getCatalogSchema().openForWrite()
-						.withAttribute(ATTRIBUTE_ORDER, Expression.class).updateVia(session);
+						.withAttribute(ATTRIBUTE_ORDER, Predecessor.class).updateVia(session);
 					for (final String entityType : List.of(Entities.PRODUCT, Entities.BRAND)) {
 						session.defineEntitySchema(entityType)
 							.withAttribute(ATTRIBUTE_CODE, String.class)
@@ -497,8 +468,8 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 					));
 					return cascadeOrder.stream().map(session::getEntitySchemaOrThrowException).toList();
 				});
-			assertCompoundRefused(Expression.class, session -> session.updateCatalogSchema(
-				new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Expression.class, 1)
+			assertCompoundRefused(Predecessor.class, session -> session.updateCatalogSchema(
+				new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Predecessor.class, 1)
 			));
 			SortableCompoundWithNonComparableElementTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
 				assertEquals(CatalogState.WARMING_UP, session.getCatalogState());
@@ -519,7 +490,7 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		@Test
 		@DisplayName("A compound refusal during catalog preflight leaves an earlier collection unchanged")
 		void shouldPreflightCompoundRefusalBeforeExchangingAnyCollection() {
-			final ModifyEntitySchemaMutation attachment = prepareDeferredGlobalAttributeAttachment(Expression.class);
+			final ModifyEntitySchemaMutation attachment = prepareDeferredGlobalAttributeAttachment(Predecessor.class);
 			final ModifyEntitySchemaMutation earlier = prepareEarlierCollectionUpdate();
 			final String unrelated = "unrelated";
 			SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
@@ -528,7 +499,7 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 					.withGlobalAttribute(unrelated).updateVia(session);
 			});
 			final SealedEntitySchema productBefore = readProductSchema();
-			assertCompoundRefused(Expression.class, session -> session.updateCatalogSchema(
+			assertCompoundRefused(Predecessor.class, session -> session.updateCatalogSchema(
 				new ModifyAttributeSchemaTypeMutation(unrelated, Long.class, 0), earlier, attachment
 			));
 			assertNull(readBrandSchema().getDescription());
@@ -545,7 +516,7 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		void shouldPreflightAcceleratorWhenEarlierGlobalMutationMakesCompoundValid() {
 			SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
 				session.getCatalogSchema().openForWrite()
-					.withAttribute(ATTRIBUTE_ORDER, Expression.class).updateVia(session);
+					.withAttribute(ATTRIBUTE_ORDER, Predecessor.class).updateVia(session);
 				session.defineEntitySchema(Entities.PRODUCT)
 					.withAttribute(ATTRIBUTE_CODE, String.class, whichIs -> whichIs.filterable())
 					.updateVia(session);
@@ -581,7 +552,7 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		@Test
 		@DisplayName("An earlier catalog mutation can make an attachment valid for a compound")
 		void shouldAcceptCompoundAtItsBatchPositionWhenEarlierGlobalMutationMakesItValid() {
-			final ModifyEntitySchemaMutation attachment = prepareDeferredGlobalAttributeAttachment(Expression.class);
+			final ModifyEntitySchemaMutation attachment = prepareDeferredGlobalAttributeAttachment(Predecessor.class);
 			SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
 				session.updateCatalogSchema(
 					new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Integer.class, 0), attachment
@@ -603,8 +574,8 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 			final ModifyEntitySchemaMutation attachment = prepareDeferredGlobalAttributeAttachment(Integer.class);
 			final ModifyEntitySchemaMutation earlier = prepareEarlierCollectionUpdate();
 			final SealedEntitySchema productBefore = readProductSchema();
-			assertCompoundRefused(Expression.class, session -> session.updateCatalogSchema(
-				new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Expression.class, 0), earlier, attachment
+			assertCompoundRefused(Predecessor.class, session -> session.updateCatalogSchema(
+				new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Predecessor.class, 0), earlier, attachment
 			));
 			assertEquals("Updated description", readBrandSchema().getDescription());
 			assertEquals(productBefore, readProductSchema());
@@ -637,6 +608,109 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 			assertTrue(before.getSortableAttributeCompound(COMPOUND_CODE_ORDER).isPresent());
 			assertEquals(before.getSortableAttributeCompound(COMPOUND_CODE_ORDER),
 				after.getSortableAttributeCompound(COMPOUND_CODE_ORDER));
+		}
+
+		/**
+		 * Replaces an inherited legacy compound with an identical local declaration and renames it in one update.
+		 *
+		 * @throws AssertionError when the local compound is accepted or the refusal identifies a different compound
+		 */
+		@Test
+		@DisplayName("A new local compound cannot use the rename exemption of an inherited legacy compound")
+		void shouldRefuseRenamingNewLocalCompoundThatMatchesInheritedCompound() {
+			defineEntityCompound();
+			defineReference(Integer.class, true);
+			final String reflected = "products";
+			SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.getEntitySchemaOrThrowException(Entities.BRAND).openForWrite()
+					.withReflectedReferenceToEntity(reflected, Entities.PRODUCT, Entities.BRAND, whichIs -> whichIs
+						.withAttributesInherited(COMPOUND_CODE_ORDER)
+						.withAttribute(ATTRIBUTE_CODE, String.class)
+						.withAttribute(ATTRIBUTE_ORDER, Predecessor.class))
+					.updateVia(session);
+			});
+			reloadWithLegacyCompounds();
+			final ReflectedReferenceSchema original =
+				(ReflectedReferenceSchema) readBrandSchema().getReferenceOrThrowException(reflected);
+			assertTrue(original.isReflectedReferenceAvailable());
+			assertTrue(original.getSortableAttributeCompounds().containsKey(COMPOUND_CODE_ORDER));
+			assertTrue(original.getDeclaredSortableAttributeCompounds().isEmpty());
+
+			final String newName = "newOrder";
+			final SortableAttributeCompoundSchemaException exception = assertThrows(
+				SortableAttributeCompoundSchemaException.class,
+				() -> SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+					session.updateEntitySchema(new ModifyEntitySchemaMutation(
+						Entities.BRAND,
+						new ModifyReflectedReferenceAttributeInheritanceSchemaMutation(
+							reflected, AttributeInheritanceBehavior.INHERIT_ONLY_SPECIFIED
+						),
+						new ModifyReferenceSortableAttributeCompoundSchemaMutation(reflected, createCompoundMutation()),
+						new ModifyReferenceSortableAttributeCompoundSchemaMutation(
+							reflected,
+							new ModifySortableAttributeCompoundSchemaNameMutation(COMPOUND_CODE_ORDER, newName)
+						),
+						new ModifyReferenceSortableAttributeCompoundSchemaMutation(
+							reflected, new RemoveSortableAttributeCompoundSchemaMutation(COMPOUND_CODE_ORDER)
+						)
+					));
+				})
+			);
+			assertTrue(exception.getMessage().contains("`" + newName + "`"), exception::getMessage);
+			assertTrue(exception.getMessage().contains("`" + ATTRIBUTE_ORDER + "`"), exception::getMessage);
+			assertTrue(exception.getMessage().contains(Predecessor.class.getSimpleName()), exception::getMessage);
+			assertEquals(original, readBrandSchema().getReferenceOrThrowException(reflected));
+		}
+
+		/**
+		 * Renames a stored legacy compound that a bound reflected reference declares itself.
+		 *
+		 * @throws AssertionError when the rename is refused or the renamed compound's elements change
+		 */
+		@Test
+		@DisplayName("A stored legacy compound declared on a reflected reference can be renamed")
+		void shouldRenameLegacyCompoundDeclaredOnReflectedReference() {
+			defineReference(Integer.class, false);
+			final String reflected = "products";
+			SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.getEntitySchemaOrThrowException(Entities.BRAND).openForWrite()
+					.withReflectedReferenceToEntity(reflected, Entities.PRODUCT, Entities.BRAND, whichIs -> whichIs
+						.withoutAttributesInherited()
+						.withAttribute(ATTRIBUTE_CODE, String.class)
+						.withAttribute(ATTRIBUTE_ORDER, Integer.class)
+						.withSortableAttributeCompound(
+							COMPOUND_CODE_ORDER,
+							AttributeElement.attributeElement(ATTRIBUTE_CODE),
+							AttributeElement.attributeElement(ATTRIBUTE_ORDER)
+						))
+					.updateVia(session);
+			});
+			reloadWithLegacyReflectedCompound(reflected);
+			final ReflectedReferenceSchema original =
+				(ReflectedReferenceSchema) readBrandSchema().getReferenceOrThrowException(reflected);
+			assertTrue(original.isReflectedReferenceAvailable());
+			assertTrue(original.getDeclaredSortableAttributeCompounds().containsKey(COMPOUND_CODE_ORDER));
+			assertEquals(Predecessor.class, original.getDeclaredAttribute(ATTRIBUTE_ORDER).orElseThrow().getType());
+
+			final String newName = "renamedOrder";
+			SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.updateEntitySchema(new ModifyEntitySchemaMutation(
+					Entities.BRAND,
+					new ModifyReferenceSortableAttributeCompoundSchemaMutation(
+						reflected, new ModifySortableAttributeCompoundSchemaNameMutation(COMPOUND_CODE_ORDER, newName)
+					)
+				));
+			});
+
+			final ReflectedReferenceSchema updated =
+				(ReflectedReferenceSchema) readBrandSchema().getReferenceOrThrowException(reflected);
+			assertEquals(
+				List.of(
+					AttributeElement.attributeElement(ATTRIBUTE_CODE),
+					AttributeElement.attributeElement(ATTRIBUTE_ORDER)
+				),
+				updated.getDeclaredSortableAttributeCompound(newName).orElseThrow().getAttributeElements()
+			);
 		}
 
 		/**
@@ -777,13 +851,13 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 						),
 						new ModifyReferenceAttributeSchemaMutation(
 							newReferenceName,
-							new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Expression.class, 0)
+							new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Predecessor.class, 0)
 						)
 					));
 				})
 			);
 			assertTrue(exception.getMessage().contains(newCompoundName));
-			assertTrue(exception.getMessage().contains(Expression.class.getSimpleName()));
+			assertTrue(exception.getMessage().contains(Predecessor.class.getSimpleName()));
 			assertEquals(before, readProductSchema());
 		}
 
@@ -841,7 +915,7 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 			final AttributeElement[] elements = {
 				AttributeElement.attributeElement(ATTRIBUTE_ORDER), AttributeElement.attributeElement(ATTRIBUTE_CODE)
 			};
-			assertCompoundRefused(Expression.class, session -> {
+			assertCompoundRefused(Predecessor.class, session -> {
 				final EntitySchemaBuilder builder =
 					session.getEntitySchemaOrThrowException(Entities.PRODUCT).openForWrite();
 				if (reference) {
@@ -899,20 +973,36 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 			final SortableAttributeCompoundSchemaProvider<?, ?> owner =
 				reference ? updated.getReference(Entities.BRAND).orElseThrow() : updated;
 			assertFalse(owner.getSortableAttributeCompound(COMPOUND_CODE_ORDER).isPresent());
-			assertEquals(Expression.class, owner.getAttribute(ATTRIBUTE_ORDER).orElseThrow().getType());
-			if (!reference) {
-				SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+			assertEquals(Predecessor.class, owner.getAttribute(ATTRIBUTE_ORDER).orElseThrow().getType());
+			SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				if (reference) {
+					session.createNewEntity(Entities.BRAND, 1).upsertVia(session);
+					session.createNewEntity(Entities.PRODUCT, 1)
+						.setReference(Entities.BRAND, 1, whichIs -> whichIs
+							.setAttribute(ATTRIBUTE_CODE, "A")
+							.setAttribute(ATTRIBUTE_ORDER, Predecessor.HEAD))
+						.upsertVia(session);
+				} else {
 					session.createNewEntity(Entities.PRODUCT, 1)
 						.setAttribute(ATTRIBUTE_CODE, "A")
-						.setAttribute(ATTRIBUTE_ORDER, ExpressionFactory.parse("1 > 0"))
+						.setAttribute(ATTRIBUTE_ORDER, Predecessor.HEAD)
 						.upsertVia(session);
-				});
-				final boolean stored = SortableCompoundWithNonComparableElementTest.this.evita.queryCatalog(
-					TEST_CATALOG, session -> {
-						return session.getEntity(Entities.PRODUCT, 1).isPresent();
-					}
-				);
-				assertTrue(stored);
+				}
+			});
+			final SealedEntity product = SortableCompoundWithNonComparableElementTest.this.evita.queryCatalog(
+				TEST_CATALOG, session -> {
+					return session.getEntity(
+						Entities.PRODUCT, 1, attributeContentAll(), referenceContentWithAttributes(Entities.BRAND)
+					).orElseThrow();
+				}
+			);
+			if (reference) {
+				final ReferenceContract brand = product.getReference(Entities.BRAND, 1).orElseThrow();
+				assertEquals("A", brand.getAttribute(ATTRIBUTE_CODE));
+				assertEquals(Predecessor.HEAD, brand.getAttribute(ATTRIBUTE_ORDER));
+			} else {
+				assertEquals("A", product.getAttribute(ATTRIBUTE_CODE));
+				assertEquals(Predecessor.HEAD, product.getAttribute(ATTRIBUTE_ORDER));
 			}
 		}
 
@@ -1330,6 +1420,15 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 	private void loadLegacyCompounds() {
 		defineEntityCompound();
 		defineReference(Integer.class, true);
+		reloadWithLegacyCompounds();
+	}
+
+	/**
+	 * Rewrites the product schema offline and reopens the existing catalog.
+	 *
+	 * @throws AssertionError when either legacy type is missing after startup
+	 */
+	private void reloadWithLegacyCompounds() {
 		final EvitaConfiguration configuration = this.evita.getConfiguration();
 		final CatalogSchemaContract catalogSchema =
 			this.evita.queryCatalog(TEST_CATALOG, session -> {
@@ -1342,11 +1441,11 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 				final Map<String, EntityAttributeSchemaContract> attributes =
 					new LinkedHashMap<>(stored.getAttributes());
 				final EntityAttributeSchemaContract legacyAttribute =
-					new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Expression.class, 0)
+					new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Predecessor.class, 0)
 						.mutate(catalogSchema, attributes.get(ATTRIBUTE_ORDER), EntityAttributeSchemaContract.class);
 				attributes.put(ATTRIBUTE_ORDER, legacyAttribute);
 				return (EntitySchema) new ModifyReferenceAttributeSchemaMutation(
-					Entities.BRAND, new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Expression.class, 0)
+					Entities.BRAND, new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Predecessor.class, 0)
 				).mutate(
 					catalogSchema, EntitySchema._internalBuildWithAttributes(stored, stored.version() + 1, attributes)
 				);
@@ -1355,11 +1454,34 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		this.evita = new Evita(configuration);
 		this.evita.waitUntilFullyInitialized();
 		final SealedEntitySchema schema = readProductSchema();
-		assertEquals(Expression.class, schema.getAttribute(ATTRIBUTE_ORDER).orElseThrow().getType());
+		assertEquals(Predecessor.class, schema.getAttribute(ATTRIBUTE_ORDER).orElseThrow().getType());
 		assertEquals(
-			Expression.class, schema.getReference(Entities.BRAND).orElseThrow()
+			Predecessor.class, schema.getReference(Entities.BRAND).orElseThrow()
 				.getAttribute(ATTRIBUTE_ORDER).orElseThrow().getType()
 		);
+	}
+
+	/**
+	 * Rewrites the order attribute that a reflected reference of the brand schema declares to `Predecessor` offline
+	 * and reopens the existing catalog.
+	 *
+	 * @param reflected the name of the reflected reference declaring the attribute
+	 */
+	private void reloadWithLegacyReflectedCompound(@Nonnull String reflected) {
+		final EvitaConfiguration configuration = this.evita.getConfiguration();
+		final CatalogSchemaContract catalogSchema =
+			this.evita.queryCatalog(TEST_CATALOG, session -> {
+				return session.getCatalogSchema();
+			});
+		this.evita.close();
+		OfflineCatalogImages.rewriteEntitySchema(
+			configuration, TEST_CATALOG, Entities.BRAND,
+			stored -> (EntitySchema) new ModifyReferenceAttributeSchemaMutation(
+				reflected, new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Predecessor.class, 0)
+			).mutate(catalogSchema, stored)
+		);
+		this.evita = new Evita(configuration);
+		this.evita.waitUntilFullyInitialized();
 	}
 
 	/**
@@ -1389,12 +1511,12 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		});
 	}
 
-	/** Creates an entity schema with a valid compound for type-change tests. */
+	/** Creates a compound over optional entity attributes. */
 	private void defineEntityCompound() {
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
 			session.defineEntitySchema(Entities.PRODUCT)
-				.withAttribute(ATTRIBUTE_CODE, String.class)
-				.withAttribute(ATTRIBUTE_ORDER, Integer.class)
+				.withAttribute(ATTRIBUTE_CODE, String.class, whichIs -> whichIs.nullable())
+				.withAttribute(ATTRIBUTE_ORDER, Integer.class, whichIs -> whichIs.nullable())
 				.withSortableAttributeCompound(
 					COMPOUND_CODE_ORDER,
 					AttributeElement.attributeElement(ATTRIBUTE_CODE),
