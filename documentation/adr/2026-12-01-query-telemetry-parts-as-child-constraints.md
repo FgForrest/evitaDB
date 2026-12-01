@@ -5,7 +5,7 @@ updated: 2026-12-01 16:15
 status: accepted
 kind: feature
 issues: [2135]
-prs: []
+prs: [2136]
 areas: [evita_query/api/query/require, evita_query/api/query/descriptor, evita_store/evita_store_server/store/query, evita_external_api/evita_external_api_core, evita_external_api/evita_external_api_rest, evita_external_api/evita_external_api_grpc]
 supersedes: [2026-08-04-query-telemetry-actionable-profile]
 superseded-by: []
