@@ -373,7 +373,7 @@ public interface QueryConstraints {
 	@Nullable
 	static ReferenceHaving referenceHaving(@Nonnull String referenceName, @Nullable FilterConstraint... constraint) {
 		requireName(referenceName, "referenceName");
-		return new ReferenceHaving(referenceName, constraint);
+		return new ReferenceHaving(referenceName, constraint == null ? FilterConstraint.EMPTY_ARRAY : constraint);
 	}
 
 	/**
@@ -3163,8 +3163,10 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirement
 	) {
 		requireName(outputName, "outputName");
-		return entityFetch == null ? new HierarchyFromRoot(outputName,
-				requirement) : new HierarchyFromRoot(outputName, entityFetch, requirement);
+		final HierarchyOutputRequireConstraint[] requirements = emptyHierarchyRequirementsIfNull(requirement);
+		return entityFetch == null ?
+			new HierarchyFromRoot(outputName, requirements) :
+			new HierarchyFromRoot(outputName, entityFetch, requirements);
 	}
 
 	/**
@@ -3230,9 +3232,10 @@ public interface QueryConstraints {
 		if (node == null) {
 			return null;
 		} else {
+			final HierarchyOutputRequireConstraint[] requirements = emptyHierarchyRequirementsIfNull(requirement);
 			return entityFetch == null ?
-				new HierarchyFromNode(outputName, node, requirement) :
-				new HierarchyFromNode(outputName, node, entityFetch, requirement);
+				new HierarchyFromNode(outputName, node, requirements) :
+				new HierarchyFromNode(outputName, node, entityFetch, requirements);
 		}
 	}
 
@@ -3265,7 +3268,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirement
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchyChildren(outputName, entityFetch, requirement);
+		return new HierarchyChildren(outputName, entityFetch, emptyHierarchyRequirementsIfNull(requirement));
 	}
 
 	/**
@@ -3289,7 +3292,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirement
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchyChildren(outputName, requirement);
+		return new HierarchyChildren(outputName, emptyHierarchyRequirementsIfNull(requirement));
 	}
 
 	/**
@@ -3320,7 +3323,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchySiblings(outputName, entityFetch, requirements);
+		return new HierarchySiblings(outputName, entityFetch, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3345,7 +3348,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchySiblings(outputName, requirements);
+		return new HierarchySiblings(outputName, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3361,7 +3364,7 @@ public interface QueryConstraints {
 		@Nullable EntityFetch entityFetch,
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
-		return new HierarchySiblings(null, entityFetch, requirements);
+		return new HierarchySiblings(null, entityFetch, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3374,7 +3377,7 @@ public interface QueryConstraints {
 	@SourceHash("143ac8f9eb2aa9ccdc128fd7c47484af")
 	@Nullable
 	static HierarchySiblings siblings(@Nullable HierarchyOutputRequireConstraint... requirements) {
-		return new HierarchySiblings(null, requirements);
+		return new HierarchySiblings(null, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3400,7 +3403,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchyParents(outputName, entityFetch, requirements);
+		return new HierarchyParents(outputName, entityFetch, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3428,12 +3431,15 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
+		final HierarchyOutputRequireConstraint[] outputRequirements = emptyHierarchyRequirementsIfNull(requirements);
 		if (siblings == null) {
 			return entityFetch == null ?
-				new HierarchyParents(outputName, requirements) : new HierarchyParents(outputName, entityFetch, requirements);
+				new HierarchyParents(outputName, outputRequirements) :
+				new HierarchyParents(outputName, entityFetch, outputRequirements);
 		} else {
 			return entityFetch == null ?
-				new HierarchyParents(outputName, siblings, requirements) : new HierarchyParents(outputName, entityFetch, siblings, requirements);
+				new HierarchyParents(outputName, siblings, outputRequirements) :
+				new HierarchyParents(outputName, entityFetch, siblings, outputRequirements);
 		}
 	}
 
@@ -3464,7 +3470,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchyParents(outputName, requirements);
+		return new HierarchyParents(outputName, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3491,9 +3497,25 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
+		final HierarchyOutputRequireConstraint[] outputRequirements = emptyHierarchyRequirementsIfNull(requirements);
 		return siblings == null ?
-				new HierarchyParents(outputName, requirements) :
-				new HierarchyParents(outputName, siblings, requirements);
+			new HierarchyParents(outputName, outputRequirements) :
+			new HierarchyParents(outputName, siblings, outputRequirements);
+	}
+
+	/**
+	 * Supplies an empty child array when the hierarchy requirements are omitted. The hierarchy constraint
+	 * constructors dereference their child array, so replacing a `null` one here makes the factory return the same
+	 * constraint it returns for no requirements.
+	 *
+	 * @param requirements the supplied child array
+	 * @return the supplied array if present, or an empty array
+	 */
+	@Nonnull
+	private static HierarchyOutputRequireConstraint[] emptyHierarchyRequirementsIfNull(
+		@Nullable HierarchyOutputRequireConstraint[] requirements
+	) {
+		return requirements == null ? new HierarchyOutputRequireConstraint[0] : requirements;
 	}
 
 	/**
@@ -11241,8 +11263,7 @@ public interface QueryConstraints {
 	@Nullable
 	static FacetSummaryOfReference facetSummaryOfReference(@Nonnull String referenceName,
 		@Nullable EntityFetchRequire... requirements) {
-		requireName(referenceName, "referenceName");
-		return new FacetSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
+		return facetSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
 	}
 
 	/**
@@ -11268,9 +11289,9 @@ public interface QueryConstraints {
 	static FacetSummaryOfReference facetSummaryOfReference(@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth, @Nullable EntityFetchRequire... requirements) {
 		requireName(referenceName, "referenceName");
-		return statisticsDepth == null ?
-			new FacetSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements) :
-			new FacetSummaryOfReference(referenceName, statisticsDepth, requirements);
+		return new FacetSummaryOfReference(
+			referenceName, statisticsDepth, requirements == null ? new EntityFetchRequire[0] : requirements
+		);
 	}
 
 	/**
@@ -13210,8 +13231,7 @@ public interface QueryConstraints {
 	@Nullable
 	static ReferenceSummaryOfReference referenceSummaryOfReference(@Nonnull String referenceName,
 		@Nullable EntityFetchRequire... requirements) {
-		requireName(referenceName, "referenceName");
-		return new ReferenceSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
+		return referenceSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
 	}
 
 	/**
@@ -13237,9 +13257,9 @@ public interface QueryConstraints {
 	static ReferenceSummaryOfReference referenceSummaryOfReference(@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth, @Nullable EntityFetchRequire... requirements) {
 		requireName(referenceName, "referenceName");
-		return statisticsDepth == null ?
-			new ReferenceSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements) :
-			new ReferenceSummaryOfReference(referenceName, statisticsDepth, requirements);
+		return new ReferenceSummaryOfReference(
+			referenceName, statisticsDepth, requirements == null ? new EntityFetchRequire[0] : requirements
+		);
 	}
 
 	/**

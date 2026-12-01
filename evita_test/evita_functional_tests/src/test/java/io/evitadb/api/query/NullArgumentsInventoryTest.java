@@ -52,6 +52,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static io.evitadb.utils.CollectionUtils.createHashMap;
@@ -66,10 +67,20 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(CONTRACT)
 @Tag(QUERY)
 class NullArgumentsInventoryTest {
-	private static final List<Method> FACTORIES = Arrays.stream(QueryConstraints.class.getDeclaredMethods())
+	/**
+	 * Every public static `QueryConstraints` method, including those returning constraint arrays, sorted so the
+	 * generated cases keep a stable order.
+	 */
+	private static final List<Method> PUBLIC_FACTORIES = Arrays.stream(QueryConstraints.class.getDeclaredMethods())
 		.filter(method -> Modifier.isPublic(method.getModifiers()) && Modifier.isStatic(method.getModifiers()))
-		.filter(method -> Constraint.class.isAssignableFrom(method.getReturnType()))
 		.sorted(Comparator.comparing(Method::toGenericString)).toList();
+	/**
+	 * The factories returning a single constraint, whose results can be compared with `equals`, checked for
+	 * applicability and reused as representative child values.
+	 */
+	private static final List<Method> FACTORIES = PUBLIC_FACTORIES.stream()
+		.filter(method -> Constraint.class.isAssignableFrom(method.getReturnType()))
+		.toList();
 	private static final Map<Class<?>, Constraint<?>> CONSTRAINT_DUMMIES = createHashMap(32);
 	/**
 	 * Scalar `String` parameters that carry a value rather than a name, so null or blank leaves the constraint out
@@ -281,6 +292,83 @@ class NullArgumentsInventoryTest {
 	@DisplayName("Child arrays")
 	class Children {
 		/**
+		 * Compares a missing child array with an empty array of the same type.
+		 *
+		 * @return cases for every public factory's child-array positions and for nullable argument combinations
+		 */
+		@Nonnull
+		@TestFactory
+		@DisplayName("A missing child array is equivalent to an empty array")
+		Stream<DynamicTest> shouldUseEmptyChildArraySemanticsWhenChildArrayIsNull() {
+			final List<DynamicTest> inventory = PUBLIC_FACTORIES.stream().flatMap(method -> {
+				final List<DynamicTest> tests = new ArrayList<>();
+				final Class<?>[] parameterTypes = method.getParameterTypes();
+				for (int i = 0; i < parameterTypes.length; i++) {
+					final int index = i;
+					final Class<?> component = parameterTypes[i].getComponentType();
+					if (component != null && Constraint.class.isAssignableFrom(component)) {
+						tests.add(DynamicTest.dynamicTest(method + " null child array at index " + index, () -> {
+							final Object[] arguments = arguments(method, 0);
+							arguments[index] = array(component);
+							final Object expected = invoke(method, arguments);
+							arguments[index] = null;
+							final Object actual = invoke(method, arguments);
+							if (expected instanceof Object[] expectedArray) {
+								assertArrayEquals(expectedArray, (Object[]) actual);
+							} else {
+								assertEquals(expected, actual);
+							}
+						}));
+					}
+				}
+				return tests.stream();
+			}).toList();
+
+			assertFalse(inventory.isEmpty(), "No public factory with a child-constraint array was found");
+
+			final HierarchyOutputRequireConstraint[] emptyHierarchy = {};
+			final EntityFetch fetch = QueryConstraints.entityFetch();
+			final HierarchySiblings siblings = QueryConstraints.siblings();
+			final HierarchyNode node = QueryConstraints.node(
+				QueryConstraints.filterBy(QueryConstraints.entityPrimaryKeyInSet(1))
+			);
+			final Stream<DynamicTest> hierarchyCases = Stream.of(
+				childArrayCase("parents with entityFetch and siblings", emptyHierarchy,
+					children -> QueryConstraints.parents("out", fetch, siblings, children)),
+				childArrayCase("parents with null siblings", emptyHierarchy,
+					children -> QueryConstraints.parents("out", fetch, null, children)),
+				childArrayCase("parents with null entityFetch", emptyHierarchy,
+					children -> QueryConstraints.parents("out", null, siblings, children)),
+				childArrayCase("parents with null entityFetch and siblings", emptyHierarchy,
+					children -> QueryConstraints.parents("out", null, null, children)),
+				childArrayCase("parents with only a null entityFetch", emptyHierarchy,
+					children -> QueryConstraints.parents("out", (EntityFetch) null, children)),
+				childArrayCase("parents with only null siblings", emptyHierarchy,
+					children -> QueryConstraints.parents("out", (HierarchySiblings) null, children)),
+				childArrayCase("fromRoot with null entityFetch", emptyHierarchy,
+					children -> QueryConstraints.fromRoot("out", null, children)),
+				childArrayCase("fromNode with null entityFetch", emptyHierarchy,
+					children -> QueryConstraints.fromNode("out", node, null, children)),
+				childArrayCase("children with null entityFetch", emptyHierarchy,
+					children -> QueryConstraints.children("out", null, children)),
+				childArrayCase("named siblings with null entityFetch", emptyHierarchy,
+					children -> QueryConstraints.siblings("out", null, children)),
+				childArrayCase("unnamed siblings with null entityFetch", emptyHierarchy,
+					children -> QueryConstraints.siblings((EntityFetch) null, children))
+			);
+			final EntityFetchRequire[] emptyFetchRequirements = {};
+			final Stream<DynamicTest> summaryCases = Stream
+				.of(FacetStatisticsDepth.COUNTS, FacetStatisticsDepth.IMPACT, null)
+				.flatMap(depth -> Stream.of(
+					childArrayCase("facetSummaryOfReference with depth " + depth, emptyFetchRequirements,
+						children -> QueryConstraints.facetSummaryOfReference("brand", depth, children)),
+					childArrayCase("referenceSummaryOfReference with depth " + depth, emptyFetchRequirements,
+						children -> QueryConstraints.referenceSummaryOfReference("brand", depth, children))
+				));
+			return Stream.concat(inventory.stream(), Stream.concat(hierarchyCases, summaryCases));
+		}
+
+		/**
 		 * Compares mixed arrays with a single usable child and rejects no valid omission.
 		 *
 		 * @return child-array cases for all public factories
@@ -341,6 +429,22 @@ class NullArgumentsInventoryTest {
 					assertTrue(result == null || result.isApplicable(), "Non-applicable container must be omitted");
 				}));
 		}
+	}
+
+	/**
+	 * Compares a factory's results while varying only the child array.
+	 *
+	 * @param name description of the other factory arguments
+	 * @param emptyChildren typed empty child array
+	 * @param factory invocation with the other arguments already supplied
+	 * @param <T> child constraint type
+	 * @return one null-versus-empty case
+	 */
+	@Nonnull
+	private static <T extends Constraint<?>> DynamicTest childArrayCase(
+		@Nonnull String name, @Nonnull T[] emptyChildren, @Nonnull Function<T[], Constraint<?>> factory
+	) {
+		return DynamicTest.dynamicTest(name, () -> assertEquals(factory.apply(emptyChildren), factory.apply(null)));
 	}
 
 	/**
