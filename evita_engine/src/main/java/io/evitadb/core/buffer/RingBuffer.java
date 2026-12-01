@@ -473,6 +473,11 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	 * This method iterates through the specified range of the workspace array and clears entries
 	 * with boundary values less than the specified boundary.
 	 *
+	 * The start index moves to the first retained entry, or past the segment when the whole segment was cleared. The
+	 * end index moves only when the whole segment was cleared and the segment ends at the end index, which leaves the
+	 * buffer empty. The tail segment of a wrapped buffer ends at the array end instead, so clearing it whole keeps the
+	 * head segment for the caller to clear next.
+	 *
 	 * @param fromIndex the starting index of the segment to clear (inclusive)
 	 * @param toIndex the ending index of the segment to clear (exclusive)
 	 * @param boundary the boundary value up to which entries should be cleared
@@ -494,7 +499,9 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 			}
 		}
 		this.startIndex = toIndex % this.workspace.length;
-		if (toIndex >= this.endIndex) {
+		// only a segment ending where the data ends leaves the buffer empty - the tail segment of a wrapped buffer
+		// ends at the array end while the head segment still holds data up to `endIndex`, which must survive
+		if (toIndex == this.endIndex) {
 			this.endIndex = this.startIndex;
 		}
 		return false;
