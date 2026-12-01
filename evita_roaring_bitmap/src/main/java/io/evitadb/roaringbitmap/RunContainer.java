@@ -297,7 +297,7 @@ public final class RunContainer extends Container implements Cloneable {
 	 */
 	private RunContainer(final int nbrruns, @Nonnull final char[] valueslength) {
 		this.nbrruns = nbrruns;
-		this.valueslength = Arrays.copyOf(valueslength, valueslength.length);
+		this.valueslength = valueslength.clone();
 	}
 
 	/**
