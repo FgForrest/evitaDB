@@ -26,6 +26,7 @@ package io.evitadb.core.transaction.conflict;
 import io.evitadb.api.requestResponse.mutation.conflict.EntityConflictKey;
 import io.evitadb.core.buffer.RingBuffer.OutsideScopeException;
 import io.evitadb.core.transaction.conflict.ConflictRingBuffer.CatalogVersionIndex;
+import io.evitadb.exception.GenericEvitaInternalError;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -37,6 +38,7 @@ import java.util.List;
 
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.TRANSACTION;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -77,6 +79,42 @@ class ConflictRingBufferTest {
 	 * eviction perturbs the effective-start boundary in those scenarios.
 	 */
 	private static final int SPACIOUS_BUFFER_SIZE = 16;
+
+	/**
+	 * Tests the capacity required to advance the oldest-element boundary on eviction.
+	 */
+	@Nested
+	@DisplayName("Construction")
+	class Construction {
+
+		/**
+		 * Verifies that a single-slot buffer fails the capacity premise.
+		 */
+		@Test
+		@DisplayName("rejects a single-slot buffer")
+		void shouldRejectSingleSlotBuffer() {
+			final GenericEvitaInternalError exception = assertThrows(
+				GenericEvitaInternalError.class,
+				() -> new ConflictRingBuffer(CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 1)
+			);
+			assertEquals(
+				"Ring buffer capacity must be at least 2 because eviction reads the next slot as the " +
+					"new oldest element.",
+				exception.getMessage()
+			);
+		}
+
+		/**
+		 * Verifies that the buffer accepts the minimum capacity.
+		 */
+		@Test
+		@DisplayName("accepts a two-slot buffer")
+		void shouldAcceptTwoSlotBuffer() {
+			assertDoesNotThrow(
+				() -> new ConflictRingBuffer(CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2)
+			);
+		}
+	}
 
 	@Nested
 	@DisplayName("Scanning since a watermark version")

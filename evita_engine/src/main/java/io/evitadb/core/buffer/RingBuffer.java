@@ -25,6 +25,7 @@ package io.evitadb.core.buffer;
 
 
 import io.evitadb.core.metric.event.system.RingBufferStatisticsEvent;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.ArrayUtils.InsertionPosition;
 import io.evitadb.utils.Assert;
@@ -45,13 +46,15 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.ToIntBiFunction;
 
+import static io.evitadb.api.configuration.EvitaConfiguration.MIN_RING_BUFFER_CAPACITY;
 import static java.util.Optional.empty;
 import static java.util.Optional.ofNullable;
 
 /**
  * A generic ring buffer implementation for storing and retrieving ordered data elements.
  * This buffer maintains a fixed-size circular array, automatically discarding the oldest
- * entries when the buffer becomes full.
+ * entries when the buffer becomes full. The capacity must be at least 2 because eviction
+ * reads the next slot as the new oldest element.
  *
  * The buffer tracks the effective start and end boundaries of the data it contains,
  * allowing clients to query for data starting from a specific watermark position.
@@ -158,13 +161,15 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	/**
 	 * Constructs a new ring buffer with the specified initial state and size.
 	 *
+	 * @param catalogName the catalog name for metrics, or `null` for a system-wide buffer
 	 * @param effectiveStart the boundary value of the oldest data element that will be stored in the buffer
 	 * @param effectiveEnd the latest boundary value defining the upper limit of data visibility
-	 * @param bufferSize the size of the ring buffer (maximum number of data elements that can be stored)
+	 * @param bufferSize the maximum number of data elements that can be stored, at least 2
 	 * @param type the class of the data elements to create a properly typed array
 	 * @param boundaryExtractor function to extract boundary values from data elements
 	 * @param boundaryWatermarkComparator comparator to compare boundary values with watermarks
 	 * @param dataWatermarkComparator comparator to compare data elements with watermarks
+	 * @throws GenericEvitaInternalError if the capacity is below the minimum
 	 */
 	protected RingBuffer(
 		@Nullable final String catalogName,
@@ -180,8 +185,9 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 		this.effectiveStart = effectiveStart;
 		this.effectiveEnd = effectiveEnd;
 		Assert.isPremiseValid(
-			bufferSize > 0,
-			"Ring buffer size must be positive number!"
+			bufferSize >= MIN_RING_BUFFER_CAPACITY,
+			"Ring buffer capacity must be at least " + MIN_RING_BUFFER_CAPACITY +
+				" because eviction reads the next slot as the new oldest element."
 		);
 		//noinspection unchecked
 		this.workspace = (DATA[]) Array.newInstance(type, bufferSize);

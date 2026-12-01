@@ -193,7 +193,7 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	 *
 	 * @param evita 			  the evita instance that this publisher is associated with
 	 * @param cdcExecutor          the executor service for handling CDC operations asynchronously
-	 * @param bufferSize           the size of the ring buffer for storing recent changes
+	 * @param bufferSize           the size of the ring buffer for storing recent changes, at least 2
 	 * @param subscriberBufferSize the size of the buffer for each subscriber
 	 */
 	public ChangeSystemCaptureSharedPublisher(

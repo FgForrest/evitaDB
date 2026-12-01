@@ -43,6 +43,7 @@ import io.evitadb.core.Evita;
 import io.evitadb.driver.EvitaClient;
 import io.evitadb.driver.config.ClientTlsOptions;
 import io.evitadb.driver.config.EvitaClientConfiguration;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.export.file.configuration.FileSystemExportOptions;
 import io.evitadb.externalApi.certificate.LoadedCertificates;
 import io.evitadb.externalApi.certificate.ServerCertificateManager;
@@ -68,6 +69,7 @@ import io.evitadb.test.TestConstants;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.CertificateUtils;
 import io.evitadb.utils.CollectionUtils.Property;
+import io.evitadb.utils.ExceptionUtils;
 import io.evitadb.utils.NetworkUtils;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
@@ -1330,6 +1332,31 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 		for (final TlsMode mode : TlsMode.values()) {
 			assertTrue(message.contains(mode.name()), message);
 		}
+	}
+
+	/**
+	 * Verifies that the server refuses a single-slot conflict ring buffer during configuration binding.
+	 *
+	 * @throws IOException if the user YAML cannot be written
+	 */
+	@Test
+	@DisplayName("Should reject a single-slot conflict ring buffer from YAML")
+	void shouldRejectSingleSlotConflictRingBufferFromYaml() throws IOException {
+		final Path configDirectory = writeUserConfiguration(
+			"""
+			name: ringBufferValidationTest
+			transaction:
+			  conflictRingBufferSize: 1
+			"""
+		);
+
+		final IllegalArgumentException exception = assertThrows(
+			IllegalArgumentException.class, () -> new EvitaServer(configDirectory, Map.of())
+		);
+		final EvitaInvalidUsageException cause = assertInstanceOf(
+			EvitaInvalidUsageException.class, ExceptionUtils.getRootCause(exception)
+		);
+		assertEquals("conflictRingBufferSize must be at least 2, got 1.", cause.getMessage());
 	}
 
 	/** An unquoted empty YAML scalar is `null`, so the endpoint inherits the shared mode instead of failing. */

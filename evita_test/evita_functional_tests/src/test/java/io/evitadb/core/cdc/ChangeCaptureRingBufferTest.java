@@ -27,7 +27,9 @@ import io.evitadb.api.requestResponse.cdc.CaptureArea;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.core.buffer.RingBuffer.OutsideScopeException;
+import io.evitadb.exception.GenericEvitaInternalError;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -55,7 +57,9 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static io.evitadb.test.TestTags.ENGINE;
@@ -78,6 +82,42 @@ class ChangeCaptureRingBufferTest {
         assertEquals(i, capture.index());
         assertEquals("entity" + i, capture.entityType());
     };
+
+	/**
+	 * Tests the capacity required to advance the oldest-element boundary on eviction.
+	 */
+	@Nested
+	@DisplayName("Construction")
+	class Construction {
+
+		/**
+		 * Verifies that a single-slot buffer fails the capacity premise.
+		 */
+		@Test
+		@DisplayName("rejects a single-slot buffer")
+		void shouldRejectSingleSlotBuffer() {
+			final GenericEvitaInternalError exception = assertThrows(
+				GenericEvitaInternalError.class,
+				() -> new ChangeCaptureRingBuffer<>(null, 1L, 0, 10L, 1, ChangeCatalogCapture.class)
+			);
+			assertEquals(
+				"Ring buffer capacity must be at least 2 because eviction reads the next slot as the " +
+					"new oldest element.",
+				exception.getMessage()
+			);
+		}
+
+		/**
+		 * Verifies that the buffer accepts the minimum capacity.
+		 */
+		@Test
+		@DisplayName("accepts a two-slot buffer")
+		void shouldAcceptTwoSlotBuffer() {
+			assertDoesNotThrow(
+				() -> new ChangeCaptureRingBuffer<>(null, 1L, 0, 10L, 2, ChangeCatalogCapture.class)
+			);
+		}
+	}
 
     /**
      * Tests a half-empty buffer scenario where the buffer is not yet full.
