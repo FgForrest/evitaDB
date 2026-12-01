@@ -664,18 +664,21 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	 * Computes the number of items present in a locked state, considering
 	 * the indices and whether the buffer has wrapped around.
 	 *
-	 * @return the total number of items present. Returns 0 if none are present,
-	 *         the difference between endIndex and startIndex if not wrapped around,
-	 *         the length of the workspace if fully wrapped, or the sum of indices
-	 *         considering the wrap-around logic.
+	 * The segments are told apart the same way the read paths tell them apart: a start index below the end index
+	 * means a single segment, even when the buffer has wrapped around - a full buffer whose newest element sits in
+	 * the last slot of the array starts at index 0 and ends at the array end with the wrap-around flag still set.
+	 *
+	 * @return the total number of items present: the difference between endIndex and startIndex when the data occupy
+	 *         a single segment, the length of the workspace when a wrapped buffer is full, the sum of both segments
+	 *         when the data wrap around the array end, and 0 when the buffer is empty
 	 */
 	private int computeItemsPresentLocked() {
-		if (!this.wrappedAround) {
-			return Math.max(0, this.endIndex - this.startIndex);
-		} else if (this.endIndex == this.startIndex) {
-			return this.workspace.length;
-		} else {
+		if (this.startIndex < this.endIndex) {
+			return this.endIndex - this.startIndex;
+		} else if (this.wrappedAround) {
 			return (this.workspace.length - this.startIndex) + this.endIndex;
+		} else {
+			return 0;
 		}
 	}
 
