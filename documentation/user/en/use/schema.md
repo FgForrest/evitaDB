@@ -473,6 +473,31 @@ catalog with the renamed attribute, load the data into it, and replace the origi
 
 </Note>
 
+<Note type="warning">
+
+<NoteTitle toggles="false">
+
+##### Renaming a sortable attribute compound or associated data changes the schema
+
+</NoteTitle>
+
+`ModifySortableAttributeCompoundSchemaNameMutation` moves the compound to its new name in the entity or reference
+schema. A rename is refused when its new name or any of its naming variants conflicts with another compound or an
+attribute of the same entity or reference. This includes inherited compounds and attributes of a reflected
+reference.
+
+A compound rename moves no data or sort indexes. When the collection contains entities, the server logs a warning.
+Ordering by the new name covers only entities written after the rename until a full reindex. To rebuild the index
+for every entity, load the data into a catalog with the renamed compound and replace the original catalog with it.
+
+`ModifyAssociatedDataSchemaNameMutation` moves the associated-data definition to its new name. A rename is refused
+when its new name or any of its naming variants conflicts with another associated-data definition in the entity.
+On a populated collection the server logs a warning. Stored values stay under the old name, which is no longer
+available in the schema. Reads using the new name return no value for those entities. To make the values available
+under the new name, load the data again with the values supplied under that name.
+
+</Note>
+
 #### Default value
 
 An attribute may have a default value defined. The value is used when a new entity is created and no value has been

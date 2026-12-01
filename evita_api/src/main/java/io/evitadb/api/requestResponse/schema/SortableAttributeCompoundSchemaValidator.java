@@ -159,8 +159,11 @@ public final class SortableAttributeCompoundSchemaValidator {
 		@Nonnull SortableAttributeCompoundSchemaMutation mutation
 	) {
 		if (mutation instanceof ModifySortableAttributeCompoundSchemaNameMutation rename) {
-			// The mutation copies the source definition to the new name and retains it under the old name.
+			// Move the origin to the new name and leave no origin for a compound created at the old name.
 			origins.put(rename.getNewName(), origins.getOrDefault(rename.getName(), rename.getName()));
+			if (!rename.getName().equals(rename.getNewName())) {
+				origins.put(rename.getName(), null);
+			}
 		} else if (mutation instanceof RemoveSortableAttributeCompoundSchemaMutation remove) {
 			origins.put(remove.getName(), null);
 		}

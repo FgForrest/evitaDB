@@ -436,6 +436,13 @@ public final class InternalEntitySchemaBuilder implements EntitySchemaBuilder, I
 		return withAssociatedData(dataName, ofType, null);
 	}
 
+	/**
+	 * Refuses a definition whose name, in any naming convention, is held by other associated data of the entity,
+	 * and a type change of associated data the entity already declares.
+	 *
+	 * @throws AssociatedDataAlreadyPresentInEntitySchemaException when a naming variant conflicts
+	 * @throws InvalidMutationException when the existing associated data has a different type
+	 */
 	@Nonnull
 	@Override
 	public EntitySchemaBuilder withAssociatedData(
@@ -466,23 +473,13 @@ public final class InternalEntitySchemaBuilder implements EntitySchemaBuilder, I
 
 		if (existingAssociatedData.map(it -> !it.equals(associatedDataSchema)).orElse(true)) {
 			ClassifierUtils.validateClassifierFormat(ClassifierType.ASSOCIATED_DATA, dataName);
-			// check the names in all naming conventions are unique in the entity schema
-			getAssociatedData()
-				.values()
-				.stream()
-				.filter(it -> !Objects.equals(it.getName(), associatedDataSchema.getName()))
-				.flatMap(it -> it.getNameVariants()
-					.entrySet()
-					.stream()
-					.filter(nameVariant -> nameVariant.getValue().equals(associatedDataSchema.getNameVariant(nameVariant.getKey())))
-					.map(nameVariant -> new AssociatedDataNamingConventionConflict(it, nameVariant.getKey(), nameVariant.getValue()))
+			InternalSchemaBuilderHelper.checkNamesAreUniqueInAllNamingConventions(
+				getAssociatedData().values().stream().filter(it -> !it.getName().equals(dataName)),
+				associatedDataSchema,
+				(it, variant) -> new AssociatedDataAlreadyPresentInEntitySchemaException(
+					it, associatedDataSchema, variant.getKey(), variant.getValue()
 				)
-				.forEach(conflict -> {
-					throw new AssociatedDataAlreadyPresentInEntitySchemaException(
-						conflict.conflictingSchema(), associatedDataSchema,
-						conflict.convention(), conflict.conflictingName()
-					);
-				});
+			);
 			this.updatedSchemaDirty = updateMutationImpact(
 				this.updatedSchemaDirty,
 				addMutations(
@@ -1157,27 +1154,6 @@ public final class InternalEntitySchemaBuilder implements EntitySchemaBuilder, I
 		} else {
 			return false;
 		}
-	}
-
-	/**
-	 * DTO for passing the identified conflict in attribute names for certain naming convention.
-	 */
-	record AttributeNamingConventionConflict(
-		@Nullable AttributeSchemaContract conflictingAttributeSchema,
-		@Nullable SortableAttributeCompoundSchemaContract conflictingCompoundSchema,
-		@Nonnull NamingConvention convention,
-		@Nonnull String conflictingName
-	) {
-	}
-
-	/**
-	 * DTO for passing the identified conflict in associated data names for certain naming convention.
-	 */
-	record AssociatedDataNamingConventionConflict(
-		@Nonnull AssociatedDataSchemaContract conflictingSchema,
-		@Nonnull NamingConvention convention,
-		@Nonnull String conflictingName
-	) {
 	}
 
 	/**
