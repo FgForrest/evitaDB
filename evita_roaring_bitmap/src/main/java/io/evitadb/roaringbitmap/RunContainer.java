@@ -916,21 +916,41 @@ public final class RunContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Tests membership of a single value by binary search over the run starts, `O(log nbrruns)`.
+	 * Tests membership of a single value by bisecting the run starts and scanning the last few runs
+	 * linearly, `O(log nbrruns)`.
 	 */
 	@Override
 	public boolean contains(final char x) {
-		int index = unsignedInterleavedBinarySearch(this.valueslength, 0, this.nbrruns, x);
-		if (index >= 0) {
-			return true;
+		return contains(this.valueslength, this.nbrruns, x);
+	}
+
+	/**
+	 * Checks whether runs stored as interleaved `(start, length)` pairs contain `x`. Finds the last run
+	 * starting at or before `x` (or run 0) by a branchless bisection down to 16 candidates and a linear
+	 * scan, then settles membership with a single unsigned range check.
+	 *
+	 * @param valueslength the runs: start of run `i` at `2i`, its length at `2i + 1`
+	 * @param nbrruns      number of runs
+	 * @param x            container-local value to look for
+	 * @return whether one of the runs contains `x`
+	 */
+	private static boolean contains(@Nonnull final char[] valueslength, final int nbrruns, final char x) {
+		if (nbrruns == 0) {
+			return false;
 		}
-		index = -index - 2; // points to preceding value, possibly -1
-		if (index != -1) { // possible match
-			int offset = x - getValue(index);
-			int le = getLength(index);
-			return offset <= le;
+		int base = 0;
+		int n = nbrruns;
+		while (n > 16) {
+			final int half = n >>> 1;
+			base = (valueslength[2 * (base + half)] <= x) ? base + half : base;
+			n -= half;
 		}
-		return false;
+		final int last = base + n - 1;
+		while (base < last && valueslength[2 * base + 2] <= x) {
+			base++;
+		}
+		// if x precedes the run, the difference is negative and fails the unsigned test
+		return Integer.compareUnsigned(x - valueslength[2 * base], valueslength[2 * base + 1]) <= 0;
 	}
 
 	/**

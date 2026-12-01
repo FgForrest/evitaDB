@@ -625,6 +625,34 @@ public final class Util {
 	}
 
 	/**
+	 * Looks for `k` in the sorted range `array[0..end)` and returns its index, or `-1` if it is absent.
+	 * Tuned for membership queries rather than insertion: a plain lower-bound search with no early exit
+	 * on equality (rarely taken, and an extra branch per step), finished by a linear scan of at most 32
+	 * elements. `char` compares unsigned, so the order matches {@link #unsignedBinarySearch}.
+	 *
+	 * @param array array sorted in unsigned-ascending order
+	 * @param end   index one past the last of the search range (exclusive)
+	 * @param k     value to look for
+	 * @return the index of `k`, or `-1` when absent
+	 */
+	static int searchForContains(@Nonnull final char[] array, final int end, final char k) {
+		int low = 0;
+		int high = end;
+		while (high - low > 32) {
+			final int middle = (low + high) >>> 1;
+			if (array[middle] < k) {
+				low = middle + 1;
+			} else {
+				high = middle;
+			}
+		}
+		while (low < high && array[low] < k) {
+			low++;
+		}
+		return (low < end && array[low] == k) ? low : -1;
+	}
+
+	/**
 	 * Unsigned binary search for `k` in the sorted range `array[begin..end)`. Values are compared as
 	 * unsigned 16-bit integers. Delegates to {@link #hybridUnsignedBinarySearch} or
 	 * {@link #branchyUnsignedBinarySearch} depending on {@link #USE_HYBRID_BINSEARCH}.
