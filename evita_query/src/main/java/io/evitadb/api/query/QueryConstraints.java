@@ -14324,34 +14324,56 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Enables detailed query execution profiling, capturing a hierarchical breakdown of all processing phases, their timings, and arguments. Telemetry is included only when explicitly requested, as it adds overhead; use it for debugging or profiling, not in production hot paths. The response includes a tree of operations, their durations, and phase-specific details to help diagnose performance bottlenecks.
+	 * Includes the `queryTelemetry` require constraint in a query, instructing the engine to gather and expose detailed execution metrics for all query phases. This enables profiling and diagnosis of slow queries, but adds overhead and should be used only when needed.
 	 *
-	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/debug#query-telemetry)
+	 * ```evitaql
+	 * queryTelemetry()
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#query-telemetry)
 	 *
 	 * @see io.evitadb.api.query.require.QueryTelemetry
 	 */
-	@SourceHash("ab12bc4a4c1081e5637274c937072740")
+	@SourceHash("2bc719cb1666c6041744d490b6f7512a")
 	@Nonnull
 	static QueryTelemetry queryTelemetry() {
 		return new QueryTelemetry();
 	}
 
 	/**
-	 * Enables detailed query execution profiling, returning a hierarchical breakdown of all phases (planning, filtering, etc.) with timing, arguments, and sub-steps in the extra-results. Use for debugging or profiling; incurs overhead and is never implicit. Pass `PLAN` to also include the internal formula tree and planner decisions. Not recommended for production hot paths.
+	 * Creates a `queryTelemetry` constraint that instructs the engine to collect detailed query execution metrics, optionally including additional telemetry parts via child constraints (e.g., `plan()`). Use this only for debugging or profiling, as it incurs overhead.
 	 *
 	 * ```evitaql
-	 * queryTelemetry()
-	 * queryTelemetry(PLAN)
+	 * queryTelemetry(plan())
 	 * ```
 	 *
-	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/debug#query-telemetry)
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#query-telemetry)
 	 *
 	 * @see io.evitadb.api.query.require.QueryTelemetry
 	 */
-	@SourceHash("234e4a08ed8de25067a80055336175e5")
+	@SourceHash("95252900d78c9be2485eb6e459b4fc10")
 	@Nonnull
-	static QueryTelemetry queryTelemetry(@Nullable QueryTelemetryContent content) {
-		return new QueryTelemetry(content);
+	static QueryTelemetry queryTelemetry(@Nullable QueryTelemetryRequireConstraint... requirements) {
+		return new QueryTelemetry(requirements);
+	}
+
+	/**
+	 * Creates a `plan` constraint that, when used as a direct child of `queryTelemetry`, requests the query's formula plan—detailing the planner's decision structure, estimated and actual costs, and all considered alternatives—at the cost of extra profiling overhead. Use to analyze *why* the query executed as it did; note that enabling this changes the reported timings and should be run separately from performance measurements.
+	 *
+	 * ```evitaql
+	 * queryTelemetry(
+	 *    plan()
+	 * )
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#the-formula-plan)
+	 *
+	 * @see io.evitadb.api.query.require.QueryTelemetryPlan
+	 */
+	@SourceHash("1d387ec88402e253321edba6366fd5cf")
+	@Nonnull
+	static QueryTelemetryPlan plan() {
+		return new QueryTelemetryPlan();
 	}
 
 	/**

@@ -119,7 +119,7 @@ public interface FormulaPlanDescriptor {
 		.name("FormulaPlan")
 		.description("""
 			Single node of the formula plan the query engine built, describing what the engine computed rather than
-			how long it took. Returned only when the query asked for it with `queryTelemetry(PLAN)`.
+			how long it took. Returned only when the query asked for it with `queryTelemetry(plan())`.
 			""")
 		.staticProperties(
 			List.of(ID, REF_TO, HASH, DESCRIPTION, ESTIMATED_COST, ACTUAL_COST, RESULT_COUNT, CHILDREN)

@@ -49,6 +49,7 @@ import io.evitadb.api.query.require.HierarchySiblings;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ConstraintKeyBuilder;
+import io.evitadb.externalApi.api.catalog.dataApi.constraint.ConstraintProcessingUtils;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.DataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.DataLocatorResolver;
 import io.evitadb.externalApi.api.catalog.dataApi.resolver.constraint.ConstraintDescriptorResolver.ParsedConstraintDescriptor;
@@ -393,6 +394,12 @@ public abstract class ConstraintResolver<C extends Constraint<?>> {
 		if (valueStructure == ConstraintValueStructure.NONE &&
 			!parsedConstraintDescriptor.constraintDescriptor().creator().hasClassifierParameter()) {
 			return resolveNoneParameter(parsedConstraintDescriptor, value) ? new ArrayList<>(0) : null;
+		}
+		final ConstraintCreator creator = parsedConstraintDescriptor.constraintDescriptor().creator();
+		if (Boolean.FALSE.equals(value) && ConstraintProcessingUtils.isContainerWithOptionalChildren(creator)) {
+			// the boolean form of a container that is complete without children: `false` leaves the constraint out,
+			// exactly as it does for a constraint without parameters (`true` resolves to no children further down)
+			return null;
 		}
 
 		final List<Object> instantiationArgs = new LinkedList<>();
