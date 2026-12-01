@@ -103,7 +103,27 @@ public class CertificateService {
 		this.certificatesLoader = new CertificatesLoader(apiOptions, allowedClientCertificatePaths, getCertificateFactory(), certificatePath);
 		this.loadedCertificates.set(this.certificatesLoader.reinitialize());
 		if (shouldStartCertificateChangedWatcher) {
-			serviceExecutor.scheduleAtFixedRate(this::reloadCertificatesIfAnyModified, 0, 1, TimeUnit.MINUTES);
+			serviceExecutor.scheduleAtFixedRate(this::reloadCertificatesOnSchedule, 0, 1, TimeUnit.MINUTES);
+		}
+	}
+
+	/**
+	 * Body of the periodic certificate check. A fixed-rate timer suppresses every later run once a run throws, so a
+	 * failed reload - a key that is missing or cannot be parsed for a moment, the certificate folder swapped out
+	 * during a rotation - would stop the check for good and leave the server presenting the old certificate until it
+	 * expires. The failure is therefore logged and absorbed here. The modification time is recorded only after a
+	 * successful reload, so the next check retries it by itself.
+	 */
+	private void reloadCertificatesOnSchedule() {
+		try {
+			reloadCertificatesIfAnyModified();
+		} catch (RuntimeException e) {
+			// absorbed, because a run that throws suppresses every later run of the fixed-rate timer
+			log.error(
+				"Reloading certificates failed; the previously loaded certificates stay in use and the reload is " +
+					"retried on the next check.",
+				e
+			);
 		}
 	}
 

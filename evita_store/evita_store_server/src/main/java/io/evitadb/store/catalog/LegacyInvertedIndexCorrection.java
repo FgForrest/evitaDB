@@ -90,6 +90,7 @@ final class LegacyInvertedIndexCorrection {
 		}
 		final List<PersistedBucket> flattened = new ArrayList<>(bucketCount);
 		boolean changed = false;
+		boolean clampedTemporalKeys = false;
 		boolean inverted = false;
 		boolean storedOrderBroken = false;
 		Serializable previous = null;
@@ -101,8 +102,13 @@ final class LegacyInvertedIndexCorrection {
 			);
 			for (int j = 0; j < pages[i].length; j++) {
 				final ValueToRecord bucket = pages[i][j];
-				final Serializable key = normalizer.apply(bucket.getValue());
-				changed |= !Objects.equals(key, bucket.getValue());
+				final Serializable storedKey = bucket.getValue();
+				final Serializable key = normalizer.apply(storedKey);
+				final boolean keyChanged = !Objects.equals(key, storedKey);
+				changed |= keyChanged;
+				if (keyChanged && !clampedTemporalKeys) {
+					clampedTemporalKeys = LegacyOwnerSortIndexCorrection.clampToSupportedWindow(storedKey) != storedKey;
+				}
 				if (previous != null) {
 					final int comparison = comparator.compare(previous, key);
 					changed |= comparison == 0;
@@ -170,7 +176,8 @@ final class LegacyInvertedIndexCorrection {
 			count++;
 		}
 		return new CorrectedBuckets(
-			Arrays.copyOf(corrected, count), correctedIds == null ? null : Arrays.copyOf(correctedIds, count)
+			Arrays.copyOf(corrected, count), correctedIds == null ? null : Arrays.copyOf(correctedIds, count),
+			clampedTemporalKeys
 		);
 	}
 
@@ -199,8 +206,11 @@ final class LegacyInvertedIndexCorrection {
 	 *
 	 * @param pages canonical buckets chunked no larger than the persisted pages
 	 * @param valueIds surviving ids aligned with the corrected pages, or `null` when absent
+	 * @param clampedTemporalKeys whether a stored date-time key moved to the supported-window boundary
 	 */
-	record CorrectedBuckets(@Nonnull ValueToRecord[][] pages, @Nullable int[][] valueIds) {
+	record CorrectedBuckets(
+		@Nonnull ValueToRecord[][] pages, @Nullable int[][] valueIds, boolean clampedTemporalKeys
+	) {
 	}
 
 	/**

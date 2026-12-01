@@ -476,8 +476,26 @@ public abstract sealed class SortIndex
 	}
 
 	/**
-	 * Restores a sort owner or view, taking persisted keys verbatim and binding the function for future raw input.
-	 * A slim view borrows the shared tree; an owner rebuilds its value blocks from the persisted arrays.
+	 * Rehydrates a sort index from its persisted state in **owner** or **view** mode. When `sharedSupplier` resolves a
+	 * shared tree the persisted `sortedRecordValues` / `cardinalities` are IGNORED (the slim part omits them) and a
+	 * {@link SortIndexView} is built; otherwise an {@link OwnerSortIndex} is rebuilt from the persisted arrays.
+	 * `sortedRecords` is always taken as-is, and so are the persisted values - nothing here normalizes a raw temporal
+	 * value an owner part of 2026.2 or an older release stored, nor re-sorts the localized texts or locales such a
+	 * release ordered by the bare collator or the language tag: the storage migration to protocol 9 rewrites every
+	 * such part before a catalog of that release loads. A catalog that reaches the load path with such a part
+	 * otherwise - only a development build of 2026.3 writes one - is not supported, and its values are read as they are
+	 * stored.
+	 *
+	 * @param keyNormalizer        the owner-resolved function for future raw keys
+	 * @param comparatorBase       one descriptor per element (a single entry for plain attributes)
+	 * @param referenceKey         owning reference discriminator, or `null` for the global index
+	 * @param attributeIndexKey    identifies the indexed attribute / compound
+	 * @param indexedDecimalPlaces decimal-places scale used to encode `BigDecimal` values (0 for other types)
+	 * @param sortedRecords        record ids ordered by their associated values, blocked per value
+	 * @param sortedRecordValues   the naturally sorted distinct values (ignored in view mode)
+	 * @param cardinalities        counts for values shared by more than one record (ignored in view mode)
+	 * @param sharedSupplier       parent-bound supplier of the shared tree (view mode) or `null` (owner mode)
+	 * @return a rehydrated {@link OwnerSortIndex} or {@link SortIndexView}
 	 */
 	@Nonnull
 	public static SortIndex create(

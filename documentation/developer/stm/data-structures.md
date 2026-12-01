@@ -19,8 +19,8 @@ diff strategy, and its commit behaviour.
 
 | Depth       | Meaning                                                                           | Examples                                                   |
 |-------------|-----------------------------------------------------------------------------------|------------------------------------------------------------|
-| **Shallow** | The diff captures changes to the structure itself (inserts, removals, reorderings). On commit, a new container is created with the merged data. Contained elements are plain values (primitives, strings, etc.) and are not recursively merged. | `TransactionalIntArray`, `TransactionalBitmap`, `TransactionalBoolean`, `TransactionalReference`, `TransactionalSet` (when elements are plain values) |
-| **Deep**    | The structure may contain nested `TransactionalLayerProducer` values. On commit, the container iterates its entries and calls `getStateCopyWithCommittedChanges` on each nested producer. The committed copy contains the recursively merged children. | `TransactionalMap` (when configured with a producer value type), `TransactionalComplexObjArray`, `TransactionalList` (when elements are producers) |
+| **Shallow** | The diff captures changes to the structure itself (inserts, removals, reorderings). On commit, a new container is created with the merged data. Contained elements are plain values (primitives, strings, etc.) and are not recursively merged. | `TransactionalIntArray`, `TransactionalBitmap`, `TransactionalBoolean`, `TransactionalReference`, `TransactionalSet` |
+| **Deep** | Commits nested producers recursively. | `TransactionalMap` with producer values |
 
 ---
 
@@ -38,23 +38,12 @@ Ordered (sorted, ascending) array of unique `int` values.
 - Maintains a memoized merged `int[]` that is recomputed lazily on the first read after a write.
 
 **Optimised read-through methods** (operate on the diff without materialising the merged array):
-- `indexOf(int)`, `contains(int)`, `length()`
+- `contains(int)`, `getLength()` and `isEmpty()`
 
 **Commit:** Returns `layer.getMergedArray()` -- a new `int[]` combining original and diff.
 
-**Non-transactional fallback:** When no transaction is active, mutations (e.g. `addRecordId`) modify
-the delegate `int[]` directly.
-
----
-
-### TransactionalObjArray\<T extends Comparable\<T\>\>
-
-**Implements:** `TransactionalLayerProducer<ObjArrayChanges<T>, T[]>`
-
-Generic version of `TransactionalIntArray` for `Comparable` objects. Uses a `Comparator<T>` to maintain
-sorted order.
-
-**Diff layer (`ObjArrayChanges<T>`):** Same positional insert/remove strategy as `IntArrayChanges`.
+**Non-transactional fallback:** When no transaction is active, `add(int)` and `remove(int)` apply changes
+to the delegate by replacing its `int[]`.
 
 ---
 
@@ -62,17 +51,17 @@ sorted order.
 
 **Implements:** `TransactionalLayerProducer<Void, TransactionalUnorderedIntArray>`
 
-Unordered `int` array that allows duplicate values and position-based insertion.
+Unordered `int` array of distinct values that supports position-based insertion.
 
 **Key operations:**
 - `add(previousRecordId, recordId)` -- insert after a specific element.
 - `addOnIndex(index, recordId)` -- positional insertion.
-- `removeRange(startIndex, endIndex)`.
-- Optimised read-through: `indexOf`, `contains`, `length`.
+- `remove(recordId)` -- remove a single record by id.
+- Optimised read-through: `indexOf`, `contains`, `getLength`.
 
 **No own diff layer (composite façade).** The array is a thin façade over two transactional B+ trees,
 each of which carries its own transactional layer (so the façade itself produces a `Void` diff and
-delegates). This keeps every operation -- positional insert, removal range, and `indexOf` -- at
+delegates). This keeps every operation -- positional insert, single-record removal, and `indexOf` -- at
 `O(log N)` without a hand-maintained positional diff:
 
 - a **position tree** (`UnorderedLookupTree`, an order-statistic tree) holding the elements in
@@ -115,23 +104,24 @@ Transactional wrapper for a single object reference (backed by `AtomicReference<
 
 **Implements:** `TransactionalLayerProducer<BitmapChanges, Bitmap>`
 
-Transactional wrapper for `RoaringBitmap` -- a compressed bitset of unique integers.
+Transactional wrapper for `PersistentRoaringBitmap` -- a compressed bitset of unique integers.
 
 **Diff layer (`BitmapChanges`):**
-- `insertions: RoaringBitmap` -- bits added in the transaction.
-- `removals: RoaringBitmap` -- bits removed in the transaction.
-- `memoizedMergedBitmap` -- cached merge result, invalidated on each write.
+- `insertions: PersistentRoaringBitmap` -- bits added in the transaction.
+- `removals: PersistentRoaringBitmap` -- bits removed in the transaction.
+- `memoizedMergedBitmap` -- cached merge result, invalidated when the diff changes.
 
 **Merge formula:**
 ```
 merged = (original OR insertions) AND_NOT removals
 ```
 
-**Performance note:** Merging clones the original `RoaringBitmap` internally, which is suboptimal.
-The `RoaringBitmap` library does not provide an immutable variant, so the entire bitmap is cloned
-during merge. Results are cached until the next write operation.
+**Performance note:** An empty diff returns the original bitmap. For a non-empty diff, the vendored
+copy-on-write `PersistentRoaringBitmap` combines the original bitmap and the insertions with `or`,
+then applies the removals with `andNot`. These operations share unchanged containers and build
+new containers where their container keys overlap. The result is run-optimized before it is cached.
 
-**Commit:** Returns a new `BaseBitmap` wrapping the merged `RoaringBitmap`.
+**Commit:** Returns a new `BaseBitmap` wrapping the merged `PersistentRoaringBitmap` when a diff layer exists. A commit without a layer returns the original bitmap.
 
 ---
 
@@ -179,61 +169,10 @@ When `valueType` is `null`, the map is "shallow" -- values are treated as plain 
 Transactional wrapper for `java.util.Set`.
 
 **Diff layer (`SetChanges<K>`):**
-- Added keys (newly inserted).
-- Removed keys (deleted from original).
+- Added keys are absent from the delegate.
+- Removed keys are members of the delegate. Adding one of these keys back cancels its pending removal.
 
-**Iterator:** Merges created keys with original keys minus removed keys.
-
----
-
-### TransactionalList\<V\>
-
-**Implements:** `TransactionalLayerCreator<ListChanges<V>>` AND `TransactionalLayerProducer<ListChanges<V>, List<V>>`
-
-Transactional wrapper for `java.util.List`.
-
-**Diff layer (`ListChanges<V>`):**
-- `removedItems: TreeSet<Integer>` -- removed indices.
-- `addedItems: TreeMap<Integer, V>` -- inserted items by adjusted index.
-
-**Index adjustment:** When an item is inserted or removed, all subsequent indices in the diff are
-incremented or decremented. Add/remove-first is O(N) due to this adjustment.
-
-**Deep transactionality:** During commit, if a value is a `TransactionalLayerProducer`, it is
-recursively merged.
-
----
-
-## Complex array
-
-### TransactionalComplexObjArray\<T\>
-
-**Implements:** `TransactionalLayerProducer<ComplexObjArrayChanges<T>, T[]>`
-
-Where `T extends TransactionalObject<T, ?> & Comparable<T>`.
-
-This array stores objects that are themselves transactional and supports partial updates via
-producer/reducer callbacks.
-
-**Construction parameters:**
-- `BiConsumer<T, T> producer` -- merges two containers into one (e.g. combines record-id sets).
-- `BiConsumer<T, T> reducer` -- subtracts one container from another.
-- `Predicate<T> obsoleteChecker` -- returns true if a container is empty after reduction (should be
-  removed).
-
-**Example:** Inserting two items with the same key `"a"` merges their payloads:
-
-```
-insert("a", [1, 2])
-insert("a", [3, 4])
-→ result: "a" → [1, 2, 3, 4]
-```
-
-**Nested commit:** If contained objects are `TransactionalLayerProducer` instances, the commit
-recursively calls `createCopyWithMergedTransactionalMemory` on each.
-
-**Performance caveat:** Unlike simpler arrays, `indexOf` and `length` require materialising the merged
-array because the producer/reducer logic makes positional reasoning impossible on the diff alone.
+**Iterator:** Yields created keys first, followed by delegate keys still present in the transactional set.
 
 ---
 
@@ -282,7 +221,6 @@ fine-grained transactional structure within the tree.
 | Class                          | Diff layer type          | Deep? | Commit produces            |
 |--------------------------------|--------------------------|-------|----------------------------|
 | `TransactionalIntArray`        | `IntArrayChanges`        | No    | `int[]`                    |
-| `TransactionalObjArray<T>`     | `ObjArrayChanges<T>`     | No    | `T[]`                      |
 | `TransactionalUnorderedIntArray` | `Void` (composite façade) | Yes (via trees) | `TransactionalUnorderedIntArray` |
 | `TransactionalBoolean`         | `BooleanChanges`         | No    | `Boolean`                  |
 | `TransactionalReference<T>`    | `ReferenceChanges<T>`    | No    | `Optional<T>`              |
@@ -290,8 +228,6 @@ fine-grained transactional structure within the tree.
 | `TransactionalMap<K,V>`        | `MapChanges<K,V>`        | Conditional | `Map<K,V>`            |
 | `PersistentTransactionalMap<K,V>` | `MapChanges<K,V>`     | Conditional | `Map<K,V>` (ChampMap-backed) |
 | `TransactionalSet<K>`          | `SetChanges<K>`          | No    | `Set<K>`                   |
-| `TransactionalList<V>`         | `ListChanges<V>`         | Conditional | `List<V>`             |
-| `TransactionalComplexObjArray<T>` | `ComplexObjArrayChanges<T>` | Yes | `T[]`                  |
 | `TransactionalBucketBPlusTree<K>` | `Void`                | Yes (via Ref) | `TransactionalBucketBPlusTree<K>` |
 | `TransactionalLongBPlusTree<V>` | `Void`                  | Yes (via Ref) | `TransactionalLongBPlusTree<V>` |
 | `TransactionalObjectBPlusTree<K,V>` | `Void`              | Yes (via Ref) | `TransactionalObjectBPlusTree<K,V>` |

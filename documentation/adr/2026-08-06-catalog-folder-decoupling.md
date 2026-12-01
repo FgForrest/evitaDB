@@ -1,7 +1,7 @@
 ---
 title: Bind catalogs to opaque folder tokens, and make rename and replace a pointer swap
 date: 2026-08-06
-updated: 2026-11-06 06:51
+updated: 2026-11-30 10:55
 status: partially-implemented
 kind: refactor
 issues: [649]
@@ -9,7 +9,7 @@ prs: []
 areas: [evita_engine/src/main/java/io/evitadb/core/engine, evita_engine/src/main/java/io/evitadb/core/session, evita_engine/src/main/java/io/evitadb/spi/store/engine, evita_engine/src/main/java/io/evitadb/core/transaction/engine/operators, evita_store/evita_store_server/src/main/java/io/evitadb/store/catalog, evita_store/evita_store_server/src/main/java/io/evitadb/store/engine]
 supersedes: []
 superseded-by: []
-relates: [2026-09-12-restore-catalog-to-earlier-version, 2026-10-08-cdc-resume-position-carries-catalog-identity, 2026-11-06-catalog-handover-waits-for-commit-pipeline]
+relates: [2026-09-12-restore-catalog-to-earlier-version, 2026-10-08-cdc-resume-position-carries-catalog-identity, 2026-11-06-catalog-handover-waits-for-commit-pipeline, 2026-11-30-engine-global-catalog-folder-generation]
 ---
 
 # Bind catalogs to opaque folder tokens, and make rename and replace a pointer swap
@@ -132,6 +132,14 @@ ergonomics the absolute path used to provide.
 | A fresh `catalogId` is minted whenever a catalog is materialised from copied bytes | A duplicate is a new lineage; carrying the source's id leaves the two indistinguishable by the field clients use to decide whether a cached view still holds | same method, driven by `.restored` |
 | `getCatalogStoragePath()` is **removed** from the public API rather than left returning a blank, and `getCause()`'s `BiFunction<String, Path, …>` changes with it — an accepted breaking change, labelled and shipped in one release | Under a token binding the engine cannot honestly populate a path, and a permanently-blank field is documentation-backed misinformation — worse than an absent one, because clients keep reading it. Zero callers were found outside the API files and one test, so the break is nominal; splitting it across releases would make clients absorb two | `CatalogContract`, `EvitaContract`, `UnusableCatalogDescriptor` |
 | Backups emit the canonical suffix-free, prefix-free shape | A backup zip is how a catalog travels between instances, so it must not carry one instance's folder generation into another | `BackupTask`, `FullBackupTask` |
+
+**Superseded in part (2026-11-30)** by `2026-11-30-engine-global-catalog-folder-generation`, for the two generation
+rows of this table:
+
+- Generations come from one engine-wide counter in `CatalogFolderContext`, still burned per attempt, instead of a
+  per-name `SequenceService`.
+- Boot seeds it from every binding and tombstone token of the engine state plus the disk scan. The persisted peaks
+  are removed.
 
 ## Rejected outright
 
@@ -438,7 +446,10 @@ ergonomics the absolute path used to provide.
   classifies as unclaimed: reported, never touched, recoverable by renaming it back to a suffix-free
   name. This is the same window `completeFolder` opens for create and restore. Closing it needs a
   rebind engine mutation.
-- **The persisted generation peaks are never written.** `EngineState.generationPeaks()` is read at boot, carried
+- **Superseded (2026-11-30)** by `2026-11-30-engine-global-catalog-folder-generation`: the peaks and
+  `CatalogGenerationPeak` are removed. The case they were meant for, a token the disk scan cannot see, is now
+  covered by seeding from the engine state's own tokens. The text below is kept as history.
+  **The persisted generation peaks are never written.** `EngineState.generationPeaks()` is read at boot, carried
   through the builder and serialized, but no production path constructs a `CatalogGenerationPeak`. So the
   two-term boot seed runs on one term: the disk scan. That covers the ordinary case, and leaves uncovered the
   one the peaks exist for — a generation burned against a name the filesystem then reports as absent (an
@@ -741,7 +752,11 @@ ergonomics the absolute path used to provide.
     rather than inferred: a parked task really is `WAITING_FOR_PRECONDITION`, because `registerWaitingTask`
     never calls `transitionToIssued` and `simplifiedState()` keys off a null `issued`. Raised as **#1415** —
     it is a live bug of its own and did not belong in a quiet fix buried here.
-- **The generation sequences are reclaimed at the tombstone drain** — this was carried here as an open
+- **Superseded (2026-11-30).** The retirement described here was first removed by
+  `2026-09-12-restore-catalog-to-earlier-version`, and the per-name map itself is gone since
+  `2026-11-30-engine-global-catalog-folder-generation`. `EngineTransactionManager#retireGenerationSequences` no
+  longer exists. The text below is kept as history.
+  **The generation sequences are reclaimed at the tombstone drain** — this was carried here as an open
   follow-up and is now closed. `SequenceService`'s maps are append-only, so the engine-scoped
   `catalogGenerationSequences` used to retain one `SequenceKey` and one `AtomicInteger` for **every distinct
   catalog name ever materialised**, for the life of the process. Nothing behaved wrongly; it was pure

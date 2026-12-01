@@ -193,9 +193,8 @@ private static final long serialVersionUID = 0L;
    * <pre>
    * Total size of the complete backup file (bytes), as expected once all chunks have been
    * received; sent with every chunk. Once the bytes received so far reach exactly this size, the
-   * restore starts automatically. If more bytes are received than this, the server still returns
-   * a normal response for that (final) chunk and only afterwards discards the partial upload - an
-   * overshoot is not guaranteed to surface to the client as an error, so do not exceed it.
+   * restore starts automatically. If more bytes are received than this, the server discards the
+   * partial upload, cancels its restore task and answers the chunk with an error.
    * </pre>
    *
    * <code>int64 totalSizeInBytes = 4;</code>
@@ -204,6 +203,68 @@ private static final long serialVersionUID = 0L;
   @java.lang.Override
   public long getTotalSizeInBytes() {
     return totalSizeInBytes_;
+  }
+
+  public static final int OFFSET_FIELD_NUMBER = 5;
+  private com.google.protobuf.Int64Value offset_;
+  /**
+   * <pre>
+   * Position within the backup file (bytes, 0-based) at which this chunk starts.
+   *
+   * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+   * clients that predate this field. If set, the server appends the chunk only when the offset
+   * equals the number of bytes received so far; a chunk that ends within the bytes already
+   * received is acknowledged without being written again, so repeating a chunk whose response was
+   * lost is safe; any other offset is refused with an error stating how many bytes were received.
+   * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+   * already started only reports the state of the restore task.
+   * </pre>
+   *
+   * <code>.google.protobuf.Int64Value offset = 5;</code>
+   * @return Whether the offset field is set.
+   */
+  @java.lang.Override
+  public boolean hasOffset() {
+    return ((bitField0_ & 0x00000002) != 0);
+  }
+  /**
+   * <pre>
+   * Position within the backup file (bytes, 0-based) at which this chunk starts.
+   *
+   * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+   * clients that predate this field. If set, the server appends the chunk only when the offset
+   * equals the number of bytes received so far; a chunk that ends within the bytes already
+   * received is acknowledged without being written again, so repeating a chunk whose response was
+   * lost is safe; any other offset is refused with an error stating how many bytes were received.
+   * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+   * already started only reports the state of the restore task.
+   * </pre>
+   *
+   * <code>.google.protobuf.Int64Value offset = 5;</code>
+   * @return The offset.
+   */
+  @java.lang.Override
+  public com.google.protobuf.Int64Value getOffset() {
+    return offset_ == null ? com.google.protobuf.Int64Value.getDefaultInstance() : offset_;
+  }
+  /**
+   * <pre>
+   * Position within the backup file (bytes, 0-based) at which this chunk starts.
+   *
+   * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+   * clients that predate this field. If set, the server appends the chunk only when the offset
+   * equals the number of bytes received so far; a chunk that ends within the bytes already
+   * received is acknowledged without being written again, so repeating a chunk whose response was
+   * lost is safe; any other offset is refused with an error stating how many bytes were received.
+   * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+   * already started only reports the state of the restore task.
+   * </pre>
+   *
+   * <code>.google.protobuf.Int64Value offset = 5;</code>
+   */
+  @java.lang.Override
+  public com.google.protobuf.Int64ValueOrBuilder getOffsetOrBuilder() {
+    return offset_ == null ? com.google.protobuf.Int64Value.getDefaultInstance() : offset_;
   }
 
   private byte memoizedIsInitialized = -1;
@@ -232,6 +293,9 @@ private static final long serialVersionUID = 0L;
     if (totalSizeInBytes_ != 0L) {
       output.writeInt64(4, totalSizeInBytes_);
     }
+    if (((bitField0_ & 0x00000002) != 0)) {
+      output.writeMessage(5, getOffset());
+    }
     getUnknownFields().writeTo(output);
   }
 
@@ -255,6 +319,10 @@ private static final long serialVersionUID = 0L;
     if (totalSizeInBytes_ != 0L) {
       size += com.google.protobuf.CodedOutputStream
         .computeInt64Size(4, totalSizeInBytes_);
+    }
+    if (((bitField0_ & 0x00000002) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(5, getOffset());
     }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
@@ -282,6 +350,11 @@ private static final long serialVersionUID = 0L;
     }
     if (getTotalSizeInBytes()
         != other.getTotalSizeInBytes()) return false;
+    if (hasOffset() != other.hasOffset()) return false;
+    if (hasOffset()) {
+      if (!getOffset()
+          .equals(other.getOffset())) return false;
+    }
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -304,6 +377,10 @@ private static final long serialVersionUID = 0L;
     hash = (37 * hash) + TOTALSIZEINBYTES_FIELD_NUMBER;
     hash = (53 * hash) + com.google.protobuf.Internal.hashLong(
         getTotalSizeInBytes());
+    if (hasOffset()) {
+      hash = (37 * hash) + OFFSET_FIELD_NUMBER;
+      hash = (53 * hash) + getOffset().hashCode();
+    }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
     return hash;
@@ -442,6 +519,7 @@ private static final long serialVersionUID = 0L;
       if (com.google.protobuf.GeneratedMessageV3
               .alwaysUseFieldBuilders) {
         getFileIdFieldBuilder();
+        getOffsetFieldBuilder();
       }
     }
     @java.lang.Override
@@ -456,6 +534,11 @@ private static final long serialVersionUID = 0L;
         fileIdBuilder_ = null;
       }
       totalSizeInBytes_ = 0L;
+      offset_ = null;
+      if (offsetBuilder_ != null) {
+        offsetBuilder_.dispose();
+        offsetBuilder_ = null;
+      }
       return this;
     }
 
@@ -504,6 +587,12 @@ private static final long serialVersionUID = 0L;
       }
       if (((from_bitField0_ & 0x00000008) != 0)) {
         result.totalSizeInBytes_ = totalSizeInBytes_;
+      }
+      if (((from_bitField0_ & 0x00000010) != 0)) {
+        result.offset_ = offsetBuilder_ == null
+            ? offset_
+            : offsetBuilder_.build();
+        to_bitField0_ |= 0x00000002;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -566,6 +655,9 @@ private static final long serialVersionUID = 0L;
       if (other.getTotalSizeInBytes() != 0L) {
         setTotalSizeInBytes(other.getTotalSizeInBytes());
       }
+      if (other.hasOffset()) {
+        mergeOffset(other.getOffset());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -614,6 +706,13 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000008;
               break;
             } // case 32
+            case 42: {
+              input.readMessage(
+                  getOffsetFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x00000010;
+              break;
+            } // case 42
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -973,9 +1072,8 @@ private static final long serialVersionUID = 0L;
      * <pre>
      * Total size of the complete backup file (bytes), as expected once all chunks have been
      * received; sent with every chunk. Once the bytes received so far reach exactly this size, the
-     * restore starts automatically. If more bytes are received than this, the server still returns
-     * a normal response for that (final) chunk and only afterwards discards the partial upload - an
-     * overshoot is not guaranteed to surface to the client as an error, so do not exceed it.
+     * restore starts automatically. If more bytes are received than this, the server discards the
+     * partial upload, cancels its restore task and answers the chunk with an error.
      * </pre>
      *
      * <code>int64 totalSizeInBytes = 4;</code>
@@ -989,9 +1087,8 @@ private static final long serialVersionUID = 0L;
      * <pre>
      * Total size of the complete backup file (bytes), as expected once all chunks have been
      * received; sent with every chunk. Once the bytes received so far reach exactly this size, the
-     * restore starts automatically. If more bytes are received than this, the server still returns
-     * a normal response for that (final) chunk and only afterwards discards the partial upload - an
-     * overshoot is not guaranteed to surface to the client as an error, so do not exceed it.
+     * restore starts automatically. If more bytes are received than this, the server discards the
+     * partial upload, cancels its restore task and answers the chunk with an error.
      * </pre>
      *
      * <code>int64 totalSizeInBytes = 4;</code>
@@ -1009,9 +1106,8 @@ private static final long serialVersionUID = 0L;
      * <pre>
      * Total size of the complete backup file (bytes), as expected once all chunks have been
      * received; sent with every chunk. Once the bytes received so far reach exactly this size, the
-     * restore starts automatically. If more bytes are received than this, the server still returns
-     * a normal response for that (final) chunk and only afterwards discards the partial upload - an
-     * overshoot is not guaranteed to surface to the client as an error, so do not exceed it.
+     * restore starts automatically. If more bytes are received than this, the server discards the
+     * partial upload, cancels its restore task and answers the chunk with an error.
      * </pre>
      *
      * <code>int64 totalSizeInBytes = 4;</code>
@@ -1022,6 +1118,235 @@ private static final long serialVersionUID = 0L;
       totalSizeInBytes_ = 0L;
       onChanged();
       return this;
+    }
+
+    private com.google.protobuf.Int64Value offset_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        com.google.protobuf.Int64Value, com.google.protobuf.Int64Value.Builder, com.google.protobuf.Int64ValueOrBuilder> offsetBuilder_;
+    /**
+     * <pre>
+     * Position within the backup file (bytes, 0-based) at which this chunk starts.
+     *
+     * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+     * clients that predate this field. If set, the server appends the chunk only when the offset
+     * equals the number of bytes received so far; a chunk that ends within the bytes already
+     * received is acknowledged without being written again, so repeating a chunk whose response was
+     * lost is safe; any other offset is refused with an error stating how many bytes were received.
+     * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+     * already started only reports the state of the restore task.
+     * </pre>
+     *
+     * <code>.google.protobuf.Int64Value offset = 5;</code>
+     * @return Whether the offset field is set.
+     */
+    public boolean hasOffset() {
+      return ((bitField0_ & 0x00000010) != 0);
+    }
+    /**
+     * <pre>
+     * Position within the backup file (bytes, 0-based) at which this chunk starts.
+     *
+     * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+     * clients that predate this field. If set, the server appends the chunk only when the offset
+     * equals the number of bytes received so far; a chunk that ends within the bytes already
+     * received is acknowledged without being written again, so repeating a chunk whose response was
+     * lost is safe; any other offset is refused with an error stating how many bytes were received.
+     * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+     * already started only reports the state of the restore task.
+     * </pre>
+     *
+     * <code>.google.protobuf.Int64Value offset = 5;</code>
+     * @return The offset.
+     */
+    public com.google.protobuf.Int64Value getOffset() {
+      if (offsetBuilder_ == null) {
+        return offset_ == null ? com.google.protobuf.Int64Value.getDefaultInstance() : offset_;
+      } else {
+        return offsetBuilder_.getMessage();
+      }
+    }
+    /**
+     * <pre>
+     * Position within the backup file (bytes, 0-based) at which this chunk starts.
+     *
+     * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+     * clients that predate this field. If set, the server appends the chunk only when the offset
+     * equals the number of bytes received so far; a chunk that ends within the bytes already
+     * received is acknowledged without being written again, so repeating a chunk whose response was
+     * lost is safe; any other offset is refused with an error stating how many bytes were received.
+     * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+     * already started only reports the state of the restore task.
+     * </pre>
+     *
+     * <code>.google.protobuf.Int64Value offset = 5;</code>
+     */
+    public Builder setOffset(com.google.protobuf.Int64Value value) {
+      if (offsetBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        offset_ = value;
+      } else {
+        offsetBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x00000010;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Position within the backup file (bytes, 0-based) at which this chunk starts.
+     *
+     * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+     * clients that predate this field. If set, the server appends the chunk only when the offset
+     * equals the number of bytes received so far; a chunk that ends within the bytes already
+     * received is acknowledged without being written again, so repeating a chunk whose response was
+     * lost is safe; any other offset is refused with an error stating how many bytes were received.
+     * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+     * already started only reports the state of the restore task.
+     * </pre>
+     *
+     * <code>.google.protobuf.Int64Value offset = 5;</code>
+     */
+    public Builder setOffset(
+        com.google.protobuf.Int64Value.Builder builderForValue) {
+      if (offsetBuilder_ == null) {
+        offset_ = builderForValue.build();
+      } else {
+        offsetBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x00000010;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Position within the backup file (bytes, 0-based) at which this chunk starts.
+     *
+     * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+     * clients that predate this field. If set, the server appends the chunk only when the offset
+     * equals the number of bytes received so far; a chunk that ends within the bytes already
+     * received is acknowledged without being written again, so repeating a chunk whose response was
+     * lost is safe; any other offset is refused with an error stating how many bytes were received.
+     * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+     * already started only reports the state of the restore task.
+     * </pre>
+     *
+     * <code>.google.protobuf.Int64Value offset = 5;</code>
+     */
+    public Builder mergeOffset(com.google.protobuf.Int64Value value) {
+      if (offsetBuilder_ == null) {
+        if (((bitField0_ & 0x00000010) != 0) &&
+          offset_ != null &&
+          offset_ != com.google.protobuf.Int64Value.getDefaultInstance()) {
+          getOffsetBuilder().mergeFrom(value);
+        } else {
+          offset_ = value;
+        }
+      } else {
+        offsetBuilder_.mergeFrom(value);
+      }
+      if (offset_ != null) {
+        bitField0_ |= 0x00000010;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Position within the backup file (bytes, 0-based) at which this chunk starts.
+     *
+     * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+     * clients that predate this field. If set, the server appends the chunk only when the offset
+     * equals the number of bytes received so far; a chunk that ends within the bytes already
+     * received is acknowledged without being written again, so repeating a chunk whose response was
+     * lost is safe; any other offset is refused with an error stating how many bytes were received.
+     * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+     * already started only reports the state of the restore task.
+     * </pre>
+     *
+     * <code>.google.protobuf.Int64Value offset = 5;</code>
+     */
+    public Builder clearOffset() {
+      bitField0_ = (bitField0_ & ~0x00000010);
+      offset_ = null;
+      if (offsetBuilder_ != null) {
+        offsetBuilder_.dispose();
+        offsetBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Position within the backup file (bytes, 0-based) at which this chunk starts.
+     *
+     * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+     * clients that predate this field. If set, the server appends the chunk only when the offset
+     * equals the number of bytes received so far; a chunk that ends within the bytes already
+     * received is acknowledged without being written again, so repeating a chunk whose response was
+     * lost is safe; any other offset is refused with an error stating how many bytes were received.
+     * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+     * already started only reports the state of the restore task.
+     * </pre>
+     *
+     * <code>.google.protobuf.Int64Value offset = 5;</code>
+     */
+    public com.google.protobuf.Int64Value.Builder getOffsetBuilder() {
+      bitField0_ |= 0x00000010;
+      onChanged();
+      return getOffsetFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * Position within the backup file (bytes, 0-based) at which this chunk starts.
+     *
+     * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+     * clients that predate this field. If set, the server appends the chunk only when the offset
+     * equals the number of bytes received so far; a chunk that ends within the bytes already
+     * received is acknowledged without being written again, so repeating a chunk whose response was
+     * lost is safe; any other offset is refused with an error stating how many bytes were received.
+     * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+     * already started only reports the state of the restore task.
+     * </pre>
+     *
+     * <code>.google.protobuf.Int64Value offset = 5;</code>
+     */
+    public com.google.protobuf.Int64ValueOrBuilder getOffsetOrBuilder() {
+      if (offsetBuilder_ != null) {
+        return offsetBuilder_.getMessageOrBuilder();
+      } else {
+        return offset_ == null ?
+            com.google.protobuf.Int64Value.getDefaultInstance() : offset_;
+      }
+    }
+    /**
+     * <pre>
+     * Position within the backup file (bytes, 0-based) at which this chunk starts.
+     *
+     * If unset, the chunk is appended wherever the bytes received so far end - the behaviour of
+     * clients that predate this field. If set, the server appends the chunk only when the offset
+     * equals the number of bytes received so far; a chunk that ends within the bytes already
+     * received is acknowledged without being written again, so repeating a chunk whose response was
+     * lost is safe; any other offset is refused with an error stating how many bytes were received.
+     * The first chunk (without `fileId`) must start at offset 0. A chunk arriving after the restore
+     * already started only reports the state of the restore task.
+     * </pre>
+     *
+     * <code>.google.protobuf.Int64Value offset = 5;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        com.google.protobuf.Int64Value, com.google.protobuf.Int64Value.Builder, com.google.protobuf.Int64ValueOrBuilder> 
+        getOffsetFieldBuilder() {
+      if (offsetBuilder_ == null) {
+        offsetBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            com.google.protobuf.Int64Value, com.google.protobuf.Int64Value.Builder, com.google.protobuf.Int64ValueOrBuilder>(
+                getOffset(),
+                getParentForChildren(),
+                isClean());
+        offset_ = null;
+      }
+      return offsetBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

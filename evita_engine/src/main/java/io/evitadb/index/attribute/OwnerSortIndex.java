@@ -164,7 +164,31 @@ public final class OwnerSortIndex extends SortIndex {
 	}
 
 	/**
-	 * Restores paged sort keys verbatim, capturing the owner-resolved function for future raw input.
+	 * Rebuilds an owner sort index from its persisted GRANULAR (`PAGED`) leaf pages — the multi-leaf counterpart of the
+	 * flat-array {@link #buildOwnedTree} bridge. The owned {@link InvertedIndex} is reassembled boundary-stable from the
+	 * persisted leaf pages via {@link InvertedIndex#fromPersistedPages}, then the positional {@link SortIndex#sortedRecords}
+	 * façade — which a PAGED owner does NOT persist — is reconstructed by concatenating the reloaded tree's buckets in
+	 * comparator order (ascending record ids within each value), reproducing byte-for-byte the array the live owner holds.
+	 *
+	 * The reassembly uses the IDENTICAL identity normalizer (`value -> (Serializable) value`), plain-type derivation
+	 * (`comparatorBase.length == 1 ? comparatorBase[0].type() : Comparable.class`) and combined comparator (direction +
+	 * NULL handling) {@link #createOwnedTree} uses, so the reloaded tree is indistinguishable from a freshly built one: the
+	 * persisted leaf values are ALREADY normalized (the base normalizes before the value-side hooks), so the identity
+	 * normalizer stores them verbatim, and the comparator orders those normalized keys. Nothing here normalizes a raw
+	 * temporal value the pages of 2026.2 or an older release hold, nor re-sorts the localized texts or locales such a
+	 * release ordered by the bare collator or the language tag: the storage migration to protocol 9 rewrites every such
+	 * page before a catalog of that release loads. A catalog that reaches the load path with such pages otherwise -
+	 * only a development build of 2026.3 writes one - is not supported, and its values are read as they are stored.
+	 *
+	 * @param keyNormalizer        the owner-resolved function for future raw keys
+	 * @param comparatorBase        one descriptor per element (a single entry for plain attributes)
+	 * @param referenceKey          owning reference discriminator, or `null` for the global index
+	 * @param attributeIndexKey     identifies the indexed attribute / compound
+	 * @param indexedDecimalPlaces  decimal-places scale used to encode `BigDecimal` values (0 for other types)
+	 * @param orderedPageSequences  the persisted leaf-page sequences in ascending key order (the PAGED root's leaf list)
+	 * @param perPageBuckets        the buckets of each leaf page, positionally aligned with `orderedPageSequences`
+	 * @param highWaterPageSequence the persisted stream high-water (largest page sequence ever allocated)
+	 * @return a rehydrated, boundary-stable PAGED owner sort index
 	 */
 	@Nonnull
 	public static OwnerSortIndex fromPersistedPages(

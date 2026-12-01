@@ -23,8 +23,15 @@
 
 package io.evitadb.externalApi.api.catalog.dataApi.constraint;
 
+import io.evitadb.api.query.descriptor.ConstraintCreator;
+import io.evitadb.api.query.descriptor.ConstraintDescriptor;
+import io.evitadb.api.query.descriptor.ConstraintDescriptorProvider;
 import io.evitadb.api.query.descriptor.ConstraintDomain;
 import io.evitadb.api.query.descriptor.ConstraintPropertyType;
+import io.evitadb.api.query.descriptor.ConstraintValueStructure;
+import io.evitadb.api.query.require.QueryTelemetry;
+import io.evitadb.api.query.require.QueryTelemetryPlan;
+import io.evitadb.api.query.require.Require;
 import io.evitadb.externalApi.exception.ExternalApiInternalError;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -36,10 +43,13 @@ import org.junit.jupiter.params.provider.EnumSource;
 import javax.annotation.Nonnull;
 import java.util.Map.Entry;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -130,6 +140,52 @@ class ConstraintProcessingUtilsTest {
 			// regression guard.
 			final ConstraintDomain domain = ConstraintProcessingUtils.getDomainForPropertyType(propertyType);
 			assertNotNull(domain, "Missing default-domain mapping for ConstraintPropertyType=" + propertyType);
+		}
+	}
+
+	@Nested
+	@DisplayName("Containers with optional children")
+	class ContainerWithOptionalChildrenTest {
+
+		@Test
+		@DisplayName("should recognize a container that is complete without children")
+		void shouldRecognizeContainerCompleteWithoutChildren() {
+			final ConstraintCreator creator =
+				ConstraintDescriptorProvider.getConstraint(QueryTelemetry.class).creator();
+
+			assertTrue(ConstraintProcessingUtils.isContainerWithOptionalChildren(creator));
+		}
+
+		@Test
+		@DisplayName("only query telemetry supports the legacy Boolean form for an optional-child container")
+		void shouldOnlyRecognizeQueryTelemetry() {
+			assertEquals(
+				Set.of(QueryTelemetry.class),
+				ConstraintDescriptorProvider.getAllConstraints().stream()
+					.filter(descriptor -> ConstraintProcessingUtils.isContainerWithOptionalChildren(descriptor.creator()))
+					.map(ConstraintDescriptor::constraintClass)
+					.collect(Collectors.toSet())
+			);
+		}
+
+		@Test
+		@DisplayName("should not recognize a container whose children are required")
+		void shouldNotRecognizeContainerWithRequiredChildren() {
+			final ConstraintCreator creator = ConstraintDescriptorProvider.getConstraint(Require.class).creator();
+
+			// the structure must match, so that it is the required child alone that turns the boolean form down
+			assertSame(ConstraintValueStructure.CONTAINER, creator.valueStructure());
+			assertTrue(creator.childParameters().getFirst().required());
+			assertFalse(ConstraintProcessingUtils.isContainerWithOptionalChildren(creator));
+		}
+
+		@Test
+		@DisplayName("should not recognize a constraint that is not a container")
+		void shouldNotRecognizeConstraintThatIsNotContainer() {
+			final ConstraintCreator creator =
+				ConstraintDescriptorProvider.getConstraint(QueryTelemetryPlan.class).creator();
+
+			assertFalse(ConstraintProcessingUtils.isContainerWithOptionalChildren(creator));
 		}
 	}
 

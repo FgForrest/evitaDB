@@ -65,7 +65,7 @@ class BucketBPlusTreeSeekTest {
 	/** Builds a boxed-key tree with single, small and bitmap buckets and stable value ids. */
 	@Nonnull
 	private static TransactionalBucketBPlusTree<String> tree(boolean impacts, int blockSize) {
-		final TransactionalBucketBPlusTree<String> tree = new TransactionalBucketBPlusTree<>(blockSize, String.class);
+		final TransactionalBucketBPlusTree<String> tree = new TransactionalBucketBPlusTree<>(blockSize, String.class, null);
 		tree.installValueIdMinter(new AtomicInteger(1)::getAndIncrement);
 		if (impacts) {
 			tree.enableImpacts();
@@ -167,10 +167,8 @@ class BucketBPlusTreeSeekTest {
 	 * never runs the keyed descent that seeks and keyed cursors share, so it is an independent expectation for both.
 	 */
 	private static <K extends Comparable<K>> boolean advanceToLowerBound(
-		@Nonnull TransactionalBucketBPlusTree<K> tree, @Nonnull BucketCursor<K> walk, @Nonnull K lowerBound
+		@Nonnull BucketCursor<K> walk, @Nonnull K lowerBound, @Nonnull Comparator<K> comparator
 	) {
-		final Comparator<K> comparator =
-			tree.getComparator() == null ? Comparator.naturalOrder() : tree.getComparator();
 		while (walk.next()) {
 			if (comparator.compare(walk.value(), lowerBound) >= 0) {
 				return true;
@@ -194,10 +192,18 @@ class BucketBPlusTreeSeekTest {
 	private static <K extends Comparable<K>> void assertSeek(
 		@Nonnull TransactionalBucketBPlusTree<K> tree, @Nonnull K start, @Nonnull K target, boolean impacts
 	) {
+		assertSeek(tree, start, target, impacts, Comparator.naturalOrder());
+	}
+
+	/** Checks seeks when the fixture defines a custom key order. */
+	private static <K extends Comparable<K>> void assertSeek(
+		@Nonnull TransactionalBucketBPlusTree<K> tree, @Nonnull K start, @Nonnull K target, boolean impacts,
+		@Nonnull Comparator<K> comparator
+	) {
 		final BucketCursor<K> actual = tree.cursor(start);
 		assertTrue(actual.next());
 		final BucketCursor<K> expected = tree.cursor();
-		final boolean found = advanceToLowerBound(tree, expected, target);
+		final boolean found = advanceToLowerBound(expected, target, comparator);
 		assertEquals(found, actual.seek(target));
 		if (found) {
 			assertBucket(expected, actual, impacts);
@@ -223,7 +229,7 @@ class BucketBPlusTreeSeekTest {
 		@Nonnull TransactionalBucketBPlusTree<K> tree, @Nonnull K lowerBound, boolean impacts
 	) {
 		final BucketCursor<K> expected = tree.cursor();
-		final boolean found = advanceToLowerBound(tree, expected, lowerBound);
+		final boolean found = advanceToLowerBound(expected, lowerBound, Comparator.naturalOrder());
 		final BucketCursor<K> actual = tree.cursor(lowerBound);
 		assertThrows(GenericEvitaInternalError.class, actual::value);
 		assertEquals(found, actual.next());
@@ -293,7 +299,7 @@ class BucketBPlusTreeSeekTest {
 		@DisplayName("keeps in-leaf seeks on the captured path and descends only beyond the leaf")
 		void shouldAvoidDescentWithinLeaf() {
 			final AtomicInteger descents = new AtomicInteger();
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(7, Integer.class) {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(7, Integer.class, null) {
 				@Nonnull
 				@Override
 				Cursor<Integer> createCursor(@Nonnull Integer key) {
@@ -327,7 +333,7 @@ class BucketBPlusTreeSeekTest {
 			for (int round = 0; round < 80; round++) {
 				final boolean impacts = random.nextBoolean();
 				final TransactionalBucketBPlusTree<Integer> tree =
-					new TransactionalBucketBPlusTree<>(3 + 2 * random.nextInt(8), Integer.class);
+					new TransactionalBucketBPlusTree<>(3 + 2 * random.nextInt(8), Integer.class, null);
 				if (impacts) {
 					tree.enableImpacts();
 				}
@@ -374,13 +380,15 @@ class BucketBPlusTreeSeekTest {
 		@Test
 		@DisplayName("uses the tree comparator for advancement and in-leaf search")
 		void shouldUseComparatorOrder() {
-			final TransactionalBucketBPlusTree<Integer> tree =
-				new TransactionalBucketBPlusTree<>(7, 3, 7, 3, Integer.class, Comparator.reverseOrder());
+			final Comparator<Integer> comparator = Comparator.reverseOrder();
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				7, 3, 7, 3, Integer.class, comparator, capacity -> new BoxedObjectColumn<>(Integer.class, capacity)
+			);
 			for (int i = 0; i < 30; i++) {
 				tree.addRecord(i * 2, i);
 			}
 			for (final int target : new int[]{56, 55, 40, 2, 0, -1}) {
-				assertSeek(tree, 58, target, false);
+				assertSeek(tree, 58, target, false, comparator);
 			}
 			final BucketCursor<Integer> cursor = tree.cursor();
 			assertTrue(cursor.next());
@@ -581,7 +589,7 @@ class BucketBPlusTreeSeekTest {
 		@DisplayName("preserves the first recovered bucket when a captured descent loses its leaf")
 		@SuppressWarnings("unchecked")
 		void shouldSeekAfterCapturedDescentRecovery() throws ReflectiveOperationException {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class, null);
 			for (int i = 0; i < 80; i++) {
 				tree.addRecord(i, i);
 			}
@@ -618,13 +626,15 @@ class BucketBPlusTreeSeekTest {
 		@Test
 		@DisplayName("seeks after recovering past an emptied leftmost subtree")
 		void shouldSeekAfterLeftmostRecovery() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(3, Integer.class, null);
 			for (int i = 0; i < 80; i++) {
 				tree.addRecord(i, i);
 			}
 			final BPlusInternalTreeNode<Integer> root = (BPlusInternalTreeNode<Integer>) tree.getRoot();
-			assertInstanceOf(BPlusInternalTreeNode.class, root.getChildren()[0], "the root needs an internal child");
-			root.getChildren()[0].setPeek(-1);
+			final var emptied = assertInstanceOf(
+				BPlusInternalTreeNode.class, root.getChildren()[0], "the root needs an internal child"
+			);
+			emptied.setPeek(-1);
 			final BucketCursor<Integer> recovered = tree.cursor();
 			assertTrue(recovered.next());
 			final int start = recovered.value();
@@ -655,7 +665,7 @@ class BucketBPlusTreeSeekTest {
 			assertTrue(cursor.seek(key(22)));
 			assertFalse(cursor.seek(key(200)));
 			assertThrows(GenericEvitaInternalError.class, () -> cursor.seek(key(202)));
-			final BucketCursor<String> empty = new TransactionalBucketBPlusTree<>(7, String.class).cursor();
+			final BucketCursor<String> empty = new TransactionalBucketBPlusTree<>(7, String.class, null).cursor();
 			assertFalse(empty.next());
 			assertThrows(GenericEvitaInternalError.class, () -> empty.seek(key(1)));
 		}

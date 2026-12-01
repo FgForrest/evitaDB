@@ -32,6 +32,7 @@ import io.evitadb.api.exception.FileForFetchNotFoundException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.observability.trace.TracingContextProvider;
 import io.evitadb.core.executor.ImmediateScheduledThreadPoolExecutor;
+import io.evitadb.core.executor.PlanRecordingExecutor;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.core.management.FileManagementService;
 import io.evitadb.core.traffic.TrafficRecordingEngine;
@@ -55,6 +56,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -86,6 +88,80 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(EXPORT)
 @DisplayName("Traffic recorder export cleanup")
 class TrafficRecorderTaskExportCleanupTest implements EvitaTestSupport {
+
+	/**
+	 * A timed recording that is never submitted must leave no stop or progress work in the scheduler.
+	 */
+	@Test
+	@DisplayName("Should schedule no timers before a timed recording starts")
+	void shouldScheduleNoTimersBeforeRecordingStarts() {
+		final TestPaths paths = createTestPaths("traffic-unstarted-recording");
+		try (
+			final PlanRecordingExecutor executor = new PlanRecordingExecutor();
+			final FileManagementService management = new FileManagementService(
+				StorageOptions.builder().workDirectory(paths.work()).build())
+		) {
+			final Scheduler scheduler = new Scheduler(executor);
+			final TrafficRecordingEngine engine = new TrafficRecordingEngine("X", CatalogState.ALIVE,
+				TracingContextProvider.getContext(), EvitaConfiguration.builder()
+					.storage(StorageOptions.builder().workDirectory(paths.work()).build())
+					.server(ServerOptions.builder().trafficRecording(TrafficRecordingOptions.builder()
+						.enabled(false).build()).build()).build(), management, scheduler);
+			final int initialPlans = executor.getQueue().size();
+			final TrafficRecorderTask task = new TrafficRecorderTask(
+				"X", 100, false, Duration.ofMinutes(1), null, 32000, engine, new RecordingExportService(), scheduler
+			);
+
+			assertNull(task.getStatus().started());
+			assertEquals(initialPlans, executor.getQueue().size(), "an unstarted recording must schedule no timers");
+		}
+	}
+
+	/**
+	 * A timed recording arms its stop timer and its progress timer once it executes, and a progress update that runs
+	 * after the recording finished plans no further update.
+	 *
+	 * @throws Exception when the recording run fails
+	 */
+	@Test
+	@DisplayName("Should arm both timers when a timed recording executes and stop updating progress once it finished")
+	void shouldArmTimersWhenRecordingExecutesAndStopProgressAfterFinish() throws Exception {
+		final TestPaths paths = createTestPaths("traffic-executed-recording");
+		try (
+			final PlanRecordingExecutor engineExecutor = new PlanRecordingExecutor();
+			final PlanRecordingExecutor taskExecutor = new PlanRecordingExecutor();
+			final FileManagementService management = new FileManagementService(
+				StorageOptions.builder().workDirectory(paths.work()).build())
+		) {
+			// the task gets a scheduler of its own, so nothing the engine's recorder plans is counted as a timer
+			final Scheduler engineScheduler = new Scheduler(engineExecutor);
+			final Scheduler taskScheduler = new Scheduler(taskExecutor);
+			final TrafficRecordingEngine engine = new TrafficRecordingEngine("X", CatalogState.ALIVE,
+				TracingContextProvider.getContext(), EvitaConfiguration.builder()
+					.storage(StorageOptions.builder().workDirectory(paths.work()).build())
+					.server(ServerOptions.builder().trafficRecording(TrafficRecordingOptions.builder()
+						.enabled(false).build()).build()).build(), management, engineScheduler);
+			final TrafficRecorderTask task = new TrafficRecorderTask(
+				"X", 100, false, Duration.ofMinutes(1), null, 32000, engine, new RecordingExportService(), taskScheduler
+			);
+			task.transitionToIssued();
+			// stopping first releases the recording latch, so the run below returns on this thread
+			task.stop();
+
+			task.call();
+
+			assertNotNull(task.getStatus().finished(), "the recording must have run to its end");
+			final Runnable[] timers = taskExecutor.getQueue().toArray(new Runnable[0]);
+			assertEquals(2, timers.length, "an executed timed recording must arm its stop and progress timers");
+			for (final Runnable timer : timers) {
+				PlanRecordingExecutor.runAsScheduled(timer);
+			}
+			assertEquals(
+				2, taskExecutor.getQueue().size(),
+				"a progress update after the recording finished must plan no further update"
+			);
+		}
+	}
 
 	@Test
 	@DisplayName("A corrupted export (completed run but null result) deletes the leaked file")

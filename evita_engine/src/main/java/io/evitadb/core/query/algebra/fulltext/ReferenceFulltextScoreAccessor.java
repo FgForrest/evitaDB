@@ -58,7 +58,7 @@ public final class ReferenceFulltextScoreAccessor implements FulltextScoreAccess
 	 * @param owners owners matched by a positive occurrence; callers exclude occurrences under odd negation depth
 	 */
 	public void include(@Nonnull Bitmap owners) {
-		this.matches.addAll(owners.getArray());
+		this.matches.addAll(owners);
 	}
 
 	/**

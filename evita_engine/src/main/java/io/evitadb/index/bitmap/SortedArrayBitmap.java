@@ -60,7 +60,6 @@ import java.util.PrimitiveIterator.OfInt;
  * | method | order |
  * |---|---|
  * | {@link #iterator()} | **unsigned** — roaring's own enumeration |
- * | {@link #get(int)} | **unsigned** — roaring's own enumeration |
  * | {@link #getFirst()} | **unsigned** — roaring's own enumeration |
  * | {@link #getLast()} | **unsigned** — roaring's own enumeration |
  * | {@link #indexOf(int)} | **unsigned** — roaring's own enumeration |
@@ -192,27 +191,7 @@ public class SortedArrayBitmap implements Bitmap {
 	}
 
 	@Override
-	public void addAll(int... recordId) {
-		throw new UnsupportedOperationException(ERROR_READ_ONLY);
-	}
-
-	@Override
 	public void addAll(@Nonnull Bitmap recordIds) {
-		throw new UnsupportedOperationException(ERROR_READ_ONLY);
-	}
-
-	@Override
-	public boolean remove(int recordId) {
-		throw new UnsupportedOperationException(ERROR_READ_ONLY);
-	}
-
-	@Override
-	public void removeAll(int... recordId) {
-		throw new UnsupportedOperationException(ERROR_READ_ONLY);
-	}
-
-	@Override
-	public void removeAll(@Nonnull Bitmap recordIds) {
 		throw new UnsupportedOperationException(ERROR_READ_ONLY);
 	}
 
@@ -226,9 +205,18 @@ public class SortedArrayBitmap implements Bitmap {
 		return unsignedBinarySearch(this.recordIds, recordId);
 	}
 
-	@Override
-	public int get(int index) {
-		return this.recordIds[index];
+	/**
+	 * Copies the remaining records from the given position into the supplied buffer, up to its capacity.
+	 * The copy preserves unsigned record order.
+	 *
+	 * @param start index of the first record to copy, at most {@link #size()}
+	 * @param destination buffer to fill from index zero
+	 * @return the number of records copied
+	 */
+	public int copyRecordsTo(int start, @Nonnull int[] destination) {
+		final int length = Math.min(this.recordIds.length - start, destination.length);
+		System.arraycopy(this.recordIds, start, destination, 0, length);
+		return length;
 	}
 
 	@Override

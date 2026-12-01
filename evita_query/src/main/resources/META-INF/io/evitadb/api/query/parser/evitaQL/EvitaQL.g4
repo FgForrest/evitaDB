@@ -239,7 +239,8 @@ requireConstraint
     | 'hierarchyOfReference'                args = basicHierarchyOfReferenceWithBehaviourArgs               # basicHierarchyOfReferenceWithBehaviourConstraint
     | 'hierarchyOfReference'                args = fullHierarchyOfReferenceArgs                             # fullHierarchyOfReferenceConstraint
     | 'hierarchyOfReference'                args = fullHierarchyOfReferenceWithBehaviourArgs                # fullHierarchyOfReferenceWithBehaviourConstraint
-    | 'queryTelemetry'                      (emptyArgs | args = valueArgs)                                  # queryTelemetryConstraint
+    | 'queryTelemetry'                      (emptyArgs | args = requireConstraintListArgs)                  # queryTelemetryConstraint
+    | 'plan'                                emptyArgs                                                       # queryTelemetryPlanConstraint
     | 'inScope'                             args = inScopeRequireArgs                                       # requireInScopeConstraint
     ;
 

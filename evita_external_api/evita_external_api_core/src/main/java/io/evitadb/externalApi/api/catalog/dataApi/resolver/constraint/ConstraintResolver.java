@@ -49,6 +49,7 @@ import io.evitadb.api.query.require.HierarchySiblings;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ConstraintKeyBuilder;
+import io.evitadb.externalApi.api.catalog.dataApi.constraint.ConstraintProcessingUtils;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.DataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.DataLocatorResolver;
 import io.evitadb.externalApi.api.catalog.dataApi.resolver.constraint.ConstraintDescriptorResolver.ParsedConstraintDescriptor;
@@ -397,22 +398,28 @@ public abstract class ConstraintResolver<C extends Constraint<?>> {
 	private List<Object> resolveValueToInstantiationArgs(@Nonnull ConstraintResolveContext resolveContext,
 	                                                     @Nonnull ParsedConstraintDescriptor parsedConstraintDescriptor,
 	                                                     @Nonnull Object value) {
-		final ConstraintValueStructure valueStructure = parsedConstraintDescriptor.constraintDescriptor().creator().valueStructure();
-
 		final ConstraintDescriptor descriptor = parsedConstraintDescriptor.constraintDescriptor();
+		final ConstraintCreator creator = descriptor.creator();
+		final ConstraintValueStructure valueStructure = creator.valueStructure();
+
 		if (valueStructure == ConstraintValueStructure.NONE &&
-			(!descriptor.creator().hasClassifierParameter() ||
+			(!creator.hasClassifierParameter() ||
 				descriptor.supportedIn().contains(ConstraintDomain.TEXT))) {
 			if (!resolveNoneParameter(parsedConstraintDescriptor, value)) {
 				return null;
 			}
-			if (!descriptor.creator().hasClassifierParameter()) {
+			if (!creator.hasClassifierParameter()) {
 				return new ArrayList<>(0);
 			}
 		}
+		if (Boolean.FALSE.equals(value) && ConstraintProcessingUtils.isContainerWithOptionalChildren(creator)) {
+			// the boolean form of a container that is complete without children: `false` leaves the constraint out,
+			// exactly as it does for a constraint without parameters (`true` resolves to no children further down)
+			return null;
+		}
 
 		final List<Object> instantiationArgs = new LinkedList<>();
-		final List<ParameterDescriptor> parameters = parsedConstraintDescriptor.constraintDescriptor().creator().parameters();
+		final List<ParameterDescriptor> parameters = creator.parameters();
 		for (final ParameterDescriptor parameter : parameters) {
 			final Object argument;
 			if (parameter instanceof ClassifierParameterDescriptor) {

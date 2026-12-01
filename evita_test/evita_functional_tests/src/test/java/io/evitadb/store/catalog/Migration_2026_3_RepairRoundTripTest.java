@@ -57,7 +57,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
- * Drives the v6→v7 counter repair over real bytes, end to end: a storage part written the way 2026.2 wrote it,
+ * Drives the v6→v9 counter repair over real bytes, end to end: a storage part written the way 2026.2 wrote it,
  * through the `serialVersionUID` dispatch that routes it to the backward-compatible reader, through
  * {@link Migration_2026_3#rekeyCardinalities}, out through the CURRENT serializer, and back in again.
  *
@@ -74,7 +74,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
-@DisplayName("Migration_2026_3 — counter repair across a real storage round trip (v6→v7)")
+@DisplayName("Migration_2026_3 — counter repair across a real storage round trip (v6→v9)")
 @Tag(STORAGE)
 @Tag(INDEXING)
 @Tag(SERIALIZATION)

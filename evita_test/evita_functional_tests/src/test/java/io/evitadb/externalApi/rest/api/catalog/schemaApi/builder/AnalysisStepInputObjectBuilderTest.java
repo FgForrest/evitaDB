@@ -33,6 +33,7 @@ import io.evitadb.externalApi.api.catalog.schemaApi.model.AnalysisStepInputDescr
 import io.evitadb.externalApi.api.catalog.schemaApi.resolver.AnalysisStepConverter;
 import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import io.evitadb.externalApi.api.resolver.mutation.Input;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.rest.api.model.ObjectDescriptorToOpenApiObjectTransformer;
 import io.evitadb.externalApi.rest.api.model.PropertyDataTypeDescriptorToOpenApiTypeTransformer;
@@ -58,6 +59,7 @@ import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.REST;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
 
 /**
  * Verifies the served typed normalization contract without starting a server: the types are read from the OpenAPI
@@ -164,7 +166,8 @@ class AnalysisStepInputObjectBuilderTest implements EvitaTestSupport {
 			return new SystemRestBuilder(
 				new RestOptions(true, "localhost:5555", null, null, null, "rest", null),
 				HeaderOptions.builder().build(),
-				evita
+				evita,
+				mock(TaskStatusWatcher.class)
 			).build().openApi().getComponents().getSchemas();
 		} finally {
 			cleanupTestPaths(paths);

@@ -163,6 +163,7 @@ class ConstraintRegistry {
 		Strip.class,
 		DataInLocales.class,
 		QueryTelemetry.class,
+		QueryTelemetryPlan.class,
 		RequireInScope.class,
 		// spacing,
 		Spacing.class,

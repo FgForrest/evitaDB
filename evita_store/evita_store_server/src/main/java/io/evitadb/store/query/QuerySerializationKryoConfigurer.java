@@ -73,9 +73,6 @@ public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(FacetRelationType.class, new EnumSerializer(FacetRelationType.class), index++);
 		kryo.register(FacetGroupRelationLevel.class, new EnumSerializer(FacetGroupRelationLevel.class), index++);
 		kryo.register(TraversalMode.class, new EnumSerializer(TraversalMode.class), index++);
-		// appended rather than inserted: ids are assigned positionally, so inserting anywhere above would
-		// renumber every enum below it and break recordings this change has no business touching
-		kryo.register(QueryTelemetryContent.class, new EnumSerializer(QueryTelemetryContent.class), index++);
 
 		index = QUERY_BASE + 100;
 		kryo.register(Head.class, new HeadSerializer(), index++);
@@ -205,8 +202,8 @@ public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(ReferenceSummary.class, new ReferenceSummarySerializer(), index++);
 		kryo.register(ReferenceSummaryOfReference.class, new ReferenceSummaryOfReferenceSerializer(), index++);
 
-		// appended rather than inserted, for the same reason as QueryTelemetryContent above: ids are assigned
-		// positionally, so a registration added anywhere higher renumbers every one below it
+		// appended rather than inserted: ids are assigned positionally, so a registration added anywhere higher
+		// renumbers every one below it
 		kryo.register(ManagedReferencesBehaviour.class, new EnumSerializer(ManagedReferencesBehaviour.class), index++);
 
 		// likewise appended at the very tail, so that nothing registered above shifts. The gap is listed before
@@ -218,6 +215,10 @@ public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
 		// appended at the very tail for the same reason as everything above it: ids are assigned positionally, so
 		// a registration added anywhere higher renumbers every one below it
 		kryo.register(HierarchyParentsBehaviour.class, new EnumSerializer(HierarchyParentsBehaviour.class), index++);
+
+		// appended at the very tail for the same reason as everything above it: ids are assigned positionally, so
+		// a registration added anywhere higher renumbers every one below it
+		kryo.register(QueryTelemetryPlan.class, new QueryTelemetryPlanSerializer(), index++);
 
 		// the fulltext constraints are appended at the very tail for the same reason as everything above them
 		kryo.register(TextMatches.class, new TextMatchesSerializer(), index++);

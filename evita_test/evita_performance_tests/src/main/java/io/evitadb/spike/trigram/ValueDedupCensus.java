@@ -539,6 +539,10 @@ public class ValueDedupCensus {
 	 * `ValueColumn#size()` - the column's live entry count, which is also the leaf's live bucket count.
 	 */
 	private static final Method VALUE_COLUMN_SIZE_METHOD = openMethod(VALUE_COLUMN_CLASS, "size");
+	/**
+	 * Each leaf's logical block size, which caps the projected size of its id column.
+	 */
+	private static final Method VALUE_COLUMN_CAPACITY_METHOD = openMethod(VALUE_COLUMN_CLASS, "capacity");
 
 	/**
 	 * `ValueColumn#getHeapSizeInBytes(ToLongFunction)` - the sizer-aware overload, which is the one the leaf itself
@@ -706,8 +710,9 @@ public class ValueDedupCensus {
 				final IndexRole role = roleOf(indexTypeOf(collection, row));
 				switch (role) {
 					case GLOBAL_OWNER, REFERENCE_TYPE_OWNER -> registerOwner(index, row, role, registry, totals);
-					// reduced indexes are the second pass's business; nothing is measured here
-					case REDUCED -> {
+					// reduced indexes are the second pass's business, and a histogram store holds no attribute tree
+					// at all; nothing is measured here
+					case REDUCED, HISTOGRAM_STORE -> {
 					}
 				}
 			}
@@ -805,8 +810,8 @@ public class ValueDedupCensus {
 				final IndexRole role = roleOf(indexTypeOf(collection, row));
 				switch (role) {
 					case REDUCED -> measureReducedIndex(collection, index, row, owners, domains, totals);
-					// owner candidates were measured by the first pass
-					case GLOBAL_OWNER, REFERENCE_TYPE_OWNER -> {
+					// owner candidates were measured by the first pass, and a histogram store holds no attribute tree
+					case GLOBAL_OWNER, REFERENCE_TYPE_OWNER, HISTOGRAM_STORE -> {
 					}
 				}
 			}
@@ -1011,6 +1016,7 @@ public class ValueDedupCensus {
 			case GLOBAL -> IndexRole.GLOBAL_OWNER;
 			case REFERENCED_ENTITY_TYPE, REFERENCED_GROUP_ENTITY_TYPE -> IndexRole.REFERENCE_TYPE_OWNER;
 			case REFERENCED_ENTITY, REFERENCED_GROUP_ENTITY -> IndexRole.REDUCED;
+			case REFERENCED_GROUP_HISTOGRAM -> IndexRole.HISTOGRAM_STORE;
 		};
 	}
 
@@ -1295,14 +1301,13 @@ public class ValueDedupCensus {
 	@Nonnull
 	private static KeyColumnFootprint keyColumnFootprintOf(@Nonnull InvertedIndex index) {
 		final BucketBPlusTree<?> tree = bucketTreeOf(index);
-		if (!(tree instanceof final TransactionalBucketBPlusTree<?> transactionalTree)) {
+		if (!(tree instanceof TransactionalBucketBPlusTree<?>)) {
 			throw new GenericEvitaInternalError(
 				"Bucket tree of an inverted index is a `" + tree.getClass().getName() +
 					"`, which exposes no leaf capacity - the tree-shaped dictionary spine cannot be priced!",
 				"Bucket tree exposes no leaf capacity!"
 			);
 		}
-		final int leafCapacity = transactionalTree.getValueBlockSize();
 		final VMLayout layout = VMLayout.current();
 		long keyColumnBytes = 0L;
 		long idColumnBytes = 0L;
@@ -1312,7 +1317,8 @@ public class ValueDedupCensus {
 				VALUE_COLUMN_HEAP_SIZE_METHOD, keyColumn, IndexHeapSize.OWNED_KEY_SIZER
 			);
 			idColumnBytes += projectedIdColumnBytes(
-				layout, (int) invokeMethod(VALUE_COLUMN_SIZE_METHOD, keyColumn), leafCapacity
+				layout, (int) invokeMethod(VALUE_COLUMN_SIZE_METHOD, keyColumn),
+				(int) invokeMethod(VALUE_COLUMN_CAPACITY_METHOD, keyColumn)
 			);
 		}
 		return new KeyColumnFootprint(keyColumnBytes, idColumnBytes);
@@ -1472,16 +1478,21 @@ public class ValueDedupCensus {
 	 */
 	private static long hostIdColumnBytes(@Nonnull InvertedIndex owner) {
 		final BucketBPlusTree<?> tree = bucketTreeOf(owner);
-		if (!(tree instanceof final TransactionalBucketBPlusTree<?> transactionalTree)) {
+		if (!(tree instanceof TransactionalBucketBPlusTree<?>)) {
 			throw new GenericEvitaInternalError(
 				"Bucket tree of an inverted index is a `" + tree.getClass().getName() +
 					"`, which exposes no leaf capacity - the host increment cannot be priced!",
 				"Bucket tree exposes no leaf capacity!"
 			);
 		}
-		final int leafCount = tree.leafPageHandles().size();
-		final int leafCapacity = transactionalTree.getValueBlockSize();
-		return leafCount * VMLayout.current().sizeOfArray(leafCapacity, Integer.BYTES) + VALUE_ID_ALLOCATOR_BYTES;
+		final VMLayout layout = VMLayout.current();
+		long bytes = VALUE_ID_ALLOCATOR_BYTES;
+		for (final Object handle : tree.leafPageHandles()) {
+			final Object keyColumn = readField(LEAF_KEY_COLUMN_FIELD, readField(LEAF_HANDLE_NODE_FIELD, handle));
+			final int leafCapacity = (int) invokeMethod(VALUE_COLUMN_CAPACITY_METHOD, keyColumn);
+			bytes += layout.sizeOfArray(leafCapacity, Integer.BYTES);
+		}
+		return bytes;
 	}
 
 	/**
@@ -2653,7 +2664,9 @@ public class ValueDedupCensus {
 		/** A reference-type index - the canonical-owner candidate for reference-level attributes. */
 		REFERENCE_TYPE_OWNER,
 		/** A per-referenced-entity index - the fan-out the dedup line targets. */
-		REDUCED
+		REDUCED,
+		/** The histogram-only store of one group - it holds no attribute tree, so neither pass measures it. */
+		HISTOGRAM_STORE
 	}
 
 	/**

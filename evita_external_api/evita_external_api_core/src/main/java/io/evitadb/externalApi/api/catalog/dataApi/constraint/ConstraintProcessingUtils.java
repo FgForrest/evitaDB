@@ -23,8 +23,10 @@
 
 package io.evitadb.externalApi.api.catalog.dataApi.constraint;
 
+import io.evitadb.api.query.descriptor.ConstraintCreator;
 import io.evitadb.api.query.descriptor.ConstraintDomain;
 import io.evitadb.api.query.descriptor.ConstraintPropertyType;
+import io.evitadb.api.query.descriptor.ConstraintValueStructure;
 import io.evitadb.externalApi.exception.ExternalApiInternalError;
 import io.evitadb.utils.Assert;
 import lombok.AccessLevel;
@@ -94,7 +96,8 @@ public class ConstraintProcessingUtils {
 		ConstraintDomain.FACET, ConstraintPropertyType.FACET,
 		ConstraintDomain.SEGMENT, ConstraintPropertyType.GENERIC,
 		ConstraintDomain.TEXT, ConstraintPropertyType.GENERIC,
-		ConstraintDomain.GROUP_ENTITY, ConstraintPropertyType.GROUP
+		ConstraintDomain.GROUP_ENTITY, ConstraintPropertyType.GROUP,
+		ConstraintDomain.QUERY_TELEMETRY, ConstraintPropertyType.GENERIC
 	);
 
 	private static final Map<ConstraintPropertyType, ConstraintDomain> PROPERTY_TYPE_TO_DOMAIN = Map.of(
@@ -149,5 +152,20 @@ public class ConstraintProcessingUtils {
 	public static ConstraintDomain getDomainForPropertyType(@Nonnull ConstraintPropertyType propertyType) {
 		return Optional.ofNullable(PROPERTY_TYPE_TO_DOMAIN.get(propertyType))
 			.orElseThrow(() -> new ExternalApiInternalError("Property type `" + propertyType + "` doesn't have assigned default domain."));
+	}
+
+	/**
+	 * Recognizes the telemetry container that supports the legacy Boolean form in REST. The OpenAPI schema
+	 * offers it alongside the object form, and the shared constraint resolver reads `true` as a container
+	 * without children and `false` as an omitted constraint. The telemetry child domain keeps fulltext
+	 * container types independent of this compatibility behavior.
+	 *
+	 * @param creator creator of the constraint to examine
+	 * @return true when the telemetry container supports the legacy Boolean form
+	 */
+	public static boolean isContainerWithOptionalChildren(@Nonnull ConstraintCreator creator) {
+		return creator.valueStructure() == ConstraintValueStructure.CONTAINER &&
+			creator.childParameters().getFirst().domain() == ConstraintDomain.QUERY_TELEMETRY &&
+			!creator.childParameters().getFirst().required();
 	}
 }

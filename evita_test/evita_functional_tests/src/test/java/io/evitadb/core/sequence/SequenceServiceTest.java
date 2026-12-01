@@ -24,14 +24,12 @@
 package io.evitadb.core.sequence;
 
 import io.evitadb.api.exception.IdentifierOverflowException;
-import io.evitadb.exception.GenericEvitaInternalError;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.EnumSource.Mode;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -48,14 +46,11 @@ import static io.evitadb.test.TestTags.MANAGEMENT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Verifies the two properties {@link SequenceService} has to hold for catalog folder generations: a counter is
- * only ever fast-forwarded, and a counter can be discarded once nothing depends on it any more. It also verifies that
- * the primary key sequences of entity collections and catalogs refuse to wrap once they have handed out their last
- * value, and that the refusal tells the operator what helps.
+ * Verifies that primary key sequences fast-forward to a newer seed and issue distinct keys. It also checks
+ * that exhausted sequences reject further draws and give operators a way to recover.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -68,77 +63,41 @@ class SequenceServiceTest {
 	@DisplayName("Fast-forward seeding")
 	class FastForwardSeeding {
 
+		/**
+		 * Checks that seeing an older snapshot cannot make a live sequence issue an earlier key.
+		 */
 		@Test
 		@DisplayName("Raises an existing counter to the seed but never lowers it")
 		void shouldOnlyEverFastForwardAnExistingSequence() {
 			final SequenceService sequenceService = new SequenceService();
 
 			final AtomicInteger sequence = sequenceService.getOrCreateSequence(
-				"products", SequenceType.CATALOG_GENERATION, 3
+				"products", SequenceType.ENTITY_COLLECTION, 3
 			);
 			assertEquals(3, sequence.get());
 
-			// re-seeding with a higher peak - as a boot does after the peak advanced - moves the counter up …
-			assertSame(sequence, sequenceService.getOrCreateSequence("products", SequenceType.CATALOG_GENERATION, 7));
+			// A newer seed advances the existing counter without replacing it.
+			assertSame(sequence, sequenceService.getOrCreateSequence("products", SequenceType.ENTITY_COLLECTION, 7));
 			assertEquals(7, sequence.get());
 
-			// … while a lower peak must be ignored: walking back would hand out a number a live folder holds
-			assertSame(sequence, sequenceService.getOrCreateSequence("products", SequenceType.CATALOG_GENERATION, 2));
+			// An older seed cannot move the counter back onto a key already issued.
+			assertSame(sequence, sequenceService.getOrCreateSequence("products", SequenceType.ENTITY_COLLECTION, 2));
 			assertEquals(7, sequence.get());
 		}
 
+		/**
+		 * Checks that successive collection-key draws are distinct even before either result is committed.
+		 */
 		@Test
-		@DisplayName("Burns a number per call, so a failed attempt cannot hand its number to the retry")
-		void shouldBurnANumberPerAttempt() {
-			// this is why the generation is drawn from a sequence rather than from a counter advanced inside the
-			// engine mutation: an attempt that fails still consumed its number, and the folder it may have left
-			// behind on disk is exactly what the retry must not collide with
+		@DisplayName("Issues a fresh collection key on each draw")
+		void shouldIssueAFreshCollectionKeyOnEachDraw() {
 			final SequenceService sequenceService = new SequenceService();
 			final AtomicInteger sequence = sequenceService.getOrCreateSequence(
-				"products", SequenceType.CATALOG_GENERATION, 0
+				"products", SequenceType.ENTITY_COLLECTION, 0
 			);
 
-			assertEquals(1, sequence.incrementAndGet());
-			assertEquals(2, sequence.incrementAndGet());
-		}
-
-	}
-
-	@Nested
-	@DisplayName("Retirement")
-	class Retirement {
-
-		@Test
-		@DisplayName("Discards every sequence of one catalog and leaves the others alone")
-		void shouldRemoveOnlyTheNamedCatalogsSequences() {
-			final SequenceService sequenceService = new SequenceService();
-			sequenceService.getOrCreateSequence("products", SequenceType.CATALOG_GENERATION, 5);
-			sequenceService.getOrCreateSequence("products", SequenceType.ENTITY, "Product", 11);
-			sequenceService.getOrCreateSequence("orders", SequenceType.CATALOG_GENERATION, 2);
-
-			assertEquals(2, sequenceService.removeSequences("products"));
-
-			// the retired catalog restarts from whatever seed it is next given …
-			assertEquals(
-				0, sequenceService.getOrCreateSequence("products", SequenceType.CATALOG_GENERATION, 0).get()
-			);
-			// … while an unrelated catalog keeps its counter, which is what bounds the map without ever
-			// resetting a sequence that is still protecting a live folder
-			assertEquals(
-				2, sequenceService.getOrCreateSequence("orders", SequenceType.CATALOG_GENERATION, 0).get()
-			);
-		}
-
-		@Test
-		@DisplayName("Reports nothing removed for a catalog that holds no sequences")
-		void shouldReportZeroForUnknownCatalog() {
-			final SequenceService sequenceService = new SequenceService();
-			sequenceService.getOrCreateSequence("products", SequenceType.CATALOG_GENERATION, 5);
-
-			assertEquals(0, sequenceService.removeSequences("orders"));
-			assertEquals(1, sequenceService.removeSequences("products"));
-			// removal is idempotent - the tombstone drain that triggers it may run again on a later boot
-			assertEquals(0, sequenceService.removeSequences("products"));
+			assertEquals(1, SequenceService.nextValueOrExhausted(sequence));
+			assertEquals(2, SequenceService.nextValueOrExhausted(sequence));
 		}
 
 	}
@@ -176,8 +135,13 @@ class SequenceServiceTest {
 			return sequenceType == SequenceType.ENTITY_COLLECTION ? null : ENTITY_TYPE;
 		}
 
+		/**
+		 * Checks that exhaustion preserves the last key and tells operators how to recover.
+		 *
+		 * @param sequenceType type of sequence supplying the keys
+		 */
 		@ParameterizedTest(name = "{0}")
-		@EnumSource(value = SequenceType.class, names = "CATALOG_GENERATION", mode = Mode.EXCLUDE)
+		@EnumSource(SequenceType.class)
 		@DisplayName("Hands out the last value, then refuses without moving and says what helps")
 		void shouldHandOutTheLastValueAndRefuseTheNext(@Nonnull SequenceType sequenceType) {
 			final AtomicInteger sequence = restore(sequenceType, Integer.MAX_VALUE - 1);
@@ -268,15 +232,6 @@ class SequenceServiceTest {
 			} finally {
 				executor.shutdownNow();
 			}
-		}
-
-		@Test
-		@DisplayName("Builds no refusal for catalog folder generations, which are not drawn this way")
-		void shouldRefuseToBuildARefusalForCatalogGenerations() {
-			assertThrows(
-				GenericEvitaInternalError.class,
-				() -> SequenceService.exhausted(SequenceType.CATALOG_GENERATION, CATALOG, null)
-			);
 		}
 
 	}

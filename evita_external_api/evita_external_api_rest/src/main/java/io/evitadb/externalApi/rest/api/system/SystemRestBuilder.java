@@ -99,6 +99,15 @@ import io.evitadb.externalApi.api.system.model.cdc.CatalogSchemaUpdatedDescripto
 import io.evitadb.externalApi.api.system.model.cdc.ChangeSystemCaptureCriteriaDescriptor;
 import io.evitadb.externalApi.api.system.model.cdc.ChangeSystemCaptureDescriptor;
 import io.evitadb.externalApi.api.system.model.cdc.HostSystemEventDescriptor;
+import io.evitadb.externalApi.api.system.model.progress.EngineMutationProgressChangeDescriptor;
+import io.evitadb.externalApi.api.system.model.progress.EngineMutationProgressHandleDescriptor;
+import io.evitadb.externalApi.api.system.model.progress.EngineMutationProgressStatusDescriptor;
+import io.evitadb.externalApi.api.system.model.task.FileForFetchDescriptor;
+import io.evitadb.externalApi.api.system.model.task.FileForFetchPageDescriptor;
+import io.evitadb.externalApi.api.system.model.task.RestoreUploadResultDescriptor;
+import io.evitadb.externalApi.api.system.model.task.TaskStatusDescriptor;
+import io.evitadb.externalApi.api.system.model.task.TaskStatusPageDescriptor;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.externalApi.api.transaction.model.mutation.TransactionMutationDescriptor;
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.dataType.DataTypeSerializer;
@@ -111,8 +120,13 @@ import io.evitadb.externalApi.rest.api.openApi.OpenApiObject;
 import io.evitadb.externalApi.rest.api.openApi.OpenApiUnion;
 import io.evitadb.externalApi.rest.api.system.builder.SystemEndpointBuilder;
 import io.evitadb.externalApi.rest.api.system.builder.SystemRestBuildingContext;
+import io.evitadb.externalApi.rest.api.system.model.BackupCatalogRequestDescriptor;
 import io.evitadb.externalApi.rest.api.system.model.ChangeSystemCaptureRequestDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.RestoreCatalogRequestDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.RestoreCatalogToVersionRequestDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.TaskStatusProgressRequestDescriptor;
 import io.evitadb.externalApi.rest.api.system.model.CreateCatalogRequestDescriptor;
+import io.evitadb.externalApi.rest.api.system.model.EngineMutationProgressRequestDescriptor;
 import io.evitadb.externalApi.rest.api.system.model.LivenessDescriptor;
 import io.evitadb.externalApi.rest.api.system.model.UpdateCatalogRequestDescriptor;
 import io.evitadb.externalApi.rest.configuration.RestOptions;
@@ -140,10 +154,15 @@ public class SystemRestBuilder extends FinalRestBuilder<SystemRestBuildingContex
 	public SystemRestBuilder(
 		@Nonnull RestOptions restConfig,
 		@Nonnull HeaderOptions headerOptions,
-		@Nonnull Evita evita
+		@Nonnull Evita evita,
+		@Nonnull TaskStatusWatcher taskStatusWatcher
 	) {
 		super(new SystemRestBuildingContext(restConfig, headerOptions, evita));
-		this.endpointBuilder = new SystemEndpointBuilder(this.operationPathParameterBuilderTransformer);
+		this.endpointBuilder = new SystemEndpointBuilder(
+			this.operationPathParameterBuilderTransformer,
+			this.operationQueryParameterBuilderTransformer,
+			taskStatusWatcher
+		);
 	}
 
 	/**
@@ -175,6 +194,9 @@ public class SystemRestBuilder extends FinalRestBuilder<SystemRestBuildingContex
 		this.buildingContext.registerType(UnusableCatalogDescriptor.THIS.to(this.objectBuilderTransformer).build());
 		this.buildingContext.registerType(CreateCatalogRequestDescriptor.THIS.to(this.objectBuilderTransformer).build());
 		this.buildingContext.registerType(UpdateCatalogRequestDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(
+			EngineMutationProgressHandleDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
 		this.buildingContext.registerType(AttributeElementDescriptor.THIS.to(this.objectBuilderTransformer).build());
 		this.buildingContext.registerType(AttributeElementDescriptor.THIS_INPUT.to(this.objectBuilderTransformer).build());
 		this.buildingContext.registerType(
@@ -215,8 +237,37 @@ public class SystemRestBuilder extends FinalRestBuilder<SystemRestBuildingContex
 		this.buildingContext.registerType(CatalogSchemaUpdatedDescriptor.THIS.to(this.objectBuilderTransformer).build());
 		this.buildingContext.registerType(HostSystemEventDescriptor.THIS.to(this.unionBuilderTransformer).build());
 		this.buildingContext.registerType(buildChangeSystemCaptureObject());
+		// the same applies to the engine mutation progress stream: its subscription payload and its messages
+		this.buildingContext.registerType(
+			EngineMutationProgressRequestDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+		this.buildingContext.registerType(
+			EngineMutationProgressChangeDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
 		this.buildingContext.registerType(ConflictResolutionDescriptor.THIS.to(this.objectBuilderTransformer).build());
 		this.buildingContext.registerType(ConflictResolutionDescriptor.THIS_INPUT.to(this.objectBuilderTransformer).build());
+		// management: server tasks and files of the export storage
+		this.buildingContext.registerType(FileForFetchDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(FileForFetchPageDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(TaskStatusDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(TaskStatusPageDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(RestoreUploadResultDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(
+			EngineMutationProgressStatusDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+		this.buildingContext.registerType(
+			BackupCatalogRequestDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+		this.buildingContext.registerType(
+			RestoreCatalogRequestDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+		this.buildingContext.registerType(
+			RestoreCatalogToVersionRequestDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+		// the payload of the task status stream, documented the same way as the other WebSocket payloads
+		this.buildingContext.registerType(
+			TaskStatusProgressRequestDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
 		buildMutationInterface();
 		buildOutputMutations();
 	}
@@ -240,9 +291,31 @@ public class SystemRestBuilder extends FinalRestBuilder<SystemRestBuildingContex
 		this.buildingContext.registerEndpoint(this.endpointBuilder.buildGetCatalogEndpoint());
 		this.buildingContext.registerEndpoint(this.endpointBuilder.buildListCatalogsEndpoint());
 		this.buildingContext.registerEndpoint(this.endpointBuilder.buildCreateCatalogEndpoint());
-		this.buildingContext.registerEndpoint(this.endpointBuilder.buildUpdateCatalogEndpoint());
-		this.buildingContext.registerEndpoint(this.endpointBuilder.buildDeleteCatalogEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildUpdateCatalogEndpoint(false));
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildUpdateCatalogEndpoint(true));
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildDeleteCatalogEndpoint(false));
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildDeleteCatalogEndpoint(true));
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildDuplicateCatalogEndpoint(false));
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildDuplicateCatalogEndpoint(true));
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildReplaceCatalogEndpoint(false));
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildReplaceCatalogEndpoint(true));
 		this.buildingContext.registerEndpoint(this.endpointBuilder.buildChangeSystemCaptureEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildEngineMutationProgressEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildGetEngineMutationProgressEndpoint());
+		// management: backup and restore run as server tasks
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildBackupCatalogEndpoint(false));
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildBackupCatalogEndpoint(true));
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildRestoreCatalogEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildRestoreCatalogToVersionEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildRestoreCatalogUploadEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildListTasksEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildGetTaskEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildCancelTaskEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildTaskStatusProgressEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildListFilesEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildGetFileEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildDownloadFileEndpoint());
+		this.buildingContext.registerEndpoint(this.endpointBuilder.buildDeleteFileEndpoint());
 	}
 
 	@Nonnull

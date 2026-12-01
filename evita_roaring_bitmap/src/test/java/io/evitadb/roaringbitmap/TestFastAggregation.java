@@ -96,6 +96,24 @@ public class TestFastAggregation {
 			assertEquals(expected, result);
 		}
 
+		/**
+		 * The varargs array's runtime type is the subtype's, so a copy that keeps it rejects the
+		 * temporary {@link PersistentRoaringBitmap} the merge stores back (upstream #914). Needs at
+		 * least two inputs: a single one is returned as a copy before the merge buffer exists.
+		 */
+		@Test
+		@DisplayName("priorityqueue_or accepts an array whose runtime type is a subclass")
+		public void priorityQueueOrAcceptsSubtypeArray() {
+			final ExtendedRoaringBitmap[] bitmaps = new ExtendedRoaringBitmap[4];
+			for (int i = 0; i < bitmaps.length; i++) {
+				bitmaps[i] = new ExtendedRoaringBitmap();
+				bitmaps[i].add((long) i, i + 10L);
+				bitmaps[i].add(100_000 * i);
+			}
+			final PersistentRoaringBitmap expected = FastAggregation.naive_or(bitmaps);
+			assertEquals(expected, FastAggregation.priorityqueue_or(bitmaps));
+		}
+
 		@Test
 		@DisplayName("or over an iterator unions bitmaps, including subclasses")
 		public void testOrWithIterator() {

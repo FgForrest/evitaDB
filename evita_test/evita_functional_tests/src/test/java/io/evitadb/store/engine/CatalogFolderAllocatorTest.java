@@ -25,7 +25,10 @@ package io.evitadb.store.engine;
 
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService;
+import io.evitadb.spi.store.engine.model.CatalogFolderBinding;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
+import io.evitadb.spi.store.engine.model.EngineState;
+import io.evitadb.spi.store.engine.model.RetiredFolder;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -37,8 +40,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.IntSupplier;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 import static io.evitadb.test.TestTags.MANAGEMENT;
 import static io.evitadb.test.TestTags.STORAGE;
@@ -47,7 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Verifies that folder allocation survives a name it cannot use.
+ * Verifies that folder allocation survives a name it cannot use and starts above observed generations.
  *
  * The interesting behaviour is not the happy path but the retry: an allocator that drew one number and gave up
  * would turn a folder the filesystem refuses to recreate into a permanent wedge, failing identically after every
@@ -61,13 +64,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CatalogFolderAllocatorTest {
 
 	/**
-	 * Returns a supplier handing out 1, 2, 3 … — the shape the engine-scoped sequence has.
+	 * Supplies new generations on retries to model the shared counter used by the engine.
 	 *
 	 * @return an ascending generation supplier
 	 */
 	@Nonnull
-	private static IntSupplier ascendingGenerations() {
-		final AtomicInteger sequence = new AtomicInteger();
+	private static LongSupplier ascendingGenerations() {
+		final AtomicLong sequence = new AtomicLong();
 		return sequence::incrementAndGet;
 	}
 
@@ -172,13 +175,18 @@ class CatalogFolderAllocatorTest {
 	@DisplayName("Running out of options")
 	class Exhaustion {
 
+		/**
+		 * Checks that exhausting the candidates preserves the existing folder and explains the failure.
+		 *
+		 * @param storageDirectory writable root in which the supplied candidate is already occupied
+		 */
 		@Test
 		@DisplayName("Reports occupied candidates when the storage directory itself is fine")
-		void shouldFailWithCandidateDiagnosticWhenEveryNameIsOccupied(@TempDir Path storageDirectory) {
+		void shouldFailWithCandidateDiagnosticWhenEveryNameIsOccupied(@Nonnull @TempDir Path storageDirectory) {
 			occupy(storageDirectory, "products_1", "products.boot");
 			// a counter stuck on a single number models every candidate being unusable without needing to
 			// create sixteen folders
-			final IntSupplier stuckOnOne = () -> 1;
+			final LongSupplier stuckOnOne = () -> 1;
 
 			final UnexpectedIOException ex = assertThrows(
 				UnexpectedIOException.class,
@@ -343,6 +351,166 @@ class CatalogFolderAllocatorTest {
 			);
 
 			assertEquals(new CatalogFolderId("orders_1"), adopted);
+		}
+	}
+
+	/**
+	 * Verifies that directory names, persisted bindings and tombstones each contribute to the shared boot seed.
+	 */
+	@Nested
+	@DisplayName("Seeding the shared counter at boot")
+	class BootSeed {
+
+		/**
+		 * Checks that directory names contribute regardless of their prefix and that files do not contribute.
+		 *
+		 * @param storageDirectory root containing the fixture entries
+		 * @throws IOException if the regular file cannot be created
+		 */
+		@Test
+		@DisplayName("Uses the highest canonical generation across directories")
+		void shouldUseHighestDirectoryGeneration(@Nonnull @TempDir Path storageDirectory) throws IOException {
+			occupy(storageDirectory, "products_3");
+			occupy(storageDirectory, "old_orders_7");
+			Files.createFile(storageDirectory.resolve("unrelated_11"));
+
+			assertEquals(7L, CatalogFolderAllocator.observedPeak(storageDirectory, EngineState.builder().build()));
+		}
+
+		/**
+		 * Checks that a binding reserves its token even when the catalog is missing and was renamed.
+		 *
+		 * @param storageDirectory empty storage root so the peak can only come from a binding
+		 */
+		@Test
+		@DisplayName("Counts bindings even when the catalog is missing")
+		void shouldCountBindingGenerations(@Nonnull @TempDir Path storageDirectory) {
+			final EngineState<?> state = EngineState.builder()
+				.activeCatalogs(new String[]{"products"})
+				.catalogFolders(new CatalogFolderBinding[]{
+					new CatalogFolderBinding("products", new CatalogFolderId("products_9"))
+				})
+				.build();
+			assertEquals(9L, CatalogFolderAllocator.observedPeak(storageDirectory, state));
+
+			final EngineState<?> withMissingCatalog = EngineState.builder(state)
+				.missingCatalogs(new String[]{"sales"})
+				.catalogFolders(EngineState.withBinding(
+					state.catalogFolders(), new CatalogFolderBinding("sales", new CatalogFolderId("orders_12"))
+				))
+				.build();
+			assertEquals(12L, CatalogFolderAllocator.observedPeak(storageDirectory, withMissingCatalog));
+		}
+
+		/**
+		 * Checks that boot cleanup cannot make a token reusable while a tombstone still names it.
+		 *
+		 * @param storageDirectory storage root with a folder whose generation is lower than the tombstone's
+		 */
+		@Test
+		@DisplayName("Counts a tombstone whose folder is absent")
+		void shouldCountAbsentTombstoneGeneration(@Nonnull @TempDir Path storageDirectory) {
+			occupy(storageDirectory, "orders_7");
+			final EngineState<?> state = EngineState.builder()
+				.retiredFolders(new RetiredFolder[]{
+					new RetiredFolder("products", new CatalogFolderId("products_15"))
+				})
+				.build();
+
+			assertEquals(15L, CatalogFolderAllocator.observedPeak(storageDirectory, state));
+		}
+
+		/**
+		 * Checks that every source contributes to one maximum. The highest generation sits in the directory scan,
+		 * which runs first, so a later source replacing the peak instead of raising it would lower the result.
+		 *
+		 * @param storageDirectory storage root holding the highest generation of the three sources
+		 */
+		@Test
+		@DisplayName("Takes the maximum across directories, bindings and tombstones")
+		void shouldTakeMaximumAcrossAllSources(@Nonnull @TempDir Path storageDirectory) {
+			occupy(storageDirectory, "orders_15");
+			final EngineState<?> state = EngineState.builder()
+				.activeCatalogs(new String[]{"products"})
+				.catalogFolders(new CatalogFolderBinding[]{
+					new CatalogFolderBinding("products", new CatalogFolderId("products_9"))
+				})
+				.retiredFolders(new RetiredFolder[]{
+					new RetiredFolder("sales", new CatalogFolderId("sales_7"))
+				})
+				.build();
+
+			assertEquals(15L, CatalogFolderAllocator.observedPeak(storageDirectory, state));
+		}
+
+		/**
+		 * Checks the exact directory limit: the largest integer counts and the next number does not.
+		 *
+		 * @param storageDirectory storage root holding one directory at the limit and one just above it
+		 */
+		@Test
+		@DisplayName("Counts a directory generation up to the integer limit and ignores the next one")
+		void shouldCountDirectoryGenerationUpToTheIntegerLimit(@Nonnull @TempDir Path storageDirectory) {
+			occupy(storageDirectory, "x_2147483647");
+			occupy(storageDirectory, "y_2147483648");
+
+			assertEquals(
+				Integer.MAX_VALUE, CatalogFolderAllocator.observedPeak(storageDirectory, EngineState.builder().build())
+			);
+		}
+
+		/**
+		 * Checks the exact persisted limit for bindings and tombstones. Each fixture pairs one source at the limit
+		 * with the other just above it, so both sources prove they count the limit and ignore the next number.
+		 *
+		 * @param storageDirectory empty storage root so the peak can only come from the persisted state
+		 */
+		@Test
+		@DisplayName("Counts persisted generations up to half the long range and ignores the next one")
+		void shouldCountPersistedGenerationsUpToHalfTheLongRange(@Nonnull @TempDir Path storageDirectory) {
+			final long limit = Long.MAX_VALUE / 2;
+			final EngineState<?> bindingAtLimit = EngineState.builder()
+				.activeCatalogs(new String[]{"x"})
+				.catalogFolders(new CatalogFolderBinding[]{
+					new CatalogFolderBinding("x", new CatalogFolderId("x_" + limit))
+				})
+				.retiredFolders(new RetiredFolder[]{
+					new RetiredFolder("y", new CatalogFolderId("y_" + (limit + 1)))
+				})
+				.build();
+			final EngineState<?> tombstoneAtLimit = EngineState.builder()
+				.activeCatalogs(new String[]{"x"})
+				.catalogFolders(new CatalogFolderBinding[]{
+					new CatalogFolderBinding("x", new CatalogFolderId("x_" + (limit + 1)))
+				})
+				.retiredFolders(new RetiredFolder[]{
+					new RetiredFolder("y", new CatalogFolderId("y_" + limit))
+				})
+				.build();
+
+			assertEquals(limit, CatalogFolderAllocator.observedPeak(storageDirectory, bindingAtLimit));
+			assertEquals(limit, CatalogFolderAllocator.observedPeak(storageDirectory, tombstoneAtLimit));
+		}
+
+		/**
+		 * Checks that malformed suffixes and legacy names cannot lift the shared counter. The non-ASCII digit is
+		 * tested in a persisted token so the fixture works with any filename encoding.
+		 *
+		 * @param storageDirectory storage root for names outside the canonical grammar
+		 */
+		@Test
+		@DisplayName("Ignores suffixes outside the canonical generation grammar")
+		void shouldIgnoreNonCanonicalGenerations(@Nonnull @TempDir Path storageDirectory) {
+			for (final String name : new String[]{"x_007", "x_+5", "x_99999999999", "_5", "x_", "my_catalog"}) {
+				occupy(storageDirectory, name);
+			}
+			final EngineState<?> state = EngineState.builder()
+				.retiredFolders(new RetiredFolder[]{
+					new RetiredFolder("x", new CatalogFolderId("x_\u0663"))
+				})
+				.build();
+
+			assertEquals(0L, CatalogFolderAllocator.observedPeak(storageDirectory, state));
 		}
 	}
 

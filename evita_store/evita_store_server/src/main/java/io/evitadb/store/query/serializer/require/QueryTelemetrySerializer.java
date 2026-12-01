@@ -28,22 +28,26 @@ import com.esotericsoftware.kryo.Serializer;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
 import io.evitadb.api.query.require.QueryTelemetry;
-import io.evitadb.api.query.require.QueryTelemetryContent;
+import io.evitadb.api.query.require.QueryTelemetryRequireConstraint;
 import lombok.RequiredArgsConstructor;
 
 /**
  * This {@link Serializer} implementation reads/writes {@link QueryTelemetry} from/to binary format.
  *
- * **Writing the {@link QueryTelemetryContent} level is a knowingly breaking change: traffic recordings written
- * before the constraint gained its argument can no longer be read.** Until then this serializer emitted zero
- * bytes, and the recording format carries no version, magic or length stamp - so a reader that consumes an enum
- * consumes bytes belonging to the *next* element of an older recording. There is no compatible middle ground to
- * take instead: query constraints are registered directly rather than through `SerialVersionBasedSerializer`, so
- * there is no `serialVersionUID` prefix to dispatch a backward-compatible reader on, and Kryo binds one
- * registration id per class, so the two forms cannot be told apart at all.
+ * The payload is the number of the additional parts of the profile the constraint asks for, followed by the parts
+ * themselves, each with its class marker - the parts are of different kinds, and a part added later is written
+ * through its own registration without this serializer changing. A bare `queryTelemetry()` writes a zero count.
+ *
+ * **Traffic recordings written by a release whose `queryTelemetry` carried no state at all (2026.2 and older) can no
+ * longer be read.** That serializer emitted zero bytes, and the recording format carries no version, magic or length
+ * stamp - so a reader that consumes the count consumes bytes belonging to the *next* element of an older recording.
+ * There is no compatible middle ground to take at this registration: query constraints are registered directly
+ * rather than through `SerialVersionBasedSerializer`, so there is no `serialVersionUID` prefix to dispatch a
+ * backward-compatible reader on, and Kryo binds one registration id per class, so the two forms cannot be told apart
+ * at all.
  *
  * The break was chosen over the alternative of persisting nothing, which kept old recordings readable at the cost
- * of replaying every recorded `queryTelemetry(PLAN)` as a plain `queryTelemetry()` - a debugging constraint
+ * of replaying every recorded `queryTelemetry(plan())` as a plain `queryTelemetry()` - a debugging constraint
  * silently degrading, forever, on a path where the recording exists precisely to reproduce what happened. A clean
  * failure to read a stale recording is preferable to a quiet change of meaning in every future one.
  *
@@ -57,12 +61,20 @@ public class QueryTelemetrySerializer extends Serializer<QueryTelemetry> {
 
 	@Override
 	public void write(Kryo kryo, Output output, QueryTelemetry object) {
-		kryo.writeObject(output, object.getContent());
+		final QueryTelemetryRequireConstraint[] requirements = object.getRequirements();
+		output.writeVarInt(requirements.length, true);
+		for (QueryTelemetryRequireConstraint requirement : requirements) {
+			kryo.writeClassAndObject(output, requirement);
+		}
 	}
 
 	@Override
 	public QueryTelemetry read(Kryo kryo, Input input, Class<? extends QueryTelemetry> type) {
-		return new QueryTelemetry(kryo.readObject(input, QueryTelemetryContent.class));
+		final QueryTelemetryRequireConstraint[] children = new QueryTelemetryRequireConstraint[input.readVarInt(true)];
+		for (int i = 0; i < children.length; i++) {
+			children[i] = (QueryTelemetryRequireConstraint) kryo.readClassAndObject(input);
+		}
+		return new QueryTelemetry(children);
 	}
 
 }

@@ -15,9 +15,9 @@ Facet summary:
 		[ ] 'valentine-group' (1)
 		[ ] 'for-women-group' (4)
 		[ ] 'for-men-group' (1)
-	parameterValues: 'operating-system' [37]:
-		[ ] 'operating-system-google-androi' (4)
-		[ ] 'operating-system-google-andr-1' (8)
+	parameterValues: 'operating-system' [41]:
+		[ ] 'operating-system-google-androi' (6)
+		[ ] 'operating-system-google-andr-1' (10)
 		[ ] 'operating-system-proprietal' (6)
 		[ ] 'operating-system-google-andr-4' (2)
 		[ ] 'operating-system-linux' (17)
@@ -27,10 +27,10 @@ Facet summary:
 		[ ] 'number-of-cpu-cores-4' (8)
 		[ ] 'number-of-cpu-cores-8' (11)
 		[ ] 'number-of-cpu-cores-2' (22)
-	parameterValues: 'connector' [28]:
-		[ ] 'connector-type-c' (28)
-	parameterValues: 'connector-merge' [39]:
-		[ ] 'connector-micro-usb' (8)
+	parameterValues: 'connector' [31]:
+		[ ] 'connector-type-c' (31)
+	parameterValues: 'connector-merge' [41]:
+		[ ] 'connector-micro-usb' (10)
 		[ ] 'usb' (31)
 	stocks: non-grouped [41]:
 		[ ] 'evita' (41)

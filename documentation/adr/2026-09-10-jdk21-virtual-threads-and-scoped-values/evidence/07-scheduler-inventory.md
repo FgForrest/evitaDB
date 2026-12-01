@@ -1,9 +1,7 @@
 # 07 — Scheduler and background-task inventory
 
-Analysis only. Every claim cites `file:line` on branch `1518-upgrade-to-jdk-21` at the time of writing. No code was
-run; classifications come from reading each task's run body. The inventory in Part 2 is laid out as one record per
-task rather than a wide table, because the repository's `.editorconfig` caps lines at 120 columns; every record
-carries the same fields in the same order.
+The inventory classifies timers and jobs by their scheduler entry points and run bodies. Source references identify
+the corresponding implementations.
 
 ## Executive summary
 
@@ -15,9 +13,10 @@ carries the same fields in the same order.
   usually discarded) and the `ServerTask` registry path (`submit(ServerTask)` → `addTaskToQueue` → executor),
   which is the only path with backpressure — an `ArrayBlockingQueue` of `2 × queueSize` (default 40) slots that
   also holds finished tasks for 5 minutes (`Scheduler.java:193-196, 816-852, 938-946`).
-- 25 distinct periodic or self-rescheduling timers exist, all but one built on `DelayedAsyncTask`; the exception is
-  the certificate watcher on `scheduleAtFixedRate`. Per catalog there are 9 timers by default and up to 12 with time
-  travel and traffic recording on; per open gRPC CDC stream there is one heartbeat timer.
+- Scheduled maintenance mostly uses `DelayedAsyncTask`. The certificate watcher uses `scheduleAtFixedRate`, the
+  startup routing scan uses `scheduleWithFixedDelay`, and a timed traffic recording uses two one-shot schedules.
+  Per catalog there are 8 timers by default and up to 11 with time travel and traffic recording on. Each open
+  gRPC CDC stream has one heartbeat timer.
 - Long-running jobs on the same pool: one **permanent** thread for the Prometheus `MetricTask` (JFR `RecordingStream`
   event loop), up to one JFR recorder and one traffic recorder (each parks a thread on a latch), plus an unbounded
   number of backups, full backups, restores and traffic exports, plus one horizon-reconcile per catalog open and one
@@ -258,35 +257,40 @@ Field key, identical for every record:
 **#6 `SystemChangeObserver#cleanSubscribers`**
 - Producer: `SystemChangeObserver.java:120-127`, created at `Evita.java:556-561`.
 - Mode / period: DAT, returns 0; every 1 min.
-- Does: `sharedPublisher.checkSubscribersLeft()` (`SystemChangeObserver.java:236-239`).
+- Does: releases terminated subscriptions and wakes idle subscribers with demand
+  (`SystemChangeObserver#cleanSubscribers`). Its shared publisher passes the ring's own start to `clearAllUntil`
+  when it precedes the oldest subscribed version. This releases no captures, so new or resumed subscriptions
+  can still read older positions within the ring. In the other branch, the cleaner removes zero-count version
+  entries older than the ring's start and retains counts for subscribers still reading from the WAL.
 - Class: TIMER-CALLBACK.
-- Duration / bound: µs.
+- Duration / bound: O(subscriptions) plus version-count bookkeeping.
 - Blocks on: nothing seen.
 - Timely: no.
-- Cancel: `close()`; body unguarded.
+- Cancel: `close()`. The subscription release sweep logs and catches failures per entry
+  (`ChangeSystemCaptureSharedPublisher#cleanFinishedSubscriptions`).
 - Thread-bound state: none.
 
 **#7 `ExportFileService#purgeFiles`**
-- Producer: `ExportFileService.java:201-208`.
-- Mode / period: DAT, returns 0; every 5 min.
+- Producer: `ExportFileService constructor`.
+- Mode / period: DAT, `purgeFilesLoggingFailure` returns 0; every 5 min.
 - Does: deletes expired export files (default 7 days, `ExportOptions.java:58`), lists the directory for orphans, walks
-  the directory size and trims to the size limit (`ExportFileService.java:370-410`).
+  the directory size and trims to the size limit (`ExportFileService#purgeFiles`).
 - Class: FILE-IO.
 - Duration / bound: O(files in the export directory) including a size walk.
 - Blocks on: nothing.
 - Timely: no.
-- Cancel: `close()`; partially guarded.
+- Cancel: `close()`. Individual deletes and the full purge pass are guarded.
 - Thread-bound state: none.
 
 **#8 `ExportS3Service#purgeFiles`**
-- Producer: `ExportS3Service.java:284-291`.
-- Mode / period: DAT, returns 0; every 5 min.
-- Does: MinIO `removeObject` per expired file, then size-limit trimming (`ExportS3Service.java:488-520`).
+- Producer: `ExportS3Service constructor`.
+- Mode / period: DAT, `purgeFilesLoggingFailure` returns 0; every 5 min.
+- Does: MinIO `removeObject` per expired file, then size-limit trimming (`ExportS3Service#purgeFiles`).
 - Class: NETWORK-IO.
 - Duration / bound: O(files) × round trip; unbounded by the network.
 - Blocks on: HTTP.
 - Timely: no.
-- Cancel: `close()`; per-file exceptions caught.
+- Cancel: `close()`. Individual deletes and the full purge pass are guarded.
 - Thread-bound state: none.
 
 **#9 `ExportS3Service#loadOrRefreshFiles`**
@@ -303,17 +307,17 @@ Field key, identical for every record:
   (`ExportS3Service.java:552`).
 - Thread-bound state: none.
 
-**#10 `CertificateService#reloadCertificatesIfAnyModified`**
-- Producer: `CertificateService.java:106`, via `ExternalApiServer.java:318-330, 744`.
-- Mode / period: **fixed rate**, initial 0, every 1 min, `ScheduledFuture` discarded. Only when some endpoint
-  requires TLS and the certificate is not self-signed-generated (`ExternalApiServer.java:324, 738`).
-- Does: stats the certificate folder, reloads on change (`CertificateService.java:115-130`).
+**#10 `CertificateService#reloadCertificatesOnSchedule`**
+- Producer: the `CertificateService` constructor, via `ExternalApiServer#setupTls`.
+- Mode / period: **fixed rate**, initial 0, every 1 min, `ScheduledFuture` discarded. TLS endpoints using
+  externally provided certificates enable the watcher.
+- Does: stats the certificate folder, reloads on change (`CertificateService#reloadCertificatesIfAnyModified`).
 - Class: FILE-IO (small).
 - Duration / bound: ms.
 - Blocks on: nothing.
 - Timely: moderate — TLS rotation lags by up to 1 min.
-- Cancel: not individually cancellable; a thrown `GenericEvitaInternalError` (`CertificateService.java:129`)
-  suppresses all further runs (JDK fixed-rate contract).
+- Cancel: the watcher ends with the executor. The scheduled pass logs runtime failures, including certificate
+  directory read or reload failures, and the next check can retry.
 - Thread-bound state: none.
 
 **#11 `MetricHandler.MetricTask`**
@@ -327,6 +331,31 @@ Field key, identical for every record:
 - Timely: not applicable.
 - Cancel: `stop()` → `disable("*")`, `close()` (`MetricHandler.java:698-704`); `cancel()` also interrupts via the
   handle.
+- Thread-bound state: none.
+
+**#11a `EngineMutationProgressRegistry` cleanup**
+- Producer: `EngineTransactionManager` constructs the registry, which arms the cleanup when both the retention
+  period and the retention limit are positive.
+- Mode / period: DAT, returns 0. The interval is the configured retention period, 5 min by default.
+- Does: runs Caffeine cache maintenance to release expired outcomes even when the engine is idle.
+- Class: CPU-MAINTENANCE.
+- Duration / bound: cache maintenance, with a default limit of 100 finished outcomes.
+- Blocks on: Caffeine's cache maintenance.
+- Timely: a late pass delays reclamation of expired entries on an idle engine.
+- Cancel: registry `close()` cancels the timer through `DelayedAsyncTask#close`.
+- Thread-bound state: none.
+
+**#11b `ObservabilityProbesDetector` startup routing scan**
+- Producer: `ObservabilityProbesDetector#onServerStarted` scans once when the API ports open and schedules
+  further passes on the service executor while routing is unsettled.
+- Mode / period: fixed delay, initial 1 s, then 1 s after each pass. The callback logs runtime failures.
+- Does: checks catalog state and endpoint publication, logs overdue publication and settles startup readiness
+  (`CatalogRoutingReadiness#evaluateCatalogRouting`).
+- Class: CPU-MAINTENANCE.
+- Duration / bound: proportional to catalogs and their endpoint publication checks.
+- Blocks on: the scan lock shared with readiness and server status requests.
+- Timely: a late pass delays settlement and overdue-publication logging when no request initiates a scan.
+- Cancel: routing settlement or detector `close()` calls `cancel(false)`.
 - Thread-bound state: none.
 
 ### 2.2 Per-catalog timers
@@ -364,12 +393,16 @@ One set per loaded catalog; created where `Catalog` and its persistence service 
 **#14 `CatalogChangeObserver#cleanInactivePublishers`**
 - Producer: `CatalogChangeObserver.java:128-135`; CDC is on by default (`ChangeDataCaptureOptions.java:52`).
 - Mode / period: DAT, returns 0; every 1 min.
-- Does: `removeIf` closed shared publishers (`CatalogChangeObserver.java:271-278`).
+- Does: releases terminated subscriptions, wakes idle subscribers with demand, and removes closed shared publishers
+  (`CatalogChangeObserver#cleanInactivePublishers`). Like the system publisher, it passes the ring's own start
+  to `clearAllUntil` to preserve older positions that the ring can still serve and removes zero-count versions
+  behind the ring in the other branch.
 - Class: TIMER-CALLBACK.
-- Duration / bound: µs.
+- Duration / bound: O(publishers and their subscriptions) plus version-count bookkeeping.
 - Blocks on: nothing.
 - Timely: no.
-- Cancel: `close()`; body unguarded.
+- Cancel: `close()`. The subscription release sweep logs and catches failures per entry
+  (`ChangeCatalogCaptureSharedPublisher#cleanFinishedSubscriptions`).
 - Thread-bound state: none.
 
 **#15 `CheckpointCoordinator#runTickerCheckpoint`**
@@ -586,16 +619,16 @@ One set per loaded catalog; created where `Catalog` and its persistence service 
   finalises the export (`TrafficRecorderTask.java:174-240`).
 - Class: ORCHESTRATION — a blocking wait on a **pool thread**.
 - Duration / bound: **unbounded, `recordingDuration` or manual stop**.
-- Blocks on: the latch — released by a **same-pool** one-shot timer (`TrafficRecorderTask.java:135`), by `stop()` or
-  `cancel()` from a request thread, or by the sink's size limit.
+- Blocks on: the latch, released by the **same-pool** one-shot timer (#30a), by `stop()` or `cancel()` from a
+  request thread, or by the sink's size limit.
 - Timely: no.
 - Cancel: overrides `cancel()` → `stopInternal` plus interrupt (`TrafficRecorderTask.java:141-150`);
   `InterruptedException` handled (`TrafficRecorderTask.java:210-213`).
 - Thread-bound state: none.
 
 **#30a `TrafficRecorderTask` stop timer**
-- Producer: `TrafficRecorderTask.java:135`.
-- Mode / period: **one-shot delay**, future discarded; `recordingDuration`.
+- Producer: `TrafficRecorderTask#start`.
+- Mode / period: **one-shot delay** from task start; future discarded; `recordingDuration`.
 - Does: `stopInternal()` (latch countdown plus status text).
 - Class: TIMER-CALLBACK.
 - Duration / bound: µs.
@@ -605,9 +638,9 @@ One set per loaded catalog; created where `Catalog` and its persistence service 
 - Thread-bound state: none.
 
 **#30b `TrafficRecorderTask#updateTaskProgress`**
-- Producer: `TrafficRecorderTask.java:136, 163, 166`.
-- Mode / period: **one-shot delay, self-rescheduling via raw `schedule()`**, futures discarded; every 5 s until fewer
-  than 5 s remain.
+- Producer: `TrafficRecorderTask#start` arms the first update.
+- Mode / period: **one-shot delay, self-rescheduling via raw `schedule()`**, futures discarded. Checks after 5 s
+  and re-arms while the task is unfinished and more than 5 s remain.
 - Does: updates the progress percentage.
 - Class: TIMER-CALLBACK.
 - Duration / bound: µs.
@@ -685,18 +718,19 @@ support.
 
 ### (a) Periodic timers versus long-running jobs
 
-Timers (`DelayedAsyncTask` or fixed-rate), counted by scope:
+Timers counted by scope:
 
 | Scope | Default configuration | Maximum with all features on |
 |---|---|---|
-| Per `Evita` instance | 8 | 11 |
-| Per loaded catalog | 9 | 12 |
+| Per `Evita` instance | 9 with certificate watching | 13 during startup |
+| Per loaded catalog | 8 | 11 |
 | Per open gRPC CDC stream | 1 | unbounded by stream count |
 | Per traffic recording | 2 raw timers (#30a, #30b) | — |
 
-Per instance by default: #1, #2, #5, #6, #7, #10 when TLS is on, and the engine instances of #19 and #21. With the
-cache on add #3 and #4; with S3 export #8 and #9 replace #7. Per catalog by default: #12, #13, #14, #15, #16, #19,
-#20, #21, and #22 while recording; with time travel add #17, with traffic recording add #22 and #23.
+Per instance by default: #1, #2, #5, #6, #7, #10 when certificate watching is enabled, #11a, and the engine
+instances of #19 and #21. An unsettled API startup adds #11b when the observability detector is active. The cache
+adds #3 and #4. With S3 export, #8 and #9 replace #7. Per catalog by default: #12, #13, #14, #15, #16, #19, #20,
+and #21. Time travel adds #17. An installed traffic recorder adds #22 and #23. Traffic recording is off by default.
 
 Long-running jobs, each holding a worker for its whole life:
 
@@ -714,7 +748,7 @@ Long-running jobs, each holding a worker for its whole life:
 | Armeria blocking tasks | Armeria's own limits | per request |
 
 The registry's 40 slots also count finished tasks for 5 minutes. The default steady state is therefore roughly
-8 + 9 × catalogs timers and one permanent job; on-demand jobs are unbounded in count by anything except the registry.
+9 + 8 × catalogs timers with certificate watching and one permanent job. The registry bounds on-demand jobs.
 
 ### (b) Can long jobs exhaust the pool and starve timers?
 
@@ -779,9 +813,10 @@ Yes, with the code as it stands:
   (`Scheduler.java:338-345`); `Evita` waits 60 s then calls `shutdownNow` (`Evita.java:313-326`).
 - Plain-path futures are **discarded** at #10, #18, #30a, #30b, #33 and #34, so none of these can be cancelled
   individually; they end with the executor.
-- A throwing body ends a timer silently on both mechanisms: JDK fixed-rate suppression for #10, and the pause in
-  `DelayedAsyncTask#runTask` (`DelayedAsyncTask.java:350-352, 373-377`) for #5, #6 and #14, whose unguarded bodies
-  return 0 expecting to be re-planned.
+- An uncaught exception suppresses subsequent JDK periodic runs and pauses a `DelayedAsyncTask`.
+  The collation-key sweep (#5) has an unguarded body. The CDC cleaners (#6 and #14) catch release failures per
+  subscription. The filesystem export purge (#7), S3 export purge (#8), and certificate watcher (#10) guard
+  their scheduled passes. The startup routing scan (#11b) catches runtime failures in its periodic callback.
 - After `prepareForBeingShutdown`, every scheduling call returns an already-failed `NonScheduledFuture`
   (`Scheduler.java:230-234, 1051-1073`); `DelayedAsyncTask#scheduleTask` stores it without inspecting it.
 
@@ -814,8 +849,8 @@ See Part 1, "`DelayedAsyncTask` (the timer half)". The properties that decide wh
   and honoured at the end of the run.
 - The minimal gap (default 1 s, 0 for #4 and #22, equal to the interval for #15) throttles re-arming from hot paths.
 - It emits two JFR events per run (`BackgroundTaskStartedEvent`, `BackgroundTaskFinishedEvent`).
-- 24 of the 25 timers use it; body durations range from microseconds (#6, #13, #14, #24) through file operations
-  (#7, #16, #19 to #23) and fsync (#15) to WAL incorporation (#12) and network long-polls (#9).
+- Bodies range from short maintenance (#6, #11a, #13, #14, #24) through file operations (#7, #16, #19 to #23)
+  and fsync (#15) to WAL incorporation (#12) and network long-polls (#9).
 
 ## Facts relevant to a timer/execution split
 
@@ -838,8 +873,9 @@ See Part 1, "`DelayedAsyncTask` (the timer half)". The properties that decide wh
    and depends on `FutureTask` interrupt delivery plus woven `@Interruptible` checkpoints.
 8. Six plain-path submissions discard their futures and are uncancellable except by executor shutdown (#10, #18,
    #30a, #30b, #33, #34).
-9. A throwing timer body silently stops the timer on both mechanisms in use; three unguarded bodies return 0
-   expecting re-planning (#5, #6, #14).
+9. An uncaught timer exception can suppress later runs. The collation-key sweep (#5) is unguarded. The CDC
+   cleaners (#6 and #14) guard individual subscription releases. The export purges (#7 and #8), certificate
+   watcher (#10), and startup routing scan (#11b) guard periodic passes.
 10. Nothing reads the worker's name, priority, daemon flag or thread group; priority 1 and non-daemon status are
     side effects of the factory, not contracts. Non-daemon core threads currently keep an embedded JVM alive.
 11. The only thread-bound state touched on the pool is the transaction `ThreadLocal`, bound and unbound within one

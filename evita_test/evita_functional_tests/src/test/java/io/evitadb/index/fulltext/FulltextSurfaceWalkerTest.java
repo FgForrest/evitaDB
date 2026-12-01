@@ -283,7 +283,7 @@ class FulltextSurfaceWalkerTest {
 
 		/** Retains the real populated tree; this forwarding instance never receives writes. */
 		private CountingSurfaceTree(TransactionalBucketBPlusTree<String> source) {
-			super(String.class);
+			super(64, String.class, null);
 			this.source = source;
 		}
 

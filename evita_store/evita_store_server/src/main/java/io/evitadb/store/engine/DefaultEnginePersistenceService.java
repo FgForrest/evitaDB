@@ -84,13 +84,12 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
-import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 
 import static io.evitadb.store.offsetIndex.model.StorageRecord.read;
@@ -512,14 +511,16 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	}
 
 	/**
-	 * Serializes the given engine state into the bootstrap file via a tmp-rename
-	 * swap and updates the in-memory reference. The caller is responsible for
-	 * enforcing the version-counter invariant appropriate for the call site.
+	 * Stages the engine state next to the bootstrap file, atomically replaces it, and updates the in-memory
+	 * state. When write syncing is enabled, syncs the staged contents before the rename and the directory
+	 * afterwards. A directory sync failure after publication is logged, so callers can finish bookkeeping.
+	 *
+	 * @param engineState the state to publish, after the caller has enforced its version invariant
+	 * @throws UnexpectedIOException when the staged file cannot be written or atomically moved into place
 	 */
 	private void writeBootstrapFile(@Nonnull EngineState<LogFileRecordReference> engineState) {
-		// Initialize handle for writing engine state data to file
-		final Path tmpFile = this.bootstrapFilePath.getParent().resolve(
-			this.bootstrapFilePath.getName(this.bootstrapFilePath.getNameCount() - 1) + ".tmp");
+		final Path bootstrapDirectory = this.bootstrapFilePath.getParent();
+		final Path tmpFile = bootstrapDirectory.resolve(this.bootstrapFilePath.getFileName() + ".tmp");
 		FileUtils.deleteFileIfExists(tmpFile);
 		try (
 			final WriteOnlyFileHandle writeHandle = new WriteOnlyFileHandle(
@@ -534,14 +535,14 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 			)
 		) {
 			// Write the engine state to persistent storage
-			writeHandle.checkAndExecute(
+			writeHandle.checkAndExecuteAndSync(
 				"write engine state",
 				Functions.noOpRunnable(),
 				observableOutput -> {
 					final Kryo writeKryo = this.dataKryoPool.obtain();
 					try {
 						// Create a storage record with the engine state
-						return new StorageRecord<>(
+						new StorageRecord<>(
 							writeKryo,
 							observableOutput,
 							engineState.version(),
@@ -556,8 +557,19 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 			);
 		}
 
-		// rename the temporary file to the actual bootstrap file with overwrite existing file
-		FileUtils.renameOrReplaceFile(tmpFile, this.bootstrapFilePath);
+		FileUtils.rewriteTargetFileAtomically(tmpFile, this.bootstrapFilePath);
+		if (this.storageSettings.syncWrites()) {
+			try {
+				FileUtils.syncDirectory(bootstrapDirectory);
+			} catch (UnexpectedIOException e) {
+				// The new state is already visible. Throwing here would make the caller roll back its WAL append.
+				log.error(
+					"Could not sync engine bootstrap directory `{}` after publishing version {}. " +
+						"The replacement may be lost on power failure.",
+					bootstrapDirectory, engineState.version(), e
+				);
+			}
+		}
 
 		// Update the current engine state
 		this.engineState = engineState;
@@ -570,9 +582,14 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 			try {
 				theMutationLog.walProcessedUntil(engineState.version());
 			} catch (RuntimeException ex) {
-				// the record above is already published, so nothing after it may fail the write - a caller rolling
-				// back on failure would remove WAL bytes the published record references; the processed version is
-				// set before the removal is scheduled, so the next publish schedules the removal again
+				// The record above is already published, so nothing after it may fail the write - a caller rolling
+				// back on failure would remove WAL bytes the published record references. A closed log only records
+				// the version without throwing; the refusal this catch exists for is a scheduler rejecting the
+				// removal because it has been shut down. The rejection is terminal for this remover: it stays planned
+				// with nothing scheduled behind it, so no later publish in this process schedules it again. The log's
+				// own final removal pass at close can still delete the files that are due by then; the others wait
+				// for a rotation after the next start, which lists the folder and queues the files beyond the kept
+				// count again.
 				log.warn(
 					"Failed to schedule the removal of WAL files processed up to engine version {}.",
 					engineState.version(), ex
@@ -1422,7 +1439,7 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	@Override
 	public CatalogFolderId allocateCatalogFolder(
 		@Nonnull String catalogName,
-		@Nonnull IntSupplier generationSupplier
+		@Nonnull LongSupplier generationSupplier
 	) {
 		return CatalogFolderAllocator.allocate(
 			this.storageSettings.storageDirectory(), catalogName, generationSupplier
@@ -1434,7 +1451,7 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	public CatalogFolderId adoptCatalogFolder(
 		@Nonnull CatalogFolderId folderId,
 		@Nonnull String catalogName,
-		@Nonnull IntSupplier generationSupplier
+		@Nonnull LongSupplier generationSupplier
 	) {
 		return CatalogFolderAllocator.adopt(
 			this.storageSettings.storageDirectory(), folderId, catalogName, generationSupplier
@@ -1446,10 +1463,9 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		CatalogFolderAllocator.writeCatalogNameMarker(pathOf(folderId), catalogName);
 	}
 
-	@Nonnull
 	@Override
-	public Map<String, Integer> observedFolderGenerationPeaks() {
-		return CatalogFolderAllocator.observedPeaks(this.storageSettings.storageDirectory());
+	public long observedFolderGenerationPeak() {
+		return CatalogFolderAllocator.observedPeak(this.storageSettings.storageDirectory(), this.engineState);
 	}
 
 	@Override

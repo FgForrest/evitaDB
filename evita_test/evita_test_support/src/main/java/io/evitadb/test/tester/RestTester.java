@@ -284,7 +284,9 @@ public class RestTester extends JsonExternalApiTester<Request> {
 			.log()
 			.ifValidationFails();
 
-		if(request.getRequestBody() != null) {
+		if (request.getBinaryRequestBody() != null) {
+			requestSpecification.body(request.getBinaryRequestBody());
+		} else if (request.getRequestBody() != null) {
 			requestSpecification.body(request.getRequestBody());
 		}
 
@@ -323,6 +325,11 @@ public class RestTester extends JsonExternalApiTester<Request> {
 
 		@Nullable
 		private String requestBody;
+		/**
+		 * Binary request body, sent instead of {@link #requestBody} when set.
+		 */
+		@Nullable
+		private byte[] binaryRequestBody;
 		@Nullable
 		private Map<String,Object> requestParams;
 		@Nullable
@@ -332,6 +339,14 @@ public class RestTester extends JsonExternalApiTester<Request> {
 
 		public Request requestBody(@Nonnull String requestBody, @Nonnull Object... arguments) {
 			this.requestBody = String.format(requestBody, arguments);
+			return this;
+		}
+
+		/**
+		 * Sets a binary request body, e.g. a chunk of an uploaded file. Set the matching content type header too.
+		 */
+		public Request binaryRequestBody(@Nonnull byte[] requestBody) {
+			this.binaryRequestBody = requestBody;
 			return this;
 		}
 

@@ -59,7 +59,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.PrimitiveIterator.OfInt;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static io.evitadb.api.query.QueryConstraints.textMatches;
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.defaultScoringPolicy;
@@ -833,6 +835,50 @@ class FulltextPhaseOneScorerTest {
 				assertArrayEquals(new int[]{1}, result.primaryKeys(), strategy.name());
 				assertEquals(10 * 8, FulltextScoringPolicy.strength(result.composites()[0]), strategy.name());
 			}
+		}
+
+		@Test
+		@DisplayName("Posting-driven merges reuse the scratch buffer and request no iterator from either small tier")
+		void shouldReadSmallTiersWithoutAllocatingIterators() {
+			final AtomicReference<int[]> scratch = new AtomicReference<>();
+			final Bitmap single = new SingleRecordBitmap(3) {
+				@Override
+				public OfInt iterator() {
+					return fail("A single posting should be read directly");
+				}
+
+				@Override
+				public int[] getArray() {
+					return fail("A single posting should not need a new array");
+				}
+			};
+			final Bitmap array = new SortedArrayBitmap(new int[]{1, 2, -1}) {
+				@Override
+				public OfInt iterator() {
+					return fail("Array postings should be copied directly");
+				}
+
+				@Override
+				public int copyRecordsTo(int start, @Nonnull int[] destination) {
+					final int[] previous = scratch.getAndSet(destination);
+					if (previous != null) {
+						assertSame(previous, destination, "Across expansions and scoring calls");
+					}
+					return super.copyRecordsTo(start, destination);
+				}
+			};
+			final Expansion[][] tokens = {
+				{finiteExpansion(single, ImpactView.of(new byte[]{45}), 0)},
+				{finiteExpansion(array, ImpactView.of(new byte[]{10, 20, (byte) 200}), 0)}
+			};
+			for (final MergeStrategy strategy : new MergeStrategy[]{MergeStrategy.LINEAR, MergeStrategy.GALLOPING}) {
+				final Result result = scoreTopN(new int[]{1, 2, 3, 4}, tokens, 4, strategy);
+				assertArrayEquals(new int[]{3, 2, 1}, result.primaryKeys(), strategy.name());
+				assertEquals(45 * 8, FulltextScoringPolicy.strength(result.composites()[0]), strategy.name());
+				assertEquals(20 * 8, FulltextScoringPolicy.strength(result.composites()[1]), strategy.name());
+				assertEquals(10 * 8, FulltextScoringPolicy.strength(result.composites()[2]), strategy.name());
+			}
+			assertNotNull(scratch.get(), "The sorted tier should copy into the reusable scratch buffer");
 		}
 
 		@Test

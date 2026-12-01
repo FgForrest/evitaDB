@@ -64,6 +64,7 @@ module evita.engine {
 	exports io.evitadb.core.traffic;
 	exports io.evitadb.core.transaction;
 	exports io.evitadb.core.transaction.conflict;
+	exports io.evitadb.core.transaction.engine;
 	exports io.evitadb.core.transaction.memory;
 	exports io.evitadb.core.transaction.stage.mutation;
 	exports io.evitadb.index;
@@ -78,7 +79,6 @@ module evita.engine {
 	exports io.evitadb.index.invertedIndex;
 	exports io.evitadb.index.hierarchy;
 	exports io.evitadb.index.hierarchy.predicate;
-	exports io.evitadb.index.list;
 	exports io.evitadb.index.map;
 	exports io.evitadb.index.membership;
 	exports io.evitadb.index.price;
@@ -155,6 +155,7 @@ module evita.engine {
 	requires evita.query;
 
 	requires jdk.jfr;
+	requires com.github.benmanes.caffeine;
 	requires com.carrotsearch.hppc;
 	requires com.esotericsoftware.kryo;
 	requires net.bytebuddy;
