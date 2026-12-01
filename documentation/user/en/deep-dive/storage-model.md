@@ -80,7 +80,11 @@ Enabling compression increases the memory requirements, because a second buffer 
 
 ### Bootstrap File
 
-The bootstrap file is created during catalog initialization. It is the only file with a fixed record size, where its records (lines) are stored consecutively. These records are strictly uncompressed (otherwise it would be impossible to maintain a fixed size), are written using the <a href="#record-structure-in-the-storage">unified format</a>, include a checksum, and are stored in the order they were created. The data portion of each record contains the following:
+The bootstrap file is created during catalog initialization. It is the only file with a fixed record size, where its records (lines) are stored consecutively. Each record is written when a new state of the catalog is published—writing it is the single act that makes that state the one the catalog loads after a restart—so the file holds one record per publication, not one per transaction.
+
+Unlike the data files, the bootstrap file is not strictly append-only. While the catalog is in *warm-up* mode, each new record replaces the whole file, so the file holds just the latest record. And when retained history is given up (see <a href="#how-far-back-you-can-travel">how far back you can travel</a>), the records older than the new horizon are dropped from it. In both cases, the new content is written to a temporary file that is then renamed over the original in a single atomic step.
+
+These records are strictly uncompressed (otherwise it would be impossible to maintain a fixed size), are written using the <a href="#record-structure-in-the-storage">unified format</a>, include a checksum, and are stored in the order they were created. The data portion of each record contains the following:
 
 | Information                          | Data type | Length in bytes |
 |--------------------------------------|-----------|-----------------|
@@ -97,7 +101,7 @@ Below is an explanation of the individual items:
     <dt>Storage protocol version</dt>
     <dd>The version of the data format in which the catalog data is stored. This version changes only if there have been significant modifications in naming or structure of data files, or changes to the general structure of the records in the storage. This information allows us to detect when a running evitaDB instance expects data in a newer format than what is actually on disk. If such a situation arises, evitaDB contains a conversion mechanism to migrate data from the old format to the current one.<br/>Currently, the data format version is `9`.</dd>
     <dt>Catalog version</dt>
-    <dd>The catalog version is incremented upon completion of each committed transaction that pushes the catalog to the next version. There isn’t necessarily one bootstrap record per transaction. If the system manages to process multiple transactions within a time frame, the jumps between consecutive catalog versions in the bootstrap file can be greater than 1.<br/>If the catalog is in *warm-up* mode, each of the bootstrap records may have a catalog version set to `0`.</dd>
+    <dd>The catalog version is incremented upon completion of each committed transaction that pushes the catalog to the next version. There isn’t necessarily one bootstrap record per transaction. If the system manages to process multiple transactions within a time frame, the jumps between consecutive catalog versions in the bootstrap file can be greater than 1.<br/>While the catalog is in *warm-up* mode, its catalog version is `0`, and the file holds only the latest record.</dd>
     <dt>Catalog file index</dt>
     <dd>Contains the index of the catalog data file. Using this information, you can construct the file name corresponding to the catalog’s data file in the format *storagePrefix_&lbrace;index&rbrace;.catalog*. Multiple data files for the same catalog can coexist in the directory with different indexes—an older one stays on disk after <a href="#cleaning-up-the-clutter">compaction</a> while something still needs it, such as the <a href="#time-travel">time travel</a> feature.</dd>
     <dt>Timestamp</dt>
