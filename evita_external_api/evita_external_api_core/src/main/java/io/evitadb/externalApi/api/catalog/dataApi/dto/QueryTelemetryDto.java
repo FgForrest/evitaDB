@@ -122,7 +122,7 @@ public record QueryTelemetryDto(@Nonnull String operation,
 			StringUtils.formatNano(selfTime),
 			// null for every step the engine recorded no measurement on, which today is every step but the root
 			QueryTelemetryMetricsDto.from(queryTelemetry),
-			// null unless the query asked for the plan with `queryTelemetry(PLAN)`, and then only on the phases
+			// null unless the query asked for the plan with `queryTelemetry(plan())`, and then only on the phases
 			// that own a formula - the filter alternatives and the root
 			FormulaPlanDto.from(queryTelemetry.getPlan()),
 			// only the root step carries the wall-clock stamp that anchors the whole tree in time

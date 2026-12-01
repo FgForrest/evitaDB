@@ -23,10 +23,12 @@
 
 package io.evitadb.externalApi.rest.api.resolver.serializer;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.fasterxml.jackson.databind.node.IntNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import io.evitadb.api.query.require.PriceContentMode;
@@ -37,6 +39,7 @@ import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.LongNumberRange;
 import io.evitadb.dataType.ShortNumberRange;
 import io.evitadb.externalApi.rest.api.openApi.OpenApiEnum;
+import io.evitadb.externalApi.rest.api.openApi.OpenApiObject;
 import io.evitadb.externalApi.rest.exception.RestInternalError;
 import io.evitadb.externalApi.rest.exception.RestInvalidArgumentException;
 import io.swagger.v3.oas.models.Components;
@@ -46,6 +49,7 @@ import io.swagger.v3.oas.models.media.Schema;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -61,8 +65,11 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 
+import static io.evitadb.externalApi.rest.api.openApi.OpenApiAnyOf.anyOf;
 import static io.evitadb.externalApi.rest.api.openApi.OpenApiArray.arrayOf;
 import static io.evitadb.externalApi.rest.api.openApi.OpenApiEnum.enumFrom;
+import static io.evitadb.externalApi.rest.api.openApi.OpenApiObject.newObject;
+import static io.evitadb.externalApi.rest.api.openApi.OpenApiProperty.newProperty;
 import static io.evitadb.externalApi.rest.api.openApi.OpenApiScalar.scalarFrom;
 import static io.evitadb.externalApi.rest.api.openApi.OpenApiTypeReference.typeRefTo;
 import static org.junit.jupiter.api.Assertions.*;
@@ -79,6 +86,11 @@ import static io.evitadb.test.TestTags.QUERY;
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
 class DataDeserializerTest {
+
+	/**
+	 * Name of the registered object the `anyOf` fixture refers to.
+	 */
+	private static final String QUERY_TELEMETRY_CONTAINER = "QueryTelemetryContainer";
 
 	private DataDeserializer dataDeserializer;
 
@@ -580,6 +592,68 @@ class DataDeserializerTest {
 		dataNode.putIfAbsent("description", nodeFactory.textNode("Popis"));
 
 		assertThrows(RestInvalidArgumentException.class, () -> this.dataDeserializer.deserializeTree(dataObject, dataNode), "Invalid property name: description");
+	}
+
+	@Test
+	void shouldDeserializeObjectOrBooleanAlternativeOfAnyOf() {
+		final OpenAPI openApi = createOpenApiWithReferencedObject();
+		final DataDeserializer deserializer = new DataDeserializer(openApi, new HashMap<>());
+		final Schema<?> objectOrBoolean = createObjectOrBooleanSchema();
+		final JsonNodeFactory nodeFactory = new JsonNodeFactory(false);
+
+		// the object alternative is reached through its reference
+		assertEquals(Map.of(), deserializer.deserializeTree(objectOrBoolean, nodeFactory.objectNode()));
+		final ObjectNode planNode = nodeFactory.objectNode();
+		planNode.put("plan", true);
+		assertEquals(Map.of("plan", true), deserializer.deserializeTree(objectOrBoolean, planNode));
+		// the boolean alternative takes a JSON boolean
+		assertEquals(Boolean.TRUE, deserializer.deserializeTree(objectOrBoolean, BooleanNode.getTrue()));
+		assertEquals(Boolean.FALSE, deserializer.deserializeTree(objectOrBoolean, BooleanNode.getFalse()));
+		assertNull(deserializer.deserializeTree(objectOrBoolean, NullNode.getInstance()));
+	}
+
+	@Test
+	void shouldRefuseScalarThatIsNotBooleanForBooleanAlternativeOfAnyOf() {
+		final OpenAPI openApi = createOpenApiWithReferencedObject();
+		final DataDeserializer deserializer = new DataDeserializer(openApi, new HashMap<>());
+		final Schema<?> objectOrBoolean = createObjectOrBooleanSchema();
+
+		// value conversion would read each of these as `false`, so taking them would silently lose what was meant
+		for (JsonNode notBoolean : List.of(new TextNode("PLAN"), new TextNode("true"), new IntNode(1))) {
+			assertThrows(
+				RestInvalidArgumentException.class,
+				() -> deserializer.deserializeTree(objectOrBoolean, notBoolean),
+				notBoolean.toString()
+			);
+		}
+	}
+
+	/**
+	 * Creates the schema of a value that is either a referenced object or a boolean, as the REST constraint schema
+	 * publishes a container that is complete without children.
+	 */
+	@Nonnull
+	private static Schema<?> createObjectOrBooleanSchema() {
+		return newProperty()
+			.name("queryTelemetry")
+			.type(anyOf(typeRefTo(QUERY_TELEMETRY_CONTAINER), scalarFrom(Boolean.class)))
+			.build()
+			.getSchema();
+	}
+
+	/**
+	 * Creates an OpenAPI with the object the schema of {@link #createObjectOrBooleanSchema()} refers to, which has a
+	 * single boolean `plan` property.
+	 */
+	@Nonnull
+	private static OpenAPI createOpenApiWithReferencedObject() {
+		final OpenApiObject container = newObject()
+			.name(QUERY_TELEMETRY_CONTAINER)
+			.property(p -> p.name("plan").type(scalarFrom(Boolean.class)))
+			.build();
+		final OpenAPI openApi = new OpenAPI();
+		openApi.components(new Components().addSchemas(container.getName(), container.toSchema()));
+		return openApi;
 	}
 
 	private static class TestClass implements Serializable {

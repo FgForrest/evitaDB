@@ -33,6 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-01 | [Ask for the parts of a query profile with child constraints of queryTelemetry, not with an enumerated level](2026-12-01-query-telemetry-parts-as-child-constraints.md) | feature | accepted | #2135, PR #2136 |
 | 2026-11-30 | [Number catalog folders from one engine-wide counter seeded from every token the engine state names](2026-11-30-engine-global-catalog-folder-generation.md) | refactor | accepted | #1573, PR #2114 |
 | 2026-11-27 | [Readiness waits until every start-up catalog is published or can no longer be, decided in the observability stack](2026-11-27-readiness-waits-for-catalog-publication.md) | fix | accepted | #2082, PR #2083 |
 | 2026-11-26 | [The REST and GraphQL system APIs back up and restore catalogs as server tasks with a generic task and file API, binary transfers over plain HTTP routes and a chunked upload shared with gRPC](2026-11-26-backup-and-restore-through-rest-and-graphql.md) | feature | accepted | #627 |
@@ -125,7 +126,7 @@ filename date that disagrees with `date:`.
 | 2026-08-06 | [Bind catalogs to opaque folder tokens, and make rename and replace a pointer swap](2026-08-06-catalog-folder-decoupling.md) | refactor | partially-implemented | #649 |
 | 2026-08-05 | [Share schema-derived attribute keys and resolve reference schemas once per run instead of per mutation](2026-08-05-schema-handling-write-path-optimizations.md) | optimization | accepted | #1390, PR #1395 |
 | 2026-08-05 | [Never decorate a streaming gRPC channel with RetryingClient](2026-08-05-streaming-calls-must-not-be-retry-decorated.md) | fix | accepted | #1388, PR #1389 |
-| 2026-08-04 | [Turn query telemetry into an actionable profile, and render the formula plan without ever computing it](2026-08-04-query-telemetry-actionable-profile.md) | feature | accepted | #1341, PR #1385 |
+| 2026-08-04 | [Turn query telemetry into an actionable profile, and render the formula plan without ever computing it](2026-08-04-query-telemetry-actionable-profile.md) | feature | superseded | #1341, PR #1385 |
 | 2026-08-04 | [Report HTTP/2 RST_STREAM floods instead of enforcing against them, and turn the Rapid-Reset defence off by default](2026-08-04-http2-connection-teardown-observability.md) | fix | accepted | #1369, PR #1383 |
 | 2026-08-04 | [Fail fast on client pool saturation and never run consumer callbacks on the submitting thread](2026-08-04-client-pool-fail-fast-and-cdc-channel-isolation.md) | fix | accepted | #1387, PR #1389 |
 | 2026-08-03 | [hierarchyContent gains HierarchyParentsBehaviour; MATCHING stays the default and COMPLETE opts into the whole chain](2026-08-03-hierarchy-content-parents-behaviour.md) | fix | accepted | #1365, PR #1370 |

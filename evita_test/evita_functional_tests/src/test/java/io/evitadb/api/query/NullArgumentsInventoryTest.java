@@ -469,7 +469,6 @@ class NullArgumentsInventoryTest {
 			case "HistogramBehavior" -> "STANDARD";
 			case "ManagedReferencesBehaviour" -> "ANY";
 			case "QueryPriceMode" -> "WITH_TAX";
-			case "QueryTelemetryContent" -> "TIMINGS";
 			case "StatisticsBase" -> "WITHOUT_USER_FILTER";
 			default -> throw new IllegalStateException("Missing documented default for " + parameter);
 		};
