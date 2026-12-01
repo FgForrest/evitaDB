@@ -626,15 +626,26 @@ message GrpcAnalysisStep {
   // Step-specific parameters using evitaDB value types. Empty for parameterless steps. Unknown parameters
   // and values incompatible with the installed step's parameter descriptors are rejected by the server.
   map<string, GrpcEvitaValue> parameters = 2;
+  // The parameters that were declared as primitive arrays. Omitted metadata keeps the legacy boxed-array mapping.
+  optional PrimitiveArrayParameters primitiveArrayParameters = 3;
+
+  // Parameter names whose Evita array value should decode to a primitive Java array.
+  message PrimitiveArrayParameters {
+    // Keys in the parameters map.
+    repeated string names = 1;
+  }
 }
 
 // Reference fulltext composition mode in one scope.
 message GrpcScopedReferenceSearchMode {
+  // Scope in which the reference is searched.
   GrpcEntityScope scope = 1;
+  // Composition mode used in that scope.
   GrpcReferenceSearchMode mode = 2;
 }
 
 // Presence distinguishes an omitted declaration from an explicit empty replacement.
 message GrpcReferenceSearchModes {
+  // Declared modes by scope.
   repeated GrpcScopedReferenceSearchMode modes = 1;
 }

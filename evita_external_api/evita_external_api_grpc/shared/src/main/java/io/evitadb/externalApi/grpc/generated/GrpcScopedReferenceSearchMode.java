@@ -71,6 +71,10 @@ private static final long serialVersionUID = 0L;
   public static final int SCOPE_FIELD_NUMBER = 1;
   private int scope_ = 0;
   /**
+   * <pre>
+   * Scope in which the reference is searched.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityScope scope = 1;</code>
    * @return The enum numeric value on the wire for scope.
    */
@@ -78,6 +82,10 @@ private static final long serialVersionUID = 0L;
     return scope_;
   }
   /**
+   * <pre>
+   * Scope in which the reference is searched.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityScope scope = 1;</code>
    * @return The scope.
    */
@@ -89,6 +97,10 @@ private static final long serialVersionUID = 0L;
   public static final int MODE_FIELD_NUMBER = 2;
   private int mode_ = 0;
   /**
+   * <pre>
+   * Composition mode used in that scope.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode mode = 2;</code>
    * @return The enum numeric value on the wire for mode.
    */
@@ -96,6 +108,10 @@ private static final long serialVersionUID = 0L;
     return mode_;
   }
   /**
+   * <pre>
+   * Composition mode used in that scope.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode mode = 2;</code>
    * @return The mode.
    */
@@ -456,6 +472,10 @@ private static final long serialVersionUID = 0L;
 
     private int scope_ = 0;
     /**
+     * <pre>
+     * Scope in which the reference is searched.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityScope scope = 1;</code>
      * @return The enum numeric value on the wire for scope.
      */
@@ -463,6 +483,10 @@ private static final long serialVersionUID = 0L;
       return scope_;
     }
     /**
+     * <pre>
+     * Scope in which the reference is searched.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityScope scope = 1;</code>
      * @param value The enum numeric value on the wire for scope to set.
      * @return This builder for chaining.
@@ -474,6 +498,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Scope in which the reference is searched.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityScope scope = 1;</code>
      * @return The scope.
      */
@@ -483,6 +511,10 @@ private static final long serialVersionUID = 0L;
       return result == null ? io.evitadb.externalApi.grpc.generated.GrpcEntityScope.UNRECOGNIZED : result;
     }
     /**
+     * <pre>
+     * Scope in which the reference is searched.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityScope scope = 1;</code>
      * @param value The scope to set.
      * @return This builder for chaining.
@@ -497,6 +529,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Scope in which the reference is searched.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityScope scope = 1;</code>
      * @return This builder for chaining.
      */
@@ -509,6 +545,10 @@ private static final long serialVersionUID = 0L;
 
     private int mode_ = 0;
     /**
+     * <pre>
+     * Composition mode used in that scope.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode mode = 2;</code>
      * @return The enum numeric value on the wire for mode.
      */
@@ -516,6 +556,10 @@ private static final long serialVersionUID = 0L;
       return mode_;
     }
     /**
+     * <pre>
+     * Composition mode used in that scope.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode mode = 2;</code>
      * @param value The enum numeric value on the wire for mode to set.
      * @return This builder for chaining.
@@ -527,6 +571,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Composition mode used in that scope.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode mode = 2;</code>
      * @return The mode.
      */
@@ -536,6 +584,10 @@ private static final long serialVersionUID = 0L;
       return result == null ? io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode.UNRECOGNIZED : result;
     }
     /**
+     * <pre>
+     * Composition mode used in that scope.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode mode = 2;</code>
      * @param value The mode to set.
      * @return This builder for chaining.
@@ -550,6 +602,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Composition mode used in that scope.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode mode = 2;</code>
      * @return This builder for chaining.
      */

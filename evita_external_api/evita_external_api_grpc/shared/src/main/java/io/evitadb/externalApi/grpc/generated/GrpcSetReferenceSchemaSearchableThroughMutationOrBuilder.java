@@ -32,11 +32,19 @@ public interface GrpcSetReferenceSchemaSearchableThroughMutationOrBuilder extend
     com.google.protobuf.MessageOrBuilder {
 
   /**
+   * <pre>
+   * Reference schema being modified.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    * @return The name.
    */
   java.lang.String getName();
   /**
+   * <pre>
+   * Reference schema being modified.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    * @return The bytes for name.
    */
@@ -44,31 +52,55 @@ public interface GrpcSetReferenceSchemaSearchableThroughMutationOrBuilder extend
       getNameBytes();
 
   /**
+   * <pre>
+   * Scopes in which fulltext search can traverse the reference.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
    * @return Whether the searchableThroughInScopes field is set.
    */
   boolean hasSearchableThroughInScopes();
   /**
+   * <pre>
+   * Scopes in which fulltext search can traverse the reference.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
    * @return The searchableThroughInScopes.
    */
   io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes getSearchableThroughInScopes();
   /**
+   * <pre>
+   * Scopes in which fulltext search can traverse the reference.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
    */
   io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModesOrBuilder getSearchableThroughInScopesOrBuilder();
 
   /**
+   * <pre>
+   * Optional weight for terms reached through the reference.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
    * @return Whether the weight field is set.
    */
   boolean hasWeight();
   /**
+   * <pre>
+   * Optional weight for terms reached through the reference.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
    * @return The weight.
    */
   io.evitadb.externalApi.grpc.generated.GrpcBigDecimal getWeight();
   /**
+   * <pre>
+   * Optional weight for terms reached through the reference.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
    */
   io.evitadb.externalApi.grpc.generated.GrpcBigDecimalOrBuilder getWeightOrBuilder();

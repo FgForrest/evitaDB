@@ -28,6 +28,8 @@ import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.builder.InternalCatalogSchemaBuilder;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.analysis.AnalysisStepRegistry;
+import io.evitadb.index.fulltext.analysis.FulltextAnalyzerWalkthroughTest.FixtureWordsProvider;
+import io.evitadb.spi.analysis.FulltextAnalysisSide;
 import io.evitadb.test.fulltext.AnalyzedTerm;
 import io.evitadb.test.fulltext.FulltextAnalysisTestSupport;
 import org.apache.lucene.analysis.Analyzer;
@@ -41,6 +43,7 @@ import javax.annotation.Nonnull;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -51,6 +54,8 @@ import java.util.concurrent.TimeUnit;
 
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.lowercase;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.removeCharacters;
+import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.wordsStep;
+import static io.evitadb.index.fulltext.analysis.FulltextAnalyzerWalkthroughTest.registryWith;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.fulltext.FulltextAnalysisTestSupport.SCHEMA;
@@ -263,6 +268,46 @@ class FulltextAnalyzerRegistryTest {
 					registry.getCompiledAnalyzer(TEXT_PHASE_SCHEMA, "plain", Locale.ENGLISH);
 				assertFalse(collectTerms(plain.indexSurface(), "boty").isEmpty(), "A later compilation succeeds");
 			}
+		}
+
+		/** A provider error during query compilation releases the index chain and remains the primary failure. */
+		@Test
+		@DisplayName("Closes the index chain when a query provider throws during operation creation")
+		void shouldCloseIndexWhenQueryOperationCreationThrowsError() {
+			final AssertionError failure = new AssertionError("query operation creation");
+			final IllegalStateException closeFailure = new IllegalStateException("index analyzer close");
+			final AnalysisStepRegistry steps = registryWith(new FixtureWordsProvider(
+				"fail-query-operation", () -> {
+					throw failure;
+				}, Set.of(FulltextAnalysisSide.QUERY)
+			));
+			final CatalogSchemaContract schema = new InternalCatalogSchemaBuilder(SCHEMA)
+				.withFulltextAnalyzer("query-failure", a -> a.words(wordsStep("fail-query-operation")))
+				.toInstance();
+			final ResolvedFulltextAnalyzer resolved = ResolvedFulltextAnalyzer.resolve(
+				schema, "query-failure", Locale.ROOT
+			);
+			final FulltextChainCompiler compiler = spy(new FulltextChainCompiler(steps));
+			final List<Analyzer> observed = new CopyOnWriteArrayList<>();
+			doAnswer(invocation -> {
+				final Analyzer analyzer = spy((Analyzer) invocation.callRealMethod());
+				observed.add(analyzer);
+				doAnswer(close -> {
+					close.callRealMethod();
+					throw closeFailure;
+				}).when(analyzer).close();
+				return analyzer;
+			}).when(compiler).compileIndexSurfaceChain(eq(resolved), anyList(), eq(true));
+
+			assertSame(failure, assertThrowsExactly(AssertionError.class, () -> {
+				try (final FulltextAnalyzerRegistry.WalkthroughAnalyzers analyzers =
+					FulltextAnalyzerRegistry.compileWalkthrough(compiler, resolved)) {
+					fail("The provider should have refused query operation creation.");
+				}
+			}));
+			assertEquals(1, observed.size());
+			verify(observed.getFirst(), times(1)).close();
+			assertArrayEquals(new Throwable[]{closeFailure}, failure.getSuppressed());
 		}
 
 		/** Text-split chains are owned separately only when a query text phase exists; aliases must not close twice. */

@@ -197,7 +197,7 @@ public class FulltextAnalyzerRegistry implements Closeable {
 		}
 		final CompiledFulltextAnalyzer existing = this.compiled.get(resolved);
 		// A speculative compiler owns every chain until publication, including its private splitters.
-		final CompiledFulltextAnalyzer candidate = existing == null ? compile(resolved) : null;
+		final CompiledFulltextAnalyzer candidate = existing == null ? compile(this.compiler, resolved, false) : null;
 		this.cacheLock.lock();
 		try {
 			if (this.closed) {
@@ -276,33 +276,43 @@ public class FulltextAnalyzerRegistry implements Closeable {
 	}
 
 	/**
-	 * Compiles all chains of a content cache miss, releasing partially built chains on failure.
+	 * Compiles all chains of one definition, for a content cache miss or for a single walkthrough verdict, and closes
+	 * the chains built so far when compilation fails.
 	 *
+	 * @param compiler the compiler for all effective chains
 	 * @param resolved the complete content and locale of the definition
+	 * @param walkthrough whether the index surface, word and text-split word chains use the walkthrough assembly,
+	 *                    which closes partially built streams and readers and names a step refusing its placement;
+	 *                    the built chains are then closed after any failure, `Error` included, with close failures
+	 *                    suppressed on it. Otherwise they are closed only after a `RuntimeException`
 	 * @return unpublished chains owned by the caller until publication
 	 */
 	@Nonnull
-	private CompiledFulltextAnalyzer compile(@Nonnull ResolvedFulltextAnalyzer resolved) {
+	private static CompiledFulltextAnalyzer compile(
+		@Nonnull FulltextChainCompiler compiler, @Nonnull ResolvedFulltextAnalyzer resolved, boolean walkthrough
+	) {
 		final List<StopWordPreparation> stopWords = new ArrayList<>(2);
-		final FulltextAnalyzerFingerprint fingerprint = this.compiler.fingerprint(resolved);
+		final FulltextAnalyzerFingerprint fingerprint = compiler.fingerprint(resolved);
 		final List<FulltextAnalyzer> owned = new ArrayList<>(9);
 		try {
 			final FulltextAnalyzer indexSurface = new FulltextAnalyzer(resolved.analyzer(),
-				this.compiler.compileIndexSurfaceChain(resolved, stopWords));
+				walkthrough ? compiler.compileIndexSurfaceChain(resolved, stopWords, true) :
+					compiler.compileIndexSurfaceChain(resolved, stopWords));
 			owned.add(indexSurface);
 			final FulltextAnalyzer surface = new FulltextAnalyzer(resolved.analyzer(),
-				this.compiler.compileSurfaceChain(resolved, false));
+				compiler.compileSurfaceChain(resolved, false));
 			owned.add(surface);
 			final FulltextAnalyzer fragment = new FulltextAnalyzer(resolved.analyzer(),
-				this.compiler.compileFragmentChain(resolved, false));
+				compiler.compileFragmentChain(resolved, false));
 			owned.add(fragment);
 			final FulltextAnalyzer word = new FulltextAnalyzer(resolved.analyzer(),
-				this.compiler.compileWordChain(resolved, stopWords));
+				walkthrough ? compiler.compileWordChain(resolved, stopWords, true) :
+					compiler.compileWordChain(resolved, stopWords));
 			owned.add(word);
 			final FulltextAnalyzer privateSplitting = new FulltextAnalyzer("splitting",
-				this.compiler.compileSplittingChain(splittingOf(resolved)));
+				compiler.compileSplittingChain(splittingOf(resolved)));
 			owned.add(privateSplitting);
-			final List<AnalysisStep> queryText = this.compiler.queryText(resolved);
+			final List<AnalysisStep> queryText = compiler.queryText(resolved);
 			final FulltextAnalyzer textSplitting;
 			final FulltextAnalyzer textSplitWord;
 			final FulltextAnalyzer textSplitFragment;
@@ -314,17 +324,18 @@ public class FulltextAnalyzerRegistry implements Closeable {
 				textSplitSurface = surface;
 			} else {
 				textSplitting = new FulltextAnalyzer("query-splitting",
-					this.compiler.compileSplittingChain(new ResolvedFulltextAnalyzer(
+					compiler.compileSplittingChain(new ResolvedFulltextAnalyzer(
 						"query-splitting", queryText, resolved.splitting(), List.of(), resolved.context())));
 				owned.add(textSplitting);
 				textSplitWord = new FulltextAnalyzer(resolved.analyzer(),
-					this.compiler.compileTextSplitWordChain(resolved));
+					walkthrough ? compiler.compileTextSplitWordChain(resolved, true) :
+						compiler.compileTextSplitWordChain(resolved));
 				owned.add(textSplitWord);
 				textSplitFragment = new FulltextAnalyzer(resolved.analyzer(),
-					this.compiler.compileFragmentChain(resolved, true));
+					compiler.compileFragmentChain(resolved, true));
 				owned.add(textSplitFragment);
 				textSplitSurface = new FulltextAnalyzer(resolved.analyzer(),
-					this.compiler.compileSurfaceChain(resolved, true));
+					compiler.compileSurfaceChain(resolved, true));
 				owned.add(textSplitSurface);
 			}
 			final Set<String> foldedStopWords = CollectionUtils.createHashSet(64);
@@ -334,11 +345,44 @@ public class FulltextAnalyzerRegistry implements Closeable {
 			return new CompiledFulltextAnalyzer(word, privateSplitting, queryText, textSplitting, textSplitWord,
 				indexSurface, surface, textSplitSurface, fragment, textSplitFragment, fingerprint,
 				foldedStopWords, stopWords);
-		} catch (RuntimeException ex) {
-			for (int i = owned.size() - 1; i >= 0; i--) {
-				owned.get(i).close();
+		} catch (RuntimeException | Error failure) {
+			if (walkthrough) {
+				for (int i = owned.size() - 1; i >= 0; i--) {
+					FulltextChainCompiler.closeAfterFailure(owned.get(i), failure);
+				}
+			} else if (failure instanceof RuntimeException) {
+				for (int i = owned.size() - 1; i >= 0; i--) {
+					owned.get(i).close();
+				}
 			}
-			throw ex;
+			throw failure;
+		}
+	}
+
+	/**
+	 * Builds an unpublished analyzer whose verdict chains are owned by one walkthrough.
+	 *
+	 * @param compiler the walkthrough's compiler and installed step factories
+	 * @param resolved the analyzer being inspected
+	 * @return the owned chains, to be closed by the caller
+	 */
+	@Nonnull
+	static WalkthroughAnalyzers compileWalkthrough(
+		@Nonnull FulltextChainCompiler compiler, @Nonnull ResolvedFulltextAnalyzer resolved
+	) {
+		return new WalkthroughAnalyzers(compile(compiler, resolved, true));
+	}
+
+	/**
+	 * Owns an unpublished analyzer for a single walkthrough verdict.
+	 *
+	 * @param analyzer compiled analyzer and its private splitting chains
+	 */
+	record WalkthroughAnalyzers(@Nonnull CompiledFulltextAnalyzer analyzer) implements AutoCloseable {
+		/** Releases the analyzer and its splitters. */
+		@Override
+		public void close() {
+			releaseUnpublished(this.analyzer);
 		}
 	}
 

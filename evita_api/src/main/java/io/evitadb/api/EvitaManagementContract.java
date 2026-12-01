@@ -27,9 +27,11 @@ import io.evitadb.api.exception.CatalogNotFoundException;
 import io.evitadb.api.exception.CollectionNotFoundException;
 import io.evitadb.api.exception.IndexNotFoundException;
 import io.evitadb.api.exception.FileForFetchNotFoundException;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.TaskNotFoundException;
 import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.api.file.FileForFetch;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
 import io.evitadb.api.requestResponse.system.EngineSettings;
 import io.evitadb.api.requestResponse.system.SystemStatus;
 import io.evitadb.api.statistics.CatalogIdentity;
@@ -55,6 +57,7 @@ import java.io.InputStream;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -669,4 +672,45 @@ public interface EvitaManagementContract {
 		@Nullable String entityType
 	) throws CatalogNotFoundException, CollectionNotFoundException;
 
+	/**
+	 * Shows an analyzer author the intermediate text and tokens at each step of index and search analysis.
+	 * With one sample, the walkthrough shows whether the analyzed text finds itself. Match outcomes compare
+	 * exact terms only.
+	 *
+	 * Built-in analyzers and analyzers that no field uses are available. Declare a custom analyzer in the catalog
+	 * schema before inspecting it. This call reads one catalog schema and requires no session. It works with
+	 * warm-up, alive and immutable catalogs.
+	 *
+	 * For an alive catalog, callers outside the writer's transaction see schema changes after commit. An embedded
+	 * call inside the writer's transaction sees its pending schema. In warm-up, the updated schema is visible as
+	 * soon as the writer applies it, even while the write session is open.
+	 *
+	 * Each sample may contain up to 1,000 UTF-16 code units and 255 original words as counted by the search-side
+	 * splitter. A locale without a language definition uses the all-languages definition. Remote callers must
+	 * provide a locale that round-trips through its language tag and whose language has an ISO 639-3 code.
+	 * The gRPC client follows the management convention of reporting server usage errors as
+	 * `EvitaInvalidUsageException` with the server's public message, including unknown catalogs and
+	 * failures to convert a locale.
+	 *
+	 * @param catalogName the catalog that supplies the schema and analysis resources
+	 * @param analyzerName the name of a built-in or declared analyzer
+	 * @param locale the locale used to resolve the analyzer
+	 * @param indexText the sample on the index side
+	 * @param searchText the sample on the search side, null to use the index text on both sides
+	 * @return the ordered analysis rows on each side and the exact-match outcome for each search word
+	 * @throws CatalogNotFoundException when the embedded call cannot find the catalog
+	 * @throws EvitaInvalidUsageException when the analyzer is unknown, a sample exceeds a limit, an analysis step is
+	 *                                    refused or a remote call supplies a locale that cannot be represented
+	 * @throws InstanceTerminatedException when the Java client is closed
+	 * @throws RuntimeException when an analysis provider fails internally or the catalog is unavailable. A catalog
+	 *                          that failed to load reports its load error.
+	 */
+	@Nonnull
+	AnalyzerWalkthrough getAnalyzerWalkthrough(
+		@Nonnull String catalogName,
+		@Nonnull String analyzerName,
+		@Nonnull Locale locale,
+		@Nonnull String indexText,
+		@Nullable String searchText
+	) throws CatalogNotFoundException;
 }

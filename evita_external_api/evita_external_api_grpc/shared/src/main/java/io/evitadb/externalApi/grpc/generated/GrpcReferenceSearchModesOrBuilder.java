@@ -32,24 +32,44 @@ public interface GrpcReferenceSearchModesOrBuilder extends
     com.google.protobuf.MessageOrBuilder {
 
   /**
+   * <pre>
+   * Declared modes by scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode> 
       getModesList();
   /**
+   * <pre>
+   * Declared modes by scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode getModes(int index);
   /**
+   * <pre>
+   * Declared modes by scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   int getModesCount();
   /**
+   * <pre>
+   * Declared modes by scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   java.util.List<? extends io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchModeOrBuilder> 
       getModesOrBuilderList();
   /**
+   * <pre>
+   * Declared modes by scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchModeOrBuilder getModesOrBuilder(

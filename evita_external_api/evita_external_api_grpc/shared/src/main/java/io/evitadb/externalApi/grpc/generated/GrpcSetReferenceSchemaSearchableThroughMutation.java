@@ -72,6 +72,10 @@ private static final long serialVersionUID = 0L;
   @SuppressWarnings("serial")
   private volatile java.lang.Object name_ = "";
   /**
+   * <pre>
+   * Reference schema being modified.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    * @return The name.
    */
@@ -89,6 +93,10 @@ private static final long serialVersionUID = 0L;
     }
   }
   /**
+   * <pre>
+   * Reference schema being modified.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    * @return The bytes for name.
    */
@@ -110,6 +118,10 @@ private static final long serialVersionUID = 0L;
   public static final int SEARCHABLETHROUGHINSCOPES_FIELD_NUMBER = 2;
   private io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes_;
   /**
+   * <pre>
+   * Scopes in which fulltext search can traverse the reference.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
    * @return Whether the searchableThroughInScopes field is set.
    */
@@ -118,6 +130,10 @@ private static final long serialVersionUID = 0L;
     return ((bitField0_ & 0x00000001) != 0);
   }
   /**
+   * <pre>
+   * Scopes in which fulltext search can traverse the reference.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
    * @return The searchableThroughInScopes.
    */
@@ -126,6 +142,10 @@ private static final long serialVersionUID = 0L;
     return searchableThroughInScopes_ == null ? io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.getDefaultInstance() : searchableThroughInScopes_;
   }
   /**
+   * <pre>
+   * Scopes in which fulltext search can traverse the reference.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
    */
   @java.lang.Override
@@ -136,6 +156,10 @@ private static final long serialVersionUID = 0L;
   public static final int WEIGHT_FIELD_NUMBER = 3;
   private io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight_;
   /**
+   * <pre>
+   * Optional weight for terms reached through the reference.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
    * @return Whether the weight field is set.
    */
@@ -144,6 +168,10 @@ private static final long serialVersionUID = 0L;
     return ((bitField0_ & 0x00000002) != 0);
   }
   /**
+   * <pre>
+   * Optional weight for terms reached through the reference.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
    * @return The weight.
    */
@@ -152,6 +180,10 @@ private static final long serialVersionUID = 0L;
     return weight_ == null ? io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.getDefaultInstance() : weight_;
   }
   /**
+   * <pre>
+   * Optional weight for terms reached through the reference.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
    */
   @java.lang.Override
@@ -574,6 +606,10 @@ private static final long serialVersionUID = 0L;
 
     private java.lang.Object name_ = "";
     /**
+     * <pre>
+     * Reference schema being modified.
+     * </pre>
+     *
      * <code>string name = 1;</code>
      * @return The name.
      */
@@ -590,6 +626,10 @@ private static final long serialVersionUID = 0L;
       }
     }
     /**
+     * <pre>
+     * Reference schema being modified.
+     * </pre>
+     *
      * <code>string name = 1;</code>
      * @return The bytes for name.
      */
@@ -607,6 +647,10 @@ private static final long serialVersionUID = 0L;
       }
     }
     /**
+     * <pre>
+     * Reference schema being modified.
+     * </pre>
+     *
      * <code>string name = 1;</code>
      * @param value The name to set.
      * @return This builder for chaining.
@@ -620,6 +664,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Reference schema being modified.
+     * </pre>
+     *
      * <code>string name = 1;</code>
      * @return This builder for chaining.
      */
@@ -630,6 +678,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Reference schema being modified.
+     * </pre>
+     *
      * <code>string name = 1;</code>
      * @param value The bytes for name to set.
      * @return This builder for chaining.
@@ -648,6 +700,10 @@ private static final long serialVersionUID = 0L;
     private com.google.protobuf.SingleFieldBuilderV3<
         io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes, io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.Builder, io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModesOrBuilder> searchableThroughInScopesBuilder_;
     /**
+     * <pre>
+     * Scopes in which fulltext search can traverse the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
      * @return Whether the searchableThroughInScopes field is set.
      */
@@ -655,6 +711,10 @@ private static final long serialVersionUID = 0L;
       return ((bitField0_ & 0x00000002) != 0);
     }
     /**
+     * <pre>
+     * Scopes in which fulltext search can traverse the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
      * @return The searchableThroughInScopes.
      */
@@ -666,6 +726,10 @@ private static final long serialVersionUID = 0L;
       }
     }
     /**
+     * <pre>
+     * Scopes in which fulltext search can traverse the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
      */
     public Builder setSearchableThroughInScopes(io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes value) {
@@ -682,6 +746,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Scopes in which fulltext search can traverse the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
      */
     public Builder setSearchableThroughInScopes(
@@ -696,6 +764,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Scopes in which fulltext search can traverse the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
      */
     public Builder mergeSearchableThroughInScopes(io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes value) {
@@ -717,6 +789,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Scopes in which fulltext search can traverse the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
      */
     public Builder clearSearchableThroughInScopes() {
@@ -730,6 +806,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Scopes in which fulltext search can traverse the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes.Builder getSearchableThroughInScopesBuilder() {
@@ -738,6 +818,10 @@ private static final long serialVersionUID = 0L;
       return getSearchableThroughInScopesFieldBuilder().getBuilder();
     }
     /**
+     * <pre>
+     * Scopes in which fulltext search can traverse the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModesOrBuilder getSearchableThroughInScopesOrBuilder() {
@@ -749,6 +833,10 @@ private static final long serialVersionUID = 0L;
       }
     }
     /**
+     * <pre>
+     * Scopes in which fulltext search can traverse the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
      */
     private com.google.protobuf.SingleFieldBuilderV3<
@@ -769,6 +857,10 @@ private static final long serialVersionUID = 0L;
     private com.google.protobuf.SingleFieldBuilderV3<
         io.evitadb.externalApi.grpc.generated.GrpcBigDecimal, io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.Builder, io.evitadb.externalApi.grpc.generated.GrpcBigDecimalOrBuilder> weightBuilder_;
     /**
+     * <pre>
+     * Optional weight for terms reached through the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
      * @return Whether the weight field is set.
      */
@@ -776,6 +868,10 @@ private static final long serialVersionUID = 0L;
       return ((bitField0_ & 0x00000004) != 0);
     }
     /**
+     * <pre>
+     * Optional weight for terms reached through the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
      * @return The weight.
      */
@@ -787,6 +883,10 @@ private static final long serialVersionUID = 0L;
       }
     }
     /**
+     * <pre>
+     * Optional weight for terms reached through the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
      */
     public Builder setWeight(io.evitadb.externalApi.grpc.generated.GrpcBigDecimal value) {
@@ -803,6 +903,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Optional weight for terms reached through the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
      */
     public Builder setWeight(
@@ -817,6 +921,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Optional weight for terms reached through the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
      */
     public Builder mergeWeight(io.evitadb.externalApi.grpc.generated.GrpcBigDecimal value) {
@@ -838,6 +946,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Optional weight for terms reached through the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
      */
     public Builder clearWeight() {
@@ -851,6 +963,10 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Optional weight for terms reached through the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcBigDecimal.Builder getWeightBuilder() {
@@ -859,6 +975,10 @@ private static final long serialVersionUID = 0L;
       return getWeightFieldBuilder().getBuilder();
     }
     /**
+     * <pre>
+     * Optional weight for terms reached through the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcBigDecimalOrBuilder getWeightOrBuilder() {
@@ -870,6 +990,10 @@ private static final long serialVersionUID = 0L;
       }
     }
     /**
+     * <pre>
+     * Optional weight for terms reached through the reference.
+     * </pre>
+     *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
      */
     private com.google.protobuf.SingleFieldBuilderV3<

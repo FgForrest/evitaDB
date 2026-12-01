@@ -37,6 +37,10 @@ package io.evitadb.externalApi.grpc.generated;
 public enum GrpcReferenceSearchMode
     implements com.google.protobuf.ProtocolMessageEnum {
   /**
+   * <pre>
+   * Fulltext search composed through a reference.
+   * </pre>
+   *
    * <code>REFERENCE_SEARCH_COMPOSITION = 0;</code>
    */
   REFERENCE_SEARCH_COMPOSITION(0),
@@ -44,6 +48,10 @@ public enum GrpcReferenceSearchMode
   ;
 
   /**
+   * <pre>
+   * Fulltext search composed through a reference.
+   * </pre>
+   *
    * <code>REFERENCE_SEARCH_COMPOSITION = 0;</code>
    */
   public static final int REFERENCE_SEARCH_COMPOSITION_VALUE = 0;

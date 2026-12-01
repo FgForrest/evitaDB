@@ -32,22 +32,38 @@ public interface GrpcScopedReferenceSearchModeOrBuilder extends
     com.google.protobuf.MessageOrBuilder {
 
   /**
+   * <pre>
+   * Scope in which the reference is searched.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityScope scope = 1;</code>
    * @return The enum numeric value on the wire for scope.
    */
   int getScopeValue();
   /**
+   * <pre>
+   * Scope in which the reference is searched.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityScope scope = 1;</code>
    * @return The scope.
    */
   io.evitadb.externalApi.grpc.generated.GrpcEntityScope getScope();
 
   /**
+   * <pre>
+   * Composition mode used in that scope.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode mode = 2;</code>
    * @return The enum numeric value on the wire for mode.
    */
   int getModeValue();
   /**
+   * <pre>
+   * Composition mode used in that scope.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode mode = 2;</code>
    * @return The mode.
    */

@@ -76,6 +76,11 @@ class AnalysisStepConverterTest {
 			List.of(AnalysisStep.of("custom", Map.of(
 				"words", new String[]{"one", "two"}, "count", 2, "amount", new BigDecimal("1.20"),
 				"enabled", true
+			))),
+			List.of(AnalysisStep.of("custom-arrays", Map.of(
+				"ints", new int[]{1, -2}, "boxedInts", new Integer[]{1, -2}, "empty", new int[0],
+				"booleans", new boolean[]{true, false}, "bytes", new byte[]{-1}, "shorts", new short[]{42},
+				"longs", new long[]{9L}, "chars", new char[]{'a', 'é'}, "strings", new String[]{"one", "two"}
 			)))
 		);
 	}

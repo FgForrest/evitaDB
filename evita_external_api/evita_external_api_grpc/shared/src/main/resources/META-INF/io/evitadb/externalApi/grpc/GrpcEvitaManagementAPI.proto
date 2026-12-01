@@ -326,6 +326,113 @@ message GrpcSchemaCapabilityUsageResponse {
 
 }
 
+// Samples to run through a named analyzer using the catalog schema.
+message GrpcAnalyzerWalkthroughRequest {
+  // Catalog containing the analyzer definitions and resources.
+  string catalogName = 1;
+  // Name of a built-in analyzer or one declared in the catalog schema.
+  string analyzerName = 2;
+  // Required locale with a language that has an ISO 639-3 code. A language without a definition uses
+  // the all-languages definition.
+  GrpcLocale locale = 3;
+  // Sample to analyze on the index side. At most 1,000 UTF-16 code units and 255 original words.
+  string indexText = 4;
+  // Sample to analyze on the search side, with the same limits as indexText.
+  // When unset, both sides use indexText. An empty string explicitly supplies an empty search sample.
+  google.protobuf.StringValue searchText = 5;
+}
+
+// Result of applying the analyzer to both samples.
+message GrpcAnalyzerWalkthroughResponse {
+  // Intermediate analysis rows and exact matches for the original search words.
+  GrpcAnalyzerWalkthrough walkthrough = 1;
+}
+
+// The analysis of two samples and the exact-match outcome of each search word.
+message GrpcAnalyzerWalkthrough {
+  // Name used to resolve the analyzer from the catalog schema.
+  string analyzer = 1;
+  // Requested locale, including when analysis uses the all-languages fallback.
+  GrpcLocale locale = 2;
+  // Outputs produced while analyzing the index sample.
+  GrpcAnalyzerWalkthroughSide indexSide = 3;
+  // Outputs produced while analyzing the search sample.
+  GrpcAnalyzerWalkthroughSide searchSide = 4;
+  // Original search words in input order, including dropped words.
+  repeated GrpcAnalyzerWalkthroughSearchWord searchWords = 5;
+}
+
+// Ordered intermediate results from one side of the analyzer.
+message GrpcAnalyzerWalkthroughSide {
+  // Input normalized to NFC, which the reported offsets address.
+  string normalizedText = 1;
+  // Text step results in declaration order, including skipped steps.
+  repeated GrpcAnalyzerWalkthroughTextRow textRows = 2;
+  // Tokenizer result followed by the remaining splitting step results in order.
+  repeated GrpcAnalyzerWalkthroughTokenRow splittingRows = 3;
+  // Word step results in declaration order, including skipped steps.
+  repeated GrpcAnalyzerWalkthroughTokenRow wordsRows = 4;
+}
+
+// The declaration and output of a text transformation.
+message GrpcAnalyzerWalkthroughTextRow {
+  // Configured step name and its typed parameters.
+  GrpcAnalysisStep step = 1;
+  // True when the step's factory excludes this side of the analyzer.
+  bool skipped = 2;
+  // Transformed text, including an explicit empty string if the step produced empty text.
+  // Unset means the step was skipped and has no output.
+  google.protobuf.StringValue text = 3;
+}
+
+// The declaration and output of a tokenizer, splitting step or word step.
+message GrpcAnalyzerWalkthroughTokenRow {
+  // Configured step name and its typed parameters.
+  GrpcAnalysisStep step = 1;
+  // True when the step's factory excludes this side of the analyzer.
+  bool skipped = 2;
+  // Tokens in emission order, empty for a skipped step or when the step emits nothing.
+  repeated GrpcAnalyzerWalkthroughToken tokens = 3;
+  // Tokens from the preceding active row whose word position and offsets did not survive.
+  // Empty for tokenizer, splitting and skipped steps.
+  repeated GrpcAnalyzerWalkthroughToken removedTokens = 4;
+}
+
+// One emitted token with its offsets and positions as reported by the analysis chain.
+message GrpcAnalyzerWalkthroughToken {
+  // Exact term emitted into this row.
+  string term = 1;
+  // Inclusive start in the NFC text (UTF-16 code units). May fall outside the text.
+  int32 startOffset = 2;
+  // Exclusive end in the NFC text (UTF-16 code units). May fall outside the text.
+  int32 endOffset = 3;
+  // Zero-based position within this row, including gaps left by removed tokens.
+  int32 position = 4;
+  // Position of the source token in the last splitting row, or -1 if no span matches.
+  int32 wordPosition = 5;
+}
+
+// One original search word, its split parts and its exact-match outcome.
+message GrpcAnalyzerWalkthroughSearchWord {
+  // Original word, or the splitting term when the offsets fall outside the NFC text.
+  string surface = 1;
+  // Inclusive start in the NFC search text (UTF-16 code units).
+  int32 startOffset = 2;
+  // Exclusive end in the NFC search text (UTF-16 code units).
+  int32 endOffset = 3;
+  // Exact alternatives for the original word, followed by one group per split part in order.
+  // A group with no terms still occupies its place in the list.
+  repeated GrpcAnalyzerWalkthroughAlternatives alternatives = 4;
+  // Whether any alternative occurs in the analyzed index sample or the search analysis dropped the word.
+  GrpcWordMatch outcome = 5;
+}
+
+// Exact alternatives for one original search word or one of its split parts.
+message GrpcAnalyzerWalkthroughAlternatives {
+  // Alternatives in analyzer output order. An empty list means no alternative survived for this group.
+  repeated string terms = 1;
+}
+
 // Response carrying the component-selected statistics snapshot of one entity collection.
 message GrpcEntityCollectionStatisticsSnapshotResponse {
   // Statistics of the requested entity collection.
@@ -676,6 +783,11 @@ service EvitaManagementService {
   // schema rather than by the data, and there is no index walk behind it.
   rpc ListSchemaCapabilityUsage(GrpcSchemaCapabilityUsageRequest)
     returns (GrpcSchemaCapabilityUsageResponse);
+
+  // Runs index and search analysis on samples using the catalog schema without creating a session.
+  // Match outcomes compare exact analyzed terms in the samples.
+  rpc GetAnalyzerWalkthrough(GrpcAnalyzerWalkthroughRequest)
+    returns (GrpcAnalyzerWalkthroughResponse);
   // Procedure used to restore a catalog from a client-uploaded backup via true gRPC client
   // streaming; see `RestoreCatalogUnary` for the chunked-unary alternative.
   rpc RestoreCatalog(stream GrpcRestoreCatalogRequest) returns (GrpcRestoreCatalogResponse);

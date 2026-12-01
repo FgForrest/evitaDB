@@ -364,7 +364,10 @@ message GrpcSetReferenceSchemaConflictResolutionOverrideMutation {
 
 // Changes reference composition modes and their shared ranking weight independently.
 message GrpcSetReferenceSchemaSearchableThroughMutation {
+  // Reference schema being modified.
   string name = 1;
+  // Scopes in which fulltext search can traverse the reference.
   GrpcReferenceSearchModes searchableThroughInScopes = 2;
+  // Optional weight for terms reached through the reference.
   GrpcBigDecimal weight = 3;
 }

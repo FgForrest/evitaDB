@@ -57,6 +57,7 @@ import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract.At
 import io.evitadb.api.requestResponse.schema.AttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeUniquenessType;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.WordMatch;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeFilterAccelerators;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedGlobalAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
@@ -2050,6 +2051,39 @@ public class EvitaEnumConverter {
 			case ENTITY_DATA -> GrpcStoragePartKind.STORAGE_PART_KIND_ENTITY_DATA;
 			case INDEX -> GrpcStoragePartKind.STORAGE_PART_KIND_INDEX;
 			case METADATA -> GrpcStoragePartKind.STORAGE_PART_KIND_METADATA;
+		};
+	}
+
+	/**
+	 * Decodes the exact-match outcome reported for an original search word.
+	 *
+	 * @param match the outcome received on the wire
+	 * @return the search word's exact-match outcome
+	 * @throws EvitaInvalidUsageException when the outcome is unspecified or unrecognized
+	 */
+	@Nonnull
+	public static WordMatch toWordMatch(@Nonnull GrpcWordMatch match) {
+		return switch (match) {
+			case WORD_MATCH_FOUND -> WordMatch.FOUND;
+			case WORD_MATCH_NOT_FOUND -> WordMatch.NOT_FOUND;
+			case WORD_MATCH_DROPPED -> WordMatch.DROPPED;
+			case WORD_MATCH_UNSPECIFIED, UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unsupported walkthrough word match: " + match);
+		};
+	}
+
+	/**
+	 * Encodes a search word's exact-match outcome for the response.
+	 *
+	 * @param match the outcome computed for the search word
+	 * @return the corresponding wire outcome
+	 */
+	@Nonnull
+	public static GrpcWordMatch toGrpcWordMatch(@Nonnull WordMatch match) {
+		return switch (match) {
+			case FOUND -> GrpcWordMatch.WORD_MATCH_FOUND;
+			case NOT_FOUND -> GrpcWordMatch.WORD_MATCH_NOT_FOUND;
+			case DROPPED -> GrpcWordMatch.WORD_MATCH_DROPPED;
 		};
 	}
 

@@ -305,7 +305,10 @@ public final class GrpcEnums {
       "T_INDEX\020\017\022\035\n\031STORAGE_PART_GROUP_SCHEMA\020\r" +
       "\022\035\n\031STORAGE_PART_GROUP_HEADER\020\016*;\n\027GrpcR" +
       "eferenceSearchMode\022 \n\034REFERENCE_SEARCH_C" +
-      "OMPOSITION\020\000B\014P\001\252\002\007EvitaDBb\006proto3"
+      "OMPOSITION\020\000*s\n\rGrpcWordMatch\022\032\n\026WORD_MA" +
+      "TCH_UNSPECIFIED\020\000\022\024\n\020WORD_MATCH_FOUND\020\001\022" +
+      "\030\n\024WORD_MATCH_NOT_FOUND\020\002\022\026\n\022WORD_MATCH_" +
+      "DROPPED\020\003B\014P\001\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,

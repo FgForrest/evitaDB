@@ -43,6 +43,7 @@ import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.system.MaterializedVersionBlock;
 import io.evitadb.api.requestResponse.system.TimeFlow;
@@ -66,6 +67,7 @@ import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -512,6 +514,25 @@ public interface CatalogContract {
 	 */
 	@Nonnull
 	List<SchemaCapabilityUsageStatistics> listCapabilityUsage();
+
+	/**
+	 * Analyzes sample text using this catalog's schema without opening a session or reading entity data.
+	 *
+	 * @param analyzerName the name of a built-in or declared analyzer
+	 * @param locale the locale used to resolve the analyzer
+	 * @param indexText the sample on the index side
+	 * @param searchText the sample on the search side, null to use the index text on both sides
+	 * @return the ordered analysis rows on each side and the exact-match outcome for each search word
+	 * @throws EvitaInvalidUsageException when the analyzer is unknown, a sample exceeds a limit or a step is refused
+	 * @throws RuntimeException the catalog's availability error when it is inactive or cannot be loaded
+	 */
+	@Nonnull
+	AnalyzerWalkthrough getAnalyzerWalkthrough(
+		@Nonnull String analyzerName,
+		@Nonnull Locale locale,
+		@Nonnull String indexText,
+		@Nullable String searchText
+	);
 
 	/**
 	 * Terminates catalog instance and frees all claimed resources. Prepares catalog instance to be garbage collected.

@@ -35,6 +35,7 @@ import io.evitadb.api.exception.IndexNotFoundException;
 import io.evitadb.api.exception.FileForFetchNotFoundException;
 import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.api.file.FileForFetch;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.system.EngineSettings;
 import io.evitadb.api.requestResponse.system.SystemStatus;
@@ -92,6 +93,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.ServiceLoader;
@@ -791,6 +793,20 @@ public class EvitaManagement implements EvitaManagementContract, Closeable {
 		return entityType == null ?
 			catalog.listCapabilityUsage() :
 			catalog.getCollectionForEntityOrThrowException(entityType).listCapabilityUsage();
+	}
+
+	/** {@inheritDoc} */
+	@Nonnull
+	@Override
+	public AnalyzerWalkthrough getAnalyzerWalkthrough(
+		@Nonnull String catalogName,
+		@Nonnull String analyzerName,
+		@Nonnull Locale locale,
+		@Nonnull String indexText,
+		@Nullable String searchText
+	) throws CatalogNotFoundException {
+		return this.evita.getCatalogInstanceOrThrowException(catalogName)
+			.getAnalyzerWalkthrough(analyzerName, locale, indexText, searchText);
 	}
 
 	@Override

@@ -42,6 +42,7 @@ import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.schema.ReferenceSearchMode;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.StepToken;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.exception.AttributeNotSearchableException;
 import io.evitadb.core.query.QueryPlanningContext;
@@ -93,9 +94,11 @@ import javax.annotation.Nullable;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1166,7 +1169,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		for (int i = 0; i < words.length; i++) {
 			for (int part = 0; part < alternatives[i].length; part++) {
 				final String[] terms = alternatives[i][part];
-				if (isDropped(analyzer, words[i].wordAt(part).surfaceForm(), terms,
+				if (isDropped(analyzer, words[i].wordAt(part).surfaceForm(), terms.length == 0,
 					() -> Arrays.stream(terms).anyMatch(indexTerms::contains))) {
 					alternatives[i][part] = new String[0];
 				}
@@ -1176,18 +1179,151 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	}
 
 	/**
+	 * Groups a walkthrough sample as the planner groups a query, over a text-aware query splitting chain the caller
+	 * compiled from the analyzer's query text and splitting steps. The splitting term supplies the surface when a
+	 * provider reports offsets outside the NFC text. The offsets are still reported verbatim.
+	 *
+	 * @param splitting the compiled text-aware query splitting chain
+	 * @param text the sample to split
+	 * @return the original words and their split parts before any words operations
+	 */
+	@Nonnull
+	public static QueryWords splitWordsForWalkthrough(@Nonnull FulltextAnalyzer splitting, @Nonnull String text) {
+		final Map<QueryToken, List<StepToken>> occurrences = new IdentityHashMap<>();
+		final WalkthroughTokenCollector collector = new WalkthroughTokenCollector(occurrences);
+		final int length = Normalizer.normalize(text, Normalizer.Form.NFC).length();
+		final int[] position = {-1};
+		splitting.analyze(text, (term, surface, start, end, increment) -> {
+			position[0] += increment;
+			collector.accept(term, start >= 0 && start <= end && end <= length ? surface : () -> term,
+				start, end, position[0]);
+		});
+		return new QueryWords(collector.getTokens(), occurrences);
+	}
+
+	/**
+	 * Obtains each original search word with its surface, NFC offsets and exact alternatives, in text order.
+	 *
+	 * @param analyzer the production compiled chains for a single analyzer
+	 * @param words the result of the production query split
+	 * @param indexTerms exact terms of the sample corpus used by folded stop-word recognition
+	 * @return the original words and their alternatives, including dropped words
+	 */
+	@Nonnull
+	public static List<AnalyzedQueryWord> analyzeWords(
+		@Nonnull CompiledFulltextAnalyzer analyzer, @Nonnull QueryWords words, @Nonnull Set<String> indexTerms
+	) {
+		final List<AnalyzedQueryWord> result = new ArrayList<>(words.tokens.length);
+		for (final QueryToken word : words.tokens) {
+			final List<List<String>> alternatives = new ArrayList<>(word.wordCount());
+			for (int i = 0; i < word.wordCount(); i++) {
+				final QueryToken part = word.wordAt(i);
+				final Set<String> terms = analyzeWord(analyzer.textSplitWord(), part);
+				alternatives.add(isDropped(analyzer, part.surfaceForm(), terms.isEmpty(),
+					() -> terms.stream().anyMatch(indexTerms::contains)) ? List.of() : List.copyOf(terms));
+			}
+			final int startOffset = words.occurrences.get(word).getFirst().startOffset();
+			result.add(new AnalyzedQueryWord(word.surfaceForm(), startOffset, word.endOffset(), alternatives));
+		}
+		return List.copyOf(result);
+	}
+
+	/**
+	 * One original word and the results of exact query analysis for it and its split parts.
+	 *
+	 * @param surface the original surface, or the splitting term if the offsets cannot address it
+	 * @param startOffset inclusive start in the NFC query
+	 * @param endOffset exclusive end in the NFC query
+	 * @param alternatives distinct terms of the original word followed by groups for each split part
+	 */
+	public record AnalyzedQueryWord(
+		@Nonnull String surface, int startOffset, int endOffset, @Nonnull List<List<String>> alternatives
+	) {
+		/**
+		 * Freezes the original word's alternatives and those of each part.
+		 *
+		 * @param surface the original word's display surface
+		 * @param startOffset inclusive start in the NFC query
+		 * @param endOffset exclusive end in the NFC query
+		 * @param alternatives distinct terms for the original word and each split part
+		 */
+		public AnalyzedQueryWord {
+			alternatives = List.copyOf(alternatives.stream().map(List::copyOf).toList());
+		}
+	}
+
+	/** The production query grouping retained for the walkthrough's word limit, rows and verdict. */
+	public static final class QueryWords {
+		/** Original words of the query split, each with its split parts, in text order. */
+		@Nonnull private final QueryToken[] tokens;
+		/** Split tokens each original word and part was collected from, keyed by the token instance. */
+		@Nonnull private final Map<QueryToken, List<StepToken>> occurrences;
+
+		/**
+		 * Takes ownership of freshly collected query words.
+		 *
+		 * @param tokens original words with their parts
+		 * @param occurrences split tokens associated with each original or part by identity
+		 */
+		private QueryWords(@Nonnull QueryToken[] tokens, @Nonnull Map<QueryToken, List<StepToken>> occurrences) {
+			this.tokens = tokens;
+			this.occurrences = occurrences;
+		}
+
+		/**
+		 * Counts original words before any filtering in the words phase.
+		 *
+		 * @return number of original words
+		 */
+		public int size() {
+			return this.tokens.length;
+		}
+
+		/**
+		 * Applies the keyword chain once per distinct source term in each original word and part, then projects
+		 * its alternatives onto every occurrence of that term.
+		 *
+		 * @param prefix the keyword-based query words prefix owned by the caller
+		 * @return alternatives deduplicated and ordered by originating position
+		 */
+		@Nonnull
+		public List<StepToken> analyzePrefix(@Nonnull FulltextAnalyzer prefix) {
+			final Set<StepToken> result = CollectionUtils.createLinkedHashSet(this.tokens.length);
+			for (final QueryToken word : this.tokens) {
+				for (int i = 0; i < word.wordCount(); i++) {
+					final QueryToken part = word.wordAt(i);
+					final List<StepToken> sources = this.occurrences.get(part);
+					for (final String sourceTerm : part.terms()) {
+						final Set<String> alternatives = CollectionUtils.createLinkedHashSet(4);
+						analyzeTerm(prefix, sourceTerm, alternatives);
+						for (final StepToken source : sources) {
+							if (sourceTerm.equals(source.term())) {
+								for (final String term : alternatives) {
+									result.add(new StepToken(term, source.startOffset(), source.endOffset(),
+										source.position(), source.wordPosition()));
+								}
+							}
+						}
+					}
+				}
+			}
+			return result.stream().sorted(Comparator.comparingInt(StepToken::position)).toList();
+		}
+	}
+
+	/**
 	 * Applies the exact query-word dropping rule before expansion or unfinished-word policy.
 	 * @param analyzer compiled stop-word preparations
 	 * @param surface original query-word surface
-	 * @param alternatives terms emitted by the word chain
+	 * @param noAlternatives whether the word chain emitted no terms
 	 * @param knownToIndex lazy exact-term collision probe in the searched corpus
 	 * @return whether the word chain dropped the word or it is an unrepresented folded stop word
 	 */
 	private static boolean isDropped(
-		@Nonnull CompiledFulltextAnalyzer analyzer, @Nonnull String surface, @Nonnull String[] alternatives,
+		@Nonnull CompiledFulltextAnalyzer analyzer, @Nonnull String surface, boolean noAlternatives,
 		@Nonnull BooleanSupplier knownToIndex
 	) {
-		return alternatives.length == 0 || analyzer.isFoldedStopWord(surface) && !knownToIndex.getAsBoolean();
+		return noAlternatives || analyzer.isFoldedStopWord(surface) && !knownToIndex.getAsBoolean();
 	}
 
 	/**
@@ -1212,19 +1348,43 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		for (int i = 0; i < words.length; i++) {
 			alternatives[i] = new String[words[i].wordCount()][];
 			for (int part = 0; part < alternatives[i].length; part++) {
-				final QueryToken word = words[i].wordAt(part);
-				final Set<String> terms = CollectionUtils.createLinkedHashSet(4);
-				for (final String term : word.terms()) {
-					wordChain.analyze(term, (value, surface, start, end, increment) -> {
-						if (!value.isEmpty()) {
-							terms.add(value);
-						}
-					});
-				}
-				alternatives[i][part] = terms.toArray(String[]::new);
+				alternatives[i][part] = analyzeWord(wordChain, words[i].wordAt(part)).toArray(String[]::new);
 			}
 		}
 		return alternatives;
+	}
+
+	/**
+	 * Runs the keyword chain separately on every split term, retaining distinct nonempty alternatives.
+	 *
+	 * @param chain the production word chain or one of its prefixes
+	 * @param word terms at one original-word or split-part span
+	 * @return the distinct alternatives in emission order
+	 */
+	@Nonnull
+	private static Set<String> analyzeWord(@Nonnull FulltextAnalyzer chain, @Nonnull QueryToken word) {
+		final Set<String> terms = CollectionUtils.createLinkedHashSet(4);
+		for (final String term : word.terms()) {
+			analyzeTerm(chain, term, terms);
+		}
+		return terms;
+	}
+
+	/**
+	 * Analyzes one split term through a keyword chain, adding its nonempty alternatives in emission order.
+	 *
+	 * @param chain the production word chain or one of its prefixes
+	 * @param term the emitted splitting term
+	 * @param terms destination for distinct alternatives
+	 */
+	private static void analyzeTerm(
+		@Nonnull FulltextAnalyzer chain, @Nonnull String term, @Nonnull Set<String> terms
+	) {
+		chain.analyze(term, (value, surface, start, end, increment) -> {
+			if (!value.isEmpty()) {
+				terms.add(value);
+			}
+		});
 	}
 
 	/**
@@ -1427,7 +1587,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 					final String[] fragments = lastUnfinished ? group.fragments()[part] : new String[0];
 					final boolean hasFragment = expansion.expandsUnfinishedWord(fragments, lastUnfinished);
 					// Stop recognition depends on exact corpus collisions, never on a fuzzy neighbour.
-					final boolean dropped = isDropped(group.analyzer(), word.surfaceForm(), alternatives,
+					final boolean dropped = isDropped(group.analyzer(), word.surfaceForm(), alternatives.length == 0,
 						() -> isKnownToIndex(groupIndex, new QueryToken(word.surfaceForm(), alternatives)));
 					if (dropped && !hasFragment) {
 						continue;
@@ -1657,8 +1817,12 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 
 	/**
 	 * Groups the terms an analyzer emits into tokens - see {@link #analyze(FulltextAnalyzer, String)}.
+	 *
+	 * `createPartCollector`, `recordOccurrence` and `recordGroup` are hooks for the walkthrough's subclass, which
+	 * records where each group's terms came from. Here the first creates a plain part collector and the other two do
+	 * nothing, so the planner's grouping is unaffected.
 	 */
-	private static final class TokenCollector implements AnalyzedTermConsumer {
+	private static class TokenCollector implements AnalyzedTermConsumer {
 		/**
 		 * The finished tokens.
 		 */
@@ -1701,7 +1865,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				(startOffset > this.currentStartOffset || endOffset < this.currentEndOffset)) {
 				TokenCollector target = findPart(startOffset, endOffset);
 				if (target == null) {
-					target = new TokenCollector();
+					target = createPartCollector();
 					this.parts.add(target);
 				}
 				target.accept(term, surfaceForm, startOffset, endOffset, positionIncrement);
@@ -1712,10 +1876,41 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				this.currentStartOffset = startOffset;
 			}
 			this.currentEndOffset = Math.max(this.currentEndOffset, endOffset);
+			recordOccurrence(term, startOffset, endOffset, positionIncrement);
 			// a variant stem may repeat the term before it - one lookup per distinct term is enough
 			if (!this.currentToken.contains(term)) {
 				this.currentToken.add(term);
 			}
+		}
+
+		/**
+		 * Creates a collector for a contained part of the current original word.
+		 *
+		 * @return the new part collector
+		 */
+		@Nonnull
+		protected TokenCollector createPartCollector() {
+			return new TokenCollector();
+		}
+
+		/**
+		 * Receives a splitting occurrence for walkthrough recording.
+		 *
+		 * @param term emitted splitting term
+		 * @param startOffset inclusive offset into the NFC input
+		 * @param endOffset exclusive offset into the NFC input
+		 * @param position the `positionIncrement` this collector received: an increment on the planner's path, the
+		 *                 absolute splitting position on the walkthrough's, whose callback passes it in that argument
+		 */
+		protected void recordOccurrence(@Nonnull String term, int startOffset, int endOffset, int position) {
+		}
+
+		/**
+		 * Receives the collected group for walkthrough recording.
+		 *
+		 * @param token the finished original word or part
+		 */
+		protected void recordGroup(@Nonnull QueryToken token) {
 		}
 
 		/**
@@ -1756,12 +1951,12 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 					// a part collector holds exactly one word: it receives only terms of its own span
 					splitParts[i] = this.parts.get(i).getTokens()[0];
 				}
-				this.tokens.add(
-					new QueryToken(
-						Objects.requireNonNull(this.currentSurfaceForm), this.currentToken.toArray(String[]::new),
-						this.currentEndOffset, splitParts
-					)
+				final QueryToken token = new QueryToken(
+					Objects.requireNonNull(this.currentSurfaceForm), this.currentToken.toArray(String[]::new),
+					this.currentEndOffset, splitParts
 				);
+				this.tokens.add(token);
+				recordGroup(token);
 				this.currentToken.clear();
 			}
 			this.currentSurfaceForm = null;
@@ -1770,6 +1965,46 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			this.parts.clear();
 		}
 
+	}
+
+	/**
+	 * Records raw split occurrences for each planner group. The adapter supplies absolute positions in the
+	 * callback's position field, which the planner collector itself does not use for grouping.
+	 */
+	private static final class WalkthroughTokenCollector extends TokenCollector {
+		/** Map shared with every part collector, receiving the occurrences of each finished group. */
+		@Nonnull private final Map<QueryToken, List<StepToken>> occurrences;
+		/** Occurrences of the group being collected; null between groups. */
+		@Nullable private List<StepToken> currentOccurrences;
+
+		/**
+		 * Creates a collector contributing to the walkthrough's shared group map.
+		 *
+		 * @param occurrences source occurrences keyed by each finished group
+		 */
+		private WalkthroughTokenCollector(@Nonnull Map<QueryToken, List<StepToken>> occurrences) {
+			this.occurrences = occurrences;
+		}
+
+		@Nonnull
+		@Override
+		protected TokenCollector createPartCollector() {
+			return new WalkthroughTokenCollector(this.occurrences);
+		}
+
+		@Override
+		protected void recordOccurrence(@Nonnull String term, int startOffset, int endOffset, int position) {
+			if (this.currentOccurrences == null) {
+				this.currentOccurrences = new ArrayList<>(2);
+			}
+			this.currentOccurrences.add(new StepToken(term, startOffset, endOffset, position, position));
+		}
+
+		@Override
+		protected void recordGroup(@Nonnull QueryToken token) {
+			this.occurrences.put(token, Objects.requireNonNull(this.currentOccurrences));
+			this.currentOccurrences = null;
+		}
 	}
 
 }
