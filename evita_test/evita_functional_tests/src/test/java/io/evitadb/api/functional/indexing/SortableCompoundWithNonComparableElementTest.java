@@ -27,6 +27,7 @@ import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.exception.SchemaAlteringException;
 import io.evitadb.api.exception.SortableAttributeCompoundSchemaException;
@@ -41,6 +42,7 @@ import io.evitadb.api.requestResponse.schema.GlobalAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract.AttributeInheritanceBehavior;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
+import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaProvider;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
@@ -82,6 +84,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
@@ -853,6 +856,96 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 				}
 			});
 			assertEquals(before, readProductSchema());
+		}
+
+		/**
+		 * Removes a stored legacy compound, which is the way to repair a schema that holds one.
+		 *
+		 * @param reference whether to remove the reference compound
+		 * @param builder whether to remove it through the schema builder instead of a raw mutation
+		 * @throws AssertionError when the removal is refused, the compound stays, or a write into its former elements
+		 *                        fails
+		 */
+		@ParameterizedTest
+		@CsvSource({"false, false", "false, true", "true, false", "true, true"})
+		@DisplayName("A stored legacy compound can be removed")
+		void shouldRemoveLegacyCompound(boolean reference, boolean builder) {
+			loadLegacyCompounds();
+			SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				if (builder) {
+					final EntitySchemaBuilder schemaBuilder =
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT).openForWrite();
+					if (reference) {
+						schemaBuilder.withReferenceToEntity(
+							Entities.BRAND, Entities.BRAND, Cardinality.ZERO_OR_MORE,
+							whichIs -> whichIs.withoutSortableAttributeCompound(COMPOUND_CODE_ORDER)
+						);
+					} else {
+						schemaBuilder.withoutSortableAttributeCompound(COMPOUND_CODE_ORDER);
+					}
+					schemaBuilder.updateVia(session);
+				} else {
+					final RemoveSortableAttributeCompoundSchemaMutation removal =
+						new RemoveSortableAttributeCompoundSchemaMutation(COMPOUND_CODE_ORDER);
+					session.updateEntitySchema(new ModifyEntitySchemaMutation(
+						Entities.PRODUCT,
+						reference
+							? new ModifyReferenceSortableAttributeCompoundSchemaMutation(Entities.BRAND, removal)
+							: removal
+					));
+				}
+			});
+			final SealedEntitySchema updated = readProductSchema();
+			final SortableAttributeCompoundSchemaProvider<?, ?> owner =
+				reference ? updated.getReference(Entities.BRAND).orElseThrow() : updated;
+			assertFalse(owner.getSortableAttributeCompound(COMPOUND_CODE_ORDER).isPresent());
+			assertEquals(Expression.class, owner.getAttribute(ATTRIBUTE_ORDER).orElseThrow().getType());
+			if (!reference) {
+				SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+					session.createNewEntity(Entities.PRODUCT, 1)
+						.setAttribute(ATTRIBUTE_CODE, "A")
+						.setAttribute(ATTRIBUTE_ORDER, ExpressionFactory.parse("1 > 0"))
+						.upsertVia(session);
+				});
+				final boolean stored = SortableCompoundWithNonComparableElementTest.this.evita.queryCatalog(
+					TEST_CATALOG, session -> {
+						return session.getEntity(Entities.PRODUCT, 1).isPresent();
+					}
+				);
+				assertTrue(stored);
+			}
+		}
+
+		/**
+		 * Retypes the unsupported element of a stored legacy compound to a comparable type.
+		 *
+		 * @param reference whether to retype the element of the reference compound
+		 * @throws AssertionError when the retype is refused or the compound's elements change
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Retyping the unsupported element of a stored legacy compound to a comparable type is accepted")
+		void shouldAcceptRetypingLegacyCompoundElementToComparableType(boolean reference) {
+			loadLegacyCompounds();
+			final SortableAttributeCompoundSchemaContract originalCompound = (
+				reference ? readProductSchema().getReference(Entities.BRAND).orElseThrow() : readProductSchema()
+			).getSortableAttributeCompound(COMPOUND_CODE_ORDER).orElseThrow();
+			final ModifyAttributeSchemaTypeMutation retype =
+				new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Integer.class, 0);
+			SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.updateEntitySchema(new ModifyEntitySchemaMutation(
+					Entities.PRODUCT,
+					reference ? new ModifyReferenceAttributeSchemaMutation(Entities.BRAND, retype) : retype
+				));
+			});
+			final SealedEntitySchema updated = readProductSchema();
+			final SortableAttributeCompoundSchemaProvider<?, ?> owner =
+				reference ? updated.getReference(Entities.BRAND).orElseThrow() : updated;
+			assertEquals(Integer.class, owner.getAttribute(ATTRIBUTE_ORDER).orElseThrow().getType());
+			assertEquals(
+				originalCompound.getAttributeElements(),
+				owner.getSortableAttributeCompound(COMPOUND_CODE_ORDER).orElseThrow().getAttributeElements()
+			);
 		}
 	}
 

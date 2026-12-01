@@ -1,7 +1,7 @@
 ---
 title: Compound elements must be comparable, checked once on the finished entity schema where a change touches them
 date: 2026-12-01
-updated: 2026-12-01 10:22
+updated: 2026-12-01 10:39
 status: accepted
 kind: fix
 issues: [2049]
@@ -110,17 +110,21 @@ batch, which grows with every new refusal.
   single-attribute sortable check and the engine check: a primitive, `Comparable`, `Currency` or `Locale`. It is the
   same rule as `SortIndex#assertComparable`.
 - `EntityCollection#updateSchema` runs the finished-schema check. The hierarchy root initialisation moved out of the
-  mutation loop. It now runs after every refusal `updateSchema` raises (the compound check, the reflected-reference
-  refresh and the accelerator check), directly before the exchange, and keys on the transition between the original
-  and the finished schema. A refused update therefore leaves no root nodes in the warm-up global index, which has no
-  transaction to roll them back, and `[enable, disable]` initialises nothing.
-- **A legacy compound is re-validated by any change that touches it, and then refused.** This covers a change of its
-  description, deprecation notice or indexed scopes, a retype of its comparable element, and creating the attribute
-  that fills one of its empty slots. Removing the compound always works, and that is the way out.
-- The check ignores the compound's indexed scopes. A compound indexed in no scope has no sort index and could hold
-  values, but indexing it later would make every write fail, so it is refused at definition like any other. Gating
-  the check on `isIndexedInAnyScope()` was considered and declined. Revisit only if un-indexing must become a way to
-  keep a legacy compound without removing it.
+  mutation loop. It now runs after the compound check, the reflected-reference refresh and the accelerator check,
+  directly before the exchange, and keys on the transition between the original and the finished schema. A refusal by
+  any of those checks therefore leaves no root nodes in the warm-up global index, which has no transaction to roll
+  them back, and `[enable, disable]` initialises nothing. Only the exchange itself (a lost concurrent update) can
+  still fail after the initialisation.
+- **A legacy compound is re-validated by any change that touches it, and refused while it still contains a
+  non-comparable element.** Touching it means a change of its own definition (`hasSameDefinition` compares the
+  description, deprecation notice, indexed scopes and elements), a retype of one of its elements, or creating the
+  attribute that fills one of its empty slots. Retyping the non-comparable element to a comparable type is accepted,
+  and removing the compound always works; those are the two ways out.
+- The check ignores the compound's indexed scopes. A compound indexed in no scope has no sort index, so writes into it
+  succeeded before this change; it is now refused at definition like any other, and un-indexing a legacy compound is
+  refused as a definition change. **Open:** whether to exempt such compounds by gating the check on
+  `isIndexedInAnyScope()` (in `checkCompounds`, `checkGlobalTypeChange` and the builder call) is a maintainer
+  decision that has not been made yet.
 - `GlobalAttributeSchemaMutation#replaceAttributeIfDifferent` holds the cascade precheck.
 - The catalog preflight runs the compound check where its inputs are already current
   (`EntityCollection#verifySchemaMutationsApplicable`).
@@ -130,7 +134,7 @@ batch, which grows with every new refusal.
 
 ## Verification
 
-`SortableCompoundWithNonComparableElementTest` (evita_functional_tests, 47 tests) covers refusal cases and accepted
+`SortableCompoundWithNonComparableElementTest` (evita_functional_tests, 53 tests) covers refusal cases and accepted
 counterparts:
 
 - builder and raw definitions at entity and reference level;
@@ -146,7 +150,9 @@ counterparts:
 
 A published legacy compound written through `OfflineCatalogImages` survives a reload, an unrelated change, a reference
 rename, a reference renamed and back in one update, a compound rename, a chain of compound renames and an unchanged
-builder re-declaration. A rename combined with a retype to a non-comparable type is still refused.
+builder re-declaration. It can be removed (entity and reference level, builder and raw mutation, after which a write
+into its former elements succeeds), and its non-comparable element can be retyped to `Integer`. A rename combined with
+a retype to a non-comparable type is still refused.
 
 `SortableAttributeCompoundSchemaValidatorTest` (15 tests, no engine) covers the comparability predicate for every
 supported and refused type, and the global type-change precheck: refused, comparable retype, unchanged type and an
@@ -159,6 +165,8 @@ Counterfactuals:
   a chain, the chained compound rename and the reference renamed back fail.
 - With the builder exemption disabled, the two unchanged re-declarations fail.
 - With the precheck's unchanged-type guard removed and every compound checked, the two no-op precheck tests fail.
+- With every compound of a changed owner treated as affected, the reference-level removal and retype of a legacy
+  compound fail (the entity-level ones are covered by the unchanged-reference short-circuit instead).
 
 The neighbouring tests pass: 67 classes, 1,123 tests, 0 failures, 1 skipped. They cover schema builders, schema
 mutations and their API converters, compound indexing and ordering, the `api/functional/schema` package, hierarchy
