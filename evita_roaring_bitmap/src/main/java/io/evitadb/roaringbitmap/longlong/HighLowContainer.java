@@ -15,6 +15,7 @@ import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.NoSuchElementException;
 
 import javax.annotation.Nonnull;
@@ -389,10 +390,7 @@ public class HighLowContainer {
 		final KeyIterator keyIterator = highKeyIterator();
 		while (keyIterator.hasNext()) {
 			final byte[] key = keyIterator.next();
-			int result = 1;
-			for (final byte element : key) {
-				result = 31 * result + element;
-			}
+			final int result = Arrays.hashCode(key);
 			final long containerIdx = keyIterator.currentContainerIdx();
 			final Container container = this.containers.getContainer(containerIdx);
 			hashCode = 31 * hashCode + result + container.hashCode();

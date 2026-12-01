@@ -29,7 +29,6 @@ import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.query.require.DebugMode;
-import io.evitadb.api.query.require.QueryTelemetryContent;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
@@ -58,6 +57,7 @@ import static io.evitadb.api.query.QueryConstraints.debug;
 import static io.evitadb.api.query.QueryConstraints.entityFetch;
 import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
+import static io.evitadb.api.query.QueryConstraints.plan;
 import static io.evitadb.api.query.QueryConstraints.queryTelemetry;
 import static io.evitadb.api.query.QueryConstraints.referenceContent;
 import static io.evitadb.api.query.QueryConstraints.require;
@@ -516,7 +516,7 @@ class QueryTelemetryRootFunctionalTest implements EvitaTestSupport {
 						// that path, not the heuristic that picks it
 						debug(DebugMode.PREFER_PREFETCHING),
 						entityFetch(attributeContent(ATTRIBUTE_CODE)),
-						queryTelemetry(QueryTelemetryContent.PLAN)
+						queryTelemetry(plan())
 					)
 				),
 				SealedEntity.class
@@ -560,7 +560,7 @@ class QueryTelemetryRootFunctionalTest implements EvitaTestSupport {
 				Query.query(
 					collection(Entities.PRODUCT),
 					filterBy(attributeStartsWith(ATTRIBUTE_CODE, "garmin")),
-					require(queryTelemetry(QueryTelemetryContent.PLAN))
+					require(queryTelemetry(plan()))
 				),
 				EntityReference.class
 			);

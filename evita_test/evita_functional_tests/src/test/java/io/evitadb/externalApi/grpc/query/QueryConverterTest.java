@@ -24,6 +24,7 @@
 package io.evitadb.externalApi.grpc.query;
 
 import com.google.protobuf.Int32Value;
+import com.google.protobuf.InvalidProtocolBufferException;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.QueryUtils;
@@ -94,6 +95,8 @@ import static io.evitadb.api.query.QueryConstraints.histogramHaving;
 import static io.evitadb.api.query.QueryConstraints.histogramStatistics;
 import static io.evitadb.api.query.QueryConstraints.orderBy;
 import static io.evitadb.api.query.QueryConstraints.page;
+import static io.evitadb.api.query.QueryConstraints.plan;
+import static io.evitadb.api.query.QueryConstraints.queryTelemetry;
 import static io.evitadb.api.query.QueryConstraints.referenceContent;
 import static io.evitadb.api.query.QueryConstraints.referenceContentWithAttributes;
 import static io.evitadb.api.query.QueryConstraints.referenceSummaryWithHistograms;
@@ -109,6 +112,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -266,6 +270,49 @@ class QueryConverterTest {
 			EvitaInvalidUsageException.class,
 			() -> QueryConverter.convertQueryParam(GrpcQueryParam.getDefaultInstance())
 		);
+	}
+
+	/**
+	 * The parts of the query profile are child constraints, so `queryTelemetry(plan())` travels inside the query text
+	 * itself and needs no `GrpcQueryParam` arm - the server must parse it back into the same query.
+	 */
+	@Test
+	@DisplayName("should round-trip a query asking for the formula plan through the gRPC query converter")
+	void shouldRoundTripQueryTelemetryPlanThroughTheWire() {
+		final Query original = query(
+			collection("product"),
+			require(queryTelemetry(plan()))
+		).normalizeQuery();
+		final StringWithParameters extracted = original.toStringWithParameterExtraction();
+		assertTrue(
+			extracted.query().contains("queryTelemetry(plan())"),
+			"The plan must travel in the query text: " + extracted.query()
+		);
+		final List<GrpcQueryParam> encoded = extracted.parameters().stream()
+			.map(QueryConverter::convertQueryParam)
+			.toList();
+
+		final QueryWithParameters parsed = QueryUtil.parseQuery(
+			extracted.query(), encoded, Map.of(), null,
+			(queryString, positionalArguments, namedArguments, error) -> fail(error)
+		);
+		assertEquals(original, parsed.parsedQuery());
+	}
+
+	/**
+	 * Field 29 carried the telemetry level of a pre-release proto. It is reserved, so a parameter sent by a client
+	 * built against that proto arrives as an unknown field and is refused rather than read as something else.
+	 *
+	 * @throws InvalidProtocolBufferException when the hand-made parameter cannot be parsed
+	 */
+	@Test
+	@DisplayName("should refuse a parameter in the reserved former telemetry level field")
+	void shouldRefuseParameterInReservedTelemetryLevelField() throws InvalidProtocolBufferException {
+		assertNull(GrpcQueryParam.getDescriptor().findFieldByNumber(29));
+		// field 29 as a varint: tag (29 << 3 | 0) = 232 encodes as 0xE8 0x01, followed by the value 1 (the former PLAN)
+		final GrpcQueryParam received = GrpcQueryParam.parseFrom(new byte[]{(byte) 0xE8, 0x01, 0x01});
+		assertEquals(QueryParamCase.QUERYPARAM_NOT_SET, received.getQueryParamCase());
+		assertThrows(EvitaInvalidUsageException.class, () -> QueryConverter.convertQueryParam(received));
 	}
 
 	@Test

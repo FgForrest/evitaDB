@@ -1,10 +1,10 @@
 ---
 title: Null arguments in query constraints follow one rule set in Java, EvitaQL and REST
 date: 2026-11-12
-updated: 2026-11-19 09:29
+updated: 2026-12-01 07:42
 status: accepted
 kind: fix
-issues: [1943, 2013]
+issues: [1943, 1964, 2013]
 prs: [1965, 2016]
 areas: [evita_query, evita_query/src/main/java/io/evitadb/api/query/parser, evita_external_api/evita_external_api_core, evita_engine/src/main/java/io/evitadb/core/query]
 supersedes: []
@@ -451,10 +451,9 @@ new explicit constraint, not a change of these rules).
   requested traversal, and a blank name supplied as a value is refused (HTTP 400 in REST).
 - **GraphQL** refuses null list items at schema level (non-null component types). Accepting and ignoring them as the
   other entry points do would be a separate schema decision.
-- **Follow-up (#1964):** 17 overloads of 8 factories (`referenceHaving`, `children`, `siblings`, `parents`, `fromRoot`,
-  `fromNode`, `facetSummaryOfReference`, `referenceSummaryOfReference`) still throw a raw `NullPointerException` for a
-  null child-constraint *array*, for example `referenceHaving("brand", (FilterConstraint[]) null)`. Before this work
-  there were 21 in 10 factories; `facetSummary` and `referenceSummary` were fixed on the way.
+- **Null child-constraint arrays (#1964):** A null child-constraint array is equivalent to an empty array.
+  The factory retains arguments supplied separately, such as the `entityFetch` argument to `fromRoot`.
+  `NullArgumentsInventoryTest` covers every child-array position.
 - **Source compatibility (#2013):** a literal `priceInPriceLists(null)`, or a generic expression such as
   `priceInPriceLists(value())` with `<V> V value()`, no longer compiles (ambiguous); `entityPrimaryKeyInSet(null)`
   already did not, because of its `int[]` overload. `(String) null` leaves the filter out as one undefined value,

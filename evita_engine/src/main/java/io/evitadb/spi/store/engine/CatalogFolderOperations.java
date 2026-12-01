@@ -27,8 +27,7 @@ import io.evitadb.spi.store.catalog.persistence.CatalogStorageFootprint;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
 
 import javax.annotation.Nonnull;
-import java.util.Map;
-import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 
 /**
  * Whole-folder operations the engine needs to perform on a catalog's storage folder without knowing where —
@@ -37,8 +36,8 @@ import java.util.function.IntSupplier;
  * The engine binds a catalog to an opaque {@link CatalogFolderId} and can no longer join that token onto the
  * storage root itself. It nevertheless legitimately needs to act on a folder as a whole —
  * asking whether it exists and how large it is, creating and adopting one, marking it complete, labelling it,
- * removing it, and reporting the generations already on disk. Each of those is named here and answered by the
- * storage layer, which is the only side that knows a token denotes a directory.
+ * removing it, and reporting the generations observed at boot. The storage layer answers these requests
+ * because it knows what directory a token denotes and which tokens the persisted engine state retains.
  *
  * This is deliberately *not* on `CatalogPersistenceServiceFactory`, which stays a pure "open or create a
  * catalog by token" contract. Folder lifecycle is a topology concern and belongs beside the engine state that
@@ -106,11 +105,8 @@ public interface CatalogFolderOperations {
 	/**
 	 * Creates a fresh, empty folder for the named catalog and marks it provisional.
 	 *
-	 * The generation numbers come from the caller because the counter is engine state, not storage state — the
-	 * storage layer only turns a number into a directory. `generationSupplier` must never hand out the same
-	 * number twice within a run: a number is burned per *attempt*, so a name that cannot be created is never
-	 * retried, which is what stops a folder the filesystem refuses to clear from making the catalog
-	 * permanently unallocatable.
+	 * The caller shares one generation counter across all catalog names. Each attempt burns a number so that
+	 * allocation can move past a directory the filesystem refuses to create.
 	 *
 	 * The returned folder is **provisional** — it carries a marker declaring its contents untrustworthy, and
 	 * boot classification will delete it if it is still unreferenced at the next start. The caller must call
@@ -122,7 +118,7 @@ public interface CatalogFolderOperations {
 	 * @return token naming the freshly created folder
 	 */
 	@Nonnull
-	CatalogFolderId allocateCatalogFolder(@Nonnull String catalogName, @Nonnull IntSupplier generationSupplier);
+	CatalogFolderId allocateCatalogFolder(@Nonnull String catalogName, @Nonnull LongSupplier generationSupplier);
 
 	/**
 	 * Brings a folder that arrived from outside into the shape the engine allocates, by renaming it in place.
@@ -137,6 +133,8 @@ public interface CatalogFolderOperations {
 	 * permanently: once bound it classifies as referenced, which adoption never revisits. Refusing to adopt a
 	 * catalog whose data is perfectly readable would be the worse outcome by far.
 	 *
+	 * Adoption draws from the same engine-wide counter so its new token stays distinct from other allocations.
+	 *
 	 * @param folderId           token naming the folder as it currently exists on disk
 	 * @param catalogName        name of the catalog whose data the folder holds; only cosmetic, never authoritative
 	 * @param generationSupplier source of generation numbers, one drawn per attempt
@@ -146,7 +144,7 @@ public interface CatalogFolderOperations {
 	CatalogFolderId adoptCatalogFolder(
 		@Nonnull CatalogFolderId folderId,
 		@Nonnull String catalogName,
-		@Nonnull IntSupplier generationSupplier
+		@Nonnull LongSupplier generationSupplier
 	);
 
 	/**
@@ -164,19 +162,13 @@ public interface CatalogFolderOperations {
 	void recordCatalogNameInFolder(@Nonnull CatalogFolderId folderId, @Nonnull String catalogName);
 
 	/**
-	 * Reports the highest folder generation actually present on storage, per catalog name.
+	 * Reports the highest canonical generation the engine can use as its boot seed. Persisted bindings,
+	 * including those of missing catalogs, and tombstones count up to {@code Long.MAX_VALUE / 2} even when
+	 * their folders are absent. Directory names on disk count up to {@link Integer#MAX_VALUE}.
 	 *
-	 * This is the second half of the boot seed for the generation counters, and it covers a failure the
-	 * persisted peaks cannot: a folder an operation created before dying without persisting anything. The peak
-	 * knows nothing of such a folder, so seeding from peaks alone would hand its number out again.
-	 *
-	 * The two terms are complementary rather than redundant — the peak covers the opposite case, a name that is
-	 * unusable but invisible to a scan, which is why both are applied.
-	 *
-	 * @return highest generation seen per catalog name; names with no suffixed folder are absent, never null
+	 * @return highest observed generation, or zero when there is none
 	 */
-	@Nonnull
-	Map<String, Integer> observedFolderGenerationPeaks();
+	long observedFolderGenerationPeak();
 
 	/**
 	 * Declares the contents of a folder complete by removing its provisional marker.
@@ -233,7 +225,7 @@ public interface CatalogFolderOperations {
 			@Override
 			public CatalogFolderId allocateCatalogFolder(
 				@Nonnull String catalogName,
-				@Nonnull IntSupplier generationSupplier
+				@Nonnull LongSupplier generationSupplier
 			) {
 				throw new IllegalStateException(reason);
 			}
@@ -243,7 +235,7 @@ public interface CatalogFolderOperations {
 			public CatalogFolderId adoptCatalogFolder(
 				@Nonnull CatalogFolderId folderId,
 				@Nonnull String catalogName,
-				@Nonnull IntSupplier generationSupplier
+				@Nonnull LongSupplier generationSupplier
 			) {
 				throw new IllegalStateException(reason);
 			}
@@ -256,9 +248,8 @@ public interface CatalogFolderOperations {
 				throw new IllegalStateException(reason);
 			}
 
-			@Nonnull
 			@Override
-			public Map<String, Integer> observedFolderGenerationPeaks() {
+			public long observedFolderGenerationPeak() {
 				throw new IllegalStateException(reason);
 			}
 

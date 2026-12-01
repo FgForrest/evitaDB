@@ -23,15 +23,21 @@
 
 package io.evitadb.export.s3;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.Lists;
 import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.exception.FileForFetchNotFoundException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.core.executor.ImmediateScheduledThreadPoolExecutor;
+import io.evitadb.core.executor.PlanRecordingExecutor;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.core.management.FileManagementService;
 import io.evitadb.dataType.PaginatedList;
+import io.evitadb.export.LogEventHook;
 import io.evitadb.export.s3.configuration.S3ExportOptions;
 import io.evitadb.spi.export.model.ExportFileHandle;
 import io.evitadb.utils.UUIDUtil;
@@ -43,6 +49,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.Container;
@@ -77,6 +84,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -609,6 +617,135 @@ class ExportS3ServiceTest {
 		// Check files after purging
 		final int totalFilesAfterPurge2 = this.exportService.listFilesToFetch(1, 20, Set.of()).getTotalRecordCount();
 		assertEquals(0, totalFilesAfterPurge2);
+	}
+
+	/**
+	 * The purge is planned once, by the constructor, and each later run is planned by the run before it, so a run
+	 * that throws stops the purge until the engine restarts. Another caller removing a listed file while the purge
+	 * walks the expired files - a client delete, a removal notification - must not make the run throw, and the purge
+	 * must not report that file as one it failed to delete: it is gone, which is what the purge wanted.
+	 *
+	 * @throws IOException when the files cannot be stored
+	 */
+	@Test
+	@DisplayName("Should plan the next purge when another caller removes a file during the purge")
+	void shouldPlanTheNextPurgeWhenAFileIsRemovedDuringThePurge() throws IOException {
+		this.exportService.close();
+		this.exportOptions = S3ExportOptions.builder(this.exportOptions).historyExpirationSeconds(0).build();
+		// the recording executor also holds the refresh back, so the purge works on the list the test filled
+		final PlanRecordingExecutor executor = new PlanRecordingExecutor();
+		this.exportService = createExportService(executor);
+		// the constructor plans the purge before the refresh
+		final Runnable purge = executor.getFirstPlanned();
+		final FileForFetch first = writeFile("first.txt", null);
+		final FileForFetch second = writeFile("second.txt", null);
+		writeFile("third.txt", null);
+
+		// listed newest first, the purge walks from the oldest: it takes `first`, and `second` vanishes before the
+		// purge comes to it
+		final Logger serviceLogger = (Logger) LoggerFactory.getLogger(ExportS3Service.class);
+		final ListAppender<ILoggingEvent> purgeLog = new ListAppender<>();
+		purgeLog.start();
+		serviceLogger.addAppender(purgeLog);
+		try (
+			final LogEventHook concurrentRemoval = LogEventHook.attach(
+				ExportS3Service.class, "Purging file from S3, because it has been created before",
+				first.fileId().toString(), () -> this.exportService.deleteFile(second.fileId())
+			)
+		) {
+			PlanRecordingExecutor.runAsScheduled(purge);
+			concurrentRemoval.assertActionCompleted("the concurrent removal of `second` inside the purge");
+		} finally {
+			// detached before the service's close purges once more
+			serviceLogger.detachAppender(purgeLog);
+			purgeLog.stop();
+		}
+
+		final List<String> reportedFailures = purgeLog.list.stream()
+			.filter(event -> event.getLevel() == Level.ERROR)
+			.map(ILoggingEvent::getFormattedMessage)
+			.filter(message -> message.contains(second.fileId().toString()))
+			.toList();
+		assertEquals(
+			List.of(), reportedFailures,
+			"a file another caller removed first must not be reported as a file the purge failed to delete"
+		);
+		assertEquals(2, executor.countPlans(purge), "the purge must plan its next run");
+		assertEquals(
+			0, this.exportService.listFilesToFetch(1, 20, Set.of()).getTotalRecordCount(),
+			"the purge must carry on and delete the remaining expired file"
+		);
+	}
+
+	/**
+	 * Concurrent removal of the file chosen by the size trim satisfies the quota without producing an error.
+	 *
+	 * @throws IOException when the files cannot be stored or the service cannot be closed
+	 */
+	@Test
+	@DisplayName("Should plan the next purge without errors when a size trim file is removed concurrently")
+	void shouldPlanNextPurgeWhenSizeTrimFileIsRemovedConcurrently() throws IOException {
+		this.exportService.close();
+		this.exportOptions = S3ExportOptions.builder(this.exportOptions)
+			.historyExpirationSeconds(TimeUnit.DAYS.toSeconds(1))
+			.build();
+		final PlanRecordingExecutor executor = new PlanRecordingExecutor();
+		this.exportService = createExportService(executor);
+		final Runnable purge = executor.getFirstPlanned();
+		final FileForFetch oldest = writeLargeFile("oldest.txt", 600);
+		final FileForFetch newest = writeLargeFile("newest.txt", 600);
+
+		final Logger serviceLogger = (Logger) LoggerFactory.getLogger(ExportS3Service.class);
+		final ListAppender<ILoggingEvent> purgeLog = new ListAppender<>();
+		purgeLog.start();
+		serviceLogger.addAppender(purgeLog);
+		try (
+			final LogEventHook concurrentRemoval = LogEventHook.attach(
+				ExportS3Service.class, "Purging the oldest file from S3, because the storage grew too big",
+				oldest.fileId().toString(), () -> this.exportService.deleteFile(oldest.fileId())
+			)
+		) {
+			PlanRecordingExecutor.runAsScheduled(purge);
+			concurrentRemoval.assertActionCompleted("the concurrent removal inside the size trim");
+		} finally {
+			serviceLogger.detachAppender(purgeLog);
+			purgeLog.stop();
+		}
+
+		assertAll(
+			() -> assertEquals(
+				List.of(), purgeLog.list.stream()
+					.filter(event -> event.getLevel() == Level.ERROR)
+					.map(ILoggingEvent::getFormattedMessage)
+					.toList()
+			),
+			() -> assertEquals(2, executor.countPlans(purge), "the purge must plan its next run"),
+			() -> assertTrue(this.exportService.getFile(newest.fileId()).isPresent(), "the quota is already met")
+		);
+	}
+
+	/**
+	 * A pass that fails as a whole - here because the expiration is too long for the cutoff to be a date - must
+	 * neither stop the purge nor make closing the service fail before it closes the S3 client.
+	 *
+	 * @throws IOException when the service of the set-up cannot be closed
+	 */
+	@Test
+	@DisplayName("Should plan the next purge and close cleanly when a whole purge pass fails")
+	void shouldPlanTheNextPurgeWhenWholePassFails() throws IOException {
+		this.exportService.close();
+		// `now - historyExpirationSeconds` lies outside the supported range of dates, so every pass throws
+		this.exportOptions = S3ExportOptions.builder(this.exportOptions)
+			.historyExpirationSeconds(Long.MAX_VALUE)
+			.build();
+		final PlanRecordingExecutor executor = new PlanRecordingExecutor();
+		this.exportService = createExportService(executor);
+		final Runnable purge = executor.getFirstPlanned();
+
+		PlanRecordingExecutor.runAsScheduled(purge);
+
+		assertEquals(2, executor.countPlans(purge), "the purge must plan its next run");
+		assertDoesNotThrow(this.exportService::close, "closing must not fail with the purge it runs");
 	}
 
 	@Test
@@ -1153,11 +1290,28 @@ class ExportS3ServiceTest {
 		assertNull(result, "refreshFiles should return null when notification listening is unsupported");
 	}
 
+	/**
+	 * Creates the service under test on an executor that runs a task with no delay at once, on the calling thread.
+	 *
+	 * @return the created service
+	 */
 	@Nonnull
 	private ExportS3Service createExportService() {
-		this.workDirectory = Path.of(System.getProperty("java.io.tmpdir"), "evita/work", UUID.randomUUID().toString());
 		final ImmediateScheduledThreadPoolExecutor executor = new ImmediateScheduledThreadPoolExecutor();
 		executor.setThreadFactory(Thread.ofPlatform().daemon(true).factory());
+		return createExportService(executor);
+	}
+
+	/**
+	 * Creates the service under test on a scheduler backed by the given executor, which the test tear-down shuts
+	 * down together with the scheduler.
+	 *
+	 * @param executor the executor the service plans its purge and refresh tasks on
+	 * @return the created service
+	 */
+	@Nonnull
+	private ExportS3Service createExportService(@Nonnull ScheduledThreadPoolExecutor executor) {
+		this.workDirectory = Path.of(System.getProperty("java.io.tmpdir"), "evita/work", UUID.randomUUID().toString());
 		final Scheduler scheduler = new Scheduler(executor);
 		this.schedulers.add(scheduler);
 		return new ExportS3Service(

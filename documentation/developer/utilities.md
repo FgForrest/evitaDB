@@ -65,7 +65,7 @@ catalog files is the violation that rule exists to catch.
 | Class | Reach for it when |
 |---|---|
 | `IOUtils` | Closing anything. **`closeSafely` / `closeQuietly` / `close` differ in what they do with a failure** — whether it propagates, is swallowed, or is collected and suppressed onto a primary exception. Picking the wrong one is how an original cause gets lost. Also `copy` and `executeSafely`. |
-| `FileUtils` | Directory and file manipulation — `deleteDirectory`, `listDirectories`, `getDirectorySize`, `getFileNameWithoutExtension`, `renameOrReplaceFile`, `compressDirectory`, and **`rewriteTargetFileAtomically`** for a write that must not be observed half-done. |
+| `FileUtils` | Directory and file manipulation — `deleteDirectory`, `listDirectories`, `getDirectorySize`, `getFileNameWithoutExtension`, `compressDirectory`, and **`rewriteTargetFileAtomically`** for a write that must not be observed half-done. |
 | `FolderLock` | Enforcing exclusive access to a folder across processes. |
 
 ## Memory and VM layout

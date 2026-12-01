@@ -70,7 +70,7 @@ class FuzzyDictionaryWalkTest {
 	static void loadDictionary() {
 		// lowercased and diacritics-folded, mirroring the index-side analyzer chain of this branch
 		final Set<String> words = CzechLexicon.load(true);
-		dictionary = new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class);
+		dictionary = new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class, null);
 		int pk = 1;
 		for (final String word : words) {
 			// the walker assumes natural String order equals code point order, which holds inside the BMP

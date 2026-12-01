@@ -171,7 +171,7 @@ public final class CzechStemDictionary {
 			}
 		});
 		final TransactionalBucketBPlusTree<String> tree =
-			new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class);
+			new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class, null);
 		int pk = 1;
 		for (final String stem : stems) {
 			tree.addRecord(stem, pk++);

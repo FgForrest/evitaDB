@@ -125,7 +125,7 @@ class TypoToleranceBehaviourTest {
 			documents.add(terms);
 			allTerms.addAll(terms);
 		}
-		dictionary = new TransactionalBucketBPlusTree<>(63, String.class);
+		dictionary = new TransactionalBucketBPlusTree<>(63, String.class, null);
 		int pk = 1;
 		for (final String term : allTerms) {
 			dictionary.addRecord(term, pk++);

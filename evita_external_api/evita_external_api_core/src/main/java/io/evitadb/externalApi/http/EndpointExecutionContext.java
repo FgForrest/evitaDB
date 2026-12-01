@@ -29,13 +29,16 @@ import io.evitadb.api.observability.trace.TracingContext;
 import io.evitadb.core.Evita;
 import io.evitadb.core.executor.ObservableExecutorServiceWithCancellationSupport;
 import io.evitadb.externalApi.utils.ExternalApiTracingContext;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -44,6 +47,7 @@ import java.util.function.Supplier;
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2024
  */
+@Slf4j
 public abstract class EndpointExecutionContext implements AutoCloseable {
 	@Nonnull private final HttpRequest httpRequest;
 	@Nonnull private final Evita evita;
@@ -51,6 +55,19 @@ public abstract class EndpointExecutionContext implements AutoCloseable {
 
 	@Nonnull private final List<Exception> exceptions = new LinkedList<>();
 	@Nonnull private final List<Consumer<EndpointExecutionContext>> closeCallbacks = new LinkedList<>();
+	/**
+	 * Actions undoing work the request started in the background, run when the response is not delivered.
+	 * Guarded by {@link #undeliveredResponseLock}.
+	 */
+	@Nonnull private final List<Runnable> undeliveredResponseCallbacks = new ArrayList<>(2);
+	/**
+	 * Guards {@link #undeliveredResponseCallbacks} and {@link #responseUndelivered}.
+	 */
+	@Nonnull private final ReentrantLock undeliveredResponseLock = new ReentrantLock();
+	/**
+	 * Set once the response is known not to have been delivered.
+	 */
+	private boolean responseUndelivered;
 
 	protected EndpointExecutionContext(
 		@Nonnull HttpRequest httpRequest,
@@ -124,6 +141,70 @@ public abstract class EndpointExecutionContext implements AutoCloseable {
 	}
 
 	/**
+	 * Registers an action that undoes work this request started in the background - typically cancelling a task
+	 * whose id the response carries - and that runs only when the response does not reach the client: the request
+	 * timed out or was cancelled before the response was written, or the transfer of the response failed.
+	 *
+	 * Without it a client that saw an error would retry and start the same operation a second time, while the first
+	 * one runs on unobserved. Either the client receives the handle, or the work it identifies does not go on.
+	 *
+	 * An action registered after the response was already found undelivered runs immediately.
+	 *
+	 * @param callback the action to run when the response is not delivered
+	 */
+	public void addUndeliveredResponseCallback(@Nonnull Runnable callback) {
+		final boolean runNow;
+		this.undeliveredResponseLock.lock();
+		try {
+			runNow = this.responseUndelivered;
+			if (!runNow) {
+				this.undeliveredResponseCallbacks.add(callback);
+			}
+		} finally {
+			this.undeliveredResponseLock.unlock();
+		}
+		if (runNow) {
+			runQuietly(callback);
+		}
+	}
+
+	/**
+	 * Signals that the response did not reach the client and runs every action registered by
+	 * {@link #addUndeliveredResponseCallback(Runnable)}. Runs them at most once.
+	 */
+	public void notifyResponseUndelivered() {
+		final List<Runnable> callbacks;
+		this.undeliveredResponseLock.lock();
+		try {
+			if (this.responseUndelivered) {
+				return;
+			}
+			this.responseUndelivered = true;
+			callbacks = new ArrayList<>(this.undeliveredResponseCallbacks);
+			this.undeliveredResponseCallbacks.clear();
+		} finally {
+			this.undeliveredResponseLock.unlock();
+		}
+		for (Runnable callback : callbacks) {
+			runQuietly(callback);
+		}
+	}
+
+	/**
+	 * Runs the callback, logging rather than propagating its failure - one failing callback must not prevent the
+	 * others from running.
+	 *
+	 * @param callback callback to run
+	 */
+	private static void runQuietly(@Nonnull Runnable callback) {
+		try {
+			callback.run();
+		} catch (RuntimeException ex) {
+			log.error("Failed to undo the work of a request whose response was not delivered.", ex);
+		}
+	}
+
+	/**
 	 * Called by endpoint when error occurred. Can be used for logging.
 	 * The error should not be thrown.
 	 */
@@ -156,6 +237,21 @@ public abstract class EndpointExecutionContext implements AutoCloseable {
 	@Nonnull
 	public <T> CompletableFuture<T> executeAsyncInTransactionThreadPool(@Nonnull Supplier<T> supplier) {
 		return executeWithCancellationSupport(supplier, this.evita.getTransactionExecutor());
+	}
+
+	/**
+	 * Asynchronously executes supplier lambda in the transactional thread pool **without** binding it to the
+	 * cancellation of the request. Use it for short work bounded by the size of the request that must not be
+	 * interrupted half way - a cancelled request then merely loses the response, while the work completes or fails
+	 * as a whole.
+	 *
+	 * @param supplier supplier to be executed
+	 * @return future with result of the supplier
+	 * @param <T> type of the result
+	 */
+	@Nonnull
+	public <T> CompletableFuture<T> executeAsyncInTransactionThreadPoolDetached(@Nonnull Supplier<T> supplier) {
+		return withRequestStart(() -> CompletableFuture.supplyAsync(supplier, this.evita.getTransactionExecutor()));
 	}
 
 	/**

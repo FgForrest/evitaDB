@@ -44,7 +44,6 @@ import io.evitadb.api.query.require.ManagedReferencesBehaviour;
 import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.query.require.QueryTelemetry;
-import io.evitadb.api.query.require.QueryTelemetryContent;
 import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.query.require.StatisticsBase;
 import io.evitadb.api.query.require.StatisticsType;
@@ -66,7 +65,6 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Currency;
 import java.util.Locale;
-import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
@@ -1333,30 +1331,62 @@ public class QuerySerializationTest {
 				return Stream.of(
 					arguments("queryTelemetry()",
 						queryTelemetry()),
-					// spelling the default out is the same constraint, so it survives like the bare form
-					arguments("queryTelemetry(TIMINGS)",
-						queryTelemetry(QueryTelemetryContent.TIMINGS)),
-					arguments("queryTelemetry(PLAN)",
-						queryTelemetry(QueryTelemetryContent.PLAN)),
+					arguments("queryTelemetry(plan())",
+						queryTelemetry(plan())),
 					arguments("require(queryTelemetry())",
-						require(queryTelemetry()))
+						require(queryTelemetry())),
+					arguments("require(queryTelemetry(plan()))",
+						require(queryTelemetry(plan())))
 				);
 			}
 
 			@Test
-			@DisplayName("should preserve the formula plan level across a replayed recording")
-			void shouldPreservePlanLevel() {
-				// the reason the level is persisted at all, and the reason doing so was worth breaking the
-				// recording format for: a recording exists to reproduce what happened, and a `queryTelemetry(PLAN)`
-				// that silently replays as `queryTelemetry()` reproduces something else - see QueryTelemetrySerializer
+			@DisplayName("should preserve the formula plan across a replayed recording")
+			void shouldPreserveFormulaPlan() {
+				// the reason the parts of the profile are persisted at all: a recording exists to reproduce what
+				// happened, and a `queryTelemetry(plan())` that silently replays as `queryTelemetry()` reproduces
+				// something else - see QueryTelemetrySerializer
 				final ByteArrayOutputStream os = new ByteArrayOutputStream(64);
 				try (final Output output = new Output(os, 64)) {
-					QuerySerializationTest.this.kryo.writeObject(output, queryTelemetry(QueryTelemetryContent.PLAN));
+					QuerySerializationTest.this.kryo.writeObject(output, queryTelemetry(plan()));
 				}
 				try (final Input input = new Input(os.toByteArray())) {
 					final QueryTelemetry deserialized = QuerySerializationTest.this.kryo.readObject(input, QueryTelemetry.class);
-					assertEquals(queryTelemetry(QueryTelemetryContent.PLAN), deserialized);
+					assertEquals(queryTelemetry(plan()), deserialized);
 					assertTrue(deserialized.isPlanRequested());
+				}
+			}
+
+			@Test
+			@DisplayName("should keep reading the constraints that follow a bare queryTelemetry")
+			void shouldKeepReadingTheConstraintsThatFollowABareQueryTelemetry() {
+				// the container writes its child count even when it is zero, so two constraints written back to back
+				// must both read back - a reader consuming more or fewer bytes than the writer produced would shift
+				// the second one
+				final ByteArrayOutputStream os = new ByteArrayOutputStream(64);
+				try (final Output output = new Output(os, 64)) {
+					kryo.writeClassAndObject(output, queryTelemetry());
+					kryo.writeClassAndObject(output, page(2, 10));
+				}
+				try (final Input input = new Input(os.toByteArray())) {
+					assertEquals(queryTelemetry(), kryo.readClassAndObject(input));
+					assertEquals(page(2, 10), kryo.readClassAndObject(input));
+				}
+			}
+
+			@Test
+			@DisplayName("should keep reading the constraints that follow a plan written on its own")
+			void shouldKeepReadingTheConstraintsThatFollowAPlanWrittenOnItsOwn() {
+				// `plan()` has an empty payload, so its class marker is all that identifies it - outside the container
+				// too, where `require(plan())` puts it, and the constraint written after it must read back unshifted
+				final ByteArrayOutputStream os = new ByteArrayOutputStream(64);
+				try (final Output output = new Output(os, 64)) {
+					kryo.writeClassAndObject(output, plan());
+					kryo.writeClassAndObject(output, page(2, 10));
+				}
+				try (final Input input = new Input(os.toByteArray())) {
+					assertEquals(plan(), kryo.readClassAndObject(input));
+					assertEquals(page(2, 10), kryo.readClassAndObject(input));
 				}
 			}
 		}

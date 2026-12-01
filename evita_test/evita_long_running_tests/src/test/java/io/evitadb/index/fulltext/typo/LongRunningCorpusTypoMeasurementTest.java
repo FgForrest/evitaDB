@@ -1543,7 +1543,7 @@ class LongRunningCorpusTypoMeasurementTest {
 			final String[] sortedStems = postings.keySet().toArray(new String[0]);
 			Arrays.sort(sortedStems);
 			final TransactionalBucketBPlusTree<String> stemTree =
-				new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class);
+				new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class, null);
 			final Map<String, Bitmap> bitmaps = CollectionUtils.createHashMap(sortedStems.length);
 			long postingCount = 0;
 			for (int i = 0; i < sortedStems.length; i++) {
@@ -1577,7 +1577,7 @@ class LongRunningCorpusTypoMeasurementTest {
 			final String[] sortedSurfaces = surfaceStems.keySet().toArray(new String[0]);
 			Arrays.sort(sortedSurfaces);
 			final TransactionalBucketBPlusTree<String> surfaceTree =
-				new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class);
+				new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class, null);
 			for (int i = 0; i < sortedSurfaces.length; i++) {
 				surfaceTree.addRecord(sortedSurfaces[i], i + 1);
 				surfaceCharacters += sortedSurfaces[i].length();
@@ -1759,7 +1759,7 @@ class LongRunningCorpusTypoMeasurementTest {
 			final String[] sorted = display.keySet().toArray(new String[0]);
 			Arrays.sort(sorted);
 			final TransactionalBucketBPlusTree<String> pairs =
-				new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class);
+				new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class, null);
 			final String[] withDisplay = new String[sorted.length];
 			int accented = 0;
 			for (int i = 0; i < sorted.length; i++) {
@@ -1775,7 +1775,7 @@ class LongRunningCorpusTypoMeasurementTest {
 			}
 			Arrays.sort(withDisplay);
 			final TransactionalBucketBPlusTree<String> pairsWithDisplay =
-				new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class);
+				new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class, null);
 			for (final String key : withDisplay) {
 				pairsWithDisplay.addRecord(key, 1);
 			}

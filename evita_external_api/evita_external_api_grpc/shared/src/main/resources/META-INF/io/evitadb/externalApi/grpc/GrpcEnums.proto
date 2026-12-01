@@ -611,15 +611,12 @@ enum GrpcCommitBehavior {
   // may decide to fsync changes from multiple transactions at once, so the transaction may wait longer than
   // necessary. This behaviour still does not guarantee that the changes will be visible immediately after
   // the commit - because they still need to be propagated to indexes in order new data can be found by queries.
-  //
-  // This behaviour is default.
   WAIT_FOR_LOG_PERSISTENCE = 1;
 
   // Changes performed in the transaction are passed to evitaDB server, checked for conflicts and if no conflict
   // is found, they are written to Write Ahead Log (WAL). Then the WAL is processed and all changes are propagated
   // to indexes. After that the transaction is marked as completed and commit is finished. This behaviour is
-  // slowest but guarantees that the changes are persisted on disk and durable and that they are visible
-  // immediately after the commit is marked as completed.
+  // slowest but guarantees that the changes are durable and visible to sessions opened after the commit completes.
   WAIT_FOR_CHANGES_VISIBLE = 2;
 
 }
@@ -1058,6 +1055,10 @@ enum GrpcEntityIndexType {
   INDEX_TYPE_REFERENCED_GROUP_ENTITY_TYPE = 4;
   // Index covering entities that reference one particular group entity.
   INDEX_TYPE_REFERENCED_GROUP_ENTITY = 5;
+  // Index holding nothing but the bucketed reference histograms of one particular group entity, for one reference and
+  // scope. It covers no entities directly: its entity count is always zero and it has no attributes, prices, facets or
+  // hierarchy - its histograms count the owner entities of the group's references.
+  INDEX_TYPE_REFERENCED_GROUP_HISTOGRAM = 6;
 
 }
 

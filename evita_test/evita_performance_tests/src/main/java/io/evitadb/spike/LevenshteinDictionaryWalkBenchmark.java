@@ -105,7 +105,7 @@ public class LevenshteinDictionaryWalkBenchmark {
 		@Setup(Level.Trial)
 		public void setUp() {
 			final Set<String> words = CzechLexicon.load(true);
-			this.dictionary = new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class);
+			this.dictionary = new TransactionalBucketBPlusTree<>(LEAF_BLOCK_SIZE, String.class, null);
 			int pk = 1;
 			for (final String word : words) {
 				this.dictionary.addRecord(word, pk++);

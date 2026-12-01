@@ -32,7 +32,6 @@ import io.evitadb.spi.store.engine.CatalogFolderOperations;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
 import io.evitadb.utils.Assert;
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
@@ -40,7 +39,7 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.ToIntFunction;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Everything the engine is allowed to know about catalog storage folders, in one place.
@@ -59,7 +58,6 @@ import java.util.function.ToIntFunction;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @Slf4j
-@RequiredArgsConstructor
 public class CatalogFolderContext {
 	/**
 	 * Resolves which folder token a catalog is currently bound to.
@@ -74,10 +72,20 @@ public class CatalogFolderContext {
 	 */
 	private final Path storageRoot;
 	/**
-	 * Draws the next folder generation for a catalog name. Backed by the engine-scoped sequence service, which
-	 * is engine state rather than storage state — the storage layer only turns the number into a directory.
+	 * Draws one generation per allocation attempt across all catalog names, so no folder token repeats within
+	 * the process for any name.
+	 *
+	 * The counter starts at the boot seed: the highest canonical generation in persisted bindings and tombstones
+	 * (up to {@code Long.MAX_VALUE / 2}) or in directory names (up to {@link Integer#MAX_VALUE}). The first draw
+	 * lands above it, so every token the seed counted stays reserved even when its folder is absent, and a seed
+	 * of at most half the `long` range leaves no realistic room for overflow. A legacy catalog name whose numeric
+	 * tail exceeds the persisted-state limit is not counted, so its token is not reserved across a restart.
+	 *
+	 * Uniqueness ends with the process: a generation that no state names and no folder carries may be drawn again
+	 * after a restart. That is safe because expectations about a token are captured and checked by work that runs
+	 * entirely within one process.
 	 */
-	private final ToIntFunction<String> generationSupplier;
+	private final AtomicLong folderGeneration;
 	/**
 	 * Folders allocated for catalogs the engine state does not reference yet, keyed by catalog name.
 	 *
@@ -95,6 +103,26 @@ public class CatalogFolderContext {
 	 * removed names a folder that is already gone — the next boot observes that and refills the set.
 	 */
 	private final Set<CatalogFolderId> drainedFolders = ConcurrentHashMap.newKeySet(8);
+
+	/**
+	 * Seeds the shared counter before any folder allocation can draw a generation already observed at boot.
+	 *
+	 * @param folderResolver       resolves bindings from the current engine state
+	 * @param folderOperations     carries out whole-folder operations in the storage layer
+	 * @param storageRoot          configured storage root for diagnostic messages
+	 * @param folderGenerationSeed highest canonical generation observed at boot, or zero for a fresh store
+	 */
+	public CatalogFolderContext(
+		@Nonnull CatalogFolderResolver folderResolver,
+		@Nonnull CatalogFolderOperations folderOperations,
+		@Nonnull Path storageRoot,
+		long folderGenerationSeed
+	) {
+		this.folderResolver = folderResolver;
+		this.folderOperations = folderOperations;
+		this.storageRoot = storageRoot;
+		this.folderGeneration = new AtomicLong(folderGenerationSeed);
+	}
 
 	/**
 	 * Returns the folder token the passed catalog is currently bound to.
@@ -205,7 +233,7 @@ public class CatalogFolderContext {
 			throw new ConcurrentCatalogMaterializationException(catalogName, alreadyHeld.id());
 		}
 		final CatalogFolderId allocated = this.folderOperations.allocateCatalogFolder(
-			catalogName, () -> this.generationSupplier.applyAsInt(catalogName)
+			catalogName, this.folderGeneration::incrementAndGet
 		);
 		// `putIfAbsent` rather than `put`, because the check above is not the decision point - two callers can
 		// both pass it and only one may end up holding the name. The loser leaves the folder it just created
@@ -258,7 +286,7 @@ public class CatalogFolderContext {
 	) {
 		this.folderOperations.recordCatalogNameInFolder(discoveredFolder, catalogName);
 		final CatalogFolderId adopted = this.folderOperations.adoptCatalogFolder(
-			discoveredFolder, catalogName, () -> this.generationSupplier.applyAsInt(catalogName)
+			discoveredFolder, catalogName, this.folderGeneration::incrementAndGet
 		);
 		this.reservedFolders.put(catalogName, adopted);
 		return adopted;

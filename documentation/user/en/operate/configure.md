@@ -35,6 +35,8 @@ server:                                           # [see Server configuration](#
   readOnly: false
   quiet: false
   usageStatisticsTracking: true
+  engineMutationProgressRetentionInSeconds: 300
+  engineMutationProgressRetentionLimit: 100
   trafficRecording:
     enabled: false
     sourceQueryTracking: false
@@ -87,6 +89,7 @@ transaction:                                      # [see Transaction configurati
   waitForTransactionAcceptanceInMillis: 20s
   flushFrequencyInMillis: 10s
   checkpointIntervalInMillis: 1s
+  conflictRingBufferSize: 65536
   conflictPolicy: ENTITY
 
 cache:                                            # [see Cache configuration](#cache-configuration)
@@ -144,6 +147,8 @@ api:                                              # [see API configuration](#api
       keepAlive: null
       parallelize: true
       documentCacheSizeInBytes: 16MB
+      maxQueryDepth: 100
+      maxQueryFieldsCount: 100000
       mTLS:
         enabled: null
         allowedClientCertificatePaths: null
@@ -191,6 +196,7 @@ api:                                              # [see API configuration](#api
         protocol: grpc
       allowedEvents: null
       exportedQueryLabels: null
+      readinessCatalogActivationTimeoutInMillis: 300K
       errorOriginLogging: INTERNAL
       mTLS:
         enabled: null
@@ -506,6 +512,26 @@ This section contains general settings for the evitaDB server. It allows configu
            what changes is that each row reports itself as **not measured** instead of reporting zeros. Treat that
            distinction as load-bearing: a zero request count against a live observation window reads as *"nothing uses
            this flag, drop it"*, which is a destructive conclusion to draw when the truth is that nobody was counting.</p>
+    </dd>
+    <dt>engineMutationProgressRetentionInSeconds</dt>
+    <dd>
+        <p>**Default:** `300` (5 minutes); `0` forgets the outcome immediately</p>
+        <p>Every engine-level operation (creating, renaming, replacing, duplicating, activating, deactivating, deleting
+           a catalog, switching it alive or changing its mutability) is tracked under a progress id. The GraphQL and
+           REST system APIs hand the id to the client of a `...WithProgress` / asynchronous call, and the client
+           subscribes to the progress of the operation with it. This setting specifies how long, counted from its
+           completion, the outcome of a finished operation stays available, so that a client which subscribes after
+           the operation has finished still learns how it ended. Running operations are never forgotten.</p>
+        <p>The outcomes are kept in memory only: after a server restart, or on another node of a cluster, the id is
+           unknown and the client has to read the state of the catalog instead.</p>
+    </dd>
+    <dt>engineMutationProgressRetentionLimit</dt>
+    <dd>
+        <p>**Default:** `100`; `0` retains no outcome</p>
+        <p>Maximum number of finished operation outcomes retained at once (see
+           `engineMutationProgressRetentionInSeconds`). Running operations never count towards the limit. The limit is
+           shared by all clients and all APIs (including gRPC and the Java API), so a burst of engine operations issued by
+           other clients may evict an outcome before a slow client subscribes to it.</p>
     </dd>
 </dl>
 
@@ -942,6 +968,14 @@ This section contains configuration options for the storage layer of the databas
         <p>The setting has no effect when `storage.syncWrites` is `false`, since there is then no device flush to
             defer in the first place.</p>
     </dd>
+    <dt>conflictRingBufferSize</dt>
+    <dd>
+        <p>**Default:** `65536`</p>
+        <p>The capacity of each catalog's in-memory ring buffer, measured in versioned conflict keys. The size must
+            be positive. When the buffer fills, new keys displace the oldest ones. If the buffer no longer covers
+            the committing session's snapshot, the engine reconstructs the missing conflict keys from the write-ahead
+            log. See [conflict resolution](../deep-dive/transactions.md#1-conflict-resolution).</p>
+    </dd>
     <dt>conflictPolicy</dt>
     <dd>
         <p>**Default:** `{ policy: ENTITY }`</p>
@@ -1071,10 +1105,9 @@ When selecting conflict policies for your application, consider:
 
 ### Last Writer Wins Mode
 
-If you specify an empty array `[]` for the `conflictPolicy` configuration, no conflict detection is performed. This
-means that the last transaction to commit will overwrite any previous changes without any conflict checking. This mode
-provides maximum concurrency but should only be used when you're certain that concurrent conflicting writes cannot
-occur in your application.
+Set `conflictPolicy` to `{ policy: NONE }` or use the shorthand `conflictPolicy: NONE` to disable write conflict
+detection where this policy applies. Concurrent writes to the same data can both commit, and the later write can
+overwrite the earlier one.
 
 ## Cache configuration
 
@@ -1412,6 +1445,24 @@ when constructing endpoint options programmatically without a TLS mode.
         discarded whenever its GraphQL schema is rebuilt (e.g. after a catalog schema change).</p>
         <p>Set to `0` to disable the cache. Negative values are rejected.</p>
     </dd>
+    <dt>maxQueryDepth</dt>
+    <dd>
+        <p>**Default:** `100`</p>
+        <p>Maximum depth of field selections in a GraphQL query, with fragments expanded. A deeper query is rejected
+        with a validation error before it is executed. The limit is checked on the query document sent by the
+        client, so it does not depend on the size of the catalog schema or of the result.</p>
+        <p>Introspection queries are additionally capped by graphql-java to a depth of 20 and 500 fields, whatever
+        the configured limits are.</p>
+        <p>The value must be positive.</p>
+    </dd>
+    <dt>maxQueryFieldsCount</dt>
+    <dd>
+        <p>**Default:** `100000`</p>
+        <p>Maximum number of fields in a GraphQL query, counted with every fragment spread expanded. A query with more
+        fields is rejected with a validation error before it is executed. Like `maxQueryDepth`, the limit protects
+        the server against needlessly expensive documents and applies to the query document, not to the result.</p>
+        <p>The value must be positive.</p>
+    </dd>
     <dt>mTls.enabled</dt>
     <dd>
         <p>**Default:** `false`</p>
@@ -1684,6 +1735,18 @@ for scraping Prometheus metrics, OTEL trace exporter and Java Flight Recorder ev
         *nothing* is exported, not everything - see the [label cardinality safety notes](../query/header/label.md#label-cardinality-and-prometheus-export)
         for why this default is inverted. Inherently high-cardinality labels (`trace-id`, `client-id`, `ip-address`,
         `uri`) are reserved and rejected at startup.</p>
+    </dd>
+    <dt>readinessCatalogActivationTimeoutInMillis</dt>
+    <dd>
+        <p>**Default:** `300K` (five minutes)</p>
+        <p>How long, in milliseconds, the [readiness probe](observe.md#readiness-probe) waits for GraphQL and REST to
+        finish activating a catalog once it has been loaded from disk - that is, to build the catalog's APIs. An API
+        that fails to activate the catalog, or does not finish within this time, is logged as an error and no longer
+        holds the probe back, so the server always becomes ready. The time is measured for each catalog separately,
+        from the moment it finishes loading, so with several catalogs the limits do not add up: the catalogs hold the
+        probe back at most this long after the last of them finishes loading. Loading itself is not limited - a catalog
+        keeps the probe waiting for as long as it loads. The value must be greater than zero. The setting applies even
+        when the observability endpoint itself is disabled.</p>
     </dd>
     <dt>errorOriginLogging</dt>
     <dd>

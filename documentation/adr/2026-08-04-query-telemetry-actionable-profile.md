@@ -1,18 +1,25 @@
 ---
 title: Turn query telemetry into an actionable profile, and render the formula plan without ever computing it
 date: 2026-08-04
-updated: 2026-09-03 12:00
-status: accepted
+updated: 2026-12-01 15:25
+status: superseded
 kind: feature
 issues: [1341]
 prs: [1385]
 areas: [evita_query/api/query/require, evita_api/api/requestResponse/extraResult, evita_engine/core/query, evita_engine/core/query/algebra, evita_store/evita_store_server/store/query, evita_external_api]
 supersedes: []
-superseded-by: []
+superseded-by: [2026-12-01-query-telemetry-parts-as-child-constraints]
 relates: [2026-07-23-query-label-prometheus-metrics]
 ---
 
 # Turn query telemetry into an actionable profile, and render the formula plan without ever computing it
+
+*Superseded in part by `2026-12-01-query-telemetry-parts-as-child-constraints`: the `QueryTelemetryContent` level
+(`TIMINGS`, `PLAN`) was replaced before its first release by child constraints of `queryTelemetry` - `plan()` asks
+for the formula plan. That reverses the level row of "Other forks resolved", breaking change 2 (the REST require
+shape is `true` or `{"plan": true}` again, not `"TIMINGS"`/`"PLAN"`), and the notes on the persisted level and its
+enum registration. The typed metrics, self-time, the non-forcing plan renderer, the flattened GraphQL profile and the
+traffic-recording break for the stateless 2026.2 form still stand.*
 
 `queryTelemetry` used to answer one question — how long each phase took. It now answers *why*: each
 step carries typed numeric metrics (estimated vs. actual cardinality, estimated vs. actual cost, I/O

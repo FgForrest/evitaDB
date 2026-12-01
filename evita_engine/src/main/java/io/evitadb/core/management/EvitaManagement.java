@@ -303,24 +303,41 @@ public class EvitaManagement implements EvitaManagementContract, Closeable {
 
 	@Nonnull
 	@Override
-	public Task<?, Void> restoreCatalog(@Nonnull String catalogName, @Nonnull UUID fileId) throws FileForFetchNotFoundException {
+	public Task<?, Void> restoreCatalog(
+		@Nonnull String catalogName,
+		@Nonnull UUID fileId
+	) throws FileForFetchNotFoundException {
 		this.evita.assertActiveAndWritable();
-		try (final InputStream inputStream = this.exportService.fetchFile(fileId)) {
-			final Path managedTempFile = this.fileManagementService.createTempFile(fileId + ".zip");
-			IOUtils.copy(inputStream, managedTempFile);
-			final SequentialTask<Void> task = createRestorationTask(
-				catalogName, fileId, managedTempFile,
-				managedTempFile.toFile().length(),
-				true
+		// everything that can be refused is refused here, while the caller still holds the call - the restore
+		// itself is minutes away and would otherwise report a malformed or taken name only from a failed task
+		ClassifierUtils.validateClassifierFormat(ClassifierType.CATALOG, catalogName);
+		CatalogSchema.checkCatalogNameIsAvailable(this.evita, catalogName);
+		final FileForFetch file = this.exportService.getFile(fileId)
+			.orElseThrow(() -> new FileForFetchNotFoundException(fileId));
+
+		// The local copy is created empty here and filled by the first step of the task, so the call does no IO
+		// proportional to the size of the archive. It is a managed file of a unique name, so concurrent restores of
+		// one export file never share a copy, and a copy no task got to clean up is deleted with the service.
+		final Path localFile = this.fileManagementService.createManagedRestoreCopy();
+		try {
+			final ExportFileFetchTask fetchStep = new ExportFileFetchTask(
+				catalogName, fileId, file.totalSizeInBytes(), localFile, this.exportService, this.fileManagementService
 			);
+			final SequentialTask<Void> task = new SequentialTask<>(
+				catalogName,
+				"Restore catalog " + catalogName + " from server file " + fileId + ".",
+				fetchStep,
+				createRestorationTask(catalogName, fileId, localFile, file.totalSizeInBytes(), true)
+			);
+			// the restore deletes the archive only when it gets to open it - every other outcome is released here,
+			// and the copy step defers the deletion to itself while it is still running
+			task.getFutureResult().whenComplete((result, exception) -> fetchStep.release());
 			this.scheduler.submit(task);
 			return task;
-		} catch (IOException e) {
-			throw new UnexpectedIOException(
-				"Unexpected exception occurred while preparing catalog file for restoration: " + e.getMessage(),
-				"Unexpected exception occurred while preparing catalog file for restoration!",
-				e
-			);
+		} catch (RuntimeException ex) {
+			// the task never reached the queue, nothing else will delete the copy
+			this.fileManagementService.purgeManagedTempFile(localFile);
+			throw ex;
 		}
 	}
 
