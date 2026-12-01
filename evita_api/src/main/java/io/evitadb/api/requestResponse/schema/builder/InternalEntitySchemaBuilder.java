@@ -28,6 +28,7 @@ import io.evitadb.api.exception.AttributeAlreadyPresentInCatalogSchemaException;
 import io.evitadb.api.exception.AttributeAlreadyPresentInEntitySchemaException;
 import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
+import io.evitadb.api.exception.SortableAttributeCompoundSchemaException;
 import io.evitadb.api.exception.ReferenceAlreadyPresentInEntitySchemaException;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
@@ -831,6 +832,17 @@ public final class InternalEntitySchemaBuilder implements EntitySchemaBuilder, I
 		);
 	}
 
+	/**
+	 * Declares a sortable compound and checks comparability when it introduces a new element list.
+	 *
+	 * @param name the compound name
+	 * @param attributeElements the ordered compound elements
+	 * @param whichIs optional compound configuration
+	 * @return this builder
+	 * @throws AttributeAlreadyPresentInEntitySchemaException when an existing compound has different elements
+	 * @throws SortableAttributeCompoundSchemaException when the compound definition fails validation
+	 * @throws InvalidSchemaMutationException when a compound element is an array
+	 */
 	@Nonnull
 	@Override
 	public EntitySchemaBuilder withSortableAttributeCompound(
@@ -867,7 +879,7 @@ public final class InternalEntitySchemaBuilder implements EntitySchemaBuilder, I
 		final SortableAttributeCompoundSchemaContract compoundSchema = schemaBuilder.toInstance();
 		validateSortableAttributeCompound(
 			name, compoundSchema, this.getAttributes(),
-			this.getSortableAttributeCompounds().values()
+			this.getSortableAttributeCompounds().values(), existingCompound.isEmpty()
 		);
 
 		this.updatedSchemaDirty = updateMutationImpact(

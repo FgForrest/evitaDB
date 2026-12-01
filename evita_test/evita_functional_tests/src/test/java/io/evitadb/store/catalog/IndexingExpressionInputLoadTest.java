@@ -41,14 +41,7 @@ import io.evitadb.core.Evita;
 import io.evitadb.core.expression.trigger.IndexingExpressionInputValidator.IndexingExpressionKind;
 import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.expression.Expression;
-import io.evitadb.spi.store.catalog.header.model.CatalogHeader;
-import io.evitadb.spi.store.catalog.persistence.PersistenceService;
-import io.evitadb.spi.store.catalog.persistence.storageParts.schema.EntitySchemaStoragePart;
-import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.catalog.model.CatalogBootstrap;
-import io.evitadb.store.model.header.CollectionFileReference;
-import io.evitadb.store.model.reference.LogFileRecordReference;
-import io.evitadb.store.offsetIndex.OffsetIndexDescriptor;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.ExceptionUtils;
 import org.junit.jupiter.api.DisplayName;
@@ -60,17 +53,13 @@ import org.junit.jupiter.params.provider.MethodSource;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Objects;
 import java.util.stream.Stream;
 
 import static io.evitadb.core.expression.trigger.IndexingExpressionInputCells.ENGINE_MAINTAINED;
 import static io.evitadb.core.expression.trigger.IndexingExpressionInputCells.HOP;
 import static io.evitadb.core.expression.trigger.IndexingExpressionInputCells.VALUE_FORM;
 import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
-import static io.evitadb.store.catalog.OfflineCatalogImages.withOfflineCatalog;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.STORAGE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -267,54 +256,10 @@ class IndexingExpressionInputLoadTest implements EvitaTestSupport {
 		@Nonnull IndexingExpressionKind slot,
 		@Nonnull Expression expression
 	) {
-		final int catalogFileIndex = lastBootstrap(configuration, TEST_CATALOG).catalogFileIndex();
-		withOfflineCatalog(
-			configuration, TEST_CATALOG,
-			service -> {
-				final long catalogVersion = service.getLastCatalogVersion();
-				final CatalogOffsetIndexStoragePartPersistenceService catalogParts =
-					service.getStoragePartPersistenceService(catalogVersion);
-				final CatalogHeader<LogFileRecordReference, CollectionFileReference> header =
-					catalogParts.getCatalogHeader(catalogVersion);
-				final CollectionFileReference reference = Objects.requireNonNull(
-					header.collectionFileIndex().get(PRODUCT), "the catalog must hold the owner collection"
-				);
-				final DefaultEntityCollectionPersistenceService collectionService =
-					service.getOrCreateEntityCollectionPersistenceService(
-						catalogVersion, PRODUCT, reference.entityTypePrimaryKey()
-					);
-				final EntitySchema stored = Objects.requireNonNull(
-					collectionService.getStoragePartPersistenceService()
-						.getStoragePart(catalogVersion, 1, EntitySchemaStoragePart.class)
-				).entitySchema();
-				final EntitySchema rewrittenSchema = (EntitySchema) mutationOf(slot, expression)
-					.mutate(catalogSchema, stored);
-				collectionService.getStoragePartPersistenceService()
-					.putStoragePart(catalogVersion, new EntitySchemaStoragePart(rewrittenSchema));
-				final OffsetIndexDescriptor descriptor = collectionService.flush(
-					catalogVersion,
-					new NoChangeHeaderInfoSupplier(collectionService.getEntityCollectionHeader())
-				);
-				catalogParts.putStoragePart(catalogVersion, collectionService.getEntityCollectionHeader());
-				final Map<String, CollectionFileReference> collectionFileIndex =
-					new HashMap<>(header.collectionFileIndex());
-				collectionFileIndex.compute(
-					PRODUCT,
-					(key, current) -> new CollectionFileReference(
-						PRODUCT, Objects.requireNonNull(current).entityTypePrimaryKey(), current.fileIndex(),
-						descriptor.fileLocation()
-					)
-				);
-				catalogParts.writeCatalogHeader(
-					PersistenceService.STORAGE_PROTOCOL_VERSION, catalogVersion, service.getCatalogStoragePath(),
-					header.walFileReference(), collectionFileIndex, header.catalogId(), header.catalogName(),
-					header.catalogState(), header.lastEntityCollectionPrimaryKey()
-				);
-				service.recordBootstrap(catalogVersion, catalogFileIndex, null);
-				return Boolean.TRUE;
-			}
+		return OfflineCatalogImages.rewriteEntitySchema(
+			configuration, TEST_CATALOG, PRODUCT,
+			stored -> (EntitySchema) mutationOf(slot, expression).mutate(catalogSchema, stored)
 		);
-		return lastBootstrap(configuration, TEST_CATALOG);
 	}
 
 	/**

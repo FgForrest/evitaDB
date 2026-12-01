@@ -35,6 +35,7 @@ import io.evitadb.api.requestResponse.schema.NamedSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
+import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaValidator;
 import io.evitadb.api.requestResponse.schema.builder.InternalEntitySchemaBuilder.AttributeNamingConventionConflict;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
@@ -533,13 +534,20 @@ public interface InternalSchemaBuilderHelper {
 	}
 
 	/**
-	 * Method checks whether the sortable attribute is not an array type. It's not possible to sort entities that would
-	 * provide multiple values to sort by.
+	 * Verifies that every compound element exists and meets the requested sort type checks.
+	 *
+	 * @param compoundSchemaName the name of the compound
+	 * @param compoundSchemaContract the compound to validate
+	 * @param attributeSchemas the attributes available to the compound
+	 * @param checkElementComparability whether to require comparable element types
+	 * @throws SortableAttributeCompoundSchemaException when an element is missing or cannot be compared
+	 * @throws InvalidSchemaMutationException when an element is an array
 	 */
 	default void checkSortableTraits(
 		@Nonnull String compoundSchemaName,
 		@Nonnull SortableAttributeCompoundSchemaContract compoundSchemaContract,
-		@Nonnull Map<String, ? extends AttributeSchemaContract> attributeSchemas
+		@Nonnull Map<String, ? extends AttributeSchemaContract> attributeSchemas,
+		boolean checkElementComparability
 	) {
 		for (AttributeElement attributeElement : compoundSchemaContract.getAttributeElements()) {
 			final AttributeSchemaContract attributeSchema = attributeSchemas.get(attributeElement.attributeName());
@@ -558,6 +566,11 @@ public interface InternalSchemaBuilderHelper {
 							attributeSchema.getType() + "!"
 					)
 				);
+				if (checkElementComparability) {
+					SortableAttributeCompoundSchemaValidator.checkElementType(
+						compoundSchemaContract, attributeElement.attributeName(), attributeSchema.getType()
+					);
+				}
 			}
 		}
 	}
@@ -577,6 +590,9 @@ public interface InternalSchemaBuilderHelper {
 	 * @param attributeElements   the attribute elements of the compound
 	 * @param whichIs             optional consumer to further configure the compound
 	 * @return the updated mutation impact
+	 * @throws AttributeAlreadyPresentInEntitySchemaException when an existing compound is declared with other elements
+	 * @throws SortableAttributeCompoundSchemaException when the compound definition fails validation
+	 * @throws InvalidSchemaMutationException when a compound element is an array
 	 */
 	default MutationImpact addSortableAttributeCompoundToReference(
 		@Nonnull CatalogSchemaContract catalogSchema,
@@ -620,7 +636,7 @@ public interface InternalSchemaBuilderHelper {
 		final SortableAttributeCompoundSchemaContract compoundSchema = schemaBuilder.toInstance();
 		validateSortableAttributeCompound(
 			compoundName, compoundSchema, referenceSchema.getAttributes(),
-			referenceSchema.getSortableAttributeCompounds().values()
+			referenceSchema.getSortableAttributeCompounds().values(), existingCompound.isEmpty()
 		);
 
 		if (existingCompound.map(it -> !it.equals(compoundSchema)).orElse(true)) {
@@ -777,13 +793,16 @@ public interface InternalSchemaBuilderHelper {
 	 * @param compoundSchema the compound schema to validate
 	 * @param attributes     available attribute schemas (used for sortable trait checks)
 	 * @param compounds      existing compound schemas (used for naming uniqueness checks)
-	 * @throws SortableAttributeCompoundSchemaException if any validation fails
+	 * @param checkElementComparability whether to require comparable element types
+	 * @throws SortableAttributeCompoundSchemaException when the compound definition fails validation
+	 * @throws InvalidSchemaMutationException when a compound element is an array
 	 */
 	default void validateSortableAttributeCompound(
 		@Nonnull String compoundName,
 		@Nonnull SortableAttributeCompoundSchemaContract compoundSchema,
 		@Nonnull Map<String, ? extends AttributeSchemaContract> attributes,
-		@Nonnull Collection<? extends SortableAttributeCompoundSchemaContract> compounds
+		@Nonnull Collection<? extends SortableAttributeCompoundSchemaContract> compounds,
+		boolean checkElementComparability
 	) {
 		Assert.isTrue(
 			compoundSchema.getAttributeElements().size() > 1,
@@ -804,7 +823,7 @@ public interface InternalSchemaBuilderHelper {
 				compoundSchema
 			)
 		);
-		checkSortableTraits(compoundName, compoundSchema, attributes);
+		checkSortableTraits(compoundName, compoundSchema, attributes, checkElementComparability);
 		checkNamesAreUniqueInAllNamingConventions(
 			attributes.values(), compounds, compoundSchema
 		);
