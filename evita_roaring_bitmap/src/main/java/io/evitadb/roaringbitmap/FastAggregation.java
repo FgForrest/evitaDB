@@ -910,7 +910,10 @@ public final class FastAggregation {
 			return PersistentRoaringBitmap.fromBitmap(bitmaps[0]);
 		}
 		// we buffer the call to getSizeInBytes(), hence the code complexity
-		final PersistentRoaringBitmap[] buffer = Arrays.copyOf(bitmaps, bitmaps.length);
+		// copy into a PersistentRoaringBitmap[]: the varargs array may have a subclass as its runtime
+		// type, which would reject the temporary bitmaps stored below
+		final PersistentRoaringBitmap[] buffer =
+			Arrays.copyOf(bitmaps, bitmaps.length, PersistentRoaringBitmap[].class);
 		final long[] sizes = new long[buffer.length];
 		final boolean[] istmp = new boolean[buffer.length];
 		for (int k = 0; k < sizes.length; ++k) {

@@ -3,11 +3,6 @@
  */
 package io.evitadb.roaringbitmap.longlong;
 
-import java.math.BigInteger;
-import java.util.Comparator;
-
-import javax.annotation.Nonnull;
-
 /**
  * Packs two 32-bit ints into a single 64-bit `long` and splits them back out: the high 32 bits act
  * as a lookup key, the low 32 bits index a 32-bit bitmap keyed under that high half.
@@ -69,53 +64,5 @@ public class RoaringIntPacking {
 		} else {
 			return -1;
 		}
-	}
-
-	/**
-	 * @return A comparator for unsigned longs: a negative long is a long greater than Long.MAX_VALUE
-	 */
-	@Nonnull
-	public static Comparator<Integer> unsignedComparator() {
-		return new Comparator<Integer>() {
-
-			@Override
-			public int compare(Integer o1, Integer o2) {
-				return compareUnsigned(o1, o2);
-			}
-		};
-	}
-
-	/**
-	 * Compares two {@code int} values numerically treating the values as unsigned.
-	 *
-	 * @param x the first {@code int} to compare
-	 * @param y the second {@code int} to compare
-	 * @return the value {@code 0} if {@code x == y}; a value less than {@code 0} if {@code x < y} as
-	 * unsigned values; and a value greater than {@code 0} if {@code x > y} as unsigned values
-	 * @since 1.8
-	 */
-	// Duplicated from jdk8 Integer.compareUnsigned
-	public static int compareUnsigned(int x, int y) {
-		return Integer.compare(x + Integer.MIN_VALUE, y + Integer.MIN_VALUE);
-	}
-
-	/**
-	 * the constant 2^64
-	 */
-	@Nonnull
-	private static final BigInteger TWO_64 = BigInteger.ONE.shiftLeft(64);
-
-	/**
-	 * JDK8 Long.toUnsignedString was too complex to backport. Go for a slow version relying on
-	 * BigInteger
-	 */
-	// https://stackoverflow.com/questions/7031198/java-signed-long-to-unsigned-long-string
-	@Nonnull
-	static String toUnsignedString(long l) {
-		BigInteger b = BigInteger.valueOf(l);
-		if (b.signum() < 0) {
-			b = b.add(TWO_64);
-		}
-		return b.toString();
 	}
 }
