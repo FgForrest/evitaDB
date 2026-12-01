@@ -72,7 +72,8 @@ private static final long serialVersionUID = 0L;
   private int commitBehaviour_ = 0;
   /**
    * <pre>
-   * Contains the requested commit behaviour
+   * Contains the requested commit behaviour. If omitted, the server uses the proto3 zero value,
+   * `WAIT_FOR_CONFLICT_RESOLUTION`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 1;</code>
@@ -83,7 +84,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Contains the requested commit behaviour
+   * Contains the requested commit behaviour. If omitted, the server uses the proto3 zero value,
+   * `WAIT_FOR_CONFLICT_RESOLUTION`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 1;</code>
@@ -537,7 +539,8 @@ private static final long serialVersionUID = 0L;
     private int commitBehaviour_ = 0;
     /**
      * <pre>
-     * Contains the requested commit behaviour
+     * Contains the requested commit behaviour. If omitted, the server uses the proto3 zero value,
+     * `WAIT_FOR_CONFLICT_RESOLUTION`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 1;</code>
@@ -548,7 +551,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Contains the requested commit behaviour
+     * Contains the requested commit behaviour. If omitted, the server uses the proto3 zero value,
+     * `WAIT_FOR_CONFLICT_RESOLUTION`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 1;</code>
@@ -563,7 +567,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Contains the requested commit behaviour
+     * Contains the requested commit behaviour. If omitted, the server uses the proto3 zero value,
+     * `WAIT_FOR_CONFLICT_RESOLUTION`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 1;</code>
@@ -576,7 +581,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Contains the requested commit behaviour
+     * Contains the requested commit behaviour. If omitted, the server uses the proto3 zero value,
+     * `WAIT_FOR_CONFLICT_RESOLUTION`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 1;</code>
@@ -594,7 +600,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Contains the requested commit behaviour
+     * Contains the requested commit behaviour. If omitted, the server uses the proto3 zero value,
+     * `WAIT_FOR_CONFLICT_RESOLUTION`.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 1;</code>

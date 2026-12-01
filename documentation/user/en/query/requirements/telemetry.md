@@ -16,18 +16,18 @@ preferredLang: 'evitaql'
 
 ```evitaql-syntax
 queryTelemetry(
-    argument:enum(TIMINGS|PLAN)
+    requireConstraint:plan?
 )
 ```
 
 <dl>
-	<dt>argument:enum(TIMINGS|PLAN)</dt>
+	<dt>requireConstraint:plan?</dt>
 	<dd>
-		How much detail to profile at, `TIMINGS` being the default and an implicit argument — `queryTelemetry()`
-		and `queryTelemetry(TIMINGS)` are the same constraint, and both print as the former.
-		`PLAN` additionally returns the formula plan the query engine built — see
-		<LS to="j,e,r">[the formula plan](#the-formula-plan)</LS><LS to="c">the formula plan</LS> below. The two are
-		levels rather than flags: a profile carries the timings, or the timings *and* the plan.
+		Optional additional parts of the profile, in any order and each at most once. Without any of them, the
+		profile carries the phase timings and the root metrics — that is what a bare `queryTelemetry()` asks for.
+		`plan()` additionally returns the formula plan the query engine built — see
+		<LS to="j,e,r">[the formula plan](#the-formula-plan)</LS><LS to="c">the formula plan</LS> below. The parts
+		are constraints of their own so that later parts can carry parameters and parts can be combined.
 	</dd>
 </dl>
 
@@ -175,18 +175,18 @@ that values beyond JavaScript's safe integer range survive intact.
 
 <LS to="r">
 
-<Note type="warning">
+<Note type="info">
 
-**The require shape changed.** `queryTelemetry` used to be written `"queryTelemetry": true`, the form a constraint
-with no arguments takes. Now that it carries an argument it is published as that argument's bare value:
+**The require shape.** `queryTelemetry` takes either the boolean form of a constraint without parameters, or an
+object keyed by the additional parts of the profile:
 
 ```json
-"queryTelemetry": "TIMINGS"   // timings only — the equivalent of the old `true`
-"queryTelemetry": "PLAN"      // timings plus the formula plan
+"queryTelemetry": true              // timings only
+"queryTelemetry": { "plan": true }  // timings plus the formula plan
 ```
 
-This is a deliberate breaking change, made while nothing depends on the old shape yet rather than layering a
-compatible workaround over a shape that had to change regardless.
+`true` is the form `queryTelemetry` was always written in and keeps working; `false` leaves the requirement out,
+exactly as it always did. An empty object `{}` is the same as `true`.
 
 </Note>
 
@@ -196,10 +196,10 @@ compatible workaround over a shape that had to change regardless.
 
 ## The formula plan
 
-The timings say *where* the query spent itself; the plan says *what it was doing*. Ask for it by parametrizing the
-constraint — <LS to="j,e">`queryTelemetry(PLAN)`</LS><LS to="r">`"queryTelemetry": "PLAN"`</LS><LS to="g">selecting
-the `plan` field, which is how this API opts in</LS> — and the steps that own a formula additionally carry the
-structure of that formula:
+The timings say *where* the query spent itself; the plan says *what it was doing*. Ask for it with the `plan` part
+of the profile — <LS to="j,e">`queryTelemetry(plan())`</LS><LS to="r">`"queryTelemetry": { "plan": true }`</LS>
+<LS to="g">selecting the `plan` field, which is how this API opts in</LS> — and the steps that own a formula
+additionally carry the structure of that formula:
 
 - every **index-selection alternative** carries the candidate the planner costed, *including the ones that lost*
 - the **root** carries the plan that actually ran

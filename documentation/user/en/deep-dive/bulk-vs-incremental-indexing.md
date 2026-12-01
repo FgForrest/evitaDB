@@ -2,7 +2,7 @@
 title: Bulk vs. incremental indexing
 perex: |
     evitaDB is designed as a fast, transactional, read-optimized database that offloads work from the primary data store, which is usually some kind of relational database. It is therefore expected to operate in two distinct phases: initial indexing of a large dataset and then maintaining the index throughout its lifetime. These two phases have different requirements and, as such, receive special treatment.
-date: '24.8.2028'
+date: '24.8.2025'
 author: 'Ing. Jan Novotný'
 ---
 

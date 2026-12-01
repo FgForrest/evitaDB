@@ -89,6 +89,7 @@ transaction:                                      # [see Transaction configurati
   waitForTransactionAcceptanceInMillis: 20s
   flushFrequencyInMillis: 10s
   checkpointIntervalInMillis: 1s
+  conflictRingBufferSize: 65536
   conflictPolicy: ENTITY
 
 cache:                                            # [see Cache configuration](#cache-configuration)
@@ -967,6 +968,14 @@ This section contains configuration options for the storage layer of the databas
         <p>The setting has no effect when `storage.syncWrites` is `false`, since there is then no device flush to
             defer in the first place.</p>
     </dd>
+    <dt>conflictRingBufferSize</dt>
+    <dd>
+        <p>**Default:** `65536`</p>
+        <p>The capacity of each catalog's in-memory ring buffer, measured in versioned conflict keys. The size must
+            be positive. When the buffer fills, new keys displace the oldest ones. If the buffer no longer covers
+            the committing session's snapshot, the engine reconstructs the missing conflict keys from the write-ahead
+            log. See [conflict resolution](../deep-dive/transactions.md#1-conflict-resolution).</p>
+    </dd>
     <dt>conflictPolicy</dt>
     <dd>
         <p>**Default:** `{ policy: ENTITY }`</p>
@@ -1096,10 +1105,9 @@ When selecting conflict policies for your application, consider:
 
 ### Last Writer Wins Mode
 
-If you specify an empty array `[]` for the `conflictPolicy` configuration, no conflict detection is performed. This
-means that the last transaction to commit will overwrite any previous changes without any conflict checking. This mode
-provides maximum concurrency but should only be used when you're certain that concurrent conflicting writes cannot
-occur in your application.
+Set `conflictPolicy` to `{ policy: NONE }` or use the shorthand `conflictPolicy: NONE` to disable write conflict
+detection where this policy applies. Concurrent writes to the same data can both commit, and the later write can
+overwrite the earlier one.
 
 ## Cache configuration
 

@@ -260,7 +260,7 @@ While a transaction is open, its mutations are recorded in a WAL of its own — 
 
 </Note>
 
-WAL does not participate in the standard [compaction process](storage-model.md#cleaning-up-the-clutter), so it would grow indefinitely. This is why a threshold is configured to limit the maximum size of the WAL file. If the threshold is reached, evitaDB starts writing to a separate file (segment), but leaves the original file in place. A single transaction must always be fully written to the same WAL segment, so huge transactions may cause WAL file sizes to exceed their configured limits. The number of WAL files kept is limited, and a file is removed only once every transaction in it is covered by a published [checkpoint](#5-checkpoint) — until then, the WAL is the only durable copy of those changes, so the limit may be exceeded temporarily.
+WAL does not participate in the standard [compaction process](storage-model.md#cleaning-up-the-clutter), so it would grow indefinitely. This is why a threshold is configured to limit the maximum size of the WAL file. If the threshold is reached, evitaDB starts writing to a separate file (segment), but leaves the original file in place. A single transaction must always be fully written to the same WAL segment, so a transaction larger than the configured limit is refused with <SourceClass>evita_api/src/main/java/io/evitadb/api/exception/TransactionTooBigException.java</SourceClass>. The number of WAL files kept is limited, and a file is removed only once every transaction in it is covered by a published [checkpoint](#5-checkpoint) — until then, the WAL is the only durable copy of those changes, so the limit may be exceeded temporarily.
 
 WAL files are a crucial part of the database and are used for the following:
 

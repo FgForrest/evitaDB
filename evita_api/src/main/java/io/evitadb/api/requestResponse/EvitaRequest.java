@@ -1481,12 +1481,11 @@ public class EvitaRequest {
 
 	/**
 	 * Returns TRUE if requirement {@link QueryTelemetry} is present in the query **and** asks for the formula plan
-	 * via {@link io.evitadb.api.query.require.QueryTelemetryContent#PLAN}. Accessor method caches the found result
+	 * via its {@link io.evitadb.api.query.require.QueryTelemetryPlan} child. Accessor method caches the found result
 	 * so that consecutive calls of this method are pretty fast.
 	 *
-	 * This is the single guard that keeps plan rendering off every query that did not ask for it - a query at the
-	 * default {@link io.evitadb.api.query.require.QueryTelemetryContent#TIMINGS} level, i.e. plain
-	 * `queryTelemetry()`, gets its timings and builds no plan structure whatsoever.
+	 * This is the single guard that keeps plan rendering off every query that did not ask for it - a plain
+	 * `queryTelemetry()` gets its timings and builds no plan structure whatsoever.
 	 */
 	public boolean isQueryTelemetryPlanRequested() {
 		if (this.queryTelemetryPlanRequested == null) {

@@ -241,7 +241,7 @@ public interface GrpcQueryTelemetryOrBuilder extends
   /**
    * <pre>
    * Structure of the formula this phase built or ran. Present only when the query asked for it with
-   * queryTelemetry(PLAN), and then only on the phases that own a formula: each PLANNING_FILTER_ALTERNATIVE step
+   * `queryTelemetry(plan())`, and then only on the phases that own a formula: each PLANNING_FILTER_ALTERNATIVE step
    * carries the candidate it costed - including the ones that lost - and the root carries the plan that ran.
    * </pre>
    *
@@ -252,7 +252,7 @@ public interface GrpcQueryTelemetryOrBuilder extends
   /**
    * <pre>
    * Structure of the formula this phase built or ran. Present only when the query asked for it with
-   * queryTelemetry(PLAN), and then only on the phases that own a formula: each PLANNING_FILTER_ALTERNATIVE step
+   * `queryTelemetry(plan())`, and then only on the phases that own a formula: each PLANNING_FILTER_ALTERNATIVE step
    * carries the candidate it costed - including the ones that lost - and the root carries the plan that ran.
    * </pre>
    *
@@ -263,7 +263,7 @@ public interface GrpcQueryTelemetryOrBuilder extends
   /**
    * <pre>
    * Structure of the formula this phase built or ran. Present only when the query asked for it with
-   * queryTelemetry(PLAN), and then only on the phases that own a formula: each PLANNING_FILTER_ALTERNATIVE step
+   * `queryTelemetry(plan())`, and then only on the phases that own a formula: each PLANNING_FILTER_ALTERNATIVE step
    * carries the candidate it costed - including the ones that lost - and the root carries the plan that ran.
    * </pre>
    *

@@ -90,7 +90,7 @@ public interface QueryTelemetryNodeDescriptor {
 		.description("""
 			Structure of the formula the query engine built for this step, returned as a pre-order list of nodes -
 			use `level` to reconstruct the nesting and `refTo` to resolve shared sub-formulas. Present only when the
-			query asked for it with `queryTelemetry(PLAN)`, and then only on the steps that own a formula.
+			query selects it, and then only on the steps that own a formula.
 			""")
 		.type(nullableListRef(() -> FormulaPlanNodeDescriptor.THIS))
 		.build();
