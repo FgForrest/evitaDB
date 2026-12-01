@@ -95,7 +95,7 @@ public class WalReplayAgainstLocalServerTest implements EvitaTestSupport {
 	/**
 	 * Catalog name to be replayed.
 	 */
-	private static final String CATALOG_NAME = "hugoboss";
+	private static final String CATALOG_NAME = "changeme";
 	/**
 	 * Host of the externally running evitaDB server.
 	 */
