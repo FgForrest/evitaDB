@@ -131,6 +131,17 @@ class TransactionManagerConflictWindowTest {
 
 	@BeforeEach
 	void setUp() {
+		this.transactionManager = createTransactionManager(TransactionOptions.DEFAULT_CONFLICT_RING_BUFFER_SIZE);
+	}
+
+	/**
+	 * Builds a real transaction manager whose living catalog stays pinned at {@link #INITIAL_VERSION}.
+	 *
+	 * @param conflictRingBufferSize the number of conflict keys the manager's conflict ring buffer holds
+	 * @return the transaction manager
+	 */
+	@Nonnull
+	private static TransactionManager createTransactionManager(int conflictRingBufferSize) {
 		final SealedCatalogSchema catalogSchema = mock(SealedCatalogSchema.class);
 		when(catalogSchema.version()).thenReturn(1);
 		when(catalogSchema.getConflictResolution()).thenReturn(Optional.empty());
@@ -158,6 +169,7 @@ class TransactionManagerConflictWindowTest {
 					.changeDataCapture(ChangeDataCaptureOptions.builder().enabled(false).build())
 					.build()
 			)
+			.transaction(TransactionOptions.builder().conflictRingBufferSize(conflictRingBufferSize).build())
 			.build();
 		final Evita evita = mock(Evita.class);
 		when(evita.getConfiguration()).thenReturn(configuration);
@@ -168,7 +180,7 @@ class TransactionManagerConflictWindowTest {
 			return null;
 		}).when(synchronousExecutor).execute(any(Runnable.class));
 
-		this.transactionManager = new TransactionManager(
+		return new TransactionManager(
 			catalog,
 			evita,
 			mock(Scheduler.class),
@@ -345,6 +357,38 @@ class TransactionManagerConflictWindowTest {
 				INITIAL_VERSION, 12L, OffsetDateTime.now(), keys(quantityDeltaForEntity(1, 60))
 			)
 		);
+	}
+
+	/**
+	 * Releasing the conflict keys below the oldest snapshot still writing must keep the keys committed after it,
+	 * also when the release empties the end of the conflict ring buffer's array the buffer wrapped away from. A
+	 * three-slot buffer takes the commits of versions 11 to 15, one key each: versions 14 and 15 wrap to the start
+	 * of the array while version 13 stays at its end. Releasing every key below version 14 empties that end. A
+	 * transaction from snapshot 14 writing the entity version 15 wrote is concurrent with it and must be rejected -
+	 * the buffer still claims to cover version 15, so a scan that finds nothing there never turns to the WAL.
+	 */
+	@Test
+	@DisplayName("release emptying the wrapped end of the ring buffer must keep the conflict keys committed after it")
+	void shouldDetectConflictCommittedAfterOldestSnapshotWhenReleaseEmptiesWrappedTail() {
+		this.transactionManager = createTransactionManager(3);
+		acceptTransaction(INITIAL_VERSION, new EntityConflictKey(ENTITY_TYPE, 1));
+		acceptTransaction(11L, new EntityConflictKey(ENTITY_TYPE, 2));
+		acceptTransaction(12L, new EntityConflictKey(ENTITY_TYPE, 3));
+		acceptTransaction(13L, new EntityConflictKey(ENTITY_TYPE, 4));
+		final long concurrentCommitVersion = acceptTransaction(14L, new EntityConflictKey(ENTITY_TYPE, 42));
+		assertEquals(15L, concurrentCommitVersion);
+
+		// the oldest snapshot still writing is version 14, so every key registered below it is released
+		this.transactionManager.releaseConflictKeys(14L);
+
+		// snapshot 14 < commit 15 → concurrent → the overlapping write must be rejected
+		final ConflictingCatalogMutationException conflict = assertThrows(
+			ConflictingCatalogMutationException.class,
+			() -> this.transactionManager.identifyConflicts(
+				14L, 16L, OffsetDateTime.now(), keys(new EntityConflictKey(ENTITY_TYPE, 42))
+			)
+		);
+		assertEquals(concurrentCommitVersion, conflict.getCatalogVersion());
 	}
 
 	/**
