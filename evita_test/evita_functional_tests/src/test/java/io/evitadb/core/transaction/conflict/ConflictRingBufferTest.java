@@ -236,6 +236,27 @@ class ConflictRingBufferTest {
 			buffer.offer(key15);
 			assertEquals(List.of(key15), collectSince(buffer, 15L));
 		}
+
+		@Test
+		@DisplayName("clearAllAfter removing the whole wrapped head leaves none of the removed keys scannable")
+		void shouldNotScanRemovedKeyWhenClearAllAfterRemovesWholeWrappedHead() throws OutsideScopeException {
+			// given a two-slot buffer that wrapped: version 13 overwrote version 11 at the start of the array, so the
+			// tail segment (end of the array) holds version 12 and the head segment (start of the array) version 13
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2
+			);
+			buffer.offer(key(11L, 0, 110));
+			final VersionedConflictKey key12 = key(12L, 0, 120);
+			buffer.offer(key12);
+			buffer.offer(key(13L, 0, 130));
+
+			// when rolling back version 13 - the whole head segment and nothing of the tail
+			buffer.clearAllAfter(13L);
+
+			// then a scan starting in the tail reports version 12 alone: the removed key still sits in its slot, and
+			// reporting it would make a rolled-back transaction's write look committed
+			assertEquals(List.of(key12), collectSince(buffer, 12L));
+		}
 	}
 
 	@Nested
@@ -294,6 +315,34 @@ class ConflictRingBufferTest {
 
 			// then the previously withheld versions 12 and 13 become visible
 			assertEquals(List.of(key10, key11, key12, key13), collectSince(buffer, 10L));
+		}
+
+		@Test
+		@DisplayName("withholds keys above the effective-last version in both segments of a wrapped buffer")
+		void shouldWithholdKeysOfBothSegmentsWhenCeilingFallsInWrappedTail() throws OutsideScopeException {
+			// given a three-slot buffer with the visibility ceiling at version 12 that wrapped: version 14 overwrote
+			// version 11 at the start of the array, so the tail segment (end of the array) holds versions 12 and 13
+			// and the head segment (start of the array) version 14
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, 12L, 3
+			);
+			buffer.offer(key(11L, 0, 110));
+			final VersionedConflictKey key12 = key(12L, 0, 120);
+			final VersionedConflictKey key13 = key(13L, 0, 130);
+			final VersionedConflictKey key14 = key(14L, 0, 140);
+			buffer.offer(key12);
+			buffer.offer(key13);
+			buffer.offer(key14);
+
+			// when scanning while the ceiling sits inside the tail segment
+			// then the scan stops at version 13 in the tail and reports nothing of the head
+			assertEquals(List.of(key12), collectSince(buffer, 12L));
+
+			// when the effective-last version advances to 14
+			buffer.setEffectiveLastCatalogVersion(14L);
+
+			// then the scan runs on from the tail into the head
+			assertEquals(List.of(key12, key13, key14), collectSince(buffer, 12L));
 		}
 	}
 

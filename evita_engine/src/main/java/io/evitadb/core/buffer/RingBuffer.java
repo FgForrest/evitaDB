@@ -577,33 +577,29 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	 * Iterates over data elements from a specific range in the buffer and applies the consumer to each of them.
 	 * Only data elements with boundaries less than or equal to the effective end boundary are processed.
 	 * The iteration stops if any of the following conditions are met:
-	 * <ul>
-	 *   <li>A data element with a boundary greater than the effective end boundary is encountered</li>
-	 *   <li>The end of the specified range is reached</li>
-	 *   <li>The end of the workspace array is reached</li>
-	 * </ul>
+	 *
+	 * - A data element with a boundary greater than the effective end boundary is encountered
+	 * - An empty slot is encountered
+	 * - The end of the specified range is reached
+	 *
+	 * The range is tested before every read, so an empty range reads nothing. Slots outside the range may still hold
+	 * elements {@link #clearAllAfter(Comparable)} removed only by moving the end index - the emptied head of a wrapped
+	 * buffer is such an empty range - and reporting one would present a rolled-back element as present.
 	 *
 	 * @param from the starting index in the buffer (inclusive)
-	 * @param to the ending index in the buffer (exclusive)
+	 * @param to the ending index in the buffer (exclusive), never greater than the workspace length
 	 * @param dataConsumer the consumer that will process each data element, must not be null
 	 */
 	private void forEach(int from, int to, @Nonnull Consumer<DATA> dataConsumer) {
-		boolean continueIteration = true;
-		int index = from;
-		DATA currentData;
 		int scannedNow = 0;
-		while (continueIteration) {
-			currentData = this.workspace[index++];
-			final boolean withinEffectiveEnd = this.boundaryExtractor.apply(currentData).compareTo(this.effectiveEnd) <= 0;
-			if (currentData != null && withinEffectiveEnd) {
-				dataConsumer.accept(currentData);
-				scannedNow++;
+		for (int index = from; index < to; index++) {
+			final DATA currentData = this.workspace[index];
+			// stop at an empty slot or at the first data element beyond the effective end boundary
+			if (currentData == null || this.boundaryExtractor.apply(currentData).compareTo(this.effectiveEnd) > 0) {
+				break;
 			}
-			// stop if we reach `to` index or if the data element boundary exceeds the effective end boundary
-			continueIteration = index < to &&
-				currentData != null &&
-				withinEffectiveEnd &&
-				index < this.workspace.length;
+			dataConsumer.accept(currentData);
+			scannedNow++;
 		}
 		// update scanned counter
 		this.itemsScanned += scannedNow;
