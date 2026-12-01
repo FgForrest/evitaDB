@@ -46,6 +46,7 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.prefetch.PrefetchOrder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaPlanVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.response.TransactionalDataRelatedStructure;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.Sorter;
@@ -99,7 +100,8 @@ public class QueryPlan {
 	/**
 	 * Reference to the query context that allows to access entity bodies, indexes, original request and much more.
 	 */
-	@Delegate private final QueryPlanningContext queryContext;
+	@Delegate(excludes = QueryPlanningContext.OccurrencePlanningMethods.class)
+	private final QueryPlanningContext queryContext;
 	/**
 	 * Source index description of this query plan - the human-readable name of the index set the filtering formula
 	 * was built against. It distinguishes the alternative plans the planner considered and is echoed in
@@ -141,6 +143,9 @@ public class QueryPlan {
 	 * to {@link RequireConstraint} that are part of the input {@link EvitaRequest}.
 	 */
 	private final Collection<ExtraResultProducer> extraResultProducers;
+	/** Fulltext occurrences collected by the candidate that produced this plan. */
+	@Nonnull private final TextMatchesOccurrences textMatchesOccurrences;
+
 	/**
 	 * Contains the total count of entities found when the query plan was executed - i.e. the size of the filtering
 	 * formula output before paging is applied. Stays `-1` until {@link #execute(byte[])} completes the filtering
@@ -205,6 +210,19 @@ public class QueryPlan {
 			}
 			return result;
 		}
+	}
+
+	/**
+	 * Returns the structurally immutable bindings captured by the candidate's planning-confined visitor.
+	 * Their formula references are borrowed for this plan's query execution lifetime. Formula initialization and
+	 * evaluation remain under the planner's and plan's sequential execution ownership. Concurrent consumers
+	 * need execution-local state or an immutable computed result.
+	 *
+	 * @return the candidate's occurrence snapshot
+	 */
+	@Nonnull
+	public TextMatchesOccurrences getTextMatchesOccurrences() {
+		return this.textMatchesOccurrences;
 	}
 
 	/**

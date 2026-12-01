@@ -256,6 +256,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		}
 		// All selector validation precedes shortcuts, including locales with no indexed data.
 		if (!entitySchema.getLocales().contains(locale)) {
+			bindEmpty(filterByVisitor, scopes);
 			return EmptyFormula.INSTANCE;
 		}
 
@@ -283,6 +284,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			}
 		}
 		if (analyzers.isEmpty()) {
+			bindEmpty(filterByVisitor, scopes);
 			return EmptyFormula.INSTANCE;
 		}
 		final CompiledFulltextAnalyzer first = analyzers.iterator().next();
@@ -388,12 +390,33 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			}
 		}
 
+		final TextMatchesOccurrenceBinder occurrenceBinder = filterByVisitor.getTextMatchesOccurrenceBinder();
+		if (occurrenceBinder != null) {
+			occurrenceBinder.bindFormulas(formulasByScope);
+		}
 		if (referenceSchema != null) {
 			return resolveReferenceText(filterByVisitor, textMatches, formulasByScope);
 		}
 		return filterByVisitor.applyOnIndexes(
 			entityIndex -> resolveFromIndex(entityIndex, formulasByScope)
 		);
+	}
+
+	/**
+	 * Publishes a valid empty preparation for each scope when occurrence collection is active.
+	 *
+	 * @param filterByVisitor visitor of the translating candidate, whose collector is absent when inactive
+	 * @param scopes scopes the text constraint processes
+	 */
+	private static void bindEmpty(@Nonnull FilterByVisitor filterByVisitor, @Nonnull Set<Scope> scopes) {
+		final TextMatchesOccurrenceBinder binder = filterByVisitor.getTextMatchesOccurrenceBinder();
+		if (binder != null) {
+			final Map<Scope, Formula> formulasByScope = new EnumMap<>(Scope.class);
+			for (final Scope scope : scopes) {
+				formulasByScope.put(scope, EmptyFormula.INSTANCE);
+			}
+			binder.bindFormulas(formulasByScope);
+		}
 	}
 
 	/**

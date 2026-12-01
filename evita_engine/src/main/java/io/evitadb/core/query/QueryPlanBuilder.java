@@ -33,6 +33,7 @@ import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.prefetch.PrefetchFormulaVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
 import io.evitadb.core.query.filter.FilterByVisitor;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.Sorter;
@@ -112,10 +113,13 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 * again (see {@link QueryPlanningContext#drainRequestedCapabilitiesToCount()}).
 	 *
 	 * @param queryContext planning context of the query, holding the capabilities its check accumulated
+	 * @param occurrences occurrence snapshot for this empty plan
 	 * @return the plan producing no entity
 	 */
 	@Nonnull
-	public static QueryPlan empty(@Nonnull QueryPlanningContext queryContext) {
+	public static QueryPlan empty(
+		@Nonnull QueryPlanningContext queryContext, @Nonnull TextMatchesOccurrences occurrences
+	) {
 		final List<SchemaCapabilityUsage> requestedCapabilities = queryContext.drainRequestedCapabilitiesToCount();
 		if (!requestedCapabilities.isEmpty()) {
 			final long now = System.currentTimeMillis();
@@ -130,7 +134,8 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 			null,
 			List.of(NoSorter.INSTANCE),
 			DefaultSlicer.INSTANCE,
-			Collections.emptyList()
+			Collections.emptyList(),
+			occurrences
 		);
 	}
 
@@ -201,7 +206,7 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 * This is also where the winning index set is counted as **queried** ({@link IndexActivity}). The seam is here
 	 * rather than on {@link QueryPlan} because this is the last point that still holds the index *instances*, which
 	 * the plan itself does not - it carries only their description string. A query answered without any index at all
-	 * goes through {@link #empty(QueryPlanningContext)} instead and correctly counts no index.
+	 * goes through {@link #empty(QueryPlanningContext, TextMatchesOccurrences)} instead and correctly counts no index.
 	 *
 	 * **One increment means "the planner handed this plan back", not "this plan produced a response".** The set counted
 	 * is the one that won the cost comparison, and a losing variant is normally never built - but two callers build a
@@ -227,8 +232,8 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 * difference is not an
 	 * inconsistency: an index counts a physical read that genuinely happened again, while a capability counts a
 	 * question the query asked, and asking it a second time to verify the answer does not make it a second question.
-	 * The empty-plan short-circuit {@link #empty(QueryPlanningContext)} counts the capabilities but no index. It is
-	 * taken when index selection comes back empty, and the constraints of such a query are translated only to be
+	 * The empty-plan short-circuit {@link #empty(QueryPlanningContext, TextMatchesOccurrences)} counts capabilities.
+	 * It is taken when index selection comes back empty, and the constraints of such a query are translated only to be
 	 * checked - over empty indexes, by {@link QueryPlanner#planOverEmptyIndexes} - in a pass whose plan is thrown away.
 	 * What that translation accumulates is drained by the empty plan instead, because the query asked for it all the
 	 * same: counting it nowhere would make a flag only such queries use look dead.
@@ -269,7 +274,8 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 			this.prefetchFormulaVisitor.createPrefetcherIfNeededOrWorthwhile().orElse(null),
 			this.sorters == null || this.sorters.isEmpty() ? List.of(NoSorter.INSTANCE) : this.sorters,
 			this.slicer,
-			this.extraResultProducers
+			this.extraResultProducers,
+			this.filterByVisitor.getTextMatchesOccurrences()
 		);
 	}
 }

@@ -94,6 +94,8 @@ import io.evitadb.core.query.filter.translator.fulltext.AttributeInTranslator;
 import io.evitadb.core.query.filter.translator.fulltext.AssociatedDataInTranslator;
 import io.evitadb.core.query.filter.translator.fulltext.ReferenceInTranslator;
 import io.evitadb.core.query.filter.translator.fulltext.EntityInTranslator;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceBinder;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesTranslator;
 import io.evitadb.core.query.filter.translator.hierarchy.HierarchyWithinRootTranslator;
 import io.evitadb.core.query.filter.translator.hierarchy.HierarchyWithinTranslator;
@@ -284,7 +286,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * Reference to the query context that allows to access entity bodies, indexes, original request and much more.
 	 */
 	@Nonnull
-	@Delegate(excludes = PrefetchStrategyResolver.class)
+	@Delegate(excludes = {PrefetchStrategyResolver.class, QueryPlanningContext.OccurrencePlanningMethods.class})
 	@Getter private final QueryPlanningContext queryContext;
 	/**
 	 * Collection contains all alternative {@link TargetIndexes} sets that might already contain precalculated information
@@ -333,6 +335,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * reference constraints nested in it at any depth look into no index holding data either.
 	 */
 	@Getter private final boolean constraintCheckOnly;
+	/** The candidate's binder, temporarily removed during fallback index discovery. */
+	@Nullable private TextMatchesOccurrenceBinder textMatchesOccurrenceBinder;
 
 	/**
 	 * Method returns true for all {@link FilterConstraint} types that are conjunctive.
@@ -574,7 +578,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 				localeContext,
 				Collections.emptyList(),
 				TargetIndexes.EMPTY,
-				constraintCheckOnly
+				constraintCheckOnly,
+				null
 			);
 
 			// now analyze the filter by in a nested context with exchanged primary entity index
@@ -647,7 +652,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 			queryContext,
 			Collections.emptyList(),
 			TargetIndexes.EMPTY,
-			true
+			true,
+			null
 		);
 	}
 
@@ -676,30 +682,42 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		);
 	}
 
+	/**
+	 * Creates an inactive visitor in a caller-supplied processing scope.
+	 *
+	 * @param <T> index type of the candidate set
+	 * @param processingScope the scope the visitor starts in
+	 * @param queryContext planning context of the query
+	 * @param targetIndexes all alternative index sets
+	 * @param indexSetToUse index set to translate over
+	 */
 	protected <T extends Index<?>> FilterByVisitor(
 		@Nonnull ProcessingScope<T> processingScope,
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<TargetIndexes<T>> targetIndexes,
 		@Nonnull TargetIndexes<T> indexSetToUse
 	) {
-		this(processingScope, queryContext, targetIndexes, indexSetToUse, false);
+		this(processingScope, queryContext, targetIndexes, indexSetToUse, false, null);
 	}
 
 	/**
 	 * Creates a visitor starting in the passed processing scope.
 	 *
+	 * @param <T> index type of the candidate set
 	 * @param processingScope     the scope the visitor starts in
 	 * @param queryContext        planning context of the query
 	 * @param targetIndexes       all alternative index sets of the query
 	 * @param indexSetToUse       the index set the filter is translated over
 	 * @param constraintCheckOnly true when the visitor only checks the filters - see {@link #isConstraintCheckOnly()}
+	 * @param occurrenceBinder optional occurrence collector for the main filter
 	 */
 	private <T extends Index<?>> FilterByVisitor(
 		@Nonnull ProcessingScope<T> processingScope,
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<TargetIndexes<T>> targetIndexes,
 		@Nonnull TargetIndexes<T> indexSetToUse,
-		boolean constraintCheckOnly
+		boolean constraintCheckOnly,
+		@Nullable TextMatchesOccurrenceBinder occurrenceBinder
 	) {
 		this.stack.push(new LinkedList<>());
 		this.postProcessors.push(new LinkedHashMap<>(16));
@@ -710,16 +728,65 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		this.targetIndexes = (List) targetIndexes;
 		this.indexSetToUse = indexSetToUse;
 		this.constraintCheckOnly = constraintCheckOnly;
+		this.textMatchesOccurrenceBinder = occurrenceBinder;
 	}
 
+	/**
+	 * Creates a visitor with occurrence collection disabled.
+	 *
+	 * @param <T> index type of the candidate set
+	 * @param queryContext planning context of the query
+	 * @param targetIndexes all alternative index sets
+	 * @param indexSetToUse index set to translate over
+	 */
 	public <T extends Index<?>> FilterByVisitor(
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<TargetIndexes<T>> targetIndexes,
 		@Nonnull TargetIndexes<T> indexSetToUse
 	) {
+		this(queryContext, targetIndexes, indexSetToUse, null);
+	}
+
+	/**
+	 * Creates a visitor for one candidate's filter translation.
+	 *
+	 * @param <T> index type of the candidate set
+	 * @param queryContext planning context of the query
+	 * @param targetIndexes all alternative index sets
+	 * @param indexSetToUse index set to translate over
+	 * @param occurrenceBinder optional collector owned by this visitor
+	 */
+	public <T extends Index<?>> FilterByVisitor(
+		@Nonnull QueryPlanningContext queryContext,
+		@Nonnull List<TargetIndexes<T>> targetIndexes,
+		@Nonnull TargetIndexes<T> indexSetToUse,
+		@Nullable TextMatchesOccurrenceBinder occurrenceBinder
+	) {
 		this(
-			createRootProcessingScope(queryContext, indexSetToUse), queryContext, targetIndexes, indexSetToUse, false
+			createRootProcessingScope(queryContext, indexSetToUse), queryContext, targetIndexes, indexSetToUse,
+			false, occurrenceBinder
 		);
+	}
+
+	/**
+	 * Returns the collector available to translators visiting this filter.
+	 *
+	 * @return the candidate's collector, or null when inactive
+	 */
+	@Nullable
+	public TextMatchesOccurrenceBinder getTextMatchesOccurrenceBinder() {
+		return this.textMatchesOccurrenceBinder;
+	}
+
+	/**
+	 * Freezes this candidate's occurrence bindings for publication.
+	 *
+	 * @return stable snapshot, or the shared empty value when inactive
+	 */
+	@Nonnull
+	public TextMatchesOccurrences getTextMatchesOccurrences() {
+		return this.textMatchesOccurrenceBinder == null ?
+			TextMatchesOccurrences.EMPTY : this.textMatchesOccurrenceBinder.freeze();
 	}
 
 	/**
@@ -1063,6 +1130,10 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 			"No translator found for constraint `" + filterConstraint.getClass() + "`!"
 		);
 
+		final TextMatchesOccurrenceBinder occurrenceBinder = this.textMatchesOccurrenceBinder;
+		if (occurrenceBinder != null) {
+			occurrenceBinder.enter(filterConstraint);
+		}
 		try {
 			theScope.pushConstraint(filterConstraint);
 			final Formula constraintFormula;
@@ -1099,6 +1170,9 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 			}
 		} finally {
 			theScope.popConstraint();
+			if (occurrenceBinder != null) {
+				occurrenceBinder.leave();
+			}
 		}
 	}
 
@@ -1247,17 +1321,25 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		final ProcessingScope<? extends Index<?>> processingScope = getProcessingScope();
 		final EntitySchemaContract entitySchema = Objects.requireNonNull(processingScope.getEntitySchema());
 
-		final Formula reducedIndexPksFormula = processingScope.doWithScope(
-			scope,
-			() -> getReducedIndexPrimaryKeyFormula(
-				entitySchema,
-				referenceSchema,
-				new FilterBy(referenceHaving.getChildren()),
-				EntityIndexType.REFERENCED_ENTITY_TYPE,
-				// every consumer of this method re-evaluates the body against each candidate afterwards
-				NegationResolution.PER_ROW
-			)
-		);
+		final Formula reducedIndexPksFormula;
+		final TextMatchesOccurrenceBinder occurrenceBinder = this.textMatchesOccurrenceBinder;
+		// A main visitor can discover candidates here before it translates their actual bodies.
+		this.textMatchesOccurrenceBinder = null;
+		try {
+			reducedIndexPksFormula = processingScope.doWithScope(
+				scope,
+				() -> getReducedIndexPrimaryKeyFormula(
+					entitySchema,
+					referenceSchema,
+					new FilterBy(referenceHaving.getChildren()),
+					EntityIndexType.REFERENCED_ENTITY_TYPE,
+					// every consumer of this method re-evaluates the body against each candidate afterwards
+					NegationResolution.PER_ROW
+				)
+			);
+		} finally {
+			this.textMatchesOccurrenceBinder = occurrenceBinder;
+		}
 
 		final IntFunction<ReferencePartition> partitionAccessor;
 		if (this.getSchema().getName().equals(entitySchema.getName())) {
@@ -2367,14 +2449,6 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		final FormulaDeduplicator deduplicator = new FormulaDeduplicator(finalFormula);
 		deduplicator.visit(finalFormula);
 		return deduplicator.getPostProcessedFormula();
-	}
-
-	/** Distinguishes reference-attribute impacts from scores carried from a target entity or group. */
-	private enum ReferenceTextPlaceKind {
-		/** Already-owner-space reference attribute scores with their schema search weights. */
-		DIRECT_REFERENCE_TEXT,
-		/** Target scores mapped to owners with the existing reference strength factor. */
-		NESTED_REFERENCE_TEXT
 	}
 
 	/**

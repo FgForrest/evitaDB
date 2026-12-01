@@ -47,6 +47,8 @@ import io.evitadb.core.query.algebra.reference.ReferencedEntityIndexPrimaryKeyTr
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceBinder;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.NestedBinding;
 import io.evitadb.core.query.filter.VirtualPartitionRows;
 import io.evitadb.core.query.filter.NegationResolution;
 import io.evitadb.dataType.Scope;
@@ -251,6 +253,37 @@ public class HavingTranslatorHelper {
 						)
 					)
 				).toList();
+		}
+	}
+
+	/**
+	 * Records the combined membership of the whole having expression outside nested planning's memoization.
+	 *
+	 * @param binder collector for the owner filter
+	 * @param origin original having container
+	 * @param ownerScopes processing scopes of the owner filter
+	 * @param targetEntityType referenced entity or group type
+	 * @param nestedResults combined membership formulas returned by nested planning
+	 */
+	static void bindNestedTextOccurrences(
+		@Nonnull TextMatchesOccurrenceBinder binder,
+		@Nonnull FilterConstraint origin,
+		@Nonnull Set<Scope> ownerScopes,
+		@Nonnull String targetEntityType,
+		@Nonnull List<GlobalIndexAndFormula> nestedResults
+	) {
+		final EntityScope nestedScope = QueryUtils.findConstraint(
+			origin, EntityScope.class, SeparateEntityScopeContainer.class
+		);
+		for (final GlobalIndexAndFormula nestedResult : nestedResults) {
+			final Set<Scope> targetScopes = nestedScope != null || nestedResult.globalIndex() == null ?
+				getNestedQueryScopes(nestedScope, ownerScopes) :
+				Set.of(nestedResult.globalIndex().getIndexKey().scope());
+			for (final Scope ownerScope : ownerScopes) {
+				binder.bindNested(
+					origin, new NestedBinding(ownerScope, targetEntityType, targetScopes, nestedResult.filter())
+				);
+			}
 		}
 	}
 
@@ -653,14 +686,15 @@ public class HavingTranslatorHelper {
 		final ProcessingScope<EntityIndex> processingScope =
 			(ProcessingScope<EntityIndex>) filterByVisitor.getProcessingScope();
 
+		final List<GlobalIndexAndFormula> nestedResults = planNestedQuery(
+			targetEntityType, filterConstraint, filterByVisitor, nestedQueryDescription
+		);
+		final TextMatchesOccurrenceBinder binder = filterByVisitor.getTextMatchesOccurrenceBinder();
+		if (binder != null) {
+			bindNestedTextOccurrences(binder, origin, processingScope.getScopes(), targetEntityType, nestedResults);
+		}
 		return FormulaFactory.or(
-			planNestedQuery(
-				targetEntityType,
-				filterConstraint,
-				filterByVisitor,
-				nestedQueryDescription
-			)
-				.stream()
+			nestedResults.stream()
 				.map(nestedResult -> {
 					final boolean indexDiscovery =
 						ReferencedTypeEntityIndex.class.isAssignableFrom(processingScope.getIndexType());

@@ -178,7 +178,8 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	/**
 	 * Reference to the query context that allows to access entity bodies, indexes, original request and much more.
 	 */
-	@Delegate @Getter private final QueryPlanningContext queryContext;
+	@Delegate(excludes = QueryPlanningContext.OccurrencePlanningMethods.class)
+	@Getter private final QueryPlanningContext queryContext;
 	/**
 	 * This instance contains the {@link io.evitadb.index.Index} set that is used to resolve passed query filter.
 	 */
