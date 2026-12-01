@@ -42,7 +42,7 @@ All records in the bootstrap file, WAL, and all data files are stored in a binar
 | Information             | Data type | Length in bytes |
 |-------------------------|-----------|-----------------|
 | Record length in Bytes  | int32     | 4B              |
-| Control Byte            | int32     | 1B              |
+| Control Byte            | byte      | 1B              |
 | Generation Id           | int64     | 8B              |
 | Payload                 | byte[]    | *               |
 | Checksum – CRC32C       | int64     | 8B              |
@@ -53,13 +53,13 @@ Below is an explanation of the individual items:
     <dt>Record length in Bytes</dt>
     <dd>The length of the record in bytes. This is compared against the value of *Record pointer: length* and must match; otherwise, data integrity has been compromised.</dd>
     <dt>Control Byte</dt>
-    <dd>This byte contains flags with key information about the nature of the record. The flags represent individual bits in this byte:<br/><Table><Thead><Tr><Th>Byte no.</Th><Th>Meaning</Th></Tr></Thead><Tbody><Tr><Td>#1</Td><Td>the last record in a series of records</Td></Tr><Tr><Td>#2</Td><Td>a continuous record, with the payload continuing in the immediately following record</Td></Tr><Tr><Td>#3</Td><Td>a computed checksum is available for the record</Td></Tr><Tr><Td>#4</Td><Td>the record is compressed</Td></Tr></Tbody></Table></dd>
+    <dd>A single byte whose individual bits are flags with key information about the nature of the record. Bits are numbered from the least significant one, starting at zero; bit no. 0 is not used:<br/><Table><Thead><Tr><Th>Bit no.</Th><Th>Mask</Th><Th>Meaning</Th></Tr></Thead><Tbody><Tr><Td>1</Td><Td>`0x02`</Td><Td>the record closes a generation – in data files, it ends the block of records written under one generation id, and the generation id may change only after such a record</Td></Tr><Tr><Td>2</Td><Td>`0x04`</Td><Td>a continuous record, with the payload continuing in the immediately following record</Td></Tr><Tr><Td>3</Td><Td>`0x08`</Td><Td>a computed checksum is available for the record</Td></Tr><Tr><Td>4</Td><Td>`0x10`</Td><Td>the record is compressed</Td></Tr></Tbody></Table></dd>
     <dt>Generation Id</dt>
     <dd>A generation number assigned to each record. This number is not actively used but can be utilized for possible data reconstruction. It typically matches the version of the <a href="#offset-index">offset index</a> that points to this record.</dd>
     <dt>Payload</dt>
     <dd>The actual record data. This section can have variable length and contains the specific information corresponding to the record type. The size of the output buffer (see <a href="/documentation/operate/configure?lang=evitaql#storage-configuration" target="_blank">outputBufferSize</a>) limits the payload of a single record (one frame) and any single string or binary value in it. A larger payload continues in the immediately following records (control bit no. 2), so the size of the stored data as a whole is not limited by the buffer.</dd>
     <dt>Checksum - CRC32C</dt>
-    <dd>A checksum used to verify the integrity of data within the record. It is used to detect errors when reading data in the payload section.</dd>
+    <dd>A checksum used to verify the integrity of data within the record. It is used to detect errors when reading data in the payload section. It covers the payload as stored on disk (compressed, if the record is compressed) and the control byte, but not the record length or the generation id. The CRC32C value itself has 32 bits and is stored in an 8-byte field. When checksums are disabled, the field holds `0xFFFFFFFFFFFFFFFF` and control bit no. 3 is not set.</dd>
 </dl>
 
 #### Reason for the Maximum Record Size Restriction
