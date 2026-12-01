@@ -3105,8 +3105,11 @@ public final class RunContainer extends Container implements Cloneable {
 		for (int k = 0; k < this.nbrruns; ++k) {
 			int base = this.getValue(k) | high;
 			int le = this.getLength(k);
-			for (int l = base; l - le <= base; ++l) {
-				ic.accept(l);
+			// count over the run's length rather than compare values: a signed bound on the value
+			// skips a run whose base is negative and never ends one that reaches Integer.MAX_VALUE,
+			// while base + i wraps to the right value at both ends
+			for (int i = 0; i <= le; ++i) {
+				ic.accept(base + i);
 			}
 		}
 	}
@@ -3506,7 +3509,8 @@ class RunContainerCharIterator implements PeekableCharIterator {
 		if (this.base > (minval)) {
 			return;
 		}
-		this.le = (minval) - this.base;
+		// values of the current run may already be consumed past minval: never move back
+		this.le = Math.max(this.le, minval - this.base);
 	}
 
 	@Override
@@ -3561,10 +3565,13 @@ class RunContainerCharRankIterator extends RunContainerCharIterator
 		if (this.base > (minval)) {
 			return;
 		}
-		int nextLe = (minval) - this.base;
-
-		this.nextRank += nextLe - this.le;
-		this.le = nextLe;
+		final int nextLe = minval - this.base;
+		// values of the current run may already be consumed past minval: moving back would return
+		// them again and lower the rank, so only ever move forward
+		if (nextLe > this.le) {
+			this.nextRank += nextLe - this.le;
+			this.le = nextLe;
+		}
 	}
 
 	@Override
@@ -3676,7 +3683,8 @@ final class ReverseRunContainerCharIterator implements PeekableCharIterator {
 		if (this.base + this.maxlength < (maxval)) {
 			return;
 		}
-		this.le = this.maxlength + this.base - (maxval);
+		// values of the current run may already be consumed below maxval: never move back
+		this.le = Math.max(this.le, this.maxlength + this.base - maxval);
 	}
 
 	@Override
