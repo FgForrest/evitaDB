@@ -24,6 +24,7 @@
 package io.evitadb.api.query.require;
 
 import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.exception.GenericEvitaInternalError;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -78,7 +79,11 @@ class QueryTelemetryPlanTest {
 		@Test
 		@DisplayName("should refuse to clone with arguments")
 		void shouldRefuseToCloneWithArguments() {
-			assertThrows(RuntimeException.class, () -> plan().cloneWithArguments(new Serializable[]{1}));
+			final GenericEvitaInternalError exception = assertThrows(
+				GenericEvitaInternalError.class,
+				() -> plan().cloneWithArguments(new Serializable[]{1})
+			);
+			assertTrue(exception.getMessage().contains("`plan`"), exception.getMessage());
 		}
 	}
 

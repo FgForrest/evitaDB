@@ -1374,6 +1374,22 @@ public class QuerySerializationTest {
 					assertEquals(page(2, 10), kryo.readClassAndObject(input));
 				}
 			}
+
+			@Test
+			@DisplayName("should keep reading the constraints that follow a plan written on its own")
+			void shouldKeepReadingTheConstraintsThatFollowAPlanWrittenOnItsOwn() {
+				// `plan()` has an empty payload, so its class marker is all that identifies it - outside the container
+				// too, where `require(plan())` puts it, and the constraint written after it must read back unshifted
+				final ByteArrayOutputStream os = new ByteArrayOutputStream(64);
+				try (final Output output = new Output(os, 64)) {
+					kryo.writeClassAndObject(output, plan());
+					kryo.writeClassAndObject(output, page(2, 10));
+				}
+				try (final Input input = new Input(os.toByteArray())) {
+					assertEquals(plan(), kryo.readClassAndObject(input));
+					assertEquals(page(2, 10), kryo.readClassAndObject(input));
+				}
+			}
 		}
 
 		@Nested

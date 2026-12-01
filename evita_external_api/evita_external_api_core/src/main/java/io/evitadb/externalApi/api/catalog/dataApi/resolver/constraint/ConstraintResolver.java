@@ -389,13 +389,12 @@ public abstract class ConstraintResolver<C extends Constraint<?>> {
 	private List<Object> resolveValueToInstantiationArgs(@Nonnull ConstraintResolveContext resolveContext,
 	                                                     @Nonnull ParsedConstraintDescriptor parsedConstraintDescriptor,
 	                                                     @Nonnull Object value) {
-		final ConstraintValueStructure valueStructure = parsedConstraintDescriptor.constraintDescriptor().creator().valueStructure();
+		final ConstraintCreator creator = parsedConstraintDescriptor.constraintDescriptor().creator();
+		final ConstraintValueStructure valueStructure = creator.valueStructure();
 
-		if (valueStructure == ConstraintValueStructure.NONE &&
-			!parsedConstraintDescriptor.constraintDescriptor().creator().hasClassifierParameter()) {
+		if (valueStructure == ConstraintValueStructure.NONE && !creator.hasClassifierParameter()) {
 			return resolveNoneParameter(parsedConstraintDescriptor, value) ? new ArrayList<>(0) : null;
 		}
-		final ConstraintCreator creator = parsedConstraintDescriptor.constraintDescriptor().creator();
 		if (Boolean.FALSE.equals(value) && ConstraintProcessingUtils.isContainerWithOptionalChildren(creator)) {
 			// the boolean form of a container that is complete without children: `false` leaves the constraint out,
 			// exactly as it does for a constraint without parameters (`true` resolves to no children further down)
@@ -403,7 +402,7 @@ public abstract class ConstraintResolver<C extends Constraint<?>> {
 		}
 
 		final List<Object> instantiationArgs = new LinkedList<>();
-		final List<ParameterDescriptor> parameters = parsedConstraintDescriptor.constraintDescriptor().creator().parameters();
+		final List<ParameterDescriptor> parameters = creator.parameters();
 		for (ParameterDescriptor parameter : parameters) {
 			final Object argument;
 			if (parameter instanceof ClassifierParameterDescriptor) {

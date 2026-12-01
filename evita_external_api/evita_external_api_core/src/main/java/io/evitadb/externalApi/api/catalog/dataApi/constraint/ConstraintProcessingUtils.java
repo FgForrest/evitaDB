@@ -151,9 +151,12 @@ public class ConstraintProcessingUtils {
 
 	/**
 	 * Returns true when the creator describes a container whose children are optional - a container that is a
-	 * complete constraint even without any child, as `queryTelemetry` is. The JSON-based APIs let such a container
-	 * also take the boolean form of a constraint without parameters: `true` stands for the container without
-	 * children, `false` for no constraint at all. A container whose children are required has no meaning without
+	 * complete constraint even without any child, as `queryTelemetry` is. The REST API lets such a container also
+	 * take the boolean form of a constraint without parameters: its schema publishes it next to the object form
+	 * (`OpenApiConstraintSchemaBuilder`), and the shared
+	 * {@link io.evitadb.externalApi.api.catalog.dataApi.resolver.constraint.ConstraintResolver} resolves `true` to
+	 * the container without children and `false` to no constraint at all. GraphQL does not offer the form, because it
+	 * cannot combine an input object with a scalar. A container whose children are required has no meaning without
 	 * them, so the boolean form is not offered for it.
 	 *
 	 * @param creator creator of the constraint to examine

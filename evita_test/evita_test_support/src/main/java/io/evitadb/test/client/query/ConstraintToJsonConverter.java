@@ -212,7 +212,7 @@ public abstract class ConstraintToJsonConverter {
 					creator.childParameters().getFirst()
 				)
 				.map(JsonConstraint::value)
-				// a container that is complete without children takes the boolean form the APIs accept for it
+				// a container that is complete without children takes the boolean form the REST API accepts for it
 				.orElseGet(() -> ConstraintProcessingUtils.isContainerWithOptionalChildren(creator) ?
 					this.jsonNodeFactory.booleanNode(true) : this.jsonNodeFactory.objectNode());
 			case COMPLEX -> convertWrapperObjectStructure(
