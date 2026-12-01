@@ -5,7 +5,7 @@ updated: 2026-12-01 10:22
 status: accepted
 kind: fix
 issues: [2049]
-prs: []
+prs: [2128]
 areas:
   - evita_api/src/main/java/io/evitadb/api/requestResponse/schema
   - evita_api/src/main/java/io/evitadb/api/requestResponse/schema/builder
