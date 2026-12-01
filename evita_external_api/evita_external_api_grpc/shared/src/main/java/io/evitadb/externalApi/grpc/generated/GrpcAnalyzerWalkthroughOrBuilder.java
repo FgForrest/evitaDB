@@ -175,4 +175,31 @@ public interface GrpcAnalyzerWalkthroughOrBuilder extends
    */
   io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughSearchWordOrBuilder getSearchWordsOrBuilder(
       int index);
+
+  /**
+   * <pre>
+   * Definition selected independently for each phase.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+   * @return Whether the phaseDefinitions field is set.
+   */
+  boolean hasPhaseDefinitions();
+  /**
+   * <pre>
+   * Definition selected independently for each phase.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+   * @return The phaseDefinitions.
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions getPhaseDefinitions();
+  /**
+   * <pre>
+   * Definition selected independently for each phase.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitionsOrBuilder getPhaseDefinitionsOrBuilder();
 }

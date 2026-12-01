@@ -34,7 +34,8 @@ import java.util.StringJoiner;
  * Step-by-step analysis of a sample on the index and search sides of one analyzer.
  *
  * @param analyzer the resolved analyzer name
- * @param locale the locale used to resolve the analyzer
+ * @param locale the requested locale, used to resolve the analyzer
+ * @param phaseDefinitions the definition selected for each phase
  * @param indexSide the index analysis of the first text
  * @param searchSide the search analysis of the second text, or of the first when only one was supplied
  * @param searchWords the original search words and their exact matches against the index sample
@@ -42,6 +43,7 @@ import java.util.StringJoiner;
 public record AnalyzerWalkthrough(
 	@Nonnull String analyzer,
 	@Nonnull Locale locale,
+	@Nonnull PhaseDefinitions phaseDefinitions,
 	@Nonnull SideRows indexSide,
 	@Nonnull SideRows searchSide,
 	@Nonnull List<SearchWord> searchWords
@@ -50,7 +52,8 @@ public record AnalyzerWalkthrough(
 	 * Freezes the search words in text order.
 	 *
 	 * @param analyzer the resolved analyzer name
-	 * @param locale the locale used to resolve it
+	 * @param locale the requested locale
+	 * @param phaseDefinitions the definition selected for each phase
 	 * @param indexSide the rows from index analysis
 	 * @param searchSide the rows from search analysis
 	 * @param searchWords the original search words and their outcomes
@@ -60,7 +63,19 @@ public record AnalyzerWalkthrough(
 	}
 
 	/**
-	 * Renders each step on its own line, then shows the search words and their outcomes.
+	 * The source of each phase as a language-only locale. {@link Locale#ROOT} denotes all languages, including the
+	 * default splitter or an undefined text or words phase that runs no steps.
+	 *
+	 * @param text the definition selected for the text phase
+	 * @param splitting the language whose splitting definition was used, or root for the default splitter
+	 * @param words the definition selected for the words phase
+	 */
+	public record PhaseDefinitions(@Nonnull Locale text, @Nonnull Locale splitting, @Nonnull Locale words) {
+	}
+
+	/**
+	 * Renders a header naming the analyzer, the requested locale and the definition selected for each phase, then
+	 * each step on its own line, then the search words and their outcomes.
 	 *
 	 * @return the walkthrough in plain text
 	 */
@@ -78,7 +93,10 @@ public record AnalyzerWalkthrough(
 	@Nonnull
 	private String render() {
 		final StringBuilder result = new StringBuilder(512);
-		result.append(this.analyzer).append(" (").append(this.locale.toLanguageTag()).append(")\n");
+		result.append(this.analyzer).append(" (").append(this.locale.toLanguageTag()).append(")  text: ")
+			.append(definitionLabel(this.phaseDefinitions.text()))
+			.append(" · splitting: ").append(definitionLabel(this.phaseDefinitions.splitting()))
+			.append(" · words: ").append(definitionLabel(this.phaseDefinitions.words())).append('\n');
 		appendSide(result, "Index", this.indexSide);
 		appendSide(result, "Search", this.searchSide);
 		result.append("Search words\n");
@@ -92,6 +110,17 @@ public record AnalyzerWalkthrough(
 				.append("  ").append(singleLine(parts.toString())).append('\n');
 		}
 		return result.toString();
+	}
+
+	/**
+	 * Names the definition in the plain-text output.
+	 *
+	 * @param definition the phase's language-only locale, or root for all languages
+	 * @return the language tag or the label for all languages
+	 */
+	@Nonnull
+	private static String definitionLabel(@Nonnull Locale definition) {
+		return Locale.ROOT.equals(definition) ? "all languages" : definition.toLanguageTag();
 	}
 
 	/**

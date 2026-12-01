@@ -415,7 +415,7 @@ public final class UnusableCatalog implements CatalogContract {
 	/** {@inheritDoc} */
 	@Nonnull
 	@Override
-	public AnalyzerWalkthrough getAnalyzerWalkthrough(
+	public AnalyzerWalkthrough traceAnalyzer(
 		@Nonnull String analyzerName,
 		@Nonnull Locale locale,
 		@Nonnull String indexText,

@@ -28,6 +28,7 @@ import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.analysis.AnalysisStep;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.PhaseDefinitions;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.SearchWord;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.SideRows;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.StepToken;
@@ -142,6 +143,7 @@ class FulltextAnalyzerWalkthroughTest {
 		@DisplayName("Walks the built-in English analyzer for one input")
 		void shouldWalkBuiltInEnglishAnalyzerWhenGivenOneText() {
 			final AnalyzerWalkthrough result = walk("text", Locale.ENGLISH, ENGLISH_SAMPLE, null);
+			assertEquals(new PhaseDefinitions(Locale.ROOT, Locale.ROOT, Locale.ENGLISH), result.phaseDefinitions());
 			for (final SideRows side : List.of(result.indexSide(), result.searchSide())) {
 				assertEquals(ENGLISH_SAMPLE, side.normalizedText());
 				assertTrue(side.textRows().isEmpty());
@@ -179,6 +181,7 @@ class FulltextAnalyzerWalkthroughTest {
 		@DisplayName("Reports the index-only HTML stripping and both-sided character removal")
 		void shouldReportTextStepsPerSideWhenOneActsOnIndexOnly() {
 			final AnalyzerWalkthrough html = walk("html-text", Locale.ENGLISH, "<b>Coat</b>", null);
+			assertEquals(new PhaseDefinitions(Locale.ROOT, Locale.ROOT, Locale.ENGLISH), html.phaseDefinitions());
 			assertEquals(List.of(new TextRow(htmlStrip(), false, "Coat")), html.indexSide().textRows());
 			assertEquals(List.of(new TextRow(htmlStrip(), true, null)), html.searchSide().textRows());
 			final AnalyzerWalkthrough joined = FulltextAnalyzerWalkthrough.analyze(
@@ -202,6 +205,10 @@ class FulltextAnalyzerWalkthroughTest {
 			final AnalyzerWalkthrough result = FulltextAnalyzerWalkthrough.analyze(
 				CUSTOM_SCHEMA, FulltextAnalyzerWalkthroughTest.this.steps, "joined", Locale.ENGLISH, "iPhone15", null
 			);
+			assertEquals(new PhaseDefinitions(Locale.ROOT, Locale.ENGLISH, Locale.ROOT), result.phaseDefinitions());
+			assertTrue(result.toString().startsWith(
+				"joined (en)  text: all languages · splitting: en · words: all languages\n"
+			));
 			for (final SideRows side : List.of(result.indexSide(), result.searchSide())) {
 				assertFalse(side.textRows().getFirst().skipped());
 				assertEquals("iPhone15", side.textRows().getFirst().text());
@@ -231,12 +238,32 @@ class FulltextAnalyzerWalkthroughTest {
 			assertTrue(error.getMessage().contains("missing"));
 		}
 
+		/** An empty override wins, and an all-languages phase takes precedence over an inherited override. */
+		@Test
+		@DisplayName("Reports the sources of an empty override and an all-languages phase that hides a base override")
+		void shouldReportWinningDefinitionsWhenOverrideIsEmptyAndBaseIsShadowed() {
+			final CatalogSchemaContract schema = new InternalCatalogSchemaBuilder(FulltextAnalysisTestSupport.SCHEMA)
+				.withFulltextAnalyzer("empty-english-text", a -> a.basedOn("text").text(removeCharacters("-"))
+					.words(lowercase()).language("en", l -> l.text()))
+				.toInstance();
+			final AnalyzerWalkthrough result = FulltextAnalyzerWalkthrough.analyze(
+				schema, FulltextAnalyzerWalkthroughTest.this.steps, "empty-english-text", Locale.ENGLISH, "A-B", null
+			);
+			assertEquals(new PhaseDefinitions(Locale.ENGLISH, Locale.ROOT, Locale.ROOT), result.phaseDefinitions());
+			assertTrue(result.indexSide().textRows().isEmpty());
+			assertEquals(List.of(lowercase()), result.indexSide().wordsRows().stream().map(TokenRow::step).toList());
+		}
+
 		/** A locale without an override uses the all-languages definition and standard splitting. */
 		@Test
 		@DisplayName("Uses the all-languages definition and default splitting for French")
 		void shouldFallBackToAllLanguagesWhenLocaleHasNoDefinition() {
 			final AnalyzerWalkthrough result = walk("text", Locale.FRENCH, "LE iPhone15", null);
 			assertEquals(Locale.FRENCH, result.locale());
+			assertEquals(new PhaseDefinitions(Locale.ROOT, Locale.ROOT, Locale.ROOT), result.phaseDefinitions());
+			assertTrue(result.toString().startsWith(
+				"text (fr)  text: all languages · splitting: all languages · words: all languages\n"
+			));
 			for (final SideRows side : List.of(result.indexSide(), result.searchSide())) {
 				assertEquals(List.of(new TokenRow(standardTokenizer(), false, List.of(
 					new StepToken("LE", 0, 2, 0, 0), new StepToken("iPhone15", 3, 11, 1, 1)
@@ -245,6 +272,17 @@ class FulltextAnalyzerWalkthroughTest {
 					new StepToken("le", 0, 2, 0, 0), new StepToken("iphone15", 3, 11, 1, 1)
 				), List.of())), side.wordsRows());
 			}
+		}
+
+		/** The header keeps the requested regional tag while each definition is named by its language only. */
+		@Test
+		@DisplayName("Shows the requested regional locale beside the language of the definition it selects")
+		void shouldShowRequestedLocaleBesideDefinitionLanguageWhenLocaleIsRegional() {
+			final AnalyzerWalkthrough result = walk("text", Locale.forLanguageTag("cs-CZ"), "formaty", null);
+			assertEquals(
+				"text (cs-CZ)  text: all languages · splitting: all languages · words: cs",
+				result.toString().lines().findFirst().orElseThrow()
+			);
 		}
 	}
 
@@ -318,6 +356,7 @@ class FulltextAnalyzerWalkthroughTest {
 		@DisplayName("Shows Czech stem variants at one search position")
 		void shouldListStemVariantsAtOnePositionWhenStemmerBranches() {
 			final AnalyzerWalkthrough result = walk("text", CZECH, "formaty", null);
+			assertEquals(new PhaseDefinitions(Locale.ROOT, Locale.ROOT, CZECH), result.phaseDefinitions());
 			assertEquals(List.of(
 				new StepToken("format", 0, 7, 0, 0),
 				new StepToken("form", 0, 7, 0, 0),
@@ -1445,7 +1484,7 @@ class FulltextAnalyzerWalkthroughTest {
 	@DisplayName("Prints the full walkthrough as readable text")
 	void shouldPrintReadableTextWhenConvertedToString() {
 		assertEquals("""
-			text (en)
+			text (en)  text: all languages · splitting: all languages · words: en
 			Index  The Runner's leather jackets
 			  standard  The@0 Runner's@1 leather@2 jackets@3
 			  english-possessive  The@0 Runner@1 leather@2 jackets@3

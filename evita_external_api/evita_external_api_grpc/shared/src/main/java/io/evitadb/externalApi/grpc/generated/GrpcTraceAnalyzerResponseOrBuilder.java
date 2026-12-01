@@ -27,13 +27,14 @@
 // Protobuf Java Version: 3.25.8
 package io.evitadb.externalApi.grpc.generated;
 
-public interface GrpcAnalyzerWalkthroughResponseOrBuilder extends
-    // @@protoc_insertion_point(interface_extends:io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse)
+public interface GrpcTraceAnalyzerResponseOrBuilder extends
+    // @@protoc_insertion_point(interface_extends:io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse)
     com.google.protobuf.MessageOrBuilder {
 
   /**
    * <pre>
-   * Intermediate analysis rows and exact matches for the original search words.
+   * Definition selected for each phase, intermediate analysis rows and exact matches for the original search
+   * words.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough walkthrough = 1;</code>
@@ -42,7 +43,8 @@ public interface GrpcAnalyzerWalkthroughResponseOrBuilder extends
   boolean hasWalkthrough();
   /**
    * <pre>
-   * Intermediate analysis rows and exact matches for the original search words.
+   * Definition selected for each phase, intermediate analysis rows and exact matches for the original search
+   * words.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough walkthrough = 1;</code>
@@ -51,7 +53,8 @@ public interface GrpcAnalyzerWalkthroughResponseOrBuilder extends
   io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough getWalkthrough();
   /**
    * <pre>
-   * Intermediate analysis rows and exact matches for the original search words.
+   * Definition selected for each phase, intermediate analysis rows and exact matches for the original search
+   * words.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough walkthrough = 1;</code>

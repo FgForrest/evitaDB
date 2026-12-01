@@ -674,8 +674,8 @@ public interface EvitaManagementContract {
 
 	/**
 	 * Shows an analyzer author the intermediate text and tokens at each step of index and search analysis.
-	 * With one sample, the walkthrough shows whether the analyzed text finds itself. Match outcomes compare
-	 * exact terms only.
+	 * With one sample, the result shows whether the analyzed text finds itself. Match outcomes compare exact
+	 * terms only.
 	 *
 	 * Built-in analyzers and analyzers that no field uses are available. Declare a custom analyzer in the catalog
 	 * schema before inspecting it. This call reads one catalog schema and requires no session. It works with
@@ -686,8 +686,10 @@ public interface EvitaManagementContract {
 	 * soon as the writer applies it, even while the write session is open.
 	 *
 	 * Each sample may contain up to 1,000 UTF-16 code units and 255 original words as counted by the search-side
-	 * splitter. A locale without a language definition uses the all-languages definition. Remote callers must
-	 * provide a locale that round-trips through its language tag and whose language has an ISO 639-3 code.
+	 * splitter. The result reports the definition selected for each phase. A language-only locale identifies a
+	 * language-specific definition, and {@link Locale#ROOT} denotes an all-languages phase or default splitting.
+	 * Remote callers must provide a locale that round-trips through its language tag and whose language has an
+	 * ISO 639-3 code.
 	 * The gRPC client follows the management convention of reporting server usage errors as
 	 * `EvitaInvalidUsageException` with the server's public message, including unknown catalogs and
 	 * failures to convert a locale.
@@ -697,7 +699,7 @@ public interface EvitaManagementContract {
 	 * @param locale the locale used to resolve the analyzer
 	 * @param indexText the sample on the index side
 	 * @param searchText the sample on the search side, null to use the index text on both sides
-	 * @return the ordered analysis rows on each side and the exact-match outcome for each search word
+	 * @return the definition per phase, ordered rows on each side and exact-match outcomes
 	 * @throws CatalogNotFoundException when the embedded call cannot find the catalog
 	 * @throws EvitaInvalidUsageException when the analyzer is unknown, a sample exceeds a limit, an analysis step is
 	 *                                    refused or a remote call supplies a locale that cannot be represented
@@ -706,7 +708,7 @@ public interface EvitaManagementContract {
 	 *                          that failed to load reports its load error.
 	 */
 	@Nonnull
-	AnalyzerWalkthrough getAnalyzerWalkthrough(
+	AnalyzerWalkthrough traceAnalyzer(
 		@Nonnull String catalogName,
 		@Nonnull String analyzerName,
 		@Nonnull Locale locale,

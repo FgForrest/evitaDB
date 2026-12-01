@@ -25,6 +25,7 @@ package io.evitadb.externalApi.grpc.requestResponse.schema;
 
 import com.google.protobuf.StringValue;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.PhaseDefinitions;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.SearchWord;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.SideRows;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.StepToken;
@@ -36,8 +37,12 @@ import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 
 import javax.annotation.Nonnull;
 import java.util.List;
+import java.util.Locale;
 
-/** Converts ordered analyzer walkthrough rows and exact-match outcomes between Java and gRPC. */
+/**
+ * Converts an analyzer walkthrough between Java and gRPC: the definition applied to each phase, the ordered rows of
+ * both analysis sides and the exact-match outcome of each search word.
+ */
 public final class AnalyzerWalkthroughConverter {
 
 	/** Prevents instantiation of this utility. */
@@ -45,16 +50,21 @@ public final class AnalyzerWalkthroughConverter {
 	}
 
 	/**
-	 * Encodes both analysis sides and their search-word verdicts.
+	 * Encodes the definition selected for each phase, both analysis sides and their search-word verdicts.
 	 *
 	 * @param walkthrough the result of analyzing the samples
 	 * @return the result on the wire
 	 */
 	@Nonnull
 	public static GrpcAnalyzerWalkthrough toGrpcAnalyzerWalkthrough(@Nonnull AnalyzerWalkthrough walkthrough) {
+		final PhaseDefinitions definitions = walkthrough.phaseDefinitions();
 		return GrpcAnalyzerWalkthrough.newBuilder()
 			.setAnalyzer(walkthrough.analyzer())
 			.setLocale(EvitaDataTypesConverter.toGrpcLocale(walkthrough.locale()))
+			.setPhaseDefinitions(GrpcAnalyzerWalkthrough.PhaseDefinitions.newBuilder()
+				.setText(EvitaDataTypesConverter.toGrpcLocale(definitions.text()))
+				.setSplitting(EvitaDataTypesConverter.toGrpcLocale(definitions.splitting()))
+				.setWords(EvitaDataTypesConverter.toGrpcLocale(definitions.words())))
 			.setIndexSide(toGrpcSide(walkthrough.indexSide()))
 			.setSearchSide(toGrpcSide(walkthrough.searchSide()))
 			.addAllSearchWords(walkthrough.searchWords().stream()
@@ -63,16 +73,23 @@ public final class AnalyzerWalkthroughConverter {
 	}
 
 	/**
-	 * Decodes both analysis sides and their search-word verdicts.
+	 * Decodes the definition selected for each phase, both analysis sides and their search-word verdicts.
 	 *
 	 * @param walkthrough the result on the wire
 	 * @return the walkthrough in its Java representation
 	 */
 	@Nonnull
 	public static AnalyzerWalkthrough toAnalyzerWalkthrough(@Nonnull GrpcAnalyzerWalkthrough walkthrough) {
+		final GrpcAnalyzerWalkthrough.PhaseDefinitions definitions = walkthrough.getPhaseDefinitions();
 		return new AnalyzerWalkthrough(
 			walkthrough.getAnalyzer(),
 			EvitaDataTypesConverter.toLocale(walkthrough.getLocale()),
+			// The root tag is a valid phase definition even though it cannot be a remote request locale.
+			new PhaseDefinitions(
+				Locale.forLanguageTag(definitions.getText().getLanguageTag()),
+				Locale.forLanguageTag(definitions.getSplitting().getLanguageTag()),
+				Locale.forLanguageTag(definitions.getWords().getLanguageTag())
+			),
 			toSideRows(walkthrough.getIndexSide()),
 			toSideRows(walkthrough.getSearchSide()),
 			walkthrough.getSearchWordsList().stream().map(AnalyzerWalkthroughConverter::toSearchWord).toList()

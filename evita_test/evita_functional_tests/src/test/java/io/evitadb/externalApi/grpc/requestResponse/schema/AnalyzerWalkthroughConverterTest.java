@@ -26,6 +26,7 @@ package io.evitadb.externalApi.grpc.requestResponse.schema;
 
 import com.google.protobuf.InvalidProtocolBufferException;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.PhaseDefinitions;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.SearchWord;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.SideRows;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.StepToken;
@@ -42,7 +43,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import javax.annotation.Nonnull;
 import java.util.List;
 import java.util.Locale;
 
@@ -95,15 +99,44 @@ class AnalyzerWalkthroughConverterTest {
 				List.of(new TokenRow(stopWords(englishStopWords()), true, List.of(), List.of()))
 			);
 			final AnalyzerWalkthrough augmented = new AnalyzerWalkthrough(
-				analyzed.analyzer(), analyzed.locale(), analyzed.indexSide(), synthetic,
+				analyzed.analyzer(), analyzed.locale(),
+				new PhaseDefinitions(Locale.ENGLISH, Locale.ROOT, Locale.ENGLISH), analyzed.indexSide(), synthetic,
 				List.of(new SearchWord("coat", 12, 16, List.of(List.of("coat"), List.of()), FOUND))
 			);
 			final GrpcAnalyzerWalkthrough wire =
 				GrpcAnalyzerWalkthrough.parseFrom(toGrpcAnalyzerWalkthrough(augmented).toByteArray());
+			assertEquals("en", wire.getPhaseDefinitions().getText().getLanguageTag());
 			assertTrue(wire.getSearchSide().getTextRows(0).hasText());
 			assertFalse(wire.getSearchSide().getTextRows(1).hasText());
 			assertEquals(2, wire.getSearchWords(0).getAlternativesCount());
 			assertEquals(augmented, toAnalyzerWalkthrough(wire));
+		}
+
+		/**
+		 * The phase definitions survive protobuf serialization independently of the requested locale.
+		 *
+		 * @param requestedTag the language tag of the requested locale
+		 * @param expectedWordsTag the language tag of the words definition the request selects
+		 * @throws InvalidProtocolBufferException if protobuf cannot decode the serialized walkthrough
+		 */
+		@ParameterizedTest(name = "requested {0} -> words definition {1}")
+		@CsvSource({"cs-CZ, cs", "fr, und"})
+		@DisplayName("Round-trips phase definitions for regional Czech and French fallback")
+		void shouldRoundTripPhaseDefinitionsWhenRequestedLocaleIsRegionalOrFallsBack(
+			@Nonnull String requestedTag, @Nonnull String expectedWordsTag
+		) throws InvalidProtocolBufferException {
+			final AnalyzerWalkthrough analyzed = FulltextAnalyzerWalkthrough.analyze(
+				FulltextAnalysisTestSupport.SCHEMA, new AnalysisStepRegistry(), "text",
+				Locale.forLanguageTag(requestedTag), "kabát", null
+			);
+			final GrpcAnalyzerWalkthrough wire =
+				GrpcAnalyzerWalkthrough.parseFrom(toGrpcAnalyzerWalkthrough(analyzed).toByteArray());
+			assertTrue(wire.hasPhaseDefinitions());
+			final GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = wire.getPhaseDefinitions();
+			assertEquals("und", phaseDefinitions.getText().getLanguageTag());
+			assertEquals("und", phaseDefinitions.getSplitting().getLanguageTag());
+			assertEquals(expectedWordsTag, phaseDefinitions.getWords().getLanguageTag());
+			assertEquals(analyzed, toAnalyzerWalkthrough(wire));
 		}
 
 		/** Both an omitted verdict and an unknown enum number are refused. */

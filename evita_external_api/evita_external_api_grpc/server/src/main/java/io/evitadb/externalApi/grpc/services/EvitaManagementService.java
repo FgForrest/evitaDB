@@ -630,29 +630,29 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 	}
 
 	/**
-	 * Runs the session-free analyzer walkthrough and sends the ordered result to the caller.
+	 * Runs the session-free analyzer trace and sends the ordered result to the caller.
 	 *
 	 * @param request the catalog, analyzer, required locale and samples
 	 * @param responseObserver the observer receiving a walkthrough or a request error
 	 */
 	@Override
-	public void getAnalyzerWalkthrough(
-		@Nonnull GrpcAnalyzerWalkthroughRequest request,
-		@Nonnull StreamObserver<GrpcAnalyzerWalkthroughResponse> responseObserver
+	public void traceAnalyzer(
+		@Nonnull GrpcTraceAnalyzerRequest request,
+		@Nonnull StreamObserver<GrpcTraceAnalyzerResponse> responseObserver
 	) {
 		executeWithClientContext(
 			() -> {
 				if (!request.hasLocale()) {
-					throw new EvitaInvalidUsageException("The analyzer walkthrough requires a locale.");
+					throw new EvitaInvalidUsageException("Tracing an analyzer requires a locale.");
 				}
-				final AnalyzerWalkthrough walkthrough = this.management.getAnalyzerWalkthrough(
+				final AnalyzerWalkthrough walkthrough = this.management.traceAnalyzer(
 					request.getCatalogName(),
 					request.getAnalyzerName(),
 					EvitaDataTypesConverter.toLocale(request.getLocale()),
 					request.getIndexText(),
 					request.hasSearchText() ? request.getSearchText().getValue() : null
 				);
-				responseObserver.onNext(GrpcAnalyzerWalkthroughResponse.newBuilder()
+				responseObserver.onNext(GrpcTraceAnalyzerResponse.newBuilder()
 					.setWalkthrough(AnalyzerWalkthroughConverter.toGrpcAnalyzerWalkthrough(walkthrough))
 					.build());
 				responseObserver.onCompleted();

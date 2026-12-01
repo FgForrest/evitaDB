@@ -27,8 +27,8 @@
 // Protobuf Java Version: 3.25.8
 package io.evitadb.externalApi.grpc.generated;
 
-public interface GrpcAnalyzerWalkthroughRequestOrBuilder extends
-    // @@protoc_insertion_point(interface_extends:io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest)
+public interface GrpcTraceAnalyzerRequestOrBuilder extends
+    // @@protoc_insertion_point(interface_extends:io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest)
     com.google.protobuf.MessageOrBuilder {
 
   /**
@@ -73,8 +73,8 @@ public interface GrpcAnalyzerWalkthroughRequestOrBuilder extends
 
   /**
    * <pre>
-   * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-   * the all-languages definition.
+   * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+   * analysis uses the all-languages definition and default splitting.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -83,8 +83,8 @@ public interface GrpcAnalyzerWalkthroughRequestOrBuilder extends
   boolean hasLocale();
   /**
    * <pre>
-   * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-   * the all-languages definition.
+   * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+   * analysis uses the all-languages definition and default splitting.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -93,8 +93,8 @@ public interface GrpcAnalyzerWalkthroughRequestOrBuilder extends
   io.evitadb.externalApi.grpc.generated.GrpcLocale getLocale();
   /**
    * <pre>
-   * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-   * the all-languages definition.
+   * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+   * analysis uses the all-languages definition and default splitting.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>

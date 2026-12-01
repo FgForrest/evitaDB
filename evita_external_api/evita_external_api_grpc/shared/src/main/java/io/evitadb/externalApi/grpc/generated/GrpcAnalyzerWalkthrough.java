@@ -68,6 +68,1206 @@ private static final long serialVersionUID = 0L;
             io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.class, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.Builder.class);
   }
 
+  public interface PhaseDefinitionsOrBuilder extends
+      // @@protoc_insertion_point(interface_extends:io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions)
+      com.google.protobuf.MessageOrBuilder {
+
+    /**
+     * <pre>
+     * The text phase's definition. The root tag also covers an undefined phase with no steps.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+     * @return Whether the text field is set.
+     */
+    boolean hasText();
+    /**
+     * <pre>
+     * The text phase's definition. The root tag also covers an undefined phase with no steps.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+     * @return The text.
+     */
+    io.evitadb.externalApi.grpc.generated.GrpcLocale getText();
+    /**
+     * <pre>
+     * The text phase's definition. The root tag also covers an undefined phase with no steps.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+     */
+    io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder getTextOrBuilder();
+
+    /**
+     * <pre>
+     * The language's splitting definition, or the root tag for the default splitter.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+     * @return Whether the splitting field is set.
+     */
+    boolean hasSplitting();
+    /**
+     * <pre>
+     * The language's splitting definition, or the root tag for the default splitter.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+     * @return The splitting.
+     */
+    io.evitadb.externalApi.grpc.generated.GrpcLocale getSplitting();
+    /**
+     * <pre>
+     * The language's splitting definition, or the root tag for the default splitter.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+     */
+    io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder getSplittingOrBuilder();
+
+    /**
+     * <pre>
+     * The words phase's definition. The root tag also covers an undefined phase with no steps.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+     * @return Whether the words field is set.
+     */
+    boolean hasWords();
+    /**
+     * <pre>
+     * The words phase's definition. The root tag also covers an undefined phase with no steps.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+     * @return The words.
+     */
+    io.evitadb.externalApi.grpc.generated.GrpcLocale getWords();
+    /**
+     * <pre>
+     * The words phase's definition. The root tag also covers an undefined phase with no steps.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+     */
+    io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder getWordsOrBuilder();
+  }
+  /**
+   * <pre>
+   * Language-only tags, with `und` denoting the all-languages definition.
+   * </pre>
+   *
+   * Protobuf type {@code io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions}
+   */
+  public static final class PhaseDefinitions extends
+      com.google.protobuf.GeneratedMessageV3 implements
+      // @@protoc_insertion_point(message_implements:io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions)
+      PhaseDefinitionsOrBuilder {
+  private static final long serialVersionUID = 0L;
+    // Use PhaseDefinitions.newBuilder() to construct.
+    private PhaseDefinitions(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+      super(builder);
+    }
+    private PhaseDefinitions() {
+    }
+
+    @java.lang.Override
+    @SuppressWarnings({"unused"})
+    protected java.lang.Object newInstance(
+        UnusedPrivateParameter unused) {
+      return new PhaseDefinitions();
+    }
+
+    public static final com.google.protobuf.Descriptors.Descriptor
+        getDescriptor() {
+      return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalyzerWalkthrough_PhaseDefinitions_descriptor;
+    }
+
+    @java.lang.Override
+    protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+        internalGetFieldAccessorTable() {
+      return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalyzerWalkthrough_PhaseDefinitions_fieldAccessorTable
+          .ensureFieldAccessorsInitialized(
+              io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.class, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.Builder.class);
+    }
+
+    private int bitField0_;
+    public static final int TEXT_FIELD_NUMBER = 1;
+    private io.evitadb.externalApi.grpc.generated.GrpcLocale text_;
+    /**
+     * <pre>
+     * The text phase's definition. The root tag also covers an undefined phase with no steps.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+     * @return Whether the text field is set.
+     */
+    @java.lang.Override
+    public boolean hasText() {
+      return ((bitField0_ & 0x00000001) != 0);
+    }
+    /**
+     * <pre>
+     * The text phase's definition. The root tag also covers an undefined phase with no steps.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+     * @return The text.
+     */
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcLocale getText() {
+      return text_ == null ? io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance() : text_;
+    }
+    /**
+     * <pre>
+     * The text phase's definition. The root tag also covers an undefined phase with no steps.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+     */
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder getTextOrBuilder() {
+      return text_ == null ? io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance() : text_;
+    }
+
+    public static final int SPLITTING_FIELD_NUMBER = 2;
+    private io.evitadb.externalApi.grpc.generated.GrpcLocale splitting_;
+    /**
+     * <pre>
+     * The language's splitting definition, or the root tag for the default splitter.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+     * @return Whether the splitting field is set.
+     */
+    @java.lang.Override
+    public boolean hasSplitting() {
+      return ((bitField0_ & 0x00000002) != 0);
+    }
+    /**
+     * <pre>
+     * The language's splitting definition, or the root tag for the default splitter.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+     * @return The splitting.
+     */
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcLocale getSplitting() {
+      return splitting_ == null ? io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance() : splitting_;
+    }
+    /**
+     * <pre>
+     * The language's splitting definition, or the root tag for the default splitter.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+     */
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder getSplittingOrBuilder() {
+      return splitting_ == null ? io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance() : splitting_;
+    }
+
+    public static final int WORDS_FIELD_NUMBER = 3;
+    private io.evitadb.externalApi.grpc.generated.GrpcLocale words_;
+    /**
+     * <pre>
+     * The words phase's definition. The root tag also covers an undefined phase with no steps.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+     * @return Whether the words field is set.
+     */
+    @java.lang.Override
+    public boolean hasWords() {
+      return ((bitField0_ & 0x00000004) != 0);
+    }
+    /**
+     * <pre>
+     * The words phase's definition. The root tag also covers an undefined phase with no steps.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+     * @return The words.
+     */
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcLocale getWords() {
+      return words_ == null ? io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance() : words_;
+    }
+    /**
+     * <pre>
+     * The words phase's definition. The root tag also covers an undefined phase with no steps.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+     */
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder getWordsOrBuilder() {
+      return words_ == null ? io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance() : words_;
+    }
+
+    private byte memoizedIsInitialized = -1;
+    @java.lang.Override
+    public final boolean isInitialized() {
+      byte isInitialized = memoizedIsInitialized;
+      if (isInitialized == 1) return true;
+      if (isInitialized == 0) return false;
+
+      memoizedIsInitialized = 1;
+      return true;
+    }
+
+    @java.lang.Override
+    public void writeTo(com.google.protobuf.CodedOutputStream output)
+                        throws java.io.IOException {
+      if (((bitField0_ & 0x00000001) != 0)) {
+        output.writeMessage(1, getText());
+      }
+      if (((bitField0_ & 0x00000002) != 0)) {
+        output.writeMessage(2, getSplitting());
+      }
+      if (((bitField0_ & 0x00000004) != 0)) {
+        output.writeMessage(3, getWords());
+      }
+      getUnknownFields().writeTo(output);
+    }
+
+    @java.lang.Override
+    public int getSerializedSize() {
+      int size = memoizedSize;
+      if (size != -1) return size;
+
+      size = 0;
+      if (((bitField0_ & 0x00000001) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(1, getText());
+      }
+      if (((bitField0_ & 0x00000002) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(2, getSplitting());
+      }
+      if (((bitField0_ & 0x00000004) != 0)) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeMessageSize(3, getWords());
+      }
+      size += getUnknownFields().getSerializedSize();
+      memoizedSize = size;
+      return size;
+    }
+
+    @java.lang.Override
+    public boolean equals(final java.lang.Object obj) {
+      if (obj == this) {
+       return true;
+      }
+      if (!(obj instanceof io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions)) {
+        return super.equals(obj);
+      }
+      io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions other = (io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions) obj;
+
+      if (hasText() != other.hasText()) return false;
+      if (hasText()) {
+        if (!getText()
+            .equals(other.getText())) return false;
+      }
+      if (hasSplitting() != other.hasSplitting()) return false;
+      if (hasSplitting()) {
+        if (!getSplitting()
+            .equals(other.getSplitting())) return false;
+      }
+      if (hasWords() != other.hasWords()) return false;
+      if (hasWords()) {
+        if (!getWords()
+            .equals(other.getWords())) return false;
+      }
+      if (!getUnknownFields().equals(other.getUnknownFields())) return false;
+      return true;
+    }
+
+    @java.lang.Override
+    public int hashCode() {
+      if (memoizedHashCode != 0) {
+        return memoizedHashCode;
+      }
+      int hash = 41;
+      hash = (19 * hash) + getDescriptor().hashCode();
+      if (hasText()) {
+        hash = (37 * hash) + TEXT_FIELD_NUMBER;
+        hash = (53 * hash) + getText().hashCode();
+      }
+      if (hasSplitting()) {
+        hash = (37 * hash) + SPLITTING_FIELD_NUMBER;
+        hash = (53 * hash) + getSplitting().hashCode();
+      }
+      if (hasWords()) {
+        hash = (37 * hash) + WORDS_FIELD_NUMBER;
+        hash = (53 * hash) + getWords().hashCode();
+      }
+      hash = (29 * hash) + getUnknownFields().hashCode();
+      memoizedHashCode = hash;
+      return hash;
+    }
+
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions parseFrom(
+        java.nio.ByteBuffer data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions parseFrom(
+        java.nio.ByteBuffer data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions parseFrom(
+        com.google.protobuf.ByteString data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions parseFrom(
+        com.google.protobuf.ByteString data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions parseFrom(byte[] data)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions parseFrom(
+        byte[] data,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws com.google.protobuf.InvalidProtocolBufferException {
+      return PARSER.parseFrom(data, extensionRegistry);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions parseFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions parseFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions parseDelimitedFrom(java.io.InputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input);
+    }
+
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions parseDelimitedFrom(
+        java.io.InputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions parseFrom(
+        com.google.protobuf.CodedInputStream input)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input);
+    }
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions parseFrom(
+        com.google.protobuf.CodedInputStream input,
+        com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+        throws java.io.IOException {
+      return com.google.protobuf.GeneratedMessageV3
+          .parseWithIOException(PARSER, input, extensionRegistry);
+    }
+
+    @java.lang.Override
+    public Builder newBuilderForType() { return newBuilder(); }
+    public static Builder newBuilder() {
+      return DEFAULT_INSTANCE.toBuilder();
+    }
+    public static Builder newBuilder(io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions prototype) {
+      return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
+    }
+    @java.lang.Override
+    public Builder toBuilder() {
+      return this == DEFAULT_INSTANCE
+          ? new Builder() : new Builder().mergeFrom(this);
+    }
+
+    @java.lang.Override
+    protected Builder newBuilderForType(
+        com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+      Builder builder = new Builder(parent);
+      return builder;
+    }
+    /**
+     * <pre>
+     * Language-only tags, with `und` denoting the all-languages definition.
+     * </pre>
+     *
+     * Protobuf type {@code io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions}
+     */
+    public static final class Builder extends
+        com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
+        // @@protoc_insertion_point(builder_implements:io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions)
+        io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitionsOrBuilder {
+      public static final com.google.protobuf.Descriptors.Descriptor
+          getDescriptor() {
+        return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalyzerWalkthrough_PhaseDefinitions_descriptor;
+      }
+
+      @java.lang.Override
+      protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+          internalGetFieldAccessorTable() {
+        return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalyzerWalkthrough_PhaseDefinitions_fieldAccessorTable
+            .ensureFieldAccessorsInitialized(
+                io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.class, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.Builder.class);
+      }
+
+      // Construct using io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.newBuilder()
+      private Builder() {
+        maybeForceBuilderInitialization();
+      }
+
+      private Builder(
+          com.google.protobuf.GeneratedMessageV3.BuilderParent parent) {
+        super(parent);
+        maybeForceBuilderInitialization();
+      }
+      private void maybeForceBuilderInitialization() {
+        if (com.google.protobuf.GeneratedMessageV3
+                .alwaysUseFieldBuilders) {
+          getTextFieldBuilder();
+          getSplittingFieldBuilder();
+          getWordsFieldBuilder();
+        }
+      }
+      @java.lang.Override
+      public Builder clear() {
+        super.clear();
+        bitField0_ = 0;
+        text_ = null;
+        if (textBuilder_ != null) {
+          textBuilder_.dispose();
+          textBuilder_ = null;
+        }
+        splitting_ = null;
+        if (splittingBuilder_ != null) {
+          splittingBuilder_.dispose();
+          splittingBuilder_ = null;
+        }
+        words_ = null;
+        if (wordsBuilder_ != null) {
+          wordsBuilder_.dispose();
+          wordsBuilder_ = null;
+        }
+        return this;
+      }
+
+      @java.lang.Override
+      public com.google.protobuf.Descriptors.Descriptor
+          getDescriptorForType() {
+        return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalyzerWalkthrough_PhaseDefinitions_descriptor;
+      }
+
+      @java.lang.Override
+      public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions getDefaultInstanceForType() {
+        return io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.getDefaultInstance();
+      }
+
+      @java.lang.Override
+      public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions build() {
+        io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions result = buildPartial();
+        if (!result.isInitialized()) {
+          throw newUninitializedMessageException(result);
+        }
+        return result;
+      }
+
+      @java.lang.Override
+      public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions buildPartial() {
+        io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions result = new io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions(this);
+        if (bitField0_ != 0) { buildPartial0(result); }
+        onBuilt();
+        return result;
+      }
+
+      private void buildPartial0(io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions result) {
+        int from_bitField0_ = bitField0_;
+        int to_bitField0_ = 0;
+        if (((from_bitField0_ & 0x00000001) != 0)) {
+          result.text_ = textBuilder_ == null
+              ? text_
+              : textBuilder_.build();
+          to_bitField0_ |= 0x00000001;
+        }
+        if (((from_bitField0_ & 0x00000002) != 0)) {
+          result.splitting_ = splittingBuilder_ == null
+              ? splitting_
+              : splittingBuilder_.build();
+          to_bitField0_ |= 0x00000002;
+        }
+        if (((from_bitField0_ & 0x00000004) != 0)) {
+          result.words_ = wordsBuilder_ == null
+              ? words_
+              : wordsBuilder_.build();
+          to_bitField0_ |= 0x00000004;
+        }
+        result.bitField0_ |= to_bitField0_;
+      }
+
+      @java.lang.Override
+      public Builder clone() {
+        return super.clone();
+      }
+      @java.lang.Override
+      public Builder setField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.setField(field, value);
+      }
+      @java.lang.Override
+      public Builder clearField(
+          com.google.protobuf.Descriptors.FieldDescriptor field) {
+        return super.clearField(field);
+      }
+      @java.lang.Override
+      public Builder clearOneof(
+          com.google.protobuf.Descriptors.OneofDescriptor oneof) {
+        return super.clearOneof(oneof);
+      }
+      @java.lang.Override
+      public Builder setRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          int index, java.lang.Object value) {
+        return super.setRepeatedField(field, index, value);
+      }
+      @java.lang.Override
+      public Builder addRepeatedField(
+          com.google.protobuf.Descriptors.FieldDescriptor field,
+          java.lang.Object value) {
+        return super.addRepeatedField(field, value);
+      }
+      @java.lang.Override
+      public Builder mergeFrom(com.google.protobuf.Message other) {
+        if (other instanceof io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions) {
+          return mergeFrom((io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions)other);
+        } else {
+          super.mergeFrom(other);
+          return this;
+        }
+      }
+
+      public Builder mergeFrom(io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions other) {
+        if (other == io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.getDefaultInstance()) return this;
+        if (other.hasText()) {
+          mergeText(other.getText());
+        }
+        if (other.hasSplitting()) {
+          mergeSplitting(other.getSplitting());
+        }
+        if (other.hasWords()) {
+          mergeWords(other.getWords());
+        }
+        this.mergeUnknownFields(other.getUnknownFields());
+        onChanged();
+        return this;
+      }
+
+      @java.lang.Override
+      public final boolean isInitialized() {
+        return true;
+      }
+
+      @java.lang.Override
+      public Builder mergeFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws java.io.IOException {
+        if (extensionRegistry == null) {
+          throw new java.lang.NullPointerException();
+        }
+        try {
+          boolean done = false;
+          while (!done) {
+            int tag = input.readTag();
+            switch (tag) {
+              case 0:
+                done = true;
+                break;
+              case 10: {
+                input.readMessage(
+                    getTextFieldBuilder().getBuilder(),
+                    extensionRegistry);
+                bitField0_ |= 0x00000001;
+                break;
+              } // case 10
+              case 18: {
+                input.readMessage(
+                    getSplittingFieldBuilder().getBuilder(),
+                    extensionRegistry);
+                bitField0_ |= 0x00000002;
+                break;
+              } // case 18
+              case 26: {
+                input.readMessage(
+                    getWordsFieldBuilder().getBuilder(),
+                    extensionRegistry);
+                bitField0_ |= 0x00000004;
+                break;
+              } // case 26
+              default: {
+                if (!super.parseUnknownField(input, extensionRegistry, tag)) {
+                  done = true; // was an endgroup tag
+                }
+                break;
+              } // default:
+            } // switch (tag)
+          } // while (!done)
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          throw e.unwrapIOException();
+        } finally {
+          onChanged();
+        } // finally
+        return this;
+      }
+      private int bitField0_;
+
+      private io.evitadb.externalApi.grpc.generated.GrpcLocale text_;
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.evitadb.externalApi.grpc.generated.GrpcLocale, io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder> textBuilder_;
+      /**
+       * <pre>
+       * The text phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+       * @return Whether the text field is set.
+       */
+      public boolean hasText() {
+        return ((bitField0_ & 0x00000001) != 0);
+      }
+      /**
+       * <pre>
+       * The text phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+       * @return The text.
+       */
+      public io.evitadb.externalApi.grpc.generated.GrpcLocale getText() {
+        if (textBuilder_ == null) {
+          return text_ == null ? io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance() : text_;
+        } else {
+          return textBuilder_.getMessage();
+        }
+      }
+      /**
+       * <pre>
+       * The text phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+       */
+      public Builder setText(io.evitadb.externalApi.grpc.generated.GrpcLocale value) {
+        if (textBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          text_ = value;
+        } else {
+          textBuilder_.setMessage(value);
+        }
+        bitField0_ |= 0x00000001;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * The text phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+       */
+      public Builder setText(
+          io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder builderForValue) {
+        if (textBuilder_ == null) {
+          text_ = builderForValue.build();
+        } else {
+          textBuilder_.setMessage(builderForValue.build());
+        }
+        bitField0_ |= 0x00000001;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * The text phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+       */
+      public Builder mergeText(io.evitadb.externalApi.grpc.generated.GrpcLocale value) {
+        if (textBuilder_ == null) {
+          if (((bitField0_ & 0x00000001) != 0) &&
+            text_ != null &&
+            text_ != io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance()) {
+            getTextBuilder().mergeFrom(value);
+          } else {
+            text_ = value;
+          }
+        } else {
+          textBuilder_.mergeFrom(value);
+        }
+        if (text_ != null) {
+          bitField0_ |= 0x00000001;
+          onChanged();
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * The text phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+       */
+      public Builder clearText() {
+        bitField0_ = (bitField0_ & ~0x00000001);
+        text_ = null;
+        if (textBuilder_ != null) {
+          textBuilder_.dispose();
+          textBuilder_ = null;
+        }
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * The text phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+       */
+      public io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder getTextBuilder() {
+        bitField0_ |= 0x00000001;
+        onChanged();
+        return getTextFieldBuilder().getBuilder();
+      }
+      /**
+       * <pre>
+       * The text phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+       */
+      public io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder getTextOrBuilder() {
+        if (textBuilder_ != null) {
+          return textBuilder_.getMessageOrBuilder();
+        } else {
+          return text_ == null ?
+              io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance() : text_;
+        }
+      }
+      /**
+       * <pre>
+       * The text phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale text = 1;</code>
+       */
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.evitadb.externalApi.grpc.generated.GrpcLocale, io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder> 
+          getTextFieldBuilder() {
+        if (textBuilder_ == null) {
+          textBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+              io.evitadb.externalApi.grpc.generated.GrpcLocale, io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder>(
+                  getText(),
+                  getParentForChildren(),
+                  isClean());
+          text_ = null;
+        }
+        return textBuilder_;
+      }
+
+      private io.evitadb.externalApi.grpc.generated.GrpcLocale splitting_;
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.evitadb.externalApi.grpc.generated.GrpcLocale, io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder> splittingBuilder_;
+      /**
+       * <pre>
+       * The language's splitting definition, or the root tag for the default splitter.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+       * @return Whether the splitting field is set.
+       */
+      public boolean hasSplitting() {
+        return ((bitField0_ & 0x00000002) != 0);
+      }
+      /**
+       * <pre>
+       * The language's splitting definition, or the root tag for the default splitter.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+       * @return The splitting.
+       */
+      public io.evitadb.externalApi.grpc.generated.GrpcLocale getSplitting() {
+        if (splittingBuilder_ == null) {
+          return splitting_ == null ? io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance() : splitting_;
+        } else {
+          return splittingBuilder_.getMessage();
+        }
+      }
+      /**
+       * <pre>
+       * The language's splitting definition, or the root tag for the default splitter.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+       */
+      public Builder setSplitting(io.evitadb.externalApi.grpc.generated.GrpcLocale value) {
+        if (splittingBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          splitting_ = value;
+        } else {
+          splittingBuilder_.setMessage(value);
+        }
+        bitField0_ |= 0x00000002;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * The language's splitting definition, or the root tag for the default splitter.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+       */
+      public Builder setSplitting(
+          io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder builderForValue) {
+        if (splittingBuilder_ == null) {
+          splitting_ = builderForValue.build();
+        } else {
+          splittingBuilder_.setMessage(builderForValue.build());
+        }
+        bitField0_ |= 0x00000002;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * The language's splitting definition, or the root tag for the default splitter.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+       */
+      public Builder mergeSplitting(io.evitadb.externalApi.grpc.generated.GrpcLocale value) {
+        if (splittingBuilder_ == null) {
+          if (((bitField0_ & 0x00000002) != 0) &&
+            splitting_ != null &&
+            splitting_ != io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance()) {
+            getSplittingBuilder().mergeFrom(value);
+          } else {
+            splitting_ = value;
+          }
+        } else {
+          splittingBuilder_.mergeFrom(value);
+        }
+        if (splitting_ != null) {
+          bitField0_ |= 0x00000002;
+          onChanged();
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * The language's splitting definition, or the root tag for the default splitter.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+       */
+      public Builder clearSplitting() {
+        bitField0_ = (bitField0_ & ~0x00000002);
+        splitting_ = null;
+        if (splittingBuilder_ != null) {
+          splittingBuilder_.dispose();
+          splittingBuilder_ = null;
+        }
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * The language's splitting definition, or the root tag for the default splitter.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+       */
+      public io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder getSplittingBuilder() {
+        bitField0_ |= 0x00000002;
+        onChanged();
+        return getSplittingFieldBuilder().getBuilder();
+      }
+      /**
+       * <pre>
+       * The language's splitting definition, or the root tag for the default splitter.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+       */
+      public io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder getSplittingOrBuilder() {
+        if (splittingBuilder_ != null) {
+          return splittingBuilder_.getMessageOrBuilder();
+        } else {
+          return splitting_ == null ?
+              io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance() : splitting_;
+        }
+      }
+      /**
+       * <pre>
+       * The language's splitting definition, or the root tag for the default splitter.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale splitting = 2;</code>
+       */
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.evitadb.externalApi.grpc.generated.GrpcLocale, io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder> 
+          getSplittingFieldBuilder() {
+        if (splittingBuilder_ == null) {
+          splittingBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+              io.evitadb.externalApi.grpc.generated.GrpcLocale, io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder>(
+                  getSplitting(),
+                  getParentForChildren(),
+                  isClean());
+          splitting_ = null;
+        }
+        return splittingBuilder_;
+      }
+
+      private io.evitadb.externalApi.grpc.generated.GrpcLocale words_;
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.evitadb.externalApi.grpc.generated.GrpcLocale, io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder> wordsBuilder_;
+      /**
+       * <pre>
+       * The words phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+       * @return Whether the words field is set.
+       */
+      public boolean hasWords() {
+        return ((bitField0_ & 0x00000004) != 0);
+      }
+      /**
+       * <pre>
+       * The words phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+       * @return The words.
+       */
+      public io.evitadb.externalApi.grpc.generated.GrpcLocale getWords() {
+        if (wordsBuilder_ == null) {
+          return words_ == null ? io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance() : words_;
+        } else {
+          return wordsBuilder_.getMessage();
+        }
+      }
+      /**
+       * <pre>
+       * The words phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+       */
+      public Builder setWords(io.evitadb.externalApi.grpc.generated.GrpcLocale value) {
+        if (wordsBuilder_ == null) {
+          if (value == null) {
+            throw new NullPointerException();
+          }
+          words_ = value;
+        } else {
+          wordsBuilder_.setMessage(value);
+        }
+        bitField0_ |= 0x00000004;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * The words phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+       */
+      public Builder setWords(
+          io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder builderForValue) {
+        if (wordsBuilder_ == null) {
+          words_ = builderForValue.build();
+        } else {
+          wordsBuilder_.setMessage(builderForValue.build());
+        }
+        bitField0_ |= 0x00000004;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * The words phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+       */
+      public Builder mergeWords(io.evitadb.externalApi.grpc.generated.GrpcLocale value) {
+        if (wordsBuilder_ == null) {
+          if (((bitField0_ & 0x00000004) != 0) &&
+            words_ != null &&
+            words_ != io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance()) {
+            getWordsBuilder().mergeFrom(value);
+          } else {
+            words_ = value;
+          }
+        } else {
+          wordsBuilder_.mergeFrom(value);
+        }
+        if (words_ != null) {
+          bitField0_ |= 0x00000004;
+          onChanged();
+        }
+        return this;
+      }
+      /**
+       * <pre>
+       * The words phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+       */
+      public Builder clearWords() {
+        bitField0_ = (bitField0_ & ~0x00000004);
+        words_ = null;
+        if (wordsBuilder_ != null) {
+          wordsBuilder_.dispose();
+          wordsBuilder_ = null;
+        }
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * The words phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+       */
+      public io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder getWordsBuilder() {
+        bitField0_ |= 0x00000004;
+        onChanged();
+        return getWordsFieldBuilder().getBuilder();
+      }
+      /**
+       * <pre>
+       * The words phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+       */
+      public io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder getWordsOrBuilder() {
+        if (wordsBuilder_ != null) {
+          return wordsBuilder_.getMessageOrBuilder();
+        } else {
+          return words_ == null ?
+              io.evitadb.externalApi.grpc.generated.GrpcLocale.getDefaultInstance() : words_;
+        }
+      }
+      /**
+       * <pre>
+       * The words phase's definition. The root tag also covers an undefined phase with no steps.
+       * </pre>
+       *
+       * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale words = 3;</code>
+       */
+      private com.google.protobuf.SingleFieldBuilderV3<
+          io.evitadb.externalApi.grpc.generated.GrpcLocale, io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder> 
+          getWordsFieldBuilder() {
+        if (wordsBuilder_ == null) {
+          wordsBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+              io.evitadb.externalApi.grpc.generated.GrpcLocale, io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder>(
+                  getWords(),
+                  getParentForChildren(),
+                  isClean());
+          words_ = null;
+        }
+        return wordsBuilder_;
+      }
+      @java.lang.Override
+      public final Builder setUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.setUnknownFields(unknownFields);
+      }
+
+      @java.lang.Override
+      public final Builder mergeUnknownFields(
+          final com.google.protobuf.UnknownFieldSet unknownFields) {
+        return super.mergeUnknownFields(unknownFields);
+      }
+
+
+      // @@protoc_insertion_point(builder_scope:io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions)
+    }
+
+    // @@protoc_insertion_point(class_scope:io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions)
+    private static final io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions DEFAULT_INSTANCE;
+    static {
+      DEFAULT_INSTANCE = new io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions();
+    }
+
+    public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions getDefaultInstance() {
+      return DEFAULT_INSTANCE;
+    }
+
+    private static final com.google.protobuf.Parser<PhaseDefinitions>
+        PARSER = new com.google.protobuf.AbstractParser<PhaseDefinitions>() {
+      @java.lang.Override
+      public PhaseDefinitions parsePartialFrom(
+          com.google.protobuf.CodedInputStream input,
+          com.google.protobuf.ExtensionRegistryLite extensionRegistry)
+          throws com.google.protobuf.InvalidProtocolBufferException {
+        Builder builder = newBuilder();
+        try {
+          builder.mergeFrom(input, extensionRegistry);
+        } catch (com.google.protobuf.InvalidProtocolBufferException e) {
+          throw e.setUnfinishedMessage(builder.buildPartial());
+        } catch (com.google.protobuf.UninitializedMessageException e) {
+          throw e.asInvalidProtocolBufferException().setUnfinishedMessage(builder.buildPartial());
+        } catch (java.io.IOException e) {
+          throw new com.google.protobuf.InvalidProtocolBufferException(e)
+              .setUnfinishedMessage(builder.buildPartial());
+        }
+        return builder.buildPartial();
+      }
+    };
+
+    public static com.google.protobuf.Parser<PhaseDefinitions> parser() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public com.google.protobuf.Parser<PhaseDefinitions> getParserForType() {
+      return PARSER;
+    }
+
+    @java.lang.Override
+    public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions getDefaultInstanceForType() {
+      return DEFAULT_INSTANCE;
+    }
+
+  }
+
   private int bitField0_;
   public static final int ANALYZER_FIELD_NUMBER = 1;
   @SuppressWarnings("serial")
@@ -291,6 +1491,44 @@ private static final long serialVersionUID = 0L;
     return searchWords_.get(index);
   }
 
+  public static final int PHASEDEFINITIONS_FIELD_NUMBER = 6;
+  private io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions_;
+  /**
+   * <pre>
+   * Definition selected independently for each phase.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+   * @return Whether the phaseDefinitions field is set.
+   */
+  @java.lang.Override
+  public boolean hasPhaseDefinitions() {
+    return ((bitField0_ & 0x00000008) != 0);
+  }
+  /**
+   * <pre>
+   * Definition selected independently for each phase.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+   * @return The phaseDefinitions.
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions getPhaseDefinitions() {
+    return phaseDefinitions_ == null ? io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.getDefaultInstance() : phaseDefinitions_;
+  }
+  /**
+   * <pre>
+   * Definition selected independently for each phase.
+   * </pre>
+   *
+   * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitionsOrBuilder getPhaseDefinitionsOrBuilder() {
+    return phaseDefinitions_ == null ? io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.getDefaultInstance() : phaseDefinitions_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -320,6 +1558,9 @@ private static final long serialVersionUID = 0L;
     for (int i = 0; i < searchWords_.size(); i++) {
       output.writeMessage(5, searchWords_.get(i));
     }
+    if (((bitField0_ & 0x00000008) != 0)) {
+      output.writeMessage(6, getPhaseDefinitions());
+    }
     getUnknownFields().writeTo(output);
   }
 
@@ -347,6 +1588,10 @@ private static final long serialVersionUID = 0L;
     for (int i = 0; i < searchWords_.size(); i++) {
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(5, searchWords_.get(i));
+    }
+    if (((bitField0_ & 0x00000008) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(6, getPhaseDefinitions());
     }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
@@ -382,6 +1627,11 @@ private static final long serialVersionUID = 0L;
     }
     if (!getSearchWordsList()
         .equals(other.getSearchWordsList())) return false;
+    if (hasPhaseDefinitions() != other.hasPhaseDefinitions()) return false;
+    if (hasPhaseDefinitions()) {
+      if (!getPhaseDefinitions()
+          .equals(other.getPhaseDefinitions())) return false;
+    }
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -410,6 +1660,10 @@ private static final long serialVersionUID = 0L;
     if (getSearchWordsCount() > 0) {
       hash = (37 * hash) + SEARCHWORDS_FIELD_NUMBER;
       hash = (53 * hash) + getSearchWordsList().hashCode();
+    }
+    if (hasPhaseDefinitions()) {
+      hash = (37 * hash) + PHASEDEFINITIONS_FIELD_NUMBER;
+      hash = (53 * hash) + getPhaseDefinitions().hashCode();
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -549,6 +1803,7 @@ private static final long serialVersionUID = 0L;
         getIndexSideFieldBuilder();
         getSearchSideFieldBuilder();
         getSearchWordsFieldBuilder();
+        getPhaseDefinitionsFieldBuilder();
       }
     }
     @java.lang.Override
@@ -578,6 +1833,11 @@ private static final long serialVersionUID = 0L;
         searchWordsBuilder_.clear();
       }
       bitField0_ = (bitField0_ & ~0x00000010);
+      phaseDefinitions_ = null;
+      if (phaseDefinitionsBuilder_ != null) {
+        phaseDefinitionsBuilder_.dispose();
+        phaseDefinitionsBuilder_ = null;
+      }
       return this;
     }
 
@@ -645,6 +1905,12 @@ private static final long serialVersionUID = 0L;
             ? searchSide_
             : searchSideBuilder_.build();
         to_bitField0_ |= 0x00000004;
+      }
+      if (((from_bitField0_ & 0x00000020) != 0)) {
+        result.phaseDefinitions_ = phaseDefinitionsBuilder_ == null
+            ? phaseDefinitions_
+            : phaseDefinitionsBuilder_.build();
+        to_bitField0_ |= 0x00000008;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -733,6 +1999,9 @@ private static final long serialVersionUID = 0L;
           }
         }
       }
+      if (other.hasPhaseDefinitions()) {
+        mergePhaseDefinitions(other.getPhaseDefinitions());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -798,6 +2067,13 @@ private static final long serialVersionUID = 0L;
               }
               break;
             } // case 42
+            case 50: {
+              input.readMessage(
+                  getPhaseDefinitionsFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x00000020;
+              break;
+            } // case 50
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -1688,6 +2964,163 @@ private static final long serialVersionUID = 0L;
         searchWords_ = null;
       }
       return searchWordsBuilder_;
+    }
+
+    private io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.Builder, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitionsOrBuilder> phaseDefinitionsBuilder_;
+    /**
+     * <pre>
+     * Definition selected independently for each phase.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+     * @return Whether the phaseDefinitions field is set.
+     */
+    public boolean hasPhaseDefinitions() {
+      return ((bitField0_ & 0x00000020) != 0);
+    }
+    /**
+     * <pre>
+     * Definition selected independently for each phase.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+     * @return The phaseDefinitions.
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions getPhaseDefinitions() {
+      if (phaseDefinitionsBuilder_ == null) {
+        return phaseDefinitions_ == null ? io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.getDefaultInstance() : phaseDefinitions_;
+      } else {
+        return phaseDefinitionsBuilder_.getMessage();
+      }
+    }
+    /**
+     * <pre>
+     * Definition selected independently for each phase.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+     */
+    public Builder setPhaseDefinitions(io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions value) {
+      if (phaseDefinitionsBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        phaseDefinitions_ = value;
+      } else {
+        phaseDefinitionsBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x00000020;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Definition selected independently for each phase.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+     */
+    public Builder setPhaseDefinitions(
+        io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.Builder builderForValue) {
+      if (phaseDefinitionsBuilder_ == null) {
+        phaseDefinitions_ = builderForValue.build();
+      } else {
+        phaseDefinitionsBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x00000020;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Definition selected independently for each phase.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+     */
+    public Builder mergePhaseDefinitions(io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions value) {
+      if (phaseDefinitionsBuilder_ == null) {
+        if (((bitField0_ & 0x00000020) != 0) &&
+          phaseDefinitions_ != null &&
+          phaseDefinitions_ != io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.getDefaultInstance()) {
+          getPhaseDefinitionsBuilder().mergeFrom(value);
+        } else {
+          phaseDefinitions_ = value;
+        }
+      } else {
+        phaseDefinitionsBuilder_.mergeFrom(value);
+      }
+      if (phaseDefinitions_ != null) {
+        bitField0_ |= 0x00000020;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Definition selected independently for each phase.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+     */
+    public Builder clearPhaseDefinitions() {
+      bitField0_ = (bitField0_ & ~0x00000020);
+      phaseDefinitions_ = null;
+      if (phaseDefinitionsBuilder_ != null) {
+        phaseDefinitionsBuilder_.dispose();
+        phaseDefinitionsBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Definition selected independently for each phase.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.Builder getPhaseDefinitionsBuilder() {
+      bitField0_ |= 0x00000020;
+      onChanged();
+      return getPhaseDefinitionsFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * Definition selected independently for each phase.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitionsOrBuilder getPhaseDefinitionsOrBuilder() {
+      if (phaseDefinitionsBuilder_ != null) {
+        return phaseDefinitionsBuilder_.getMessageOrBuilder();
+      } else {
+        return phaseDefinitions_ == null ?
+            io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.getDefaultInstance() : phaseDefinitions_;
+      }
+    }
+    /**
+     * <pre>
+     * Definition selected independently for each phase.
+     * </pre>
+     *
+     * <code>.io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions phaseDefinitions = 6;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.Builder, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitionsOrBuilder> 
+        getPhaseDefinitionsFieldBuilder() {
+      if (phaseDefinitionsBuilder_ == null) {
+        phaseDefinitionsBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitions.Builder, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthrough.PhaseDefinitionsOrBuilder>(
+                getPhaseDefinitions(),
+                getParentForChildren(),
+                isClean());
+        phaseDefinitions_ = null;
+      }
+      return phaseDefinitionsBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

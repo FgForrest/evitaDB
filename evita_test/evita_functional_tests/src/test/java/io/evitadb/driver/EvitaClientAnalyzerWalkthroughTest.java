@@ -30,6 +30,7 @@ import io.evitadb.api.EvitaManagementContract;
 import io.evitadb.api.functional.fulltext.PrimitiveArrayWalkthroughTextStep;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.PhaseDefinitions;
 import io.evitadb.core.Evita;
 import io.evitadb.driver.config.EvitaClientConfiguration;
 import io.evitadb.driver.interceptor.ClientSessionInterceptor;
@@ -37,7 +38,7 @@ import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.grpc.GrpcProvider;
 import io.evitadb.externalApi.grpc.TestGrpcClientBuilderCreator;
 import io.evitadb.externalApi.grpc.generated.EvitaManagementServiceGrpc.EvitaManagementServiceBlockingStub;
-import io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest;
+import io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest;
 import io.evitadb.externalApi.system.SystemProvider;
 import io.evitadb.server.EvitaServer;
 import io.evitadb.test.annotation.DataSet;
@@ -59,12 +60,12 @@ import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.test.TestTags.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Exercises analyzer walkthrough requests through the real Java driver and gRPC server. */
+/** Exercises `traceAnalyzer` through the real Java driver and gRPC server. */
 @Tag(DRIVER)
 @Tag(MANAGEMENT)
 @Tag(FULLTEXT)
 @ExtendWith(EvitaParameterResolver.class)
-@DisplayName("Client analyzer walkthrough management")
+@DisplayName("Client traceAnalyzer management")
 class EvitaClientAnalyzerWalkthroughTest {
 
 	private static final String DATA_SET = "AnalyzerWalkthroughDataSet";
@@ -81,6 +82,8 @@ class EvitaClientAnalyzerWalkthroughTest {
 		session.getCatalogSchema().openForWrite()
 			.withFulltextResource("equivalents", synonymList(synonymGroup("running", "walking")))
 			.withFulltextAnalyzer(CUSTOM_ANALYZER, a -> a.words(lowercase(), synonyms(resource("equivalents"))))
+			.withFulltextAnalyzer("joined", a -> a.text(removeCharacters("-")).words(lowercase()))
+			.withFulltextLanguage("en", l -> l.wordNumberSplit())
 			.withFulltextAnalyzer("joined-separators", a -> a.text(textStep(
 				PrimitiveArrayWalkthroughTextStep.NAME,
 				parameter(PrimitiveArrayWalkthroughTextStep.SEPARATORS, new int[]{'-', '_'})
@@ -90,7 +93,7 @@ class EvitaClientAnalyzerWalkthroughTest {
 
 	/** Compares real embedded and remote results and verifies remote validation. */
 	@Nested
-	@DisplayName("Walkthrough calls over gRPC")
+	@DisplayName("TraceAnalyzer calls over gRPC")
 	class ClientWalkthroughCalls {
 
 		/**
@@ -110,18 +113,41 @@ class EvitaClientAnalyzerWalkthroughTest {
 			final EvitaManagementContract client = evitaClient.management();
 			final String englishText = "The Runner's leather jackets";
 			assertEquals(
-				embedded.getAnalyzerWalkthrough(catalogName, "text", Locale.ENGLISH, englishText, null),
-				client.getAnalyzerWalkthrough(catalogName, "text", Locale.ENGLISH, englishText, null)
+				embedded.traceAnalyzer(catalogName, "text", Locale.ENGLISH, englishText, null),
+				client.traceAnalyzer(catalogName, "text", Locale.ENGLISH, englishText, null)
 			);
 			final String htmlText = "<b>The coat</b>";
+			final AnalyzerWalkthrough englishHtml =
+				client.traceAnalyzer(catalogName, "html-text", Locale.ENGLISH, htmlText, null);
+			assertEquals(embedded.traceAnalyzer(catalogName, "html-text", Locale.ENGLISH, htmlText, null), englishHtml);
 			assertEquals(
-				embedded.getAnalyzerWalkthrough(catalogName, "html-text", Locale.ENGLISH, htmlText, null),
-				client.getAnalyzerWalkthrough(catalogName, "html-text", Locale.ENGLISH, htmlText, null)
+				new PhaseDefinitions(Locale.ROOT, Locale.ENGLISH, Locale.ENGLISH), englishHtml.phaseDefinitions()
 			);
 			assertEquals(
-				embedded.getAnalyzerWalkthrough(catalogName, CUSTOM_ANALYZER, Locale.ENGLISH, "running", "walking"),
-				client.getAnalyzerWalkthrough(catalogName, CUSTOM_ANALYZER, Locale.ENGLISH, "running", "walking")
+				embedded.traceAnalyzer(catalogName, CUSTOM_ANALYZER, Locale.ENGLISH, "running", "walking"),
+				client.traceAnalyzer(catalogName, CUSTOM_ANALYZER, Locale.ENGLISH, "running", "walking")
 			);
+		}
+
+		/** A language can supply splitting alone or a base analyzer can supply words alone. */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Returns the three definition sources for mixed chains over gRPC")
+		void shouldReportEachDefinitionWhenTracingMixedChainsRemotely(
+			@Nonnull Evita evita, @Nonnull EvitaClient evitaClient, @Nonnull String catalogName
+		) {
+			final EvitaManagementContract embedded = evita.management();
+			final EvitaManagementContract client = evitaClient.management();
+			final AnalyzerWalkthrough joined =
+				client.traceAnalyzer(catalogName, "joined", Locale.ENGLISH, "iPhone15", null);
+			assertEquals(embedded.traceAnalyzer(catalogName, "joined", Locale.ENGLISH, "iPhone15", null), joined);
+			assertEquals(new PhaseDefinitions(Locale.ROOT, Locale.ENGLISH, Locale.ROOT), joined.phaseDefinitions());
+			assertEquals(wordNumberSplit(), joined.indexSide().splittingRows().getLast().step());
+
+			final Locale czech = Locale.of("cs");
+			final AnalyzerWalkthrough html = client.traceAnalyzer(catalogName, "html-text", czech, "<b>boty</b>", null);
+			assertEquals(embedded.traceAnalyzer(catalogName, "html-text", czech, "<b>boty</b>", null), html);
+			assertEquals(new PhaseDefinitions(Locale.ROOT, Locale.ROOT, czech), html.phaseDefinitions());
 		}
 
 		/** A primitive array declared through the embedded schema keeps its type over gRPC. */
@@ -131,10 +157,10 @@ class EvitaClientAnalyzerWalkthroughTest {
 		void shouldKeepPrimitiveArrayWhenReturningEmbeddedDeclaration(
 			@Nonnull Evita evita, @Nonnull EvitaClient evitaClient, @Nonnull String catalogName
 		) {
-			final AnalyzerWalkthrough embedded = evita.management().getAnalyzerWalkthrough(
+			final AnalyzerWalkthrough embedded = evita.management().traceAnalyzer(
 				catalogName, "joined-separators", Locale.ENGLISH, "Co-at_", null
 			);
-			final AnalyzerWalkthrough remote = evitaClient.management().getAnalyzerWalkthrough(
+			final AnalyzerWalkthrough remote = evitaClient.management().traceAnalyzer(
 				catalogName, "joined-separators", Locale.ENGLISH, "Co-at_", null
 			);
 			assertEquals("Coat", embedded.indexSide().textRows().getFirst().text());
@@ -160,11 +186,11 @@ class EvitaClientAnalyzerWalkthroughTest {
 			final EvitaManagementContract embedded = evita.management();
 			final EvitaManagementContract client = evitaClient.management();
 			final AnalyzerWalkthrough missing =
-				client.getAnalyzerWalkthrough(catalogName, "text", Locale.ENGLISH, "coat", null);
+				client.traceAnalyzer(catalogName, "text", Locale.ENGLISH, "coat", null);
 			final AnalyzerWalkthrough empty =
-				client.getAnalyzerWalkthrough(catalogName, "text", Locale.ENGLISH, "coat", "");
-			assertEquals(embedded.getAnalyzerWalkthrough(catalogName, "text", Locale.ENGLISH, "coat", null), missing);
-			assertEquals(embedded.getAnalyzerWalkthrough(catalogName, "text", Locale.ENGLISH, "coat", ""), empty);
+				client.traceAnalyzer(catalogName, "text", Locale.ENGLISH, "coat", "");
+			assertEquals(embedded.traceAnalyzer(catalogName, "text", Locale.ENGLISH, "coat", null), missing);
+			assertEquals(embedded.traceAnalyzer(catalogName, "text", Locale.ENGLISH, "coat", ""), empty);
 			assertEquals("coat", missing.searchSide().normalizedText());
 			assertFalse(missing.searchWords().isEmpty());
 			assertEquals("", empty.searchSide().normalizedText());
@@ -196,25 +222,25 @@ class EvitaClientAnalyzerWalkthroughTest {
 			final String longText = "x".repeat(1_001);
 			assertEquals(
 				assertThrows(EvitaInvalidUsageException.class,
-					() -> embedded.getAnalyzerWalkthrough("missing", "text", Locale.ENGLISH, "coat", null))
+					() -> embedded.traceAnalyzer("missing", "text", Locale.ENGLISH, "coat", null))
 					.getPublicMessage(),
 				assertThrowsExactly(EvitaInvalidUsageException.class,
-					() -> client.getAnalyzerWalkthrough("missing", "text", Locale.ENGLISH, "coat", null)).getMessage()
+					() -> client.traceAnalyzer("missing", "text", Locale.ENGLISH, "coat", null)).getMessage()
 			);
 			assertEquals(
 				assertThrows(EvitaInvalidUsageException.class,
-					() -> embedded.getAnalyzerWalkthrough(catalogName, "missing", Locale.ENGLISH, "coat", null))
+					() -> embedded.traceAnalyzer(catalogName, "missing", Locale.ENGLISH, "coat", null))
 					.getPublicMessage(),
 				assertThrowsExactly(EvitaInvalidUsageException.class,
-					() -> client.getAnalyzerWalkthrough(catalogName, "missing", Locale.ENGLISH, "coat", null))
+					() -> client.traceAnalyzer(catalogName, "missing", Locale.ENGLISH, "coat", null))
 					.getMessage()
 			);
 			assertEquals(
 				assertThrows(EvitaInvalidUsageException.class,
-					() -> embedded.getAnalyzerWalkthrough(catalogName, "text", Locale.ENGLISH, longText, null))
+					() -> embedded.traceAnalyzer(catalogName, "text", Locale.ENGLISH, longText, null))
 					.getPublicMessage(),
 				assertThrowsExactly(EvitaInvalidUsageException.class,
-					() -> client.getAnalyzerWalkthrough(catalogName, "text", Locale.ENGLISH, longText, null))
+					() -> client.traceAnalyzer(catalogName, "text", Locale.ENGLISH, longText, null))
 					.getMessage()
 			);
 		}
@@ -252,17 +278,17 @@ class EvitaClientAnalyzerWalkthroughTest {
 			final EvitaManagementContract client = evitaClient.management();
 			final String analyzer = "missing\r\nanalyzer";
 			final EvitaInvalidUsageException embeddedMissing = assertThrowsExactly(EvitaInvalidUsageException.class,
-				() -> embedded.getAnalyzerWalkthrough(catalogName, analyzer, Locale.ENGLISH, "coat", null));
+				() -> embedded.traceAnalyzer(catalogName, analyzer, Locale.ENGLISH, "coat", null));
 			final EvitaInvalidUsageException remoteMissing = assertThrowsExactly(EvitaInvalidUsageException.class,
-				() -> client.getAnalyzerWalkthrough(catalogName, analyzer, Locale.ENGLISH, "coat", null));
+				() -> client.traceAnalyzer(catalogName, analyzer, Locale.ENGLISH, "coat", null));
 			assertEquals(embeddedMissing.getPublicMessage(), remoteMissing.getPublicMessage());
 			assertEquals(embeddedMissing.getErrorCode(), remoteMissing.getErrorCode());
 
 			final String search = "x ".repeat(256);
 			final EvitaInvalidUsageException embeddedLimit = assertThrowsExactly(EvitaInvalidUsageException.class,
-				() -> embedded.getAnalyzerWalkthrough(catalogName, "text", Locale.ENGLISH, "coat", search));
+				() -> embedded.traceAnalyzer(catalogName, "text", Locale.ENGLISH, "coat", search));
 			final EvitaInvalidUsageException remoteLimit = assertThrowsExactly(EvitaInvalidUsageException.class,
-				() -> client.getAnalyzerWalkthrough(catalogName, "text", Locale.ENGLISH, "coat", search));
+				() -> client.traceAnalyzer(catalogName, "text", Locale.ENGLISH, "coat", search));
 			assertTrue(remoteLimit.getPublicMessage().contains("search text has 256 words"));
 			assertEquals(embeddedLimit.getPublicMessage(), remoteLimit.getPublicMessage());
 		}
@@ -274,11 +300,31 @@ class EvitaClientAnalyzerWalkthroughTest {
 		void shouldRefuseBeforeCallWhenLocaleDoesNotRoundTrip(@Nonnull EvitaClient evitaClient) {
 			final Locale locale = Locale.of("en", "USA");
 			final EvitaInvalidUsageException error = assertThrowsExactly(EvitaInvalidUsageException.class,
-				() -> evitaClient.management().getAnalyzerWalkthrough(
+				() -> evitaClient.management().traceAnalyzer(
 					"missing", "text", locale, "coat", null
 				));
 			assertEquals("The locale `en_USA` cannot round-trip through its language tag `en`.",
 				error.getPublicMessage());
+		}
+
+		/** Bare and regional Czech requests both use the same words definition. */
+		@Test
+		@UseDataSet(DATA_SET)
+		@DisplayName("Returns the Czech words definition for bare and regional Czech locales over gRPC")
+		void shouldReportWordsDefinitionWhenTracingCzechRemotely(
+			@Nonnull Evita evita, @Nonnull EvitaClient evitaClient, @Nonnull String catalogName
+		) {
+			final Locale czech = Locale.of("cs");
+			final PhaseDefinitions definitions = new PhaseDefinitions(Locale.ROOT, Locale.ROOT, czech);
+			for (final Locale requested : new Locale[]{czech, Locale.forLanguageTag("cs-CZ")}) {
+				final AnalyzerWalkthrough embedded =
+					evita.management().traceAnalyzer(catalogName, "text", requested, "formaty", null);
+				final AnalyzerWalkthrough remote =
+					evitaClient.management().traceAnalyzer(catalogName, "text", requested, "formaty", null);
+				assertEquals(embedded, remote);
+				assertEquals(requested, remote.locale());
+				assertEquals(definitions, remote.phaseDefinitions());
+			}
 		}
 
 		/**
@@ -295,13 +341,16 @@ class EvitaClientAnalyzerWalkthroughTest {
 			@Nonnull Evita evita, @Nonnull EvitaClient evitaClient, @Nonnull String catalogName
 		) {
 			final EvitaManagementContract client = evitaClient.management();
+			final AnalyzerWalkthrough remote =
+				client.traceAnalyzer(catalogName, "text", Locale.FRENCH, "LE iPhone15", null);
 			assertEquals(
-				evita.management().getAnalyzerWalkthrough(catalogName, "text", Locale.FRENCH, "LE iPhone15", null),
-				client.getAnalyzerWalkthrough(catalogName, "text", Locale.FRENCH, "LE iPhone15", null)
+				evita.management().traceAnalyzer(catalogName, "text", Locale.FRENCH, "LE iPhone15", null), remote
 			);
+			assertEquals(Locale.FRENCH, remote.locale());
+			assertEquals(new PhaseDefinitions(Locale.ROOT, Locale.ROOT, Locale.ROOT), remote.phaseDefinitions());
 			for (final Locale rejected : new Locale[]{Locale.ROOT, Locale.forLanguageTag("zz")}) {
 				final EvitaInvalidUsageException error = assertThrowsExactly(EvitaInvalidUsageException.class,
-					() -> client.getAnalyzerWalkthrough(catalogName, "text", rejected, "coat", null));
+					() -> client.traceAnalyzer(catalogName, "text", rejected, "coat", null));
 				assertEquals("The value `" + rejected.toLanguageTag() +
 					"` cannot be converted to the type `java.util.Locale`!", error.getMessage());
 			}
@@ -326,7 +375,7 @@ class EvitaClientAnalyzerWalkthroughTest {
 				server.getExternalApiServer()
 			);
 			final EvitaManagementServiceBlockingStub stub = client.build(EvitaManagementServiceBlockingStub.class);
-			final GrpcAnalyzerWalkthroughRequest request = GrpcAnalyzerWalkthroughRequest.newBuilder()
+			final GrpcTraceAnalyzerRequest request = GrpcTraceAnalyzerRequest.newBuilder()
 				.setCatalogName(catalogName)
 				.setAnalyzerName("text")
 				.setIndexText("coat")
@@ -334,9 +383,9 @@ class EvitaClientAnalyzerWalkthroughTest {
 			try (final ClientFactory factory =
 					 ClientFactory.ofDefault().clientBuilderParams(stub).options().factory()) {
 				final StatusRuntimeException error = assertThrows(StatusRuntimeException.class,
-					() -> stub.getAnalyzerWalkthrough(request));
+					() -> stub.traceAnalyzer(request));
 				assertEquals(Status.Code.INVALID_ARGUMENT, error.getStatus().getCode());
-				assertTrue(error.getMessage().contains("The analyzer walkthrough requires a locale."));
+				assertTrue(error.getMessage().contains("Tracing an analyzer requires a locale."));
 			}
 		}
 	}

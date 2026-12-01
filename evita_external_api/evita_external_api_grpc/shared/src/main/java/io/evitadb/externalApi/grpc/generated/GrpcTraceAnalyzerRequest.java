@@ -32,18 +32,18 @@ package io.evitadb.externalApi.grpc.generated;
  * Samples to run through a named analyzer using the catalog schema.
  * </pre>
  *
- * Protobuf type {@code io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest}
+ * Protobuf type {@code io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest}
  */
-public final class GrpcAnalyzerWalkthroughRequest extends
+public final class GrpcTraceAnalyzerRequest extends
     com.google.protobuf.GeneratedMessageV3 implements
-    // @@protoc_insertion_point(message_implements:io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest)
-    GrpcAnalyzerWalkthroughRequestOrBuilder {
+    // @@protoc_insertion_point(message_implements:io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest)
+    GrpcTraceAnalyzerRequestOrBuilder {
 private static final long serialVersionUID = 0L;
-  // Use GrpcAnalyzerWalkthroughRequest.newBuilder() to construct.
-  private GrpcAnalyzerWalkthroughRequest(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
+  // Use GrpcTraceAnalyzerRequest.newBuilder() to construct.
+  private GrpcTraceAnalyzerRequest(com.google.protobuf.GeneratedMessageV3.Builder<?> builder) {
     super(builder);
   }
-  private GrpcAnalyzerWalkthroughRequest() {
+  private GrpcTraceAnalyzerRequest() {
     catalogName_ = "";
     analyzerName_ = "";
     indexText_ = "";
@@ -53,20 +53,20 @@ private static final long serialVersionUID = 0L;
   @SuppressWarnings({"unused"})
   protected java.lang.Object newInstance(
       UnusedPrivateParameter unused) {
-    return new GrpcAnalyzerWalkthroughRequest();
+    return new GrpcTraceAnalyzerRequest();
   }
 
   public static final com.google.protobuf.Descriptors.Descriptor
       getDescriptor() {
-    return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalyzerWalkthroughRequest_descriptor;
+    return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcTraceAnalyzerRequest_descriptor;
   }
 
   @java.lang.Override
   protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internalGetFieldAccessorTable() {
-    return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalyzerWalkthroughRequest_fieldAccessorTable
+    return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcTraceAnalyzerRequest_fieldAccessorTable
         .ensureFieldAccessorsInitialized(
-            io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest.class, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest.Builder.class);
+            io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest.class, io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest.Builder.class);
   }
 
   private int bitField0_;
@@ -168,8 +168,8 @@ private static final long serialVersionUID = 0L;
   private io.evitadb.externalApi.grpc.generated.GrpcLocale locale_;
   /**
    * <pre>
-   * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-   * the all-languages definition.
+   * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+   * analysis uses the all-languages definition and default splitting.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -181,8 +181,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-   * the all-languages definition.
+   * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+   * analysis uses the all-languages definition and default splitting.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -194,8 +194,8 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-   * the all-languages definition.
+   * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+   * analysis uses the all-languages definition and default splitting.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -358,10 +358,10 @@ private static final long serialVersionUID = 0L;
     if (obj == this) {
      return true;
     }
-    if (!(obj instanceof io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest)) {
+    if (!(obj instanceof io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest)) {
       return super.equals(obj);
     }
-    io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest other = (io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest) obj;
+    io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest other = (io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest) obj;
 
     if (!getCatalogName()
         .equals(other.getCatalogName())) return false;
@@ -409,44 +409,44 @@ private static final long serialVersionUID = 0L;
     return hash;
   }
 
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest parseFrom(
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data);
   }
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest parseFrom(
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest parseFrom(
       java.nio.ByteBuffer data,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data, extensionRegistry);
   }
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest parseFrom(
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest parseFrom(
       com.google.protobuf.ByteString data)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data);
   }
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest parseFrom(
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest parseFrom(
       com.google.protobuf.ByteString data,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data, extensionRegistry);
   }
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest parseFrom(byte[] data)
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest parseFrom(byte[] data)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data);
   }
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest parseFrom(
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest parseFrom(
       byte[] data,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws com.google.protobuf.InvalidProtocolBufferException {
     return PARSER.parseFrom(data, extensionRegistry);
   }
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest parseFrom(java.io.InputStream input)
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest parseFrom(java.io.InputStream input)
       throws java.io.IOException {
     return com.google.protobuf.GeneratedMessageV3
         .parseWithIOException(PARSER, input);
   }
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest parseFrom(
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest parseFrom(
       java.io.InputStream input,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws java.io.IOException {
@@ -454,26 +454,26 @@ private static final long serialVersionUID = 0L;
         .parseWithIOException(PARSER, input, extensionRegistry);
   }
 
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest parseDelimitedFrom(java.io.InputStream input)
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest parseDelimitedFrom(java.io.InputStream input)
       throws java.io.IOException {
     return com.google.protobuf.GeneratedMessageV3
         .parseDelimitedWithIOException(PARSER, input);
   }
 
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest parseDelimitedFrom(
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest parseDelimitedFrom(
       java.io.InputStream input,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws java.io.IOException {
     return com.google.protobuf.GeneratedMessageV3
         .parseDelimitedWithIOException(PARSER, input, extensionRegistry);
   }
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest parseFrom(
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest parseFrom(
       com.google.protobuf.CodedInputStream input)
       throws java.io.IOException {
     return com.google.protobuf.GeneratedMessageV3
         .parseWithIOException(PARSER, input);
   }
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest parseFrom(
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest parseFrom(
       com.google.protobuf.CodedInputStream input,
       com.google.protobuf.ExtensionRegistryLite extensionRegistry)
       throws java.io.IOException {
@@ -486,7 +486,7 @@ private static final long serialVersionUID = 0L;
   public static Builder newBuilder() {
     return DEFAULT_INSTANCE.toBuilder();
   }
-  public static Builder newBuilder(io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest prototype) {
+  public static Builder newBuilder(io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest prototype) {
     return DEFAULT_INSTANCE.toBuilder().mergeFrom(prototype);
   }
   @java.lang.Override
@@ -506,26 +506,26 @@ private static final long serialVersionUID = 0L;
    * Samples to run through a named analyzer using the catalog schema.
    * </pre>
    *
-   * Protobuf type {@code io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest}
+   * Protobuf type {@code io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest}
    */
   public static final class Builder extends
       com.google.protobuf.GeneratedMessageV3.Builder<Builder> implements
-      // @@protoc_insertion_point(builder_implements:io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest)
-      io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequestOrBuilder {
+      // @@protoc_insertion_point(builder_implements:io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest)
+      io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequestOrBuilder {
     public static final com.google.protobuf.Descriptors.Descriptor
         getDescriptor() {
-      return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalyzerWalkthroughRequest_descriptor;
+      return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcTraceAnalyzerRequest_descriptor;
     }
 
     @java.lang.Override
     protected com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
         internalGetFieldAccessorTable() {
-      return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalyzerWalkthroughRequest_fieldAccessorTable
+      return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcTraceAnalyzerRequest_fieldAccessorTable
           .ensureFieldAccessorsInitialized(
-              io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest.class, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest.Builder.class);
+              io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest.class, io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest.Builder.class);
     }
 
-    // Construct using io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest.newBuilder()
+    // Construct using io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest.newBuilder()
     private Builder() {
       maybeForceBuilderInitialization();
     }
@@ -565,17 +565,17 @@ private static final long serialVersionUID = 0L;
     @java.lang.Override
     public com.google.protobuf.Descriptors.Descriptor
         getDescriptorForType() {
-      return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalyzerWalkthroughRequest_descriptor;
+      return io.evitadb.externalApi.grpc.generated.GrpcEvitaManagementAPI.internal_static_io_evitadb_externalApi_grpc_generated_GrpcTraceAnalyzerRequest_descriptor;
     }
 
     @java.lang.Override
-    public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest getDefaultInstanceForType() {
-      return io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest.getDefaultInstance();
+    public io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest getDefaultInstanceForType() {
+      return io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest.getDefaultInstance();
     }
 
     @java.lang.Override
-    public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest build() {
-      io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest result = buildPartial();
+    public io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest build() {
+      io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest result = buildPartial();
       if (!result.isInitialized()) {
         throw newUninitializedMessageException(result);
       }
@@ -583,14 +583,14 @@ private static final long serialVersionUID = 0L;
     }
 
     @java.lang.Override
-    public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest buildPartial() {
-      io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest result = new io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest(this);
+    public io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest buildPartial() {
+      io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest result = new io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest(this);
       if (bitField0_ != 0) { buildPartial0(result); }
       onBuilt();
       return result;
     }
 
-    private void buildPartial0(io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest result) {
+    private void buildPartial0(io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest result) {
       int from_bitField0_ = bitField0_;
       if (((from_bitField0_ & 0x00000001) != 0)) {
         result.catalogName_ = catalogName_;
@@ -651,16 +651,16 @@ private static final long serialVersionUID = 0L;
     }
     @java.lang.Override
     public Builder mergeFrom(com.google.protobuf.Message other) {
-      if (other instanceof io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest) {
-        return mergeFrom((io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest)other);
+      if (other instanceof io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest) {
+        return mergeFrom((io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest)other);
       } else {
         super.mergeFrom(other);
         return this;
       }
     }
 
-    public Builder mergeFrom(io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest other) {
-      if (other == io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest.getDefaultInstance()) return this;
+    public Builder mergeFrom(io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest other) {
+      if (other == io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest.getDefaultInstance()) return this;
       if (!other.getCatalogName().isEmpty()) {
         catalogName_ = other.catalogName_;
         bitField0_ |= 0x00000001;
@@ -943,8 +943,8 @@ private static final long serialVersionUID = 0L;
         io.evitadb.externalApi.grpc.generated.GrpcLocale, io.evitadb.externalApi.grpc.generated.GrpcLocale.Builder, io.evitadb.externalApi.grpc.generated.GrpcLocaleOrBuilder> localeBuilder_;
     /**
      * <pre>
-     * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-     * the all-languages definition.
+     * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+     * analysis uses the all-languages definition and default splitting.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -955,8 +955,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-     * the all-languages definition.
+     * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+     * analysis uses the all-languages definition and default splitting.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -971,8 +971,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-     * the all-languages definition.
+     * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+     * analysis uses the all-languages definition and default splitting.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -992,8 +992,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-     * the all-languages definition.
+     * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+     * analysis uses the all-languages definition and default splitting.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -1011,8 +1011,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-     * the all-languages definition.
+     * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+     * analysis uses the all-languages definition and default splitting.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -1037,8 +1037,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-     * the all-languages definition.
+     * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+     * analysis uses the all-languages definition and default splitting.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -1055,8 +1055,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-     * the all-languages definition.
+     * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+     * analysis uses the all-languages definition and default splitting.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -1068,8 +1068,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-     * the all-languages definition.
+     * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+     * analysis uses the all-languages definition and default splitting.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -1084,8 +1084,8 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-     * the all-languages definition.
+     * Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+     * analysis uses the all-languages definition and default splitting.
      * </pre>
      *
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcLocale locale = 3;</code>
@@ -1374,23 +1374,23 @@ private static final long serialVersionUID = 0L;
     }
 
 
-    // @@protoc_insertion_point(builder_scope:io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest)
+    // @@protoc_insertion_point(builder_scope:io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest)
   }
 
-  // @@protoc_insertion_point(class_scope:io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest)
-  private static final io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest DEFAULT_INSTANCE;
+  // @@protoc_insertion_point(class_scope:io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest)
+  private static final io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest DEFAULT_INSTANCE;
   static {
-    DEFAULT_INSTANCE = new io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest();
+    DEFAULT_INSTANCE = new io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest();
   }
 
-  public static io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest getDefaultInstance() {
+  public static io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest getDefaultInstance() {
     return DEFAULT_INSTANCE;
   }
 
-  private static final com.google.protobuf.Parser<GrpcAnalyzerWalkthroughRequest>
-      PARSER = new com.google.protobuf.AbstractParser<GrpcAnalyzerWalkthroughRequest>() {
+  private static final com.google.protobuf.Parser<GrpcTraceAnalyzerRequest>
+      PARSER = new com.google.protobuf.AbstractParser<GrpcTraceAnalyzerRequest>() {
     @java.lang.Override
-    public GrpcAnalyzerWalkthroughRequest parsePartialFrom(
+    public GrpcTraceAnalyzerRequest parsePartialFrom(
         com.google.protobuf.CodedInputStream input,
         com.google.protobuf.ExtensionRegistryLite extensionRegistry)
         throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1409,17 +1409,17 @@ private static final long serialVersionUID = 0L;
     }
   };
 
-  public static com.google.protobuf.Parser<GrpcAnalyzerWalkthroughRequest> parser() {
+  public static com.google.protobuf.Parser<GrpcTraceAnalyzerRequest> parser() {
     return PARSER;
   }
 
   @java.lang.Override
-  public com.google.protobuf.Parser<GrpcAnalyzerWalkthroughRequest> getParserForType() {
+  public com.google.protobuf.Parser<GrpcTraceAnalyzerRequest> getParserForType() {
     return PARSER;
   }
 
   @java.lang.Override
-  public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest getDefaultInstanceForType() {
+  public io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest getDefaultInstanceForType() {
     return DEFAULT_INSTANCE;
   }
 

@@ -116,7 +116,7 @@ public final class FulltextAnalyzerWalkthrough {
 			).toList();
 		}
 		return new AnalyzerWalkthrough(
-			analyzer, locale,
+			analyzer, locale, ResolvedFulltextAnalyzer.phaseDefinitions(schema, analyzer, locale),
 			walkSide(steps, compiler, resolved, FulltextAnalysisSide.INDEX, indexText, null),
 			walkSide(steps, compiler, resolved, FulltextAnalysisSide.QUERY,
 				searchText == null ? indexText : searchText, queryWords),

@@ -349,35 +349,35 @@ public final class EvitaManagementServiceGrpc {
     return getListSchemaCapabilityUsageMethod;
   }
 
-  private static volatile io.grpc.MethodDescriptor<io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest,
-      io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse> getGetAnalyzerWalkthroughMethod;
+  private static volatile io.grpc.MethodDescriptor<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest,
+      io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse> getTraceAnalyzerMethod;
 
   @io.grpc.stub.annotations.RpcMethod(
-      fullMethodName = SERVICE_NAME + '/' + "GetAnalyzerWalkthrough",
-      requestType = io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest.class,
-      responseType = io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse.class,
+      fullMethodName = SERVICE_NAME + '/' + "TraceAnalyzer",
+      requestType = io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest.class,
+      responseType = io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse.class,
       methodType = io.grpc.MethodDescriptor.MethodType.UNARY)
-  public static io.grpc.MethodDescriptor<io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest,
-      io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse> getGetAnalyzerWalkthroughMethod() {
-    io.grpc.MethodDescriptor<io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse> getGetAnalyzerWalkthroughMethod;
-    if ((getGetAnalyzerWalkthroughMethod = EvitaManagementServiceGrpc.getGetAnalyzerWalkthroughMethod) == null) {
+  public static io.grpc.MethodDescriptor<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest,
+      io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse> getTraceAnalyzerMethod() {
+    io.grpc.MethodDescriptor<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest, io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse> getTraceAnalyzerMethod;
+    if ((getTraceAnalyzerMethod = EvitaManagementServiceGrpc.getTraceAnalyzerMethod) == null) {
       synchronized (EvitaManagementServiceGrpc.class) {
-        if ((getGetAnalyzerWalkthroughMethod = EvitaManagementServiceGrpc.getGetAnalyzerWalkthroughMethod) == null) {
-          EvitaManagementServiceGrpc.getGetAnalyzerWalkthroughMethod = getGetAnalyzerWalkthroughMethod =
-              io.grpc.MethodDescriptor.<io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest, io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse>newBuilder()
+        if ((getTraceAnalyzerMethod = EvitaManagementServiceGrpc.getTraceAnalyzerMethod) == null) {
+          EvitaManagementServiceGrpc.getTraceAnalyzerMethod = getTraceAnalyzerMethod =
+              io.grpc.MethodDescriptor.<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest, io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse>newBuilder()
               .setType(io.grpc.MethodDescriptor.MethodType.UNARY)
-              .setFullMethodName(generateFullMethodName(SERVICE_NAME, "GetAnalyzerWalkthrough"))
+              .setFullMethodName(generateFullMethodName(SERVICE_NAME, "TraceAnalyzer"))
               .setSampledToLocalTracing(true)
               .setRequestMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
-                  io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest.getDefaultInstance()))
+                  io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest.getDefaultInstance()))
               .setResponseMarshaller(io.grpc.protobuf.ProtoUtils.marshaller(
-                  io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse.getDefaultInstance()))
-              .setSchemaDescriptor(new EvitaManagementServiceMethodDescriptorSupplier("GetAnalyzerWalkthrough"))
+                  io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse.getDefaultInstance()))
+              .setSchemaDescriptor(new EvitaManagementServiceMethodDescriptorSupplier("TraceAnalyzer"))
               .build();
         }
       }
     }
-    return getGetAnalyzerWalkthroughMethod;
+    return getTraceAnalyzerMethod;
   }
 
   private static volatile io.grpc.MethodDescriptor<io.evitadb.externalApi.grpc.generated.GrpcRestoreCatalogRequest,
@@ -988,9 +988,9 @@ public final class EvitaManagementServiceGrpc {
      * Match outcomes compare exact analyzed terms in the samples.
      * </pre>
      */
-    default void getAnalyzerWalkthrough(io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest request,
-        io.grpc.stub.StreamObserver<io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse> responseObserver) {
-      io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getGetAnalyzerWalkthroughMethod(), responseObserver);
+    default void traceAnalyzer(io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest request,
+        io.grpc.stub.StreamObserver<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse> responseObserver) {
+      io.grpc.stub.ServerCalls.asyncUnimplementedUnaryCall(getTraceAnalyzerMethod(), responseObserver);
     }
 
     /**
@@ -1312,10 +1312,10 @@ public final class EvitaManagementServiceGrpc {
      * Match outcomes compare exact analyzed terms in the samples.
      * </pre>
      */
-    public void getAnalyzerWalkthrough(io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest request,
-        io.grpc.stub.StreamObserver<io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse> responseObserver) {
+    public void traceAnalyzer(io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest request,
+        io.grpc.stub.StreamObserver<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse> responseObserver) {
       io.grpc.stub.ClientCalls.asyncUnaryCall(
-          getChannel().newCall(getGetAnalyzerWalkthroughMethod(), getCallOptions()), request, responseObserver);
+          getChannel().newCall(getTraceAnalyzerMethod(), getCallOptions()), request, responseObserver);
     }
 
     /**
@@ -1625,9 +1625,9 @@ public final class EvitaManagementServiceGrpc {
      * Match outcomes compare exact analyzed terms in the samples.
      * </pre>
      */
-    public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse getAnalyzerWalkthrough(io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest request) throws io.grpc.StatusException {
+    public io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse traceAnalyzer(io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest request) throws io.grpc.StatusException {
       return io.grpc.stub.ClientCalls.blockingV2UnaryCall(
-          getChannel(), getGetAnalyzerWalkthroughMethod(), getCallOptions(), request);
+          getChannel(), getTraceAnalyzerMethod(), getCallOptions(), request);
     }
 
     /**
@@ -1928,9 +1928,9 @@ public final class EvitaManagementServiceGrpc {
      * Match outcomes compare exact analyzed terms in the samples.
      * </pre>
      */
-    public io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse getAnalyzerWalkthrough(io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest request) {
+    public io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse traceAnalyzer(io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest request) {
       return io.grpc.stub.ClientCalls.blockingUnaryCall(
-          getChannel(), getGetAnalyzerWalkthroughMethod(), getCallOptions(), request);
+          getChannel(), getTraceAnalyzerMethod(), getCallOptions(), request);
     }
 
     /**
@@ -2227,10 +2227,10 @@ public final class EvitaManagementServiceGrpc {
      * Match outcomes compare exact analyzed terms in the samples.
      * </pre>
      */
-    public com.google.common.util.concurrent.ListenableFuture<io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse> getAnalyzerWalkthrough(
-        io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest request) {
+    public com.google.common.util.concurrent.ListenableFuture<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse> traceAnalyzer(
+        io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest request) {
       return io.grpc.stub.ClientCalls.futureUnaryCall(
-          getChannel().newCall(getGetAnalyzerWalkthroughMethod(), getCallOptions()), request);
+          getChannel().newCall(getTraceAnalyzerMethod(), getCallOptions()), request);
     }
 
     /**
@@ -2369,7 +2369,7 @@ public final class EvitaManagementServiceGrpc {
   private static final int METHODID_BROWSE_INDEXES = 7;
   private static final int METHODID_GET_INDEX_DETAIL = 8;
   private static final int METHODID_LIST_SCHEMA_CAPABILITY_USAGE = 9;
-  private static final int METHODID_GET_ANALYZER_WALKTHROUGH = 10;
+  private static final int METHODID_TRACE_ANALYZER = 10;
   private static final int METHODID_RESTORE_CATALOG_UNARY = 11;
   private static final int METHODID_RESTORE_CATALOG_FROM_SERVER_FILE = 12;
   private static final int METHODID_RESTORE_CATALOG_TO_VERSION = 13;
@@ -2441,9 +2441,9 @@ public final class EvitaManagementServiceGrpc {
           serviceImpl.listSchemaCapabilityUsage((io.evitadb.externalApi.grpc.generated.GrpcSchemaCapabilityUsageRequest) request,
               (io.grpc.stub.StreamObserver<io.evitadb.externalApi.grpc.generated.GrpcSchemaCapabilityUsageResponse>) responseObserver);
           break;
-        case METHODID_GET_ANALYZER_WALKTHROUGH:
-          serviceImpl.getAnalyzerWalkthrough((io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest) request,
-              (io.grpc.stub.StreamObserver<io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse>) responseObserver);
+        case METHODID_TRACE_ANALYZER:
+          serviceImpl.traceAnalyzer((io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest) request,
+              (io.grpc.stub.StreamObserver<io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse>) responseObserver);
           break;
         case METHODID_RESTORE_CATALOG_UNARY:
           serviceImpl.restoreCatalogUnary((io.evitadb.externalApi.grpc.generated.GrpcRestoreCatalogUnaryRequest) request,
@@ -2585,12 +2585,12 @@ public final class EvitaManagementServiceGrpc {
               io.evitadb.externalApi.grpc.generated.GrpcSchemaCapabilityUsageResponse>(
                 service, METHODID_LIST_SCHEMA_CAPABILITY_USAGE)))
         .addMethod(
-          getGetAnalyzerWalkthroughMethod(),
+          getTraceAnalyzerMethod(),
           io.grpc.stub.ServerCalls.asyncUnaryCall(
             new MethodHandlers<
-              io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughRequest,
-              io.evitadb.externalApi.grpc.generated.GrpcAnalyzerWalkthroughResponse>(
-                service, METHODID_GET_ANALYZER_WALKTHROUGH)))
+              io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerRequest,
+              io.evitadb.externalApi.grpc.generated.GrpcTraceAnalyzerResponse>(
+                service, METHODID_TRACE_ANALYZER)))
         .addMethod(
           getRestoreCatalogMethod(),
           io.grpc.stub.ServerCalls.asyncClientStreamingCall(
@@ -2740,7 +2740,7 @@ public final class EvitaManagementServiceGrpc {
               .addMethod(getBrowseIndexesMethod())
               .addMethod(getGetIndexDetailMethod())
               .addMethod(getListSchemaCapabilityUsageMethod())
-              .addMethod(getGetAnalyzerWalkthroughMethod())
+              .addMethod(getTraceAnalyzerMethod())
               .addMethod(getRestoreCatalogMethod())
               .addMethod(getRestoreCatalogUnaryMethod())
               .addMethod(getRestoreCatalogFromServerFileMethod())

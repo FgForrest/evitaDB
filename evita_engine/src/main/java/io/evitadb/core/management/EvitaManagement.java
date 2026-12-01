@@ -798,7 +798,7 @@ public class EvitaManagement implements EvitaManagementContract, Closeable {
 	/** {@inheritDoc} */
 	@Nonnull
 	@Override
-	public AnalyzerWalkthrough getAnalyzerWalkthrough(
+	public AnalyzerWalkthrough traceAnalyzer(
 		@Nonnull String catalogName,
 		@Nonnull String analyzerName,
 		@Nonnull Locale locale,
@@ -806,7 +806,7 @@ public class EvitaManagement implements EvitaManagementContract, Closeable {
 		@Nullable String searchText
 	) throws CatalogNotFoundException {
 		return this.evita.getCatalogInstanceOrThrowException(catalogName)
-			.getAnalyzerWalkthrough(analyzerName, locale, indexText, searchText);
+			.traceAnalyzer(analyzerName, locale, indexText, searchText);
 	}
 
 	@Override

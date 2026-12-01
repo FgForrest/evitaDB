@@ -25,10 +25,12 @@
 package io.evitadb.core;
 
 import io.evitadb.api.CatalogState;
+import io.evitadb.api.EvitaManagementContract;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.exception.CatalogNotFoundException;
 import io.evitadb.api.exception.ReadOnlyException;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.PhaseDefinitions;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.SearchWord;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.StepToken;
 import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.TokenRow;
@@ -63,7 +65,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(ENGINE)
 @Tag(MANAGEMENT)
 @Tag(FULLTEXT)
-@DisplayName("Embedded analyzer walkthrough management")
+@DisplayName("Embedded traceAnalyzer management")
 class AnalyzerWalkthroughManagementTest implements EvitaTestSupport {
 
 	private static final String ENGLISH_SAMPLE = "The Runner's leather jackets";
@@ -100,7 +102,7 @@ class AnalyzerWalkthroughManagementTest implements EvitaTestSupport {
 	 */
 	@Nonnull
 	private AnalyzerWalkthrough walk(@Nonnull Locale locale, @Nonnull String index, @Nullable String search) {
-		return this.evita.management().getAnalyzerWalkthrough(TEST_CATALOG, "text", locale, index, search);
+		return this.evita.management().traceAnalyzer(TEST_CATALOG, "text", locale, index, search);
 	}
 
 	/**
@@ -119,6 +121,16 @@ class AnalyzerWalkthroughManagementTest implements EvitaTestSupport {
 	@Nested
 	@DisplayName("Analyzer resolution")
 	class AnalyzerResolution {
+
+		/** The result identifies the Czech override even when the caller supplied a regional locale. */
+		@Test
+		@DisplayName("Reports the Czech definition for a regional Czech locale")
+		void shouldReportDefinitionLanguageWhenTracingRegionalCzech() {
+			final Locale requested = Locale.forLanguageTag("cs-CZ");
+			final AnalyzerWalkthrough trace = walk(requested, "běží", null);
+			assertEquals(requested, trace.locale());
+			assertEquals(new PhaseDefinitions(Locale.ROOT, Locale.ROOT, Locale.of("cs")), trace.phaseDefinitions());
+		}
 
 		/** A built-in analyzer has the same rows through management as through the engine entry point. */
 		@Test
@@ -143,7 +155,7 @@ class AnalyzerWalkthroughManagementTest implements EvitaTestSupport {
 			engine.updateCatalog(TEST_CATALOG, session -> { declareAnalyzer(session); });
 
 			final AnalyzerWalkthrough result = engine.management()
-				.getAnalyzerWalkthrough(TEST_CATALOG, CUSTOM_ANALYZER, Locale.ENGLISH, "running", "walking");
+				.traceAnalyzer(TEST_CATALOG, CUSTOM_ANALYZER, Locale.ENGLISH, "running", "walking");
 			assertEquals("running", result.indexSide().normalizedText());
 			assertEquals("walking", result.searchSide().normalizedText());
 			final SearchWord word = result.searchWords().getFirst();
@@ -157,7 +169,7 @@ class AnalyzerWalkthroughManagementTest implements EvitaTestSupport {
 		void shouldRefuseWhenAnalyzerIsUnknown() {
 			final EvitaInvalidUsageException error = assertThrows(EvitaInvalidUsageException.class,
 				() -> AnalyzerWalkthroughManagementTest.this.evita.management()
-					.getAnalyzerWalkthrough(TEST_CATALOG, "missing", Locale.ENGLISH, "coat", null));
+					.traceAnalyzer(TEST_CATALOG, "missing", Locale.ENGLISH, "coat", null));
 			assertTrue(error.getMessage().contains("Fulltext analyzer `missing`"));
 		}
 
@@ -167,13 +179,41 @@ class AnalyzerWalkthroughManagementTest implements EvitaTestSupport {
 		void shouldFallBackToAllLanguagesWhenLocaleHasNoDefinition() {
 			final AnalyzerWalkthrough french = walk(Locale.FRENCH, "LE iPhone15", null);
 			assertEquals(Locale.FRENCH, french.locale());
+			final PhaseDefinitions allLanguages = new PhaseDefinitions(Locale.ROOT, Locale.ROOT, Locale.ROOT);
+			assertEquals(allLanguages, french.phaseDefinitions());
 			assertEquals(List.of(new TokenRow(lowercase(), false, List.of(
 				new StepToken("le", 0, 2, 0, 0), new StepToken("iphone15", 3, 11, 1, 1)
 			), List.of())), french.searchSide().wordsRows());
 			final AnalyzerWalkthrough root = walk(Locale.ROOT, "LE iPhone15", null);
+			assertEquals(Locale.ROOT, root.locale());
+			assertEquals(allLanguages, root.phaseDefinitions());
 			assertEquals(root.indexSide(), french.indexSide());
 			assertEquals(root.searchSide(), french.searchSide());
 			assertEquals(root.searchWords(), french.searchWords());
+		}
+
+		/** Reports the language scope of each phase in both forms of mixed chain. */
+		@Test
+		@DisplayName("Reports declared splitting and inherited words independently of the other phases")
+		void shouldReportEachDefinitionWhenAnalyzersUseMixedPhases() {
+			final Evita engine = AnalyzerWalkthroughManagementTest.this.evita;
+			engine.updateCatalog(TEST_CATALOG, session -> {
+				session.getCatalogSchema().openForWrite()
+					.withFulltextAnalyzer("joined", a -> a.text(removeCharacters("-")).words(lowercase()))
+					.withFulltextLanguage("en", l -> l.wordNumberSplit())
+					.updateVia(session);
+			});
+			final EvitaManagementContract management = engine.management();
+			final AnalyzerWalkthrough joined = management.traceAnalyzer(
+				TEST_CATALOG, "joined", Locale.ENGLISH, "iPhone15", null
+			);
+			assertEquals(new PhaseDefinitions(Locale.ROOT, Locale.ENGLISH, Locale.ROOT), joined.phaseDefinitions());
+			assertEquals(wordNumberSplit(), joined.indexSide().splittingRows().getLast().step());
+
+			final Locale czech = Locale.of("cs");
+			final AnalyzerWalkthrough html =
+				management.traceAnalyzer(TEST_CATALOG, "html-text", czech, "<b>boty</b>", null);
+			assertEquals(new PhaseDefinitions(Locale.ROOT, Locale.ROOT, czech), html.phaseDefinitions());
 		}
 
 		/** Catalog resolution happens before analyzer dispatch. */
@@ -181,7 +221,7 @@ class AnalyzerWalkthroughManagementTest implements EvitaTestSupport {
 		@DisplayName("Refuses an unknown catalog")
 		void shouldRefuseWhenCatalogIsUnknown() {
 			assertThrows(CatalogNotFoundException.class, () -> AnalyzerWalkthroughManagementTest.this.evita
-				.management().getAnalyzerWalkthrough("missing", "text", Locale.ENGLISH, "coat", null));
+				.management().traceAnalyzer("missing", "text", Locale.ENGLISH, "coat", null));
 		}
 	}
 
@@ -310,14 +350,14 @@ class AnalyzerWalkthroughManagementTest implements EvitaTestSupport {
 				engine.updateCatalog(TEST_CATALOG, session -> {
 					declareAnalyzer(session);
 					assertTrue(session.getCatalogSchema().getFulltextAnalyzer(CUSTOM_ANALYZER).isPresent());
-					assertEquals(CUSTOM_ANALYZER, engine.management().getAnalyzerWalkthrough(
+					assertEquals(CUSTOM_ANALYZER, engine.management().traceAnalyzer(
 						TEST_CATALOG, CUSTOM_ANALYZER, Locale.ENGLISH, "running", null
 					).analyzer());
 
 					// The separate reader has no transaction bound to its thread.
 					CompletableFuture.runAsync(() -> {
 						final EvitaInvalidUsageException error = assertThrows(EvitaInvalidUsageException.class,
-							() -> engine.management().getAnalyzerWalkthrough(
+							() -> engine.management().traceAnalyzer(
 								TEST_CATALOG, CUSTOM_ANALYZER, Locale.ENGLISH, "running", null
 							));
 						assertTrue(error.getMessage().contains("neither built in nor declared"));
@@ -325,7 +365,7 @@ class AnalyzerWalkthroughManagementTest implements EvitaTestSupport {
 				});
 			}
 			assertEquals(CUSTOM_ANALYZER, engine.management()
-				.getAnalyzerWalkthrough(TEST_CATALOG, CUSTOM_ANALYZER, Locale.ENGLISH, "running", null).analyzer());
+				.traceAnalyzer(TEST_CATALOG, CUSTOM_ANALYZER, Locale.ENGLISH, "running", null).analyzer());
 		}
 
 		/** Warm-up publishes its in-memory schema while the writer is still open. */
@@ -336,10 +376,10 @@ class AnalyzerWalkthroughManagementTest implements EvitaTestSupport {
 			try (final EvitaSessionContract session = engine.createReadWriteSession(TEST_CATALOG)) {
 				declareAnalyzer(session);
 				assertEquals(CUSTOM_ANALYZER, engine.management()
-					.getAnalyzerWalkthrough(TEST_CATALOG, CUSTOM_ANALYZER, Locale.ENGLISH, "running", null).analyzer());
+					.traceAnalyzer(TEST_CATALOG, CUSTOM_ANALYZER, Locale.ENGLISH, "running", null).analyzer());
 			}
 			assertEquals(CUSTOM_ANALYZER, engine.management()
-				.getAnalyzerWalkthrough(TEST_CATALOG, CUSTOM_ANALYZER, Locale.ENGLISH, "running", null).analyzer());
+				.traceAnalyzer(TEST_CATALOG, CUSTOM_ANALYZER, Locale.ENGLISH, "running", null).analyzer());
 		}
 	}
 }

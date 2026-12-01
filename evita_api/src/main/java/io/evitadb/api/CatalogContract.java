@@ -522,12 +522,12 @@ public interface CatalogContract {
 	 * @param locale the locale used to resolve the analyzer
 	 * @param indexText the sample on the index side
 	 * @param searchText the sample on the search side, null to use the index text on both sides
-	 * @return the ordered analysis rows on each side and the exact-match outcome for each search word
+	 * @return the definition per phase, ordered rows on each side and exact-match outcomes
 	 * @throws EvitaInvalidUsageException when the analyzer is unknown, a sample exceeds a limit or a step is refused
 	 * @throws RuntimeException the catalog's availability error when it is inactive or cannot be loaded
 	 */
 	@Nonnull
-	AnalyzerWalkthrough getAnalyzerWalkthrough(
+	AnalyzerWalkthrough traceAnalyzer(
 		@Nonnull String analyzerName,
 		@Nonnull Locale locale,
 		@Nonnull String indexText,

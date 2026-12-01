@@ -837,7 +837,7 @@ public class EvitaClientManagement implements EvitaManagementContract, Closeable
 	/** {@inheritDoc} */
 	@Nonnull
 	@Override
-	public AnalyzerWalkthrough getAnalyzerWalkthrough(
+	public AnalyzerWalkthrough traceAnalyzer(
 		@Nonnull String catalogName,
 		@Nonnull String analyzerName,
 		@Nonnull Locale locale,
@@ -853,7 +853,7 @@ public class EvitaClientManagement implements EvitaManagementContract, Closeable
 			);
 		}
 
-		final GrpcAnalyzerWalkthroughRequest.Builder requestBuilder = GrpcAnalyzerWalkthroughRequest.newBuilder()
+		final GrpcTraceAnalyzerRequest.Builder requestBuilder = GrpcTraceAnalyzerRequest.newBuilder()
 			.setCatalogName(catalogName)
 			.setAnalyzerName(analyzerName)
 			.setLocale(EvitaDataTypesConverter.toGrpcLocale(locale))
@@ -861,9 +861,9 @@ public class EvitaClientManagement implements EvitaManagementContract, Closeable
 		if (searchText != null) {
 			requestBuilder.setSearchText(StringValue.of(searchText));
 		}
-		final GrpcAnalyzerWalkthroughRequest request = requestBuilder.build();
-		final GrpcAnalyzerWalkthroughResponse response = executeWithEvitaService(
-			evitaService -> evitaService.getAnalyzerWalkthrough(request)
+		final GrpcTraceAnalyzerRequest request = requestBuilder.build();
+		final GrpcTraceAnalyzerResponse response = executeWithEvitaService(
+			evitaService -> evitaService.traceAnalyzer(request)
 		);
 		return AnalyzerWalkthroughConverter.toAnalyzerWalkthrough(response.getWalkthrough());
 	}

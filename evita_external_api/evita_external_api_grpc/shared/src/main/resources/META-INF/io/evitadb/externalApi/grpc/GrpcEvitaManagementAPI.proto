@@ -327,13 +327,13 @@ message GrpcSchemaCapabilityUsageResponse {
 }
 
 // Samples to run through a named analyzer using the catalog schema.
-message GrpcAnalyzerWalkthroughRequest {
+message GrpcTraceAnalyzerRequest {
   // Catalog containing the analyzer definitions and resources.
   string catalogName = 1;
   // Name of a built-in analyzer or one declared in the catalog schema.
   string analyzerName = 2;
-  // Required locale with a language that has an ISO 639-3 code. A language without a definition uses
-  // the all-languages definition.
+  // Required locale with a language that has an ISO 639-3 code. When no language-specific settings apply,
+  // analysis uses the all-languages definition and default splitting.
   GrpcLocale locale = 3;
   // Sample to analyze on the index side. At most 1,000 UTF-16 code units and 255 original words.
   string indexText = 4;
@@ -343,8 +343,9 @@ message GrpcAnalyzerWalkthroughRequest {
 }
 
 // Result of applying the analyzer to both samples.
-message GrpcAnalyzerWalkthroughResponse {
-  // Intermediate analysis rows and exact matches for the original search words.
+message GrpcTraceAnalyzerResponse {
+  // Definition selected for each phase, intermediate analysis rows and exact matches for the original search
+  // words.
   GrpcAnalyzerWalkthrough walkthrough = 1;
 }
 
@@ -360,6 +361,18 @@ message GrpcAnalyzerWalkthrough {
   GrpcAnalyzerWalkthroughSide searchSide = 4;
   // Original search words in input order, including dropped words.
   repeated GrpcAnalyzerWalkthroughSearchWord searchWords = 5;
+  // Definition selected independently for each phase.
+  PhaseDefinitions phaseDefinitions = 6;
+
+  // Language-only tags, with `und` denoting the all-languages definition.
+  message PhaseDefinitions {
+    // The text phase's definition. The root tag also covers an undefined phase with no steps.
+    GrpcLocale text = 1;
+    // The language's splitting definition, or the root tag for the default splitter.
+    GrpcLocale splitting = 2;
+    // The words phase's definition. The root tag also covers an undefined phase with no steps.
+    GrpcLocale words = 3;
+  }
 }
 
 // Ordered intermediate results from one side of the analyzer.
@@ -786,8 +799,8 @@ service EvitaManagementService {
 
   // Runs index and search analysis on samples using the catalog schema without creating a session.
   // Match outcomes compare exact analyzed terms in the samples.
-  rpc GetAnalyzerWalkthrough(GrpcAnalyzerWalkthroughRequest)
-    returns (GrpcAnalyzerWalkthroughResponse);
+  rpc TraceAnalyzer(GrpcTraceAnalyzerRequest)
+    returns (GrpcTraceAnalyzerResponse);
   // Procedure used to restore a catalog from a client-uploaded backup via true gRPC client
   // streaming; see `RestoreCatalogUnary` for the chunked-unary alternative.
   rpc RestoreCatalog(stream GrpcRestoreCatalogRequest) returns (GrpcRestoreCatalogResponse);
