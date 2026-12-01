@@ -33,7 +33,8 @@ public interface GrpcCloseRequestOrBuilder extends
 
   /**
    * <pre>
-   * Contains the requested commit behaviour
+   * Contains the requested commit behaviour. If omitted, the server uses the proto3 zero value,
+   * `WAIT_FOR_CONFLICT_RESOLUTION`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 1;</code>
@@ -42,7 +43,8 @@ public interface GrpcCloseRequestOrBuilder extends
   int getCommitBehaviourValue();
   /**
    * <pre>
-   * Contains the requested commit behaviour
+   * Contains the requested commit behaviour. If omitted, the server uses the proto3 zero value,
+   * `WAIT_FOR_CONFLICT_RESOLUTION`.
    * </pre>
    *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehaviour = 1;</code>
