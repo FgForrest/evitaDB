@@ -5,6 +5,25 @@ paths:
 
 # Documentation Workflow
 
+## Document the feature, not every edge case
+
+User documentation explains what a feature does and how to use it. It is not a list of every case the
+implementation guards against: each such note makes the page longer and hides the few warnings a reader really
+needs.
+
+- **Leave out what the API refuses.** A name conflict, an invalid combination or a forbidden type that the API
+  rejects with a self-explaining error teaches the reader at the moment it matters. Repeating it in prose adds
+  nothing.
+- **Leave out rare corner cases** - operations few users perform, on a state they rarely have. They belong in the
+  JavaDoc, the error message or the server log warning, where the reader who actually hits them sees them.
+- **Document a limitation only when it silently gives a wrong or surprising result in a common workflow.** State
+  it once, with the workaround. Renaming an attribute that already holds data is such a case: the rename is
+  accepted, but the stored values stay under the old name.
+- **A bug fix usually changes no documentation.** The documentation already describes the correct behaviour.
+  Describe the current state only, never how it behaved before the fix.
+
+This applies to what you write; it is not a mandate to rewrite existing pages.
+
 ## English is the only hand-written source
 
 User documentation lives under `documentation/user/en/**`. Edit only the English files.
