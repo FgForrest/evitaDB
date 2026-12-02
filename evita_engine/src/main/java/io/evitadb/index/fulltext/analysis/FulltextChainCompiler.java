@@ -55,6 +55,7 @@ import org.apache.lucene.analysis.core.KeywordTokenizer;
 import org.apache.lucene.analysis.synonym.SynonymGraphFilter;
 import org.apache.lucene.analysis.tokenattributes.CharTermAttribute;
 import org.apache.lucene.analysis.tokenattributes.TypeAttribute;
+import org.apache.lucene.util.AttributeImpl;
 import org.apache.lucene.util.IOUtils;
 
 import javax.annotation.Nonnull;
@@ -147,6 +148,29 @@ public final class FulltextChainCompiler {
 	}
 
 	/**
+	 * Compiles the query word chain with passive token origin state and no stop-word preparation collector.
+	 *
+	 * @param analyzer the resolved query profile
+	 * @param textSplit whether the input already passed through query text operations
+	 * @return the diagnostic chain owned by the caller
+	 */
+	@Nonnull
+	Analyzer compileVariantOriginWordChain(@Nonnull ResolvedFulltextAnalyzer analyzer, boolean textSplit) {
+		return compile(textSplit ? List.of() : analyzer.text(), analyzer.splitting(), analyzer.words(),
+			FulltextAnalysisSide.QUERY, analyzer.context(), true, null, false, false, false, -1, true);
+	}
+
+	/**
+	 * Provides the ordinary companion of a caller-owned diagnostic word chain.
+	 * @param analyzer chain driven by the typed reader
+	 * @return ordinary word chain, or null for a production analyzer
+	 */
+	@Nullable
+	static Analyzer variantBaseline(@Nonnull Analyzer analyzer) {
+		return analyzer instanceof DiagnosticChain chain ? chain.variantBaseline : null;
+	}
+
+	/**
 	 * Compiles the unchanged full index chain with a passive token capture immediately before its first stemming
 	 * operation. The stemming operation's shared normalization hook prepares only the captured lookup characters;
 	 * original terms and all posting attributes remain untouched. Without stemming, a tail marker reuses the final
@@ -211,7 +235,7 @@ public final class FulltextChainCompiler {
 	@Nonnull
 	public Analyzer compileUnstemmedIndexChain(@Nonnull ResolvedFulltextAnalyzer analyzer, int unstemmedStep) {
 		return compile(analyzer.text(), analyzer.splitting(), analyzer.words(), FulltextAnalysisSide.INDEX,
-			analyzer.context(), false, null, false, false, false, unstemmedStep);
+			analyzer.context(), false, null, false, false, false, unstemmedStep, false);
 	}
 
 	/**
@@ -401,7 +425,7 @@ public final class FulltextChainCompiler {
 		@Nullable List<StopWordPreparation> stopWords, boolean surfaceOnly, boolean captureIndex, boolean fragment
 	) {
 		return compile(text, splitting, words, side, context, keyword, stopWords, surfaceOnly, captureIndex, fragment,
-			-1);
+			-1, false);
 	}
 
 	/**
@@ -422,6 +446,7 @@ public final class FulltextChainCompiler {
 	 *                 {@link FulltextWordsAnalysisStepFactory#participatesInQueryFragment()}
 	 * @param unstemmedStep position in `words` of the step whose pass the chain replaces by the step's own surface
 	 *                      normalization after every step is created, prepared and placed; -1 replaces none
+	 * @param variantOrigin whether to carry diagnostic query variant origins through the chain
 	 * @return the owned compiled chain
 	 */
 	@Nonnull
@@ -430,7 +455,7 @@ public final class FulltextChainCompiler {
 		@Nonnull List<AnalysisStep> words, @Nonnull FulltextAnalysisSide side,
 		@Nonnull FulltextAnalysisContext context, boolean keyword,
 		@Nullable List<StopWordPreparation> stopWords, boolean surfaceOnly, boolean captureIndex, boolean fragment,
-		int unstemmedStep
+		int unstemmedStep, boolean variantOrigin
 	) {
 		final List<FulltextTextAnalysisOperation> textOperations = new ArrayList<>(text.size());
 		for (final AnalysisStep step : text) {
@@ -515,14 +540,30 @@ public final class FulltextChainCompiler {
 			final FulltextWordsAnalysisOperation stemming = wordOperations.get(unstemmedAt);
 			wordOperations.set(unstemmedAt, (stream, ignoredSide) -> stemming.wrapQuerySurface(stream));
 		}
-		return new CompiledChain(
-			textOperations.toArray(FulltextTextAnalysisOperation[]::new),
-			keyword ? KeywordTokenizer::new : tokenizer,
-			keyword ? new FulltextSplittingAnalysisOperation[0] :
-				splittingOperations.toArray(FulltextSplittingAnalysisOperation[]::new),
-			wordOperations.toArray(FulltextWordsAnalysisOperation[]::new),
-			side, captureIndex && captureAt < 0 ? wordOperations.size() : captureAt, captureNormalization
-		);
+		if (variantOrigin) {
+			// Use placement metadata already read by ordinary compilation. Diagnostics need no extra provider calls.
+			for (int i = 0; i < placedSteps.size(); i++) {
+				if (placedSteps.get(i).traits().contains(FulltextAnalysisTrait.STEMS)) {
+					captureAt = i;
+					captureNormalization = wordOperations.get(i);
+					break;
+				}
+			}
+		}
+		final FulltextTextAnalysisOperation[] chainText = textOperations.toArray(FulltextTextAnalysisOperation[]::new);
+		final FulltextTokenizerAnalysisOperation chainTokenizer = keyword ? KeywordTokenizer::new : tokenizer;
+		final FulltextSplittingAnalysisOperation[] chainSplitting = keyword
+			? new FulltextSplittingAnalysisOperation[0]
+			: splittingOperations.toArray(FulltextSplittingAnalysisOperation[]::new);
+		final FulltextWordsAnalysisOperation[] chainWords =
+			wordOperations.toArray(FulltextWordsAnalysisOperation[]::new);
+		final int chainCaptureAt = (captureIndex || variantOrigin) && captureAt < 0 ? wordOperations.size() : captureAt;
+		// only caller-owned diagnostic chains pay for closing a wrapped reader when their first use fails
+		return variantOrigin
+			? new DiagnosticChain(chainText, chainTokenizer, chainSplitting, chainWords, side, chainCaptureAt,
+				captureNormalization, true)
+			: new CompiledChain(chainText, chainTokenizer, chainSplitting, chainWords, side, chainCaptureAt,
+				captureNormalization);
 	}
 
 	/**
@@ -759,16 +800,20 @@ public final class FulltextChainCompiler {
 	 * The compiled chain: the operations of the phases that act on its side, asked for new Lucene objects per thread.
 	 * Unlike the built-in chains, it does not override `Analyzer#normalize`: a single term normalized through it comes
 	 * back unchanged.
+	 *
+	 * A production chain keeps Lucene's own call sequence and its cost, so a reader the text phase wrapped is not
+	 * closed when building the components fails on first use. Closing it costs one more reuse-slot lookup per call,
+	 * which only the caller-owned {@link DiagnosticChain} pays.
 	 */
-	private static final class CompiledChain extends Analyzer {
+	private static class CompiledChain extends Analyzer {
 		/**
 		 * The operations of the text phase, in execution order.
 		 */
-		@Nonnull private final FulltextTextAnalysisOperation[] text;
+		@Nonnull final FulltextTextAnalysisOperation[] text;
 		/**
 		 * The tokenizer.
 		 */
-		@Nonnull private final FulltextTokenizerAnalysisOperation tokenizer;
+		@Nonnull final FulltextTokenizerAnalysisOperation tokenizer;
 		/**
 		 * The further splitting steps, in execution order.
 		 */
@@ -776,18 +821,18 @@ public final class FulltextChainCompiler {
 		/**
 		 * The operations of the words phase, in execution order.
 		 */
-		@Nonnull private final FulltextWordsAnalysisOperation[] words;
+		@Nonnull final FulltextWordsAnalysisOperation[] words;
 		/**
 		 * The side the chain is built for.
 		 */
-		@Nonnull private final FulltextAnalysisSide side;
+		@Nonnull final FulltextAnalysisSide side;
 		/** Words-operation boundary at which to capture, or minus one for an ordinary chain. */
-		private final int captureAt;
+		final int captureAt;
 		/** Shared stemming normalization for captured lookup text, null for tail or ordinary chains. */
-		@Nullable private final FulltextWordsAnalysisOperation captureNormalization;
+		@Nullable final FulltextWordsAnalysisOperation captureNormalization;
 
 		/**
-		 * Creates the chain over checked operations.
+		 * Creates a production chain over checked operations, kept under Lucene's global reuse strategy.
 		 *
 		 * @param text      the operations of the text phase acting on `side`
 		 * @param tokenizer the tokenizer
@@ -814,31 +859,283 @@ public final class FulltextChainCompiler {
 			this.side = side;
 		}
 
+		/**
+		 * Creates a chain over checked operations that keeps its per-thread components under the given strategy.
+		 *
+		 * @param reuse     the strategy keeping the per-thread components
+		 * @param text      the operations of the text phase acting on `side`
+		 * @param tokenizer the tokenizer
+		 * @param splitting the further splitting steps
+		 * @param words     the operations of the words phase acting on `side`
+		 * @param side      the side the chain is built for
+		 * @param captureAt capture boundary, or minus one to disable capture
+		 * @param captureNormalization normalization embedded in the first stemming operation, or null
+		 */
+		CompiledChain(
+			@Nonnull ReuseStrategy reuse,
+			@Nonnull FulltextTextAnalysisOperation[] text,
+			@Nonnull FulltextTokenizerAnalysisOperation tokenizer,
+			@Nonnull FulltextSplittingAnalysisOperation[] splitting,
+			@Nonnull FulltextWordsAnalysisOperation[] words,
+			@Nonnull FulltextAnalysisSide side, int captureAt,
+			@Nullable FulltextWordsAnalysisOperation captureNormalization
+		) {
+			super(reuse);
+			this.captureAt = captureAt;
+			this.captureNormalization = captureNormalization;
+			this.text = text;
+			this.tokenizer = tokenizer;
+			this.splitting = splitting;
+			this.words = words;
+			this.side = side;
+		}
+
+		/**
+		 * Wraps the reader in the text operations, closing what they have wrapped so far when one of them fails.
+		 * @param fieldName Lucene field identifying the stream
+		 * @param reader analyzer input before text operations
+		 * @return wrapped reader for the tokenizer
+		 */
+		@Nonnull
 		@Override
-		protected Reader initReader(String fieldName, Reader reader) {
+		protected Reader initReader(@Nonnull String fieldName, @Nonnull Reader reader) {
 			Reader wrapped = reader;
-			for (final FulltextTextAnalysisOperation operation : this.text) {
-				wrapped = operation.wrap(wrapped, this.side);
+			try {
+				for (final FulltextTextAnalysisOperation operation : this.text) {
+					wrapped = operation.wrap(wrapped, this.side);
+				}
+				return wrapped;
+			} catch (RuntimeException | Error failure) {
+				IOUtils.closeWhileSuppressingExceptions(failure, wrapped);
+				throw failure;
+			}
+		}
+
+		/**
+		 * Builds the tokenizer and filters for this analyzer's reusable stream components, releasing the prefix if a
+		 * provider fails to wrap.
+		 * @param fieldName Lucene field identifying the stream
+		 * @return tokenizer and output stream
+		 */
+		@Nonnull
+		@Override
+		protected TokenStreamComponents createComponents(@Nonnull String fieldName) {
+			final Tokenizer source = this.tokenizer.createTokenizer();
+			TokenStream stream = source;
+			try {
+				for (final FulltextSplittingAnalysisOperation operation : this.splitting) {
+					stream = operation.wrap(stream);
+				}
+				for (int i = 0; i <= this.words.length; i++) {
+					if (i == this.captureAt) {
+						stream = new PreStemCaptureFilter(stream, this.captureNormalization);
+					}
+					if (i < this.words.length) {
+						stream = this.words[i].wrap(stream, this.side);
+					}
+				}
+				return new TokenStreamComponents(source, stream);
+			} catch (RuntimeException | Error failure) {
+				IOUtils.closeWhileSuppressingExceptions(failure, stream);
+				throw failure;
+			}
+		}
+	}
+
+	/**
+	 * A caller-owned query diagnostic chain over the operations of a {@link CompiledChain}. With a text phase, it
+	 * builds its first components while it still owns the wrapped reader, so a failing first use closes that reader.
+	 *
+	 * Compiled for query variant origin, it adds the origin attribute to its tokens, captures them at the first
+	 * stemming operation or at the tail when no operation stems, and owns an ordinary diagnostic chain over the same
+	 * prepared operations ({@link #variantBaseline}), which it closes with itself.
+	 */
+	private static final class DiagnosticChain extends CompiledChain {
+		/** A textful chain can publish its first components during reader initialization. */
+		private static final ReuseStrategy TEXT_REUSE = new ReuseStrategy() {
+			/**
+			 * Returns the same thread-local slot as the global reuse strategy.
+			 * @param analyzer analyzer owning the components
+			 * @param fieldName Lucene field
+			 * @return reusable components, or null on first use
+			 */
+			@Nullable
+			@Override
+			public TokenStreamComponents getReusableComponents(@Nonnull Analyzer analyzer, @Nonnull String fieldName) {
+				return (TokenStreamComponents) getStoredValue(analyzer);
+			}
+
+			/**
+			 * Stores the components once. Lucene repeats publication on the first-use call.
+			 * @param analyzer analyzer owning the components
+			 * @param fieldName Lucene field
+			 * @param components components to publish
+			 */
+			@Override
+			public void setReusableComponents(
+				@Nonnull Analyzer analyzer, @Nonnull String fieldName, @Nonnull TokenStreamComponents components
+			) {
+				if (getStoredValue(analyzer) != components) {
+					setStoredValue(analyzer, components);
+				}
+			}
+		};
+		/** Whether the capture boundary observes query variant origin. */
+		private final boolean variantOrigin;
+		/** Ordinary analysis using the same prepared operations, owned only by a variant-origin chain. */
+		@Nullable private final DiagnosticChain variantBaseline;
+
+		/**
+		 * Creates the diagnostic chain over checked operations.
+		 *
+		 * @param text      the operations of the text phase acting on `side`
+		 * @param tokenizer the tokenizer
+		 * @param splitting the further splitting steps
+		 * @param words     the operations of the words phase acting on `side`
+		 * @param side      the side the chain is built for
+		 * @param captureAt capture boundary, or minus one to disable capture
+		 * @param captureNormalization normalization embedded in the first stemming operation, or null
+		 * @param variantOrigin whether to install the diagnostic attribute and capture filter; false builds the
+		 *                      ordinary companion
+		 */
+		DiagnosticChain(
+			@Nonnull FulltextTextAnalysisOperation[] text,
+			@Nonnull FulltextTokenizerAnalysisOperation tokenizer,
+			@Nonnull FulltextSplittingAnalysisOperation[] splitting,
+			@Nonnull FulltextWordsAnalysisOperation[] words,
+			@Nonnull FulltextAnalysisSide side, int captureAt,
+			@Nullable FulltextWordsAnalysisOperation captureNormalization, boolean variantOrigin
+		) {
+			super(text.length == 0 ? GLOBAL_REUSE_STRATEGY : TEXT_REUSE, text, tokenizer, splitting, words, side,
+				captureAt, captureNormalization);
+			this.variantOrigin = variantOrigin;
+			this.variantBaseline = variantOrigin
+				? new DiagnosticChain(text, tokenizer, splitting, words, side, -1, null, false) : null;
+		}
+
+		/**
+		 * Wraps the reader and prepares first-use components while still owning that reader.
+		 * @param fieldName Lucene field identifying the stream
+		 * @param reader analyzer input before text operations
+		 * @return wrapped reader for the tokenizer
+		 */
+		@Nonnull
+		@Override
+		protected Reader initReader(@Nonnull String fieldName, @Nonnull Reader reader) {
+			final Reader wrapped = super.initReader(fieldName, reader);
+			if (this.text.length != 0) {
+				try {
+					final ReuseStrategy reuse = getReuseStrategy();
+					if (reuse.getReusableComponents(this, fieldName) == null) {
+						// Lucene normally builds components after this method has relinquished the wrapped reader.
+						final TokenStreamComponents components = buildComponents(fieldName);
+						try {
+							reuse.setReusableComponents(this, fieldName, components);
+						} catch (RuntimeException | Error failure) {
+							IOUtils.closeWhileSuppressingExceptions(failure, components.getTokenStream());
+							throw failure;
+						}
+					}
+				} catch (RuntimeException | Error failure) {
+					IOUtils.closeWhileSuppressingExceptions(failure, wrapped);
+					throw failure;
+				}
 			}
 			return wrapped;
 		}
 
+		/**
+		 * Returns the components prepared by reader initialization, or builds them for a chain without a text phase.
+		 * @param fieldName Lucene field identifying the stream
+		 * @return tokenizer and output stream
+		 */
+		@Nonnull
 		@Override
-		protected TokenStreamComponents createComponents(String fieldName) {
-			final Tokenizer source = this.tokenizer.createTokenizer();
+		protected TokenStreamComponents createComponents(@Nonnull String fieldName) {
+			if (this.text.length != 0) {
+				final TokenStreamComponents prepared = getReuseStrategy().getReusableComponents(this, fieldName);
+				if (prepared != null) {
+					return prepared;
+				}
+			}
+			return buildComponents(fieldName);
+		}
+
+		/**
+		 * Builds the origin-tracking chain, or the ordinary one for the companion.
+		 * @param fieldName Lucene field identifying the stream
+		 * @return tokenizer and output stream
+		 */
+		@Nonnull
+		private TokenStreamComponents buildComponents(@Nonnull String fieldName) {
+			return this.variantOrigin
+				? createVariantOriginComponents(this.tokenizer.createTokenizer())
+				: super.createComponents(fieldName);
+		}
+
+		/** Releases the ordinary companion along with its diagnostic chain. */
+		@Override
+		public void close() {
+			try {
+				super.close();
+			} finally {
+				if (this.variantBaseline != null) {
+					this.variantBaseline.close();
+				}
+			}
+		}
+		/**
+		 * Constructs the diagnostic keyword chain and releases partial streams if an operation fails to wrap.
+		 * @param source keyword tokenizer of this chain
+		 * @return tokenizer and output stream
+		 */
+		@Nonnull
+		private TokenStreamComponents createVariantOriginComponents(@Nonnull Tokenizer source) {
 			TokenStream stream = source;
-			for (final FulltextSplittingAnalysisOperation operation : this.splitting) {
-				stream = operation.wrap(stream);
-			}
-			for (int i = 0; i <= this.words.length; i++) {
-				if (i == this.captureAt) {
-					stream = new PreStemCaptureFilter(stream, this.captureNormalization);
+			VariantOriginCaptureFilter capture = null;
+			try {
+				final FulltextVariantOriginAttributeImpl origin =
+					new FulltextVariantOriginAttributeImpl(this.captureNormalization != null);
+				source.addAttributeImpl(origin);
+				for (int i = 0; i <= this.words.length; i++) {
+					if (i == this.captureAt && source.hasAttribute(FulltextVariantOriginAttribute.class)) {
+						capture = new VariantOriginCaptureFilter(stream, this.captureNormalization, origin);
+						stream = capture;
+					}
+					if (i < this.words.length) {
+						stream = this.words[i].wrap(stream, this.side);
+						if (source.hasAttribute(FulltextVariantOriginAttribute.class) &&
+							stream.getAttribute(FulltextVariantOriginAttribute.class) != origin) {
+							detachOrigin(source, origin);
+						}
+					}
 				}
-				if (i < this.words.length) {
-					stream = this.words[i].wrap(stream, this.side);
+				if (capture != null && source.hasAttribute(FulltextVariantOriginAttribute.class) &&
+					this.captureAt + 1 < this.words.length) {
+					capture.lookupNormalization = VariantLookupNormalizer.create(this.words, this.captureAt + 1);
 				}
+				return new TokenStreamComponents(source, stream);
+			} catch (RuntimeException | Error failure) {
+				IOUtils.closeWhileSuppressingExceptions(failure, stream);
+				throw failure;
 			}
-			return new TokenStreamComponents(source, stream);
+		}
+
+		/**
+		 * Removes diagnostic state before an independent destination receives an upstream captured state.
+		 * Retains the exact attribute implementations already referenced by the tokenizer and filters.
+		 * @param source upstream attribute source shared by the diagnostic filters
+		 * @param origin diagnostic implementation to omit
+		 */
+		private static void detachOrigin(@Nonnull Tokenizer source, @Nonnull FulltextVariantOriginAttributeImpl origin) {
+			final List<AttributeImpl> attributes = new ArrayList<>();
+			source.getAttributeImplsIterator().forEachRemaining(attribute -> {
+				if (attribute != origin) {
+					attributes.add(attribute);
+				}
+			});
+			source.removeAllAttributes();
+			attributes.forEach(source::addAttributeImpl);
 		}
 	}
 
@@ -879,6 +1176,142 @@ public final class FulltextChainCompiler {
 		@Override
 		public void close() throws IOException {
 			IOUtils.close(this.input, this.normalization);
+		}
+	}
+
+	/** Copies query lookup characters into passive diagnostic state at the stemming boundary or the chain tail. */
+	private static final class VariantOriginCaptureFilter extends TokenFilter {
+		/** Current token characters. */
+		@Nonnull private final CharTermAttribute term = addAttribute(CharTermAttribute.class);
+		/** Query origin state shared with downstream operations. */
+		@Nonnull private final FulltextVariantOriginAttribute origin;
+		/** Private normalization stream, absent for a tail capture. */
+		@Nullable private final SurfaceNormalizer normalization;
+		/** Unstemmed comparison through the actual query words steps following stemming. */
+		@Nullable private VariantLookupNormalizer lookupNormalization;
+		/** Scratch destination for the normalization hook, never registered on the token stream. */
+		@Nonnull private final FulltextPreStemAttributeImpl normalized = new FulltextPreStemAttributeImpl();
+
+		/**
+		 * Observes the same boundary and lookup normalization as the surface chain.
+		 * @param input the unchanged query stream at the capture boundary
+		 * @param operation the stemmer providing lookup normalization, null for a tail capture
+		 * @param origin the diagnostic state shared by operations using the same attribute source
+		 */
+		private VariantOriginCaptureFilter(
+			@Nonnull TokenStream input, @Nullable FulltextWordsAnalysisOperation operation,
+			@Nonnull FulltextVariantOriginAttribute origin
+		) {
+			super(input);
+			this.origin = origin;
+			this.normalization = operation == null ? null : new SurfaceNormalizer(operation);
+		}
+
+		/**
+		 * Captures the current query token without modifying other attributes.
+		 * @return whether the input supplied a token
+		 * @throws IOException when reading or normalizing the token fails
+		 */
+		@Override
+		public boolean incrementToken() throws IOException {
+			if (!this.input.incrementToken()) {
+				return false;
+			}
+			if (hasAttribute(FulltextVariantOriginAttribute.class)) {
+				if (this.normalization == null) {
+					this.origin.capture(this.term);
+				} else {
+					this.normalization.capture(this.term.buffer(), this.term.length(), this.normalized);
+					this.origin.capture(this.lookupNormalization == null || this.normalized.isEmpty()
+						? this.normalized : this.lookupNormalization.normalize(this.normalized));
+				}
+			}
+			return true;
+		}
+
+		/** Releases the input and both independent normalization streams. */
+		@Override
+		public void close() throws IOException {
+			IOUtils.close(this.input, this.normalization, this.lookupNormalization);
+		}
+	}
+
+	/** Prepares the unstemmed input in the final lookup space on a private stream of downstream operations. */
+	private static final class VariantLookupNormalizer implements Closeable {
+		/** Input that supplies one observed stemmer input. */
+		@Nonnull private final SurfaceNormalizationInput input;
+		/** Query suffix built on the independent input. */
+		@Nonnull private final TokenStream output;
+		/** Current term in lookup space, if the suffix exposes it. */
+		@Nullable private final CharTermAttribute term;
+		/** Optional token type used to exclude synonym emissions from the comparison. */
+		@Nullable private final TypeAttribute type;
+
+		/**
+		 * Builds the query suffix on a scratch stream. The typed driver discards diagnostic evidence on failure.
+		 * @param words all compiled words operations
+		 * @param start index of the first operation after the stemmer
+		 * @return a normalizer owning the auxiliary stream
+		 */
+		@Nonnull
+		private static VariantLookupNormalizer create(@Nonnull FulltextWordsAnalysisOperation[] words, int start) {
+			final SurfaceNormalizationInput input = new SurfaceNormalizationInput();
+			TokenStream stream = input;
+			try {
+				for (int i = start; i < words.length; i++) {
+					stream = words[i].wrap(stream, FulltextAnalysisSide.QUERY);
+				}
+				return new VariantLookupNormalizer(input, stream);
+			} catch (RuntimeException | Error failure) {
+				IOUtils.closeWhileSuppressingExceptions(failure, stream);
+				throw failure;
+			}
+		}
+
+		/**
+		 * Owns an auxiliary query suffix.
+		 * @param input single-token input
+		 * @param output end of the auxiliary query suffix
+		 */
+		private VariantLookupNormalizer(
+			@Nonnull SurfaceNormalizationInput input, @Nonnull TokenStream output
+		) {
+			this.input = input;
+			this.output = output;
+			this.term = output.getAttribute(CharTermAttribute.class);
+			this.type = output.getAttribute(TypeAttribute.class);
+		}
+
+		/**
+		 * Applies the same downstream operations to the normalized, unstemmed text.
+		 * @param preStem input in the stemmer's normalized space
+		 * @return the sole ordinary lookup term, or empty when no unique comparison is available
+		 * @throws IOException when the auxiliary stream fails
+		 */
+		@Nonnull
+		private String normalize(@Nonnull CharSequence preStem) throws IOException {
+			if (this.term == null) {
+				return "";
+			}
+			this.output.reset();
+			this.input.setToken(preStem);
+			String value = "";
+			int count = 0;
+			while (this.output.incrementToken()) {
+				if (this.type == null || !SynonymGraphFilter.TYPE_SYNONYM.equals(this.type.type())) {
+					if (++count == 1) {
+						value = this.term.toString();
+					}
+				}
+			}
+			this.output.end();
+			return count == 1 ? value : "";
+		}
+
+		/** Releases the auxiliary query suffix. */
+		@Override
+		public void close() throws IOException {
+			this.output.close();
 		}
 	}
 
@@ -953,6 +1386,16 @@ public final class FulltextChainCompiler {
 		private void setToken(@Nonnull char[] source, int length) {
 			clearAttributes();
 			this.term.copyBuffer(source, 0, length);
+			this.pending = true;
+		}
+
+		/**
+		 * Prepares one diagnostic lookup input after resetting the stream.
+		 * @param input normalized unstemmed characters
+		 */
+		private void setToken(@Nonnull CharSequence input) {
+			clearAttributes();
+			this.term.append(input);
 			this.pending = true;
 		}
 

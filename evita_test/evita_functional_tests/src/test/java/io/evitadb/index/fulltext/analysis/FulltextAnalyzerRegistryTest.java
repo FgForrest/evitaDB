@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 
 import java.lang.reflect.Field;
 import java.util.List;
@@ -248,7 +249,7 @@ class FulltextAnalyzerRegistryTest {
 		@DisplayName("should close every chain built before a failing compilation step and stay usable")
 		void shouldCloseBuiltChainsWhenCompilationFails() throws Exception {
 			final List<Analyzer> observed = new CopyOnWriteArrayList<>();
-			try (final FulltextAnalyzerRegistry registry = recordingRegistry(observed, true)) {
+			try (final FulltextAnalyzerRegistry registry = recordingRegistry(observed, "compileSurfaceChain")) {
 				final RuntimeException failure = assertThrows(RuntimeException.class,
 					() -> registry.getCompiledAnalyzer(TEXT_PHASE_SCHEMA, "joined", Locale.ENGLISH));
 				assertInstanceOf(IllegalStateException.class,
@@ -270,7 +271,7 @@ class FulltextAnalyzerRegistryTest {
 		@DisplayName("should close every distinct chain exactly once, with and without a query text phase")
 		void shouldCloseEveryDistinctChainOnce() throws Exception {
 			final List<Analyzer> observed = new CopyOnWriteArrayList<>();
-			try (final FulltextAnalyzerRegistry registry = recordingRegistry(observed, false)) {
+			try (final FulltextAnalyzerRegistry registry = recordingRegistry(observed, null)) {
 				final CompiledFulltextAnalyzer joined =
 					registry.getCompiledAnalyzer(TEXT_PHASE_SCHEMA, "joined", Locale.ENGLISH);
 				final CompiledFulltextAnalyzer plain =
@@ -287,6 +288,118 @@ class FulltextAnalyzerRegistryTest {
 					verify(analyzer, times(1)).close();
 				}
 			}
+		}
+	}
+
+	/** Exercises caller-owned diagnostic compilation through the real registry. */
+	@Nested
+	@DisplayName("Query variants")
+	class QueryVariants {
+		/** Diagnostic chains are separate from cached chains and share within a holder only without query text. */
+		@Test
+		@DisplayName("Compiles fresh owned chains and leaves the cache usable after closing them")
+		void shouldCompileOwnedChainsWithoutTouchingCacheWhenQueryVariantsAreRequested()
+			throws ReflectiveOperationException {
+			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
+				for (final String name : List.of("plain", "joined")) {
+					final CompiledFulltextAnalyzer cached =
+						registry.getCompiledAnalyzer(TEXT_PHASE_SCHEMA, name, Locale.ENGLISH);
+					try (
+						final FulltextQueryVariants holder =
+							registry.compileQueryVariants(TEXT_PHASE_SCHEMA, name, Locale.ENGLISH);
+						final FulltextQueryVariants other =
+							registry.compileQueryVariants(TEXT_PHASE_SCHEMA, name, Locale.ENGLISH)
+					) {
+						final FulltextAnalyzer word = chain(holder, "word");
+						final FulltextAnalyzer textSplit = chain(holder, "textSplitWord");
+						assertNotSame(cached.word(), word);
+						assertNotSame(cached.textSplitWord(), textSplit);
+						assertNotSame(chain(other, "word"), word);
+						if (name.equals("plain")) {
+							assertSame(word, textSplit);
+						} else {
+							assertNotSame(word, textSplit);
+						}
+					}
+					assertSame(cached, registry.getCompiledAnalyzer(TEXT_PHASE_SCHEMA, name, Locale.ENGLISH));
+					assertFalse(collectTerms(cached.word(), "coats").isEmpty());
+					assertFalse(collectTerms(cached.textSplitWord(), "coats").isEmpty());
+				}
+			}
+		}
+
+		/** A closed registry refuses to compile diagnostic chains. */
+		@Test
+		@DisplayName("Refuses diagnostic compilation after registry close")
+		void shouldRefuseQueryVariantsWhenRegistryIsClosed() {
+			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
+				registry.close();
+				assertThrows(EvitaInvalidUsageException.class,
+					() -> registry.compileQueryVariants(TEXT_PHASE_SCHEMA, "plain", Locale.ENGLISH));
+			}
+		}
+
+		/** An analyzer the schema does not declare is a usage error that leaves the registry working. */
+		@Test
+		@DisplayName("Refuses diagnostic compilation of an undeclared analyzer and stays usable")
+		void shouldRejectQueryVariantsWhenAnalyzerIsUnknown() {
+			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
+				assertThrows(EvitaInvalidUsageException.class,
+					() -> registry.compileQueryVariants(TEXT_PHASE_SCHEMA, "missing", Locale.ENGLISH));
+
+				try (final FulltextQueryVariants variants =
+					registry.compileQueryVariants(TEXT_PHASE_SCHEMA, "plain", Locale.ENGLISH)) {
+					assertEquals(
+						List.of(new FulltextQueryVariant("coats", FulltextVariantOrigin.WORD, null, List.of())),
+						variants.ofWord(new String[]{"Coats"}, false)
+					);
+				}
+			}
+		}
+
+		/** The holder releases its chains on the first close, tolerates another close and refuses later use. */
+		@Test
+		@DisplayName("Tolerates a repeated close and refuses labelling afterwards, with and without query text")
+		void shouldRefuseLabellingWhenVariantsHolderIsClosed() {
+			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
+				for (final String name : List.of("plain", "joined")) {
+					final FulltextQueryVariants holder =
+						registry.compileQueryVariants(TEXT_PHASE_SCHEMA, name, Locale.ENGLISH);
+
+					holder.close();
+					holder.close();
+
+					for (final boolean textSplit : new boolean[]{false, true}) {
+						final EvitaInvalidUsageException failure = assertThrows(EvitaInvalidUsageException.class,
+							() -> holder.ofWord(new String[]{"coats"}, textSplit));
+						assertTrue(failure.getMessage().contains("already been closed"), failure.getMessage());
+					}
+				}
+			}
+		}
+
+		/** A failure compiling the text-split chain must not leak the raw-input chain compiled before it. */
+		@Test
+		@DisplayName("Closes the raw-input chain when the text-split chain fails to compile")
+		void shouldCloseRawChainWhenTextSplitChainFailsToCompile() throws Exception {
+			final List<Analyzer> observed = new CopyOnWriteArrayList<>();
+			try (final FulltextAnalyzerRegistry registry =
+				recordingRegistry(observed, "compileVariantOriginWordChain")) {
+				assertThrows(IllegalStateException.class,
+					() -> registry.compileQueryVariants(TEXT_PHASE_SCHEMA, "joined", Locale.ENGLISH));
+
+				assertEquals(1, observed.size(), "Only the raw-input chain was compiled");
+				verify(observed.get(0), times(1)).close();
+			}
+		}
+
+		/** Reads an owned chain to compare its identity without adding a production accessor. */
+		@Nonnull
+		private FulltextAnalyzer chain(@Nonnull FulltextQueryVariants holder, @Nonnull String name)
+			throws ReflectiveOperationException {
+			final Field field = FulltextQueryVariants.class.getDeclaredField(name);
+			field.setAccessible(true);
+			return (FulltextAnalyzer) field.get(holder);
 		}
 	}
 
@@ -319,21 +432,22 @@ class FulltextAnalyzerRegistryTest {
 	}
 
 	/**
-	 * Observes every chain a real compiler builds, optionally failing the text-split surface chain - the last one a
-	 * profile with a query text phase compiles.
+	 * Observes every chain a real compiler builds, optionally failing the text-split call of one compiler method -
+	 * among the cached chains, the text-split surface chain is the last one a profile with a query text phase
+	 * compiles.
 	 */
 	@Nonnull
 	private static FulltextAnalyzerRegistry recordingRegistry(
-		@Nonnull List<Analyzer> observed, boolean failTextSplitSurface
+		@Nonnull List<Analyzer> observed, @Nullable String failingTextSplitMethod
 	) throws Exception {
 		final AnalysisStepRegistry steps = new AnalysisStepRegistry();
 		final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(steps);
 		final FulltextChainCompiler compiler = mock(FulltextChainCompiler.class, withSettings()
 			.spiedInstance(new FulltextChainCompiler(steps))
 			.defaultAnswer(invocation -> {
-				if (failTextSplitSurface && invocation.getMethod().getName().equals("compileSurfaceChain") &&
+				if (invocation.getMethod().getName().equals(failingTextSplitMethod) &&
 					Boolean.TRUE.equals(invocation.getArgument(1))) {
-					throw new IllegalStateException("The text-split surface chain fails to compile.");
+					throw new IllegalStateException("The text-split chain fails to compile.");
 				}
 				final Object result = invocation.callRealMethod();
 				// a public overload calling another one returns the chain the inner call already observed

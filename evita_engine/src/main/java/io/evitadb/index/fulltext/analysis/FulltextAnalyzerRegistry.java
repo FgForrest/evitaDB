@@ -276,6 +276,41 @@ public class FulltextAnalyzerRegistry implements Closeable {
 	}
 
 	/**
+	 * Compiles caller-owned query chains that track where analyzed variants came from. The result owns the word chain
+	 * for raw input and, when the analyzer has query text steps, a second one for input that already passed them;
+	 * closing the result releases both. If compiling the second chain fails, the first is closed before the failure
+	 * propagates. The caller should compile once per query preparation and close the holder after use. The registry
+	 * does not retain or publish these chains.
+	 *
+	 * @param schema the current catalog schema
+	 * @param analyzer the analyzer name
+	 * @param locale the locale of the query analysis group
+	 * @return the diagnostic chains owned by the caller
+	 * @throws EvitaInvalidUsageException when the registry is closed or the analyzer definition is invalid
+	 */
+	@Nonnull
+	public FulltextQueryVariants compileQueryVariants(
+		@Nonnull CatalogSchemaContract schema, @Nonnull String analyzer, @Nonnull Locale locale
+	) {
+		assertNotClosed();
+		final ResolvedFulltextAnalyzer resolved = ResolvedFulltextAnalyzer.resolve(schema, analyzer, locale);
+		final List<AnalysisStep> queryText = this.compiler.queryText(resolved);
+		final FulltextAnalyzer word = new FulltextAnalyzer(
+			resolved.analyzer(), this.compiler.compileVariantOriginWordChain(resolved, false)
+		);
+		try {
+			final FulltextAnalyzer textSplitWord = queryText.isEmpty() ? word : new FulltextAnalyzer(
+				resolved.analyzer(), this.compiler.compileVariantOriginWordChain(resolved, true)
+			);
+			return new FulltextQueryVariants(word, textSplitWord);
+		} catch (RuntimeException | Error failure) {
+			try (word) {
+				throw failure;
+			}
+		}
+	}
+
+	/**
 	 * Compiles all chains of a content cache miss, releasing partially built chains on failure.
 	 *
 	 * @param resolved the complete content and locale of the definition
