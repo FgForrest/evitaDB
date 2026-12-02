@@ -32,6 +32,8 @@ import java.util.List;
 import java.util.concurrent.Flow.Subscriber;
 import java.util.concurrent.Flow.Subscription;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Predicate;
 
 /**
@@ -52,22 +54,35 @@ final class AwaitableCaptureSubscriber<T extends ChangeCapture> implements Subsc
 	 */
 	private final long initialDemand;
 	/**
-	 * Captures received so far, in delivery order. Guarded by this instance's monitor.
+	 * Guards the received captures and the terminal state.
+	 */
+	private final ReentrantLock lock = new ReentrantLock();
+	/**
+	 * Signalled on every state change, so that {@link #awaitUntil} re-evaluates its condition.
+	 */
+	private final Condition stateChanged = this.lock.newCondition();
+	/**
+	 * Captures received so far, in delivery order. Guarded by {@link #lock}.
 	 */
 	private final List<T> items = new ArrayList<>(64);
 	/**
-	 * The error the publisher terminated the stream with, if any. Guarded by this instance's monitor.
+	 * The error the publisher terminated the stream with, if any. Guarded by {@link #lock}.
 	 */
 	@Nullable private Throwable error;
 	/**
-	 * Whether the publisher completed the stream. Guarded by this instance's monitor.
+	 * Whether the publisher completed the stream. Guarded by {@link #lock}.
 	 */
 	private boolean completed;
+	/**
+	 * The subscription handed over by the publisher, kept so that a test can raise the demand later.
+	 */
+	@Nullable private volatile Subscription subscription;
 
 	/**
-	 * Creates a subscriber that requests the given number of captures once subscribed and nothing more.
+	 * Creates a subscriber that requests the given number of captures once subscribed and nothing more unless the test
+	 * calls {@link #request(long)}.
 	 *
-	 * @param initialDemand the number of captures to request, `Long.MAX_VALUE` for an unbounded demand
+	 * @param initialDemand the number of captures to request, `Long.MAX_VALUE` for an unbounded demand, zero for none
 	 */
 	AwaitableCaptureSubscriber(long initialDemand) {
 		this.initialDemand = initialDemand;
@@ -86,25 +101,58 @@ final class AwaitableCaptureSubscriber<T extends ChangeCapture> implements Subsc
 
 	@Override
 	public void onSubscribe(@Nonnull Subscription subscription) {
-		subscription.request(this.initialDemand);
+		this.subscription = subscription;
+		// a non-positive request is a protocol violation the publisher answers with `onError`
+		if (this.initialDemand > 0L) {
+			subscription.request(this.initialDemand);
+		}
+	}
+
+	/**
+	 * Raises the demand by the passed number of captures. The publisher may deliver them on the calling thread before
+	 * this method returns.
+	 *
+	 * @param demand the number of further captures to request, positive
+	 */
+	void request(long demand) {
+		final Subscription theSubscription = this.subscription;
+		if (theSubscription == null) {
+			throw new AssertionError("The publisher has not handed over the subscription yet.");
+		}
+		theSubscription.request(demand);
 	}
 
 	@Override
-	public synchronized void onNext(@Nonnull T item) {
-		this.items.add(item);
-		notifyAll();
+	public void onNext(@Nonnull T item) {
+		this.lock.lock();
+		try {
+			this.items.add(item);
+			this.stateChanged.signalAll();
+		} finally {
+			this.lock.unlock();
+		}
 	}
 
 	@Override
-	public synchronized void onError(@Nonnull Throwable throwable) {
-		this.error = throwable;
-		notifyAll();
+	public void onError(@Nonnull Throwable throwable) {
+		this.lock.lock();
+		try {
+			this.error = throwable;
+			this.stateChanged.signalAll();
+		} finally {
+			this.lock.unlock();
+		}
 	}
 
 	@Override
-	public synchronized void onComplete() {
-		this.completed = true;
-		notifyAll();
+	public void onComplete() {
+		this.lock.lock();
+		try {
+			this.completed = true;
+			this.stateChanged.signalAll();
+		} finally {
+			this.lock.unlock();
+		}
 	}
 
 	/**
@@ -113,8 +161,13 @@ final class AwaitableCaptureSubscriber<T extends ChangeCapture> implements Subsc
 	 * @return the received captures in delivery order
 	 */
 	@Nonnull
-	synchronized List<T> getItems() {
-		return new ArrayList<>(this.items);
+	List<T> getItems() {
+		this.lock.lock();
+		try {
+			return new ArrayList<>(this.items);
+		} finally {
+			this.lock.unlock();
+		}
 	}
 
 	/**
@@ -123,8 +176,13 @@ final class AwaitableCaptureSubscriber<T extends ChangeCapture> implements Subsc
 	 * @return the error, or `null` when the stream has not failed
 	 */
 	@Nullable
-	synchronized Throwable getError() {
-		return this.error;
+	Throwable getError() {
+		this.lock.lock();
+		try {
+			return this.error;
+		} finally {
+			this.lock.unlock();
+		}
 	}
 
 	/**
@@ -132,8 +190,13 @@ final class AwaitableCaptureSubscriber<T extends ChangeCapture> implements Subsc
 	 *
 	 * @return true when `onComplete` was received
 	 */
-	synchronized boolean isCompleted() {
-		return this.completed;
+	boolean isCompleted() {
+		this.lock.lock();
+		try {
+			return this.completed;
+		} finally {
+			this.lock.unlock();
+		}
 	}
 
 	/**
@@ -145,20 +208,21 @@ final class AwaitableCaptureSubscriber<T extends ChangeCapture> implements Subsc
 	 * @return true when the condition holds on return
 	 * @throws InterruptedException when the waiting thread is interrupted
 	 */
-	synchronized boolean awaitUntil(
+	boolean awaitUntil(
 		@Nonnull Predicate<List<T>> condition,
 		long timeout,
 		@Nonnull TimeUnit unit
 	) throws InterruptedException {
-		final long deadline = System.nanoTime() + unit.toNanos(timeout);
-		while (!condition.test(this.items) && this.error == null && !this.completed) {
-			final long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
-			if (remainingMillis <= 0L) {
-				break;
+		this.lock.lock();
+		try {
+			long remainingNanos = unit.toNanos(timeout);
+			while (!condition.test(this.items) && this.error == null && !this.completed && remainingNanos > 0L) {
+				remainingNanos = this.stateChanged.awaitNanos(remainingNanos);
 			}
-			wait(remainingMillis);
+			return condition.test(this.items);
+		} finally {
+			this.lock.unlock();
 		}
-		return condition.test(this.items);
 	}
 
 }

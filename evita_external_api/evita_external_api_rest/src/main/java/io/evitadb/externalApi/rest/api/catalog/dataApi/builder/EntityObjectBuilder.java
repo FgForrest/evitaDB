@@ -656,13 +656,13 @@ public class EntityObjectBuilder {
 		final OpenApiObject attributesObject;
 		if (localized) {
 			attributesObject = buildLocalizedAttributesObject(
-				entitySchema.getAttributes().values(),
+				referenceSchema.getAttributes().values(),
 				entitySchema, referenceSchema
 			);
 		} else {
 			attributesObject = buildNonLocalizedAttributesObject(
 				entitySchema,
-				entitySchema.getAttributes().values(),
+				referenceSchema.getAttributes().values(),
 				entitySchema, referenceSchema
 			);
 		}
