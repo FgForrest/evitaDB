@@ -57,10 +57,13 @@ class ChangeCaptureRingBuffer<T extends ChangeCapture> extends RingBuffer<T, Wal
 	/**
 	 * Constructs a new ring buffer with the specified initial state and size.
 	 *
+	 * @param catalogName the catalog name for metrics, or `null` for a system-wide buffer
 	 * @param effectiveStartCatalogVersion the catalog version of the oldest capture that will be stored in the buffer
 	 * @param effectiveStartIndex the index of the oldest capture that will be stored in the buffer
 	 * @param effectiveLastCatalogVersion the latest catalog version that is visible in indexes
-	 * @param bufferSize the size of the ring buffer (maximum number of captures that can be stored)
+	 * @param bufferSize the maximum number of captures that can be stored, at least 2
+	 * @param type the class of the captures, used to create a properly typed array
+	 * @throws io.evitadb.exception.GenericEvitaInternalError if the capacity is below the minimum
 	 */
 	public ChangeCaptureRingBuffer(
 		@Nullable final String catalogName,

@@ -26,6 +26,7 @@ package io.evitadb.core.transaction.conflict;
 import io.evitadb.api.requestResponse.mutation.conflict.EntityConflictKey;
 import io.evitadb.core.buffer.RingBuffer.OutsideScopeException;
 import io.evitadb.core.transaction.conflict.ConflictRingBuffer.CatalogVersionIndex;
+import io.evitadb.exception.GenericEvitaInternalError;
 import jdk.jfr.Recording;
 import jdk.jfr.consumer.RecordedEvent;
 import jdk.jfr.consumer.RecordingFile;
@@ -95,6 +96,42 @@ class ConflictRingBufferTest {
 	 * Name of the JFR event a ring buffer emits its traffic counters and occupancy gauges in.
 	 */
 	private static final String RING_BUFFER_STATISTICS_EVENT = "io.evitadb.system.RingBufferStatistics";
+
+	/**
+	 * Tests the capacity required to advance the oldest-element boundary on eviction.
+	 */
+	@Nested
+	@DisplayName("Construction")
+	class Construction {
+
+		/**
+		 * Verifies that a single-slot buffer fails the capacity premise.
+		 */
+		@Test
+		@DisplayName("rejects a single-slot buffer")
+		void shouldRejectSingleSlotBuffer() {
+			final GenericEvitaInternalError exception = assertThrows(
+				GenericEvitaInternalError.class,
+				() -> new ConflictRingBuffer(CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 1)
+			);
+			assertEquals(
+				"Ring buffer capacity must be at least 2 because eviction reads the next slot as the " +
+					"new oldest element.",
+				exception.getMessage()
+			);
+		}
+
+		/**
+		 * Verifies that the buffer accepts the minimum capacity.
+		 */
+		@Test
+		@DisplayName("accepts a two-slot buffer")
+		void shouldAcceptTwoSlotBuffer() {
+			assertDoesNotThrow(
+				() -> new ConflictRingBuffer(CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2)
+			);
+		}
+	}
 
 	@Nested
 	@DisplayName("Scanning since a watermark version")

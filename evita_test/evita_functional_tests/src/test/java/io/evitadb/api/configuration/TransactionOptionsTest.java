@@ -26,10 +26,14 @@ package io.evitadb.api.configuration;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.mutation.conflict.GranularConflictPolicy;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import javax.annotation.Nonnull;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
@@ -50,6 +54,80 @@ import static io.evitadb.test.TestTags.TRANSACTION;
 @Tag(MANAGEMENT)
 @Tag(TRANSACTION)
 class TransactionOptionsTest {
+
+	/**
+	 * Exercises the conflict ring buffer size through both construction paths.
+	 */
+	@Nested
+	@DisplayName("Conflict ring buffer size")
+	class CapacityValidationTest {
+
+		/**
+		 * Verifies that the canonical constructor rejects values below the minimum.
+		 *
+		 * @param capacity the rejected capacity
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {1, 0, -1})
+		@DisplayName("rejects an undersized value in the canonical constructor")
+		void shouldRejectUndersizedCapacityInConstructor(int capacity) {
+			final EvitaInvalidUsageException exception = assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> optionsWithCapacity(capacity)
+			);
+			assertEquals("conflictRingBufferSize must be at least 2, got " + capacity + ".", exception.getMessage());
+		}
+
+		/**
+		 * Verifies that the builder rejects values below the minimum.
+		 *
+		 * @param capacity the rejected capacity
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = {1, 0, -1})
+		@DisplayName("rejects an undersized value when building")
+		void shouldRejectUndersizedCapacityWhenBuilding(int capacity) {
+			final EvitaInvalidUsageException exception = assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> TransactionOptions.builder().conflictRingBufferSize(capacity).build()
+			);
+			assertEquals("conflictRingBufferSize must be at least 2, got " + capacity + ".", exception.getMessage());
+		}
+
+		/**
+		 * Verifies that both construction paths accept the minimum capacity.
+		 */
+		@Test
+		@DisplayName("accepts the minimum capacity in the constructor and builder")
+		void shouldAcceptMinimumCapacity() {
+			assertEquals(2, optionsWithCapacity(2).conflictRingBufferSize());
+			assertEquals(2, TransactionOptions.builder().conflictRingBufferSize(2).build().conflictRingBufferSize());
+		}
+
+		/**
+		 * Creates options with the given capacity and default values for the other settings.
+		 *
+		 * @param capacity the capacity to pass to the canonical constructor
+		 * @return the configured options
+		 * @throws EvitaInvalidUsageException if the capacity is below the minimum
+		 */
+		@Nonnull
+		private TransactionOptions optionsWithCapacity(int capacity) {
+			final TransactionOptions defaults = new TransactionOptions();
+			return new TransactionOptions(
+				defaults.transactionWorkDirectory(),
+				defaults.transactionMemoryBufferLimitSizeBytes(),
+				defaults.transactionMemoryRegionCount(),
+				defaults.walFileSizeBytes(),
+				defaults.walFileCountKept(),
+				defaults.waitForTransactionAcceptanceInMillis(),
+				defaults.flushFrequencyInMillis(),
+				defaults.checkpointIntervalInMillis(),
+				capacity,
+				defaults.conflictPolicy()
+			);
+		}
+	}
 
 	@Nested
 	@DisplayName("Default constructor")

@@ -171,7 +171,7 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 	 *
 	 * @param catalog              the initial catalog to use as a reference point
 	 * @param cdcExecutor          the executor service for handling CDC operations asynchronously
-	 * @param bufferSize           the size of the ring buffer for storing recent changes
+	 * @param bufferSize           the size of the ring buffer for storing recent changes, at least 2
 	 * @param subscriberBufferSize the size of the buffer for each subscriber
 	 * @param criteria             the criteria used to filter mutations for this publisher
 	 * @param onNextConsumer       consumer invoked after a capture is sent to a subscriber
