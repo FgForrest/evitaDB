@@ -974,6 +974,16 @@ public class EvitaClient implements EvitaContract {
 		return this.active.get();
 	}
 
+	/**
+	 * Creates a session on the server. A read-write session sends the commit behaviour of its traits and keeps it
+	 * locally, so its implicit `close()` waits for that phase even when the server echoes its default - as an older
+	 * server does, and as any server does for a warming-up catalog. Traits without a commit behaviour, and every
+	 * read-only session, adopt the behaviour the server reports; a read-only session commits nothing.
+	 *
+	 * @param traits the catalog and options for the session
+	 * @return the new gRPC client session
+	 * @throws InstanceTerminatedException if the client is closed
+	 */
 	@Nonnull
 	@Override
 	public EvitaClientSession createSession(@Nonnull SessionTraits traits) {
@@ -986,9 +996,10 @@ public class EvitaClient implements EvitaContract {
 				traits.catalogName())
 			.setDryRun(traits.isDryRun());
 
+		final CommitBehavior requestedCommitBehaviour = traits.isReadWrite() ? traits.commitBehaviour() : null;
 		if (traits.isReadWrite()) {
-			if (traits.commitBehaviour() != null) {
-				sessionBuilder.setCommitBehavior(EvitaEnumConverter.toGrpcCommitBehavior(traits.commitBehaviour()));
+			if (requestedCommitBehaviour != null) {
+				sessionBuilder.setCommitBehavior(EvitaEnumConverter.toGrpcCommitBehavior(requestedCommitBehaviour));
 			}
 			grpcResponse = executeWithEvitaFutureService(
 				evitaService -> evitaService.createReadWriteSession(
@@ -1002,6 +1013,10 @@ public class EvitaClient implements EvitaContract {
 				)
 			);
 		}
+		// Read-write sessions use their traits for the local progress wait, including with servers that echo
+		// their default. Read-only sessions use the server's reported behaviour.
+		final CommitBehavior commitBehaviour = requestedCommitBehaviour == null ?
+			EvitaEnumConverter.toCommitBehavior(grpcResponse.getCommitBehaviour()) : requestedCommitBehaviour;
 		final EvitaClientSession evitaClientSession = new EvitaClientSession(
 			this,
 			this.management,
@@ -1019,7 +1034,7 @@ public class EvitaClient implements EvitaContract {
 				.map(UUIDUtil::uuid)
 				.orElseGet(UUIDUtil::randomUUID),
 			UUIDUtil.uuid(grpcResponse.getSessionId()),
-			EvitaEnumConverter.toCommitBehavior(grpcResponse.getCommitBehaviour()),
+			commitBehaviour,
 			traits,
 			evitaSession -> {
 				this.activeSessions.remove(evitaSession.getId());

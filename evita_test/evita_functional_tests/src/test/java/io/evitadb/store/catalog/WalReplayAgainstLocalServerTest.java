@@ -192,6 +192,7 @@ public class WalReplayAgainstLocalServerTest implements EvitaTestSupport {
 	 * @param evitaClient            the client connected to the local server
 	 * @param wal                    the source WAL to be replayed
 	 * @param currentCatalogVersion  the highest catalog version already present locally
+	 * @throws IllegalStateException if the WAL does not contain a complete sequence of transactions
 	 */
 	private static void replayMutations(
 		final EvitaClient evitaClient,
@@ -244,10 +245,12 @@ public class WalReplayAgainstLocalServerTest implements EvitaTestSupport {
 
 				final Consumer<EvitaSessionContract> updater =
 					session -> applyTransactionMutations(session, txMutations);
+				// wait until the changes are visible - the next transaction is replayed in a fresh session
+				// that has to see the changes of this one
 				evitaClient.updateCatalog(
 					CATALOG_NAME,
 					updater,
-					CommitBehavior.WAIT_FOR_WAL_PERSISTENCE,
+					CommitBehavior.WAIT_FOR_CHANGES_VISIBLE,
 					SessionFlags.READ_WRITE
 				);
 
