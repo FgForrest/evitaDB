@@ -1,0 +1,212 @@
+/*
+ *
+ *                         _ _        ____  ____
+ *               _____   _(_) |_ __ _|  _ \| __ )
+ *              / _ \ \ / / | __/ _` | | | |  _ \
+ *             |  __/\ V /| | || (_| | |_| | |_) |
+ *              \___| \_/ |_|\__\__,_|____/|____/
+ *
+ *   Copyright (c) 2026
+ *
+ *   Licensed under the Business Source License, Version 1.1 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *   https://github.com/FgForrest/evitaDB/blob/master/LICENSE
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ */
+
+package io.evitadb.core.query.filter.translator.fulltext;
+
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SkipReason;
+import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
+import io.evitadb.utils.Assert;
+
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import javax.annotation.concurrent.NotThreadSafe;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Facts about one fulltext preparation, shared by every caller of its memoized formula. The planning thread
+ * creates and fills this value once. Published bindings borrow it for read-only access.
+ */
+@NotThreadSafe
+public final class FulltextPreparationEvidence {
+	/** Completed explanations shared across preparations that stop before consulting the formula memo. */
+	private static final Map<EmptyReason, FulltextPreparationEvidence> SHARED_EMPTY = sharedEmptyReasons();
+
+	/** Whether the preparation has finished. */
+	private boolean filled;
+	/** Reason the preparation returned an empty formula, null for a prepared search. */
+	@Nullable private EmptyReason emptyReason;
+	/** Execution groups in group order, absent for a preparation that stopped before the formula memo. */
+	@Nullable private List<SearchGroup> groups;
+	/** Place entries in group order and then in field order. */
+	@Nonnull private List<PreparationPlace> places = List.of();
+	/** Words of the shared split in original order. */
+	@Nonnull private List<QueryWord> words = List.of();
+	/** Original word positions in compacted formula order. */
+	@Nonnull private List<Integer> originalWordByCompactedIndex = List.of();
+
+	/** Creates an unfilled value for a memo key. */
+	public FulltextPreparationEvidence() {
+	}
+
+	/**
+	 * Creates the filled evidence of an early exit.
+	 *
+	 * @param reason reason the preparation stopped before the memo
+	 */
+	private FulltextPreparationEvidence(@Nonnull EmptyReason reason) {
+		this.emptyReason = reason;
+		this.filled = true;
+	}
+
+	/**
+	 * Returns the shared preparation for an exit before the memo.
+	 *
+	 * @param reason reason the preparation ended before consulting the memo
+	 * @return the shared, already filled evidence of that exit
+	 */
+	@Nonnull
+	static FulltextPreparationEvidence sharedEmpty(@Nonnull EmptyReason reason) {
+		final FulltextPreparationEvidence evidence = SHARED_EMPTY.get(reason);
+		Assert.isPremiseValid(evidence != null, "A shared empty fulltext preparation requires a pre-memo reason.");
+		return evidence;
+	}
+
+	/**
+	 * Builds the shared early-exit preparations once.
+	 *
+	 * @return evidence of each exit before the formula memo
+	 */
+	@Nonnull
+	private static Map<EmptyReason, FulltextPreparationEvidence> sharedEmptyReasons() {
+		final Map<EmptyReason, FulltextPreparationEvidence> reasons = new EnumMap<>(EmptyReason.class);
+		for (final EmptyReason reason : EmptyReason.values()) {
+			switch (reason) {
+				case LOCALE_NOT_IN_SCHEMA, NO_SEARCHABLE_PLACE, NO_ENTITIES_IN_SCOPE, NO_TEXT_IN_LOCALE, NO_WORDS ->
+					reasons.put(reason, new FulltextPreparationEvidence(reason));
+				case NO_CURRENT_PLACE, ALL_WORDS_DROPPED, FINAL_WORD_WITHDRAWN -> {
+					// These exits have query-specific preparation detail.
+				}
+			}
+		}
+		return Map.copyOf(reasons);
+	}
+
+	/**
+	 * Freezes the preparation facts at the end of the memo supplier's preparation.
+	 *
+	 * @param emptyReason reason for the empty formula, null when preparation produced a formula
+	 * @param groups execution groups in group order
+	 * @param places places in group and field order
+	 * @param words words in original split order
+	 * @param originalWordByCompactedIndex original word position for each retained formula word
+	 */
+	void fill(
+		@Nullable EmptyReason emptyReason,
+		@Nonnull List<SearchGroup> groups,
+		@Nonnull List<PreparationPlace> places,
+		@Nonnull List<QueryWord> words,
+		@Nonnull List<Integer> originalWordByCompactedIndex
+	) {
+		Assert.isPremiseValid(!this.filled, "Fulltext preparation evidence has already been filled.");
+		this.emptyReason = emptyReason;
+		this.groups = List.copyOf(groups);
+		this.places = List.copyOf(places);
+		this.words = List.copyOf(words);
+		this.originalWordByCompactedIndex = List.copyOf(originalWordByCompactedIndex);
+		this.filled = true;
+	}
+
+	/**
+	 * Checks whether preparation has supplied the evidence.
+	 *
+	 * @return true once all facts are available
+	 */
+	public boolean isFilled() {
+		return this.filled;
+	}
+
+	/**
+	 * Returns the reason the preparation stopped with an empty formula.
+	 *
+	 * @return empty reason, or null when the preparation produced a formula
+	 */
+	@Nullable
+	public EmptyReason emptyReason() {
+		assertFilled();
+		return this.emptyReason;
+	}
+
+	/**
+	 * Returns the execution groups in preparation order.
+	 *
+	 * @return immutable groups, or null for a preparation that stopped before the memo
+	 */
+	@Nullable
+	public List<SearchGroup> groups() {
+		assertFilled();
+		return this.groups;
+	}
+
+	/**
+	 * Returns the places, including skipped fields.
+	 *
+	 * @return immutable places in group order and then in field order
+	 */
+	@Nonnull
+	public List<PreparationPlace> places() {
+		assertFilled();
+		return this.places;
+	}
+
+	/**
+	 * Returns the words of the shared split.
+	 *
+	 * @return immutable words in original order, including dropped words
+	 */
+	@Nonnull
+	public List<QueryWord> words() {
+		assertFilled();
+		return this.words;
+	}
+
+	/**
+	 * Maps compacted formula words to original positions in the shared split.
+	 *
+	 * @return immutable positions in compacted word order, excluding withdrawn words
+	 */
+	@Nonnull
+	public List<Integer> originalWordByCompactedIndex() {
+		assertFilled();
+		return this.originalWordByCompactedIndex;
+	}
+
+	/** Checks that preparation finished before a read. */
+	private void assertFilled() {
+		Assert.isPremiseValid(this.filled, "Fulltext preparation evidence has not been filled.");
+	}
+
+	/**
+	 * A group's view of an engine place before the record assigns it a source-local id.
+	 *
+	 * @param group zero-based position of the execution group
+	 * @param place logical place including the composing reference, when present
+	 * @param skipped why the field was skipped, null for a current place
+	 */
+	public record PreparationPlace(int group, @Nonnull Place place, @Nullable SkipReason skipped) {
+	}
+}

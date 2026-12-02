@@ -34,6 +34,9 @@ import io.evitadb.api.query.filter.ReferenceHaving;
 import io.evitadb.api.query.filter.TextMatches;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
@@ -61,6 +64,7 @@ import io.evitadb.core.query.algebra.prefetch.PrefetchFormulaVisitor;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.index.EntityIndex;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.ReducedEntityIndex;
 import io.evitadb.index.VirtualReferencePartition;
@@ -69,6 +73,7 @@ import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -85,8 +90,11 @@ import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TREES;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.MATCHES_NOTHING;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.PREPARED;
 import static io.evitadb.core.query.QueryPlanningTestSupport.*;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
 import static io.evitadb.dataType.Scope.ARCHIVED;
 import static io.evitadb.dataType.Scope.LIVE;
 import static io.evitadb.test.TestTags.*;
@@ -712,7 +720,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 			assertSame(prepared(snapshot, 0, LIVE), prepared(other, 0, LIVE));
 			assertThrows(UnsupportedOperationException.class, () -> snapshot.bindings(0).clear());
 			assertThrows(GenericEvitaInternalError.class, () -> firstVisitor.getTextMatchesOccurrenceBinder()
-				.bindFormulas(Map.of(LIVE, EmptyFormula.INSTANCE)));
+				.bindFormulas(Map.of(LIVE, EmptyFormula.INSTANCE), null));
 		});
 	}
 
@@ -799,6 +807,293 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 		});
 	}
 
+	/** Checks that every candidate borrows evidence of the preparation it binds. */
+	@Nested
+	@DisplayName("Preparation evidence")
+	class PreparationEvidence {
+		private static final TextMatchesOccurrenceDemand DETAILS = TextMatchesOccurrenceDemand.of(TEXT_MATCHING);
+
+		/** Alternatives share the memo result and its associated evidence. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Binds the same evidence on a later candidate's memo hit")
+		void shouldBindSameEvidenceWhenLaterCandidateHitsMemo(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final QueryPlanningContext context = context(
+					evita, CATALOG, session, search(textMatches("amber ")), DETAILS
+				);
+				final TextMatchesOccurrences first = candidate(context, visitor(context)).build()
+					.getTextMatchesOccurrences();
+				final TextMatchesOccurrences second = candidate(context, visitor(context)).build()
+					.getTextMatchesOccurrences();
+				assertSame(prepared(first, 0, LIVE), prepared(second, 0, LIVE));
+				assertSame(preparationInScope(first, 0, LIVE).preparations().getFirst(),
+					preparationInScope(second, 0, LIVE).preparations().getFirst());
+			});
+		}
+
+		/** Discovery or a replan can reach the same memo key before the main filter binds it. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Fills evidence even when the first visitor has no binder")
+		void shouldFillEvidenceWhenBinderFreeVisitorMissesFirst(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final QueryPlanningContext context = context(
+					evita, CATALOG, session, search(textMatches("amber ")), DETAILS
+				);
+				visitor(context, false).visit(context.getFilterBy());
+				final Map<?, FulltextPreparationEvidence> memo = field(context, "fulltextPreparationEvidence");
+				assertEquals(1, memo.size());
+				final FulltextPreparationEvidence first = memo.values().iterator().next();
+				assertTrue(first.isFilled());
+
+				final TextMatchesOccurrences second = candidate(context, visitor(context)).build()
+					.getTextMatchesOccurrences();
+				assertSame(first, preparationInScope(second, 0, LIVE).preparations().getFirst());
+			});
+		}
+
+		/** The shared word split can depend on the complete processed scope set. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Keeps distinct evidence and formulas for different processed scope sets")
+		void shouldKeepDistinctEvidenceWhenScopeSetsDiffer(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final QueryPlanningContext context = context(
+					evita, CATALOG, session, search(scope(LIVE, ARCHIVED), textMatches("amber ")), DETAILS
+				);
+				final ScopeBinding binding = visitTwoScopeSets(context);
+				assertEquals(2, binding.formulas().size());
+				assertNotSame(binding.formulas().get(0), binding.formulas().get(1));
+				assertEquals(2, binding.preparations().size());
+				assertNotSame(binding.preparations().get(0), binding.preparations().get(1));
+			});
+		}
+
+		/** Repeated visits to an early exit borrow the same shared evidence and bind once. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Deduplicates a pre-memo exit by its shared reason evidence")
+		void shouldBindSharedReasonWhenPreparationEndsBeforeMemo(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query query = query(collection(OWNER), filterBy(entityLocaleEquals(Locale.GERMAN),
+					textMatches("amber ")), require(queryTelemetry()));
+				final QueryPlanningContext context = context(evita, CATALOG, session, query, DETAILS);
+				final FilterByVisitor visitor = visitor(context);
+				visitor.visit(context.getFilterBy());
+				visitor.visit(context.getFilterBy());
+				final ScopeBinding binding = preparationInScope(visitor.getTextMatchesOccurrences(), 0, LIVE);
+				assertEquals(List.of(EmptyFormula.INSTANCE), binding.formulas());
+				assertEquals(1, binding.preparations().size());
+				assertSame(FulltextPreparationEvidence.sharedEmpty(EmptyReason.LOCALE_NOT_IN_SCHEMA),
+					binding.preparations().getFirst());
+			});
+		}
+
+		/** Two misses can return the shared empty formula while describing separate preparations. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Preserves both empty preparations when their keys differ")
+		void shouldKeepBothEmptyPreparationsWhenMemoKeysDiffer(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final QueryPlanningContext context = context(
+					evita, CATALOG, session, search(scope(LIVE, ARCHIVED), textMatches("the and of ")), DETAILS
+				);
+				final ScopeBinding binding = visitTwoScopeSets(context);
+				assertEquals(List.of(EmptyFormula.INSTANCE, EmptyFormula.INSTANCE), binding.formulas());
+				assertEquals(2, binding.preparations().size());
+				assertNotSame(binding.preparations().get(0), binding.preparations().get(1));
+				assertTrue(binding.preparations().stream().allMatch(
+					evidence -> evidence.emptyReason() == EmptyReason.ALL_WORDS_DROPPED
+				));
+			});
+		}
+
+		/** Source positions are outside the preparation key. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Shares preparation evidence across two equal text occurrences")
+		void shouldShareEvidenceWhenEqualTextStandsAtTwoPaths(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final QueryPlanningContext context = context(
+					evita, CATALOG, session, search(and(textMatches("amber "), not(textMatches("amber ")))), DETAILS
+				);
+				final TextMatchesOccurrences occurrences = candidate(context, visitor(context)).build()
+					.getTextMatchesOccurrences();
+				assertSame(preparationInScope(occurrences, 0, LIVE).preparations().getFirst(),
+					preparationInScope(occurrences, 1, LIVE).preparations().getFirst());
+			});
+		}
+
+		/** A nested context forwards its evidence lookup to the root, whose demand controls allocation. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Uses the root memo and demand from a nested context")
+		void shouldDelegateEvidenceToRootWhenContextIsNested(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final TextMatches text = textMatches("amber ");
+				final QueryPlanningContext root = context(evita, CATALOG, session, search(text), DETAILS);
+				final QueryPlanningContext nested = nestedForLocale(evita, root, Locale.ENGLISH, text);
+				final List<EntityIndex> indexes = List.of(root.getGlobalEntityIndexIfExists(OWNER, LIVE).orElseThrow());
+				assertSame(TextMatchesOccurrenceDemand.NONE, nested.getTextMatchesOccurrenceDemand());
+				assertSame(DETAILS, nested.getRootTextMatchesOccurrenceDemand());
+				final FulltextPreparationEvidence evidence = root.getFulltextPreparationEvidence(indexes, text, 7L);
+				assertNotNull(evidence);
+				assertSame(evidence, nested.getFulltextPreparationEvidence(indexes, text, 7L));
+
+				final QueryPlanningContext inactive = context(evita, CATALOG, session, search(text), ACTIVE);
+				assertNull(nestedForLocale(evita, inactive, Locale.ENGLISH, text)
+					.getFulltextPreparationEvidence(indexes, text, 7L));
+				assertNull(field(inactive, "fulltextPreparationEvidence"));
+			});
+		}
+
+		/** Each key input independently distinguishes both memo entries, including a nested caller's locale. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Hits and misses both memo tables for the same key inputs")
+		void shouldUseSameKeyWhenMemoInputsMatch(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final TextMatches text = textMatches("amber ");
+				final QueryPlanningContext root = context(evita, CATALOG, session, search(text), DETAILS);
+				final List<EntityIndex> live = List.of(root.getGlobalEntityIndexIfExists(OWNER, LIVE).orElseThrow());
+				final List<EntityIndex> archived = List.of(
+					root.getGlobalEntityIndexIfExists(OWNER, ARCHIVED).orElseThrow()
+				);
+				final QueryPlanningContext french = nestedForLocale(evita, root, Locale.FRENCH, text);
+				final Formula original = root.computeOnlyOnce(live, text, () -> new ConstantFormula(new BaseBitmap(1)),
+					5L, 7L);
+				final FulltextPreparationEvidence evidence = root.getFulltextPreparationEvidence(live, text, 5L, 7L);
+				assertNotNull(evidence);
+				assertMemoLookup(root, live, textMatches("amber "), 7L, original, evidence, true);
+				assertMemoLookup(root, archived, text, 7L, original, evidence, false);
+				assertMemoLookup(root, live, textMatches("onyx "), 7L, original, evidence, false);
+				assertMemoLookup(french, live, text, 7L, original, evidence, false);
+				assertMemoLookup(root, live, text, 8L, original, evidence, false);
+			});
+		}
+
+		/** Missing or unfilled evidence leaves the description of the bound formula available. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Publishes the search without detail when evidence is unavailable")
+		void shouldOmitDetailWhenPreparationIsMissing(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final QueryPlanningContext context = context(
+					evita, CATALOG, session, search(textMatches("the and of ")), DETAILS
+				);
+				final TextMatchesOccurrences occurrences = candidate(context, visitor(context)).build()
+					.getTextMatchesOccurrences();
+				final List<Formula> formulas = preparationInScope(occurrences, 0, LIVE).formulas();
+				for (final ScopeBinding binding : List.of(
+					new ScopeBinding(LIVE, formulas, List.of(new FulltextPreparationEvidence())),
+					new ScopeBinding(LIVE, formulas, List.of())
+				)) {
+					final TextMatchesOccurrences incomplete = new TextMatchesOccurrences(
+						occurrences.occurrences(), Map.of(0, List.of(binding)), false
+					);
+					final TextMatchingExplanation record = TextMatchingExplanationFactory.create(
+						incomplete, context.getFilterBy(), Locale.ENGLISH
+					);
+					final TextSearch search = record.searches().getFirst();
+					assertEquals(MATCHES_NOTHING, search.outcome());
+					assertNull(search.emptyReason());
+					assertNull(search.preparation());
+					assertEquals("""
+						textMatches('the and of\s') · source 0 · en · LIVE · MATCHES_NOTHING
+						path: filterBy › textMatches""", record.toString());
+				}
+			});
+		}
+
+		/** The first prepared formula supplies the detail when an earlier pair contains the shared empty formula. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Selects the first prepared pair and keeps the first pair for an empty scope")
+		void shouldUseFirstPreparedPairWhenScopeHasSeveralPairs(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final QueryPlanningContext context = context(
+					evita, CATALOG, session, search(textMatches("amber ")), DETAILS
+				);
+				final TextMatchesOccurrences occurrences = candidate(context, visitor(context)).build()
+					.getTextMatchesOccurrences();
+				final ScopeBinding prepared = preparationInScope(occurrences, 0, LIVE);
+				final FulltextPreparationEvidence first = FulltextPreparationEvidence.sharedEmpty(EmptyReason.NO_WORDS);
+				final FulltextPreparationEvidence second =
+					FulltextPreparationEvidence.sharedEmpty(EmptyReason.NO_TEXT_IN_LOCALE);
+				final ScopeBinding mixed = new ScopeBinding(
+					LIVE, List.of(EmptyFormula.INSTANCE, prepared.formulas().getFirst()),
+					List.of(first, prepared.preparations().getFirst())
+				);
+				final ScopeBinding empty = new ScopeBinding(
+					ARCHIVED, List.of(EmptyFormula.INSTANCE, EmptyFormula.INSTANCE), List.of(first, second)
+				);
+				final TextMatchesOccurrences pairs = new TextMatchesOccurrences(
+					occurrences.occurrences(), Map.of(0, List.of(empty, mixed)), false
+				);
+				final List<TextSearch> searches = TextMatchingExplanationFactory.create(
+					pairs, context.getFilterBy(), Locale.ENGLISH
+				).searches();
+				assertEquals(PREPARED, searches.getFirst().outcome());
+				assertEquals(prepared.preparations().getFirst().words(), searches.getFirst().preparation().words());
+				assertNull(searches.getFirst().emptyReason());
+				assertEquals(MATCHES_NOTHING, searches.getLast().outcome());
+				assertEquals(EmptyReason.NO_WORDS, searches.getLast().emptyReason());
+			});
+		}
+
+		/** Asserts one lookup relative to the original key, then repeats the lookup. */
+		private void assertMemoLookup(
+			@Nonnull QueryPlanningContext context, @Nonnull List<EntityIndex> indexes, @Nonnull TextMatches text,
+			long key, @Nonnull Formula original, @Nonnull FulltextPreparationEvidence originalEvidence, boolean hit
+		) {
+			final Formula formula = context.computeOnlyOnce(indexes, text, () -> new ConstantFormula(new BaseBitmap(2)),
+				5L, key);
+			final FulltextPreparationEvidence evidence = context.getFulltextPreparationEvidence(indexes, text, 5L, key);
+			assertNotNull(evidence);
+			assertEquals(hit, formula == original);
+			assertEquals(hit, evidence == originalEvidence);
+			assertSame(formula, context.computeOnlyOnce(indexes, text, () -> fail("Expected a memo hit"), 5L, key));
+			assertSame(evidence, context.getFulltextPreparationEvidence(indexes, text, 5L, key));
+		}
+
+		/** Visits one position first for the live scope alone and then for both scopes. */
+		@Nonnull
+		private ScopeBinding visitTwoScopeSets(@Nonnull QueryPlanningContext context) {
+			final FilterByVisitor visitor = visitor(context);
+			visitor.getProcessingScope().doWithScope(Set.of(LIVE), () -> {
+				visitor.visit(context.getFilterBy());
+				return null;
+			});
+			visitor.visit(context.getFilterBy());
+			return preparationInScope(visitor.getTextMatchesOccurrences(), 0, LIVE);
+		}
+
+		/** Creates a nested context through the collection's production entry point. */
+		@Nonnull
+		private QueryPlanningContext nestedForLocale(
+			@Nonnull Evita evita, @Nonnull QueryPlanningContext parent, @Nonnull Locale locale,
+			@Nonnull TextMatches text
+		) {
+			final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(CATALOG);
+			final EntityCollection collection =
+				(EntityCollection) catalog.getCollectionForEntityOrThrowException(OWNER);
+			final Query query = query(collection(OWNER), filterBy(entityLocaleEquals(locale), text));
+			final EvitaRequest request = new EvitaRequest(query, OffsetDateTime.now(), EntityReference.class, null);
+			return collection.createQueryContext(parent, request, parent.getEvitaSession());
+		}
+
+		/** Finds the direct binding of a source in one owner scope. */
+		@Nonnull
+		private ScopeBinding preparationInScope(
+			@Nonnull TextMatchesOccurrences occurrences, int source, @Nonnull Scope scope
+		) {
+			return occurrences.bindings(source).stream()
+				.filter(binding -> binding.scope() == scope)
+				.map(ScopeBinding.class::cast).findFirst().orElseThrow();
+		}
+	}
+
 	/** Wraps test constraints with a collection and locale. */
 	@Nonnull
 	private static Query search(@Nonnull FilterConstraint... filters) {
@@ -817,11 +1112,19 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	/** Configures a main-filter visitor over the real global indexes like the planner's default candidate. */
 	@Nonnull
 	private static FilterByVisitor visitor(@Nonnull QueryPlanningContext context) {
+		return visitor(context, true);
+	}
+
+	/** Configures the same visit with optional binding of text occurrences. */
+	@Nonnull
+	private static FilterByVisitor visitor(@Nonnull QueryPlanningContext context, boolean bind) {
 		final List<GlobalEntityIndex> indexes = context.getScopes().stream()
 			.flatMap(scope -> context.getGlobalEntityIndexIfExists(context.getEntityType(), scope).stream()).toList();
 		final TargetIndexes<GlobalEntityIndex> target = new TargetIndexes<>("global", GlobalEntityIndex.class, indexes);
 		return new FilterByVisitor(context, List.of(target), target,
-			new TextMatchesOccurrenceBinder(context.getFilterBy(), context.getTextMatchesOccurrenceEnumeration()));
+			bind ?
+				new TextMatchesOccurrenceBinder(context.getFilterBy(), context.getTextMatchesOccurrenceEnumeration()) :
+				null);
 	}
 
 	/** Builds the candidate recipe from the active visitor using the same processing as the planner. */

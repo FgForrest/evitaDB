@@ -23,8 +23,18 @@
 
 package io.evitadb.core.query.filter.translator.fulltext;
 
+import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.query.Query;
+import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.core.Evita;
+import io.evitadb.core.query.QueryPlan;
+import io.evitadb.core.query.QueryPlanner;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextExpansionCensusMeasurementSupport.Group;
 import io.evitadb.core.catalog.Catalog;
@@ -44,6 +54,8 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.lang.reflect.Field;
 import java.util.*;
 
@@ -51,8 +63,16 @@ import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.lowercase;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.removeCharacters;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason.FINAL_WORD_WITHDRAWN;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.MATCHES_NOTHING;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.PREPARED;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome.KEPT_FOR_COMPLETION;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome.WITHDRAWN;
+import static io.evitadb.core.query.QueryPlanningTestSupport.context;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
+import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises the translator's actual N/k inputs and census semantics over compact real indexes. */
@@ -234,6 +254,129 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 					.getRecordData().stream().mapToInt(EntityReference::getPrimaryKey).sorted().toArray();
 				});
 			assertArrayEquals(expectedMatches.getArray(), actualMatches);
+		}
+	}
+
+	/** Verifies the word outcomes produced by the real translator's completion and budget gates. */
+	@Nested
+	@Tag(QUERY)
+	@DisplayName("Preparation record")
+	class PreparationRecord {
+
+		/** A completion on its own fits the budget because no earlier word consumes the allowance. */
+		@Test
+		@DisplayName("Reports a stop word that participates through its completion")
+		void shouldReportKeptForCompletionWhenStopWordCompletes() throws ReflectiveOperationException {
+			loadWithdrawalFixture();
+			final Evita evita = FulltextPostingsBudgetIntegrationTest.this.evita;
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final EvitaResponse<?> response =
+					budgetPlan(session, "with", TextMatchesOccurrenceDemand.of(TEXT_MATCHING)).execute();
+				assertEquals(300_000, response.getTotalRecordCount());
+				final TextSearch search = budgetSearch(response);
+				assertEquals(PREPARED, search.outcome());
+				assertTrue(search.preparation().words().getFirst().unfinished());
+				assertEquals(List.of(new WordInGroup(0, List.of(KEPT_FOR_COMPLETION))),
+					search.preparation().words().getFirst().groups());
+			});
+		}
+
+		/** The cut removes the final word and makes the translator price the first word again. */
+		@Test
+		@DisplayName("Reports a withdrawn completion word and preserves the ordinary count")
+		void shouldReportWithdrawnWordWhenBudgetCutsItsCompletions() throws ReflectiveOperationException {
+			loadWithdrawalFixture();
+			final Evita evita = FulltextPostingsBudgetIntegrationTest.this.evita;
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final QueryPlan ordinary = budgetPlan(session, "lamp with", null);
+				final QueryPlan recorded =
+					budgetPlan(session, "lamp with", TextMatchesOccurrenceDemand.of(TEXT_MATCHING));
+				final ScopeBinding binding =
+					assertInstanceOf(ScopeBinding.class, recorded.getTextMatchesOccurrences().bindings(0).getFirst());
+				assertEquals(List.of(0), binding.preparations().getFirst().originalWordByCompactedIndex());
+				final EvitaResponse<?> response = recorded.execute();
+				assertEquals(700_000, response.getTotalRecordCount());
+				assertEquals(ordinary.execute().getTotalRecordCount(), response.getTotalRecordCount());
+				final TextSearch search = budgetSearch(response);
+				assertEquals(PREPARED, search.outcome());
+				assertNull(search.emptyReason());
+				assertEquals(List.of(new WordInGroup(0, List.of(WITHDRAWN))),
+					search.preparation().words().get(1).groups());
+			});
+		}
+
+		/** The only completion has two field views in the same execution group and exceeds the sole-word allowance. */
+		@Test
+		@DisplayName("Explains an empty preparation when the budget cuts the sole word")
+		void shouldReportFinalWordWithdrawnWhenBudgetCutsSoleWord() throws ReflectiveOperationException {
+			final Evita evita = FulltextPostingsBudgetIntegrationTest.this.evita;
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.getEntitySchemaOrThrowException("product").openForWrite()
+					.withAttribute("body", String.class, a -> a.localized().nullable().searchable().analyzer("text"))
+					.updateVia(session);
+				session.upsertEntity(session.createNewEntity("product", 1)
+					.setAttribute("title", Locale.ENGLISH, "within")
+					.setAttribute("body", Locale.ENGLISH, "within"));
+			});
+			final int documents = 909_644;
+			assertTrue(2L * (documents - 1) <= FulltextPostingsBudget.limit(1, documents - 1));
+			assertTrue(2L * documents > FulltextPostingsBudget.limit(1, documents));
+			final GlobalEntityIndex global = global(Scope.LIVE);
+			widenScope(global, Map.of(Locale.ENGLISH, range(1, documents + 1)), documents + 1);
+			final FulltextIndex index = global.getFulltextIndex(Locale.ENGLISH);
+			final int title = index.getFieldId(FulltextFieldKey.attribute("title"));
+			final int body = index.getFieldId(FulltextFieldKey.attribute("body"));
+			loadPostings(index, new int[]{Math.min(title, body), Math.max(title, body)},
+				new String[]{"within", "within"}, range(1, documents + 1), range(1, documents + 1));
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final QueryPlan recorded = budgetPlan(session, "with", TextMatchesOccurrenceDemand.of(TEXT_MATCHING));
+				final ScopeBinding binding =
+					assertInstanceOf(ScopeBinding.class, recorded.getTextMatchesOccurrences().bindings(0).getFirst());
+				assertEquals(List.of(), binding.preparations().getFirst().originalWordByCompactedIndex());
+				final EvitaResponse<?> response = recorded.execute();
+				assertEquals(0, response.getTotalRecordCount());
+				final TextSearch search = budgetSearch(response);
+				assertEquals(MATCHES_NOTHING, search.outcome());
+				assertEquals(FINAL_WORD_WITHDRAWN, search.emptyReason());
+				assertEquals(List.of(new WordInGroup(0, List.of(WITHDRAWN))),
+					search.preparation().words().getFirst().groups());
+			});
+		}
+
+		/** Loads the two-word fixture where a fuzzy neighbor and a completion together exceed the allowance. */
+		private void loadWithdrawalFixture() throws ReflectiveOperationException {
+			FulltextPostingsBudgetIntegrationTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.upsertEntity(session.createNewEntity("product", 1)
+					.setAttribute("title", Locale.ENGLISH, "lamp within"));
+			});
+			final GlobalEntityIndex global = global(Scope.LIVE);
+			widenScope(global, Map.of(Locale.ENGLISH, range(1, 1_000_001)), 1_000_001);
+			final FulltextIndex index = global.getFulltextIndex(Locale.ENGLISH);
+			final int field = index.getFieldId(FulltextFieldKey.attribute("title"));
+			loadPostings(index, new int[]{field, field, field}, new String[]{"lamp", "lump", "within"},
+				range(1, 700_001), range(1, 1_000_001), range(1, 300_001));
+		}
+
+		/** Plans over widened indexes using the same root context as real telemetry queries. */
+		@Nonnull
+		private QueryPlan budgetPlan(
+			@Nonnull EvitaSessionContract session, @Nonnull String text, @Nullable TextMatchesOccurrenceDemand demand
+		) {
+			final Query query = query(collection("product"),
+				filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches(text)), require(page(1, 1), queryTelemetry()));
+			return QueryPlanner.planQuery(context(FulltextPostingsBudgetIntegrationTest.this.evita,
+				TEST_CATALOG, session, query, demand));
+		}
+
+		/** Reads the one published preparation from the executed plan. */
+		@Nonnull
+		private TextSearch budgetSearch(@Nonnull EvitaResponse<?> response) {
+			final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
+			assertNotNull(telemetry);
+			final TextMatchingExplanation record = telemetry.getTextMatching();
+			assertNotNull(record);
+			assertEquals(1, record.searches().size());
+			return record.searches().getFirst();
 		}
 	}
 

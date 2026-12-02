@@ -43,6 +43,7 @@ import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceMut
 import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.dataType.EvitaDataTypes;
@@ -497,7 +498,7 @@ public interface FulltextIndexMutator {
 			final FulltextIndex index = Objects.requireNonNull(globalIndex.getFulltextIndex(locale));
 			for (int field = 0; field < index.getFieldCount(); field++) {
 				final FulltextFieldKey key = Objects.requireNonNull(index.getFieldKey(field));
-				if (!index.isFieldRetired(field) && key.kind() == FulltextFieldKey.FieldKind.REFERENCE_ATTRIBUTE &&
+				if (!index.isFieldRetired(field) && key.kind() == FulltextFieldKind.REFERENCE_ATTRIBUTE &&
 					(referenceName == null || referenceName.equals(key.referenceName()))) {
 					result.add(new UnionKey(key.referenceName(), key.name(), locale));
 				}

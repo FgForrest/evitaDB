@@ -87,6 +87,7 @@ import io.evitadb.core.query.extraResult.CacheableEvitaResponseExtraResultComput
 import io.evitadb.core.query.extraResult.EvitaResponseExtraResultComputer;
 import io.evitadb.core.query.extraResult.translator.reference.producer.FilteringFormulaPredicate;
 import io.evitadb.core.query.filter.SplitTargetPartitions;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
@@ -391,6 +392,11 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @see #computeOnlyOnce(List, FilterConstraint, Supplier, long...) for more details
 	 */
 	private Map<InternalCacheKey, Formula> internalCache;
+	/**
+	 * Preparation evidence keyed like {@link #internalCache}. Only the root allocates it, on the first preparation
+	 * whose demand needs evidence. Candidates and nested contexts share the same entries.
+	 */
+	@Nullable private Map<InternalCacheKey, FulltextPreparationEvidence> fulltextPreparationEvidence;
 	/**
 	 * The schema capabilities this query has asked for so far, as the **holders** counting them rather than the keys
 	 * naming them - see {@link #registerRequestedCapability(SchemaCapabilityUsage)} for why, and
@@ -1797,6 +1803,28 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		TextMatchesOccurrenceDemand getTextMatchesOccurrenceDemand();
 
 		/**
+		 * Returns the occurrence collection demand shared by memoized preparations.
+		 *
+		 * @return the root context's resolved demand
+		 */
+		@Nonnull
+		TextMatchesOccurrenceDemand getRootTextMatchesOccurrenceDemand();
+
+		/**
+		 * Retrieves the evidence alongside a memoized fulltext preparation.
+		 *
+		 * @param entityIndexes indexes being evaluated
+		 * @param constraint filter being evaluated
+		 * @param additionalCacheKeys other formula memo discriminators
+		 * @return existing or newly created evidence, null when the root demand does not need it
+		 */
+		@Nullable
+		FulltextPreparationEvidence getFulltextPreparationEvidence(
+			@Nonnull List<EntityIndex> entityIndexes, @Nonnull FilterConstraint constraint,
+			@Nonnull long... additionalCacheKeys
+		);
+
+		/**
 		 * Returns the main filter's occurrences in document order.
 		 *
 		 * @return immutable enumeration
@@ -2303,6 +2331,73 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 				entityIndexes, constraint, formulaSupplier, locale, additionalCacheKeys
 			);
 		}
+	}
+
+	/**
+	 * Returns the root context's demand, which governs evidence for every caller of the shared formula memo.
+	 *
+	 * @return the root context's resolved demand
+	 */
+	@Nonnull
+	public TextMatchesOccurrenceDemand getRootTextMatchesOccurrenceDemand() {
+		QueryPlanningContext rootContext = this;
+		while (rootContext.parentContext != null) {
+			rootContext = rootContext.parentContext;
+		}
+		return rootContext.getTextMatchesOccurrenceDemand();
+	}
+
+	/**
+	 * Retrieves evidence for the same key as {@link #computeOnlyOnce(List, FilterConstraint, Supplier, long...)}.
+	 * The caller that misses the formula memo fills the evidence.
+	 *
+	 * @param entityIndexes indexes being evaluated
+	 * @param constraint filter being evaluated
+	 * @param additionalCacheKeys other formula memo discriminators
+	 * @return existing or newly created evidence, null when the root demand does not need it
+	 */
+	@Nullable
+	public FulltextPreparationEvidence getFulltextPreparationEvidence(
+		@Nonnull List<EntityIndex> entityIndexes, @Nonnull FilterConstraint constraint,
+		@Nonnull long... additionalCacheKeys
+	) {
+		return getFulltextPreparationEvidence(entityIndexes, constraint, getLocale(), additionalCacheKeys);
+	}
+
+	/**
+	 * Carries the caller's locale to the root, using the same key as the private `computeOnlyOnce` overload.
+	 *
+	 * @param entityIndexes indexes being evaluated
+	 * @param constraint filter being evaluated
+	 * @param locale caller's resolved locale, null when absent
+	 * @param additionalCacheKeys other formula memo discriminators
+	 * @return existing or newly created evidence, null when the root demand does not need it
+	 */
+	@Nullable
+	private FulltextPreparationEvidence getFulltextPreparationEvidence(
+		@Nonnull List<EntityIndex> entityIndexes, @Nonnull FilterConstraint constraint,
+		@Nullable Locale locale, @Nonnull long[] additionalCacheKeys
+	) {
+		if (this.parentContext != null) {
+			return this.parentContext.getFulltextPreparationEvidence(
+				entityIndexes, constraint, locale, additionalCacheKeys
+			);
+		}
+		if (!getTextMatchesOccurrenceDemand().needsPreparationEvidence()) {
+			return null;
+		}
+		if (this.fulltextPreparationEvidence == null) {
+			this.fulltextPreparationEvidence = CollectionUtils.createHashMap(4);
+		}
+		final InternalCacheKey cacheKey = new InternalCacheKey(
+			LongStream.concat(
+				entityIndexes.stream().mapToLong(EntityIndex::getId),
+				Arrays.stream(additionalCacheKeys).map(Math::negateExact)
+			).toArray(),
+			constraint,
+			locale
+		);
+		return this.fulltextPreparationEvidence.computeIfAbsent(cacheKey, ignored -> new FulltextPreparationEvidence());
 	}
 
 	/**

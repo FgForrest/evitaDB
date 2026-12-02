@@ -23,13 +23,13 @@
 
 package io.evitadb.index.fulltext;
 
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.index.component.EntityIndexManifest;
 import io.evitadb.index.component.FulltextIndexMapComponent;
 import io.evitadb.index.fulltext.FieldLengthTable.LengthBlock;
 import io.evitadb.index.fulltext.FieldLengthTable.LengthBlockEmission;
-import io.evitadb.index.fulltext.FulltextFieldKey.FieldKind;
 import io.evitadb.index.fulltext.FulltextIndex.DictionaryPage;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.RowValues;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
@@ -80,7 +80,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   deliberate over-report that sizer documents instead.
  * - The impact of a single posting is a boxed {@link Byte}, always the JVM's cached instance - `Byte.valueOf` caches
  *   every value by the language's contract, not by a flag - which `ImpactRecords` charges nothing for. The walk is
- *   handed the whole cache as shared roots, and with it the {@link FieldKind} constants every field key points at,
+ *   handed the whole cache as shared roots, and with it the {@link FulltextFieldKind} constants every field key
+ *   points at,
  *   which the arithmetic prices at zero as it prices every enum constant.
  * - `MapHeapSize` charges a map pre-sized below sixteen slots for the sixteen organic growth would allocate. The
  *   fixtures whose maps are pre-sized from a known count therefore hold at least seven entries, where the two agree.
@@ -118,7 +119,7 @@ class FulltextIndexHeapSizeTest {
 
 	/**
 	 * What every index reaches and no index owns: every cached {@link Byte} - a single posting's impact is one of
-	 * them - and every {@link FieldKind} constant, which a field key points at.
+	 * them - and every {@link FulltextFieldKind} constant, which a field key points at.
 	 */
 	private static final Object[] SHARED_ROOTS = sharedRoots();
 
@@ -138,11 +139,11 @@ class FulltextIndexHeapSizeTest {
 	}
 
 	/**
-	 * @return every cached {@link Byte} instance, followed by every {@link FieldKind} constant
+	 * @return every cached {@link Byte} instance, followed by every {@link FulltextFieldKind} constant
 	 */
 	@Nonnull
 	private static Object[] sharedRoots() {
-		final FieldKind[] kinds = FieldKind.values();
+		final FulltextFieldKind[] kinds = FulltextFieldKind.values();
 		final Object[] roots = new Object[256 + kinds.length];
 		for (int i = 0; i < 256; i++) {
 			roots[i] = Byte.valueOf((byte) i);

@@ -23,6 +23,7 @@
 
 package io.evitadb.index.fulltext;
 
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.core.transaction.Transaction;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
@@ -331,7 +332,7 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 			double lengthPivot, @Nullable String textExpression, boolean retired, @Nonnull FieldLengthTable lengths
 		) {
 			this(key, analyzerName, indexFingerprint, wordPhaseId, lengthPivot, textExpression, retired, lengths,
-				key.kind() == FulltextFieldKey.FieldKind.REFERENCE_ATTRIBUTE
+				key.kind() == FulltextFieldKind.REFERENCE_ATTRIBUTE
 					? new ReferenceFulltextValueIndex() : null);
 		}
 
@@ -349,7 +350,7 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 		 * @param referenceValues reference row dictionary, null for other fields
 		 */
 		public Field {
-			Assert.isPremiseValid((key.kind() == FulltextFieldKey.FieldKind.REFERENCE_ATTRIBUTE) ==
+			Assert.isPremiseValid((key.kind() == FulltextFieldKind.REFERENCE_ATTRIBUTE) ==
 				(referenceValues != null), "Reference fulltext state must match its field kind!");
 			analyzerName = new String(analyzerName.toCharArray());
 		}

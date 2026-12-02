@@ -108,18 +108,29 @@ public final class TextMatchesOccurrenceBinder {
 	/**
 	 * Associates one prepared formula with the current text position in each supplied scope. Does nothing when the
 	 * current position is off-tree or holds no enumerated occurrence, and fails with a premise error once
-	 * {@link #freeze()} has published the snapshot.
+	 * {@link #freeze()} has published the snapshot. Preparation evidence is borrowed from the root's side table
+	 * and is read-only.
+	 *
+	 * Whether evidence is supplied follows the root demand, which is fixed for the query, so a binder receives an
+	 * evidence map on every call or on none. Evidence after a call without it fails the alignment premise of
+	 * {@link ScopeBinding}, and a call without it after evidence drops the evidence bound earlier in that scope.
 	 *
 	 * @param formulasByScope prepared formulas, including explicit empty results
+	 * @param evidenceByScope evidence of the supplied scopes, null when the demand does not require evidence
 	 */
-	public void bindFormulas(@Nonnull Map<Scope, Formula> formulasByScope) {
+	public void bindFormulas(
+		@Nonnull Map<Scope, Formula> formulasByScope,
+		@Nullable Map<Scope, FulltextPreparationEvidence> evidenceByScope
+	) {
 		assertMutable();
 		final CursorFrame current = this.cursor.peek();
 		if (current != null && current != OFF_TREE) {
 			for (final TextMatchesOccurrence occurrence : this.occurrences) {
 				if (occurrence.isAt(current.path)) {
 					final List<Binding> entries = bindingsOf(occurrence);
-					formulasByScope.forEach((scope, formula) -> addFormula(entries, scope, formula));
+					formulasByScope.forEach((scope, formula) ->
+						addFormula(entries, scope, formula, evidenceByScope == null ? null : evidenceByScope.get(scope))
+					);
 					return;
 				}
 			}
@@ -198,23 +209,30 @@ public final class TextMatchesOccurrenceBinder {
 	}
 
 	/**
-	 * Keeps each distinct preparation in its scope, deduplicating by formula identity.
+	 * Keeps each distinct preparation in its scope, deduplicating by the identities of the formula and its evidence.
 	 *
 	 * @param entries accumulated bindings at this occurrence
 	 * @param scope scope that produced the formula
 	 * @param formula prepared membership formula
+	 * @param evidence read-only evidence borrowed from the root's side table, null when not requested
 	 */
-	private static void addFormula(@Nonnull List<Binding> entries, @Nonnull Scope scope, @Nonnull Formula formula) {
+	private static void addFormula(
+		@Nonnull List<Binding> entries, @Nonnull Scope scope, @Nonnull Formula formula,
+		@Nullable FulltextPreparationEvidence evidence
+	) {
 		int position = 0;
 		List<Formula> previous = List.of();
+		List<FulltextPreparationEvidence> previousPreparations = List.of();
 		for (final Binding entry : entries) {
 			if (entry instanceof ScopeBinding binding && binding.scope() == scope) {
-				for (final Formula existing : binding.formulas()) {
-					if (existing == formula) {
+				previous = binding.formulas();
+				previousPreparations = binding.preparations();
+				for (int i = 0; i < previous.size(); i++) {
+					if (previous.get(i) == formula &&
+						evidence == (previousPreparations.isEmpty() ? null : previousPreparations.get(i))) {
 						return;
 					}
 				}
-				previous = binding.formulas();
 				break;
 			}
 			position++;
@@ -222,7 +240,15 @@ public final class TextMatchesOccurrenceBinder {
 		final List<Formula> formulas = new ArrayList<>(previous.size() + 1);
 		formulas.addAll(previous);
 		formulas.add(formula);
-		final ScopeBinding binding = new ScopeBinding(scope, formulas);
+		final List<FulltextPreparationEvidence> preparations;
+		if (evidence == null) {
+			preparations = List.of();
+		} else {
+			preparations = new ArrayList<>(previousPreparations.size() + 1);
+			preparations.addAll(previousPreparations);
+			preparations.add(evidence);
+		}
+		final ScopeBinding binding = new ScopeBinding(scope, formulas, preparations);
 		if (position == entries.size()) {
 			entries.add(binding);
 		} else {

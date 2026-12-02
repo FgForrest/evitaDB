@@ -73,8 +73,8 @@ class TextMatchingExplanationFactoryTest {
 		@Test
 		@DisplayName("Reports a preparation when any binding holds a formula, in either order")
 		void shouldReportPreparedWhenAnyBindingOfScopeHoldsFormula() {
-			final ScopeBinding empty = new ScopeBinding(LIVE, List.of(EmptyFormula.INSTANCE));
-			final ScopeBinding prepared = new ScopeBinding(LIVE, List.of(formula()));
+			final ScopeBinding empty = new ScopeBinding(LIVE, List.of(EmptyFormula.INSTANCE), List.of());
+			final ScopeBinding prepared = new ScopeBinding(LIVE, List.of(formula()), List.of());
 
 			final TextMatchingExplanation emptyFirst = create(empty, prepared);
 			final TextMatchingExplanation preparedFirst = create(prepared, empty);
@@ -88,7 +88,7 @@ class TextMatchingExplanationFactoryTest {
 		@DisplayName("Reports unavailable details when a nested binding shares the scope, in either order")
 		void shouldReportDetailUnavailableWhenNestedBindingSharesScope() {
 			final NestedBinding nested = new NestedBinding(LIVE, "Target", Set.of(LIVE), formula());
-			final ScopeBinding prepared = new ScopeBinding(LIVE, List.of(formula()));
+			final ScopeBinding prepared = new ScopeBinding(LIVE, List.of(formula()), List.of());
 
 			final TextMatchingExplanation nestedFirst = create(nested, prepared);
 			final TextMatchingExplanation preparedFirst = create(prepared, nested);
@@ -107,8 +107,8 @@ class TextMatchingExplanationFactoryTest {
 		@DisplayName("Lists scopes in declaration order with independent outcomes")
 		void shouldListScopesInDeclarationOrderWhenBoundOutOfOrder() {
 			final TextMatchingExplanation record = create(
-				new ScopeBinding(ARCHIVED, List.of(EmptyFormula.INSTANCE)),
-				new ScopeBinding(LIVE, List.of(formula()))
+				new ScopeBinding(ARCHIVED, List.of(EmptyFormula.INSTANCE), List.of()),
+				new ScopeBinding(LIVE, List.of(formula()), List.of())
 			);
 
 			assertEquals(List.of(search(LIVE, PREPARED), search(ARCHIVED, MATCHES_NOTHING)), record.searches());
@@ -127,7 +127,9 @@ class TextMatchingExplanationFactoryTest {
 	/** Builds the expected search of the shared occurrence in a scope. */
 	@Nonnull
 	private static TextSearch search(@Nonnull Scope scope, @Nonnull SearchOutcome outcome) {
-		return new TextSearch(0, "filterBy › textMatches", "amber", Locale.ENGLISH, scope, false, outcome);
+		return new TextSearch(
+			0, "filterBy › textMatches", "amber", Locale.ENGLISH, scope, false, outcome, null, null
+		);
 	}
 
 	/** Creates a prepared formula distinct from the shared empty formula. */

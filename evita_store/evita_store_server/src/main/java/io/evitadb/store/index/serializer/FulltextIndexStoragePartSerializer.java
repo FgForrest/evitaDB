@@ -28,8 +28,8 @@ import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.Serializer;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.index.fulltext.FulltextFieldKey;
-import io.evitadb.index.fulltext.FulltextFieldKey.FieldKind;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.ChildKind;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.ChildStream;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.ValueManifest;
@@ -133,7 +133,7 @@ public class FulltextIndexStoragePartSerializer extends Serializer<FulltextIndex
 
 		final FieldEntry[] fields = new FieldEntry[input.readVarInt(true)];
 		for (int i = 0; i < fields.length; i++) {
-			final FieldKind kind = FieldKind.valueOf(input.readString());
+			final FulltextFieldKind kind = FulltextFieldKind.valueOf(input.readString());
 			final String referenceName = input.readString();
 			final FulltextFieldKey key = new FulltextFieldKey(kind, referenceName, input.readString());
 			final String analyzerName = input.readString();

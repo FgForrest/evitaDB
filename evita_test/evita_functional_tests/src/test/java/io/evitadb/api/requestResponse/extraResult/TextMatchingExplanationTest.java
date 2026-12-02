@@ -23,7 +23,14 @@
 
 package io.evitadb.api.requestResponse.extraResult;
 
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPlace;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPreparation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordPart;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -38,7 +45,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason.*;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.*;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SkipReason.*;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome.*;
+import static io.evitadb.api.requestResponse.schema.FulltextFieldKind.*;
 import static io.evitadb.dataType.Scope.ARCHIVED;
 import static io.evitadb.dataType.Scope.LIVE;
 import static io.evitadb.test.TestTags.CONTRACT;
@@ -62,7 +73,9 @@ class TextMatchingExplanationTest {
 		@Test
 		@DisplayName("Copies the searches and exposes an immutable list")
 		void shouldKeepSearchesWhenInputListChanges() {
-			final TextSearch search = new TextSearch(0, PATH, "amber", Locale.ENGLISH, LIVE, false, PREPARED);
+			final TextSearch search = new TextSearch(
+				0, PATH, "amber", Locale.ENGLISH, LIVE, false, PREPARED, null, null
+			);
 			final List<TextSearch> input = new ArrayList<>(List.of(search));
 			final TextMatchingExplanation record = new TextMatchingExplanation(input);
 			input.clear();
@@ -75,10 +88,10 @@ class TextMatchingExplanationTest {
 		@DisplayName("Compares separate records by value")
 		void shouldCompareEqualWhenSearchValuesAreEqual() {
 			final TextMatchingExplanation first = new TextMatchingExplanation(List.of(
-				new TextSearch(0, PATH, "amber", Locale.ENGLISH, LIVE, false, PREPARED)
+				new TextSearch(0, PATH, "amber", Locale.ENGLISH, LIVE, false, PREPARED, null, null)
 			));
 			final TextMatchingExplanation second = new TextMatchingExplanation(List.of(
-				new TextSearch(0, PATH, "amber", Locale.ENGLISH, LIVE, false, PREPARED)
+				new TextSearch(0, PATH, "amber", Locale.ENGLISH, LIVE, false, PREPARED, null, null)
 			));
 			assertEquals(first, second);
 			assertEquals(first.hashCode(), second.hashCode());
@@ -90,8 +103,8 @@ class TextMatchingExplanationTest {
 		@DisplayName("Preserves searches across Java serialization")
 		void shouldKeepSearchesWhenSerializedAndReadBack() throws IOException, ClassNotFoundException {
 			final TextMatchingExplanation original = new TextMatchingExplanation(List.of(
-				new TextSearch(0, PATH, "amber", Locale.ENGLISH, LIVE, false, PREPARED),
-				new TextSearch(1, PATH, "green", null, null, true, NOT_TRANSLATED)
+				new TextSearch(0, PATH, "amber", Locale.ENGLISH, LIVE, false, PREPARED, null, null),
+				new TextSearch(1, PATH, "green", null, null, true, NOT_TRANSLATED, null, null)
 			));
 			final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 			try (final ObjectOutputStream output = new ObjectOutputStream(bytes)) {
@@ -112,11 +125,11 @@ class TextMatchingExplanationTest {
 		@DisplayName("Prints a two-line entry for every outcome")
 		void shouldPrintSearchLinesWhenOutcomesDiffer() {
 			final TextMatchingExplanation record = new TextMatchingExplanation(List.of(
-				new TextSearch(0, PATH, "amber's", Locale.UK, LIVE, false, PREPARED),
-				new TextSearch(0, PATH, "amber's", Locale.UK, ARCHIVED, false, MATCHES_NOTHING),
-				new TextSearch(1, PATH, "green", null, null, true, NOT_TRANSLATED),
-				new TextSearch(2, PATH, "copper", Locale.ENGLISH, null, false, NO_DATA),
-				new TextSearch(3, PATH, "silver", Locale.ENGLISH, LIVE, true, DETAIL_UNAVAILABLE)
+				new TextSearch(0, PATH, "amber's", Locale.UK, LIVE, false, PREPARED, null, null),
+				new TextSearch(0, PATH, "amber's", Locale.UK, ARCHIVED, false, MATCHES_NOTHING, null, null),
+				new TextSearch(1, PATH, "green", null, null, true, NOT_TRANSLATED, null, null),
+				new TextSearch(2, PATH, "copper", Locale.ENGLISH, null, false, NO_DATA, null, null),
+				new TextSearch(3, PATH, "silver", Locale.ENGLISH, LIVE, true, DETAIL_UNAVAILABLE, null, null)
 			));
 			assertEquals("""
 				textMatches('amber\\'s') · source 0 · en-GB · LIVE · PREPARED
@@ -136,6 +149,165 @@ class TextMatchingExplanationTest {
 		@DisplayName("Prints a single line when no text was searched")
 		void shouldPrintNoTextSearchedWhenRecordIsEmpty() {
 			assertEquals("no text searched", new TextMatchingExplanation(List.of()).toString());
+		}
+	}
+
+	/** Verifies the immutable preparation records and their public rendering. */
+	@Nested
+	@DisplayName("Preparation detail")
+	class PreparationDetail {
+
+		/** The public records own their lists, including parts and analyzer outcomes. */
+		@Test
+		@DisplayName("Copies the preparation lists and compares them by value")
+		void shouldKeepDetailWhenInputListsChange() {
+			final List<String> analyzers = new ArrayList<>(List.of("text"));
+			final List<WordOutcome> outcomes = new ArrayList<>(List.of(SEARCHED, SEARCHED));
+			final List<WordPart> parts = new ArrayList<>(List.of(new WordPart("ab", 0, 2)));
+			final List<WordInGroup> inGroup = new ArrayList<>(List.of(new WordInGroup(0, outcomes)));
+			final List<SearchGroup> groups = new ArrayList<>(List.of(new SearchGroup(0, analyzers, null, null)));
+			final List<SearchPlace> places = new ArrayList<>(List.of(
+				new SearchPlace(0, 0, ATTRIBUTE, null, "title", null)
+			));
+			final List<QueryWord> words = new ArrayList<>(List.of(
+				new QueryWord(0, "abcd", 0, 4, false, parts, inGroup)
+			));
+			final TextSearch actual = new TextSearch(
+				0, PATH, "abcd", Locale.ENGLISH, LIVE, false, PREPARED, null,
+				new SearchPreparation(groups, places, words)
+			);
+			analyzers.clear();
+			outcomes.clear();
+			parts.clear();
+			inGroup.clear();
+			groups.clear();
+			places.clear();
+			words.clear();
+
+			final TextSearch expected = new TextSearch(
+				0, PATH, "abcd", Locale.ENGLISH, LIVE, false, PREPARED, null, new SearchPreparation(
+					List.of(new SearchGroup(0, List.of("text"), null, null)),
+					List.of(new SearchPlace(0, 0, ATTRIBUTE, null, "title", null)),
+					List.of(new QueryWord(0, "abcd", 0, 4, false, List.of(new WordPart("ab", 0, 2)),
+						List.of(new WordInGroup(0, List.of(SEARCHED, SEARCHED)))))
+				)
+			);
+			assertEquals(expected, actual);
+			assertEquals(expected.hashCode(), actual.hashCode());
+			final SearchPreparation preparation = actual.preparation();
+			assertThrows(UnsupportedOperationException.class, () -> preparation.groups().clear());
+			assertThrows(UnsupportedOperationException.class, () -> preparation.places().clear());
+			assertThrows(UnsupportedOperationException.class, () -> preparation.words().clear());
+			assertThrows(UnsupportedOperationException.class,
+				() -> preparation.groups().getFirst().analyzers().clear());
+			final QueryWord word = preparation.words().getFirst();
+			assertThrows(UnsupportedOperationException.class, () -> word.parts().clear());
+			assertThrows(UnsupportedOperationException.class, () -> word.groups().clear());
+			assertThrows(UnsupportedOperationException.class, () -> word.groups().getFirst().outcomes().clear());
+		}
+
+		/** All three lists participate in preparation value equality. */
+		@Test
+		@DisplayName("Compares preparation details by their group, place and word values")
+		void shouldComparePreparationsByValueWhenDetailsAreEqual() {
+			final List<SearchGroup> groups = List.of(new SearchGroup(0, List.of("text"), null, null));
+			final List<SearchPlace> places = List.of(new SearchPlace(0, 0, ATTRIBUTE, null, "title", null));
+			final List<QueryWord> words = List.of(new QueryWord(0, "amber", 0, 5, false, List.of(), List.of()));
+			final SearchPreparation actual = new SearchPreparation(groups, places, words);
+			final SearchPreparation equal = new SearchPreparation(
+				new ArrayList<>(groups), new ArrayList<>(places), new ArrayList<>(words)
+			);
+			assertEquals(equal, actual);
+			assertEquals(equal.hashCode(), actual.hashCode());
+			assertNotEquals(new SearchPreparation(List.of(), places, words), actual);
+			assertNotEquals(new SearchPreparation(groups, List.of(), words), actual);
+			assertNotEquals(new SearchPreparation(groups, places, List.of()), actual);
+		}
+
+		/** Pins the ordering and indentation of the place and word blocks. */
+		@Test
+		@DisplayName("Prints execution groups, skipped places and split word outcomes")
+		void shouldPrintGroupAndWordBlocksWhenPreparationIsRecorded() {
+			final TextMatchingExplanation record = new TextMatchingExplanation(List.of(new TextSearch(
+				0, PATH, "kdyz abc123 když", Locale.ENGLISH, LIVE, false, PREPARED, null,
+				new SearchPreparation(
+					List.of(
+						new SearchGroup(0, List.of("accentedStop"), null, null),
+						new SearchGroup(1, List.of("text"), "category", ARCHIVED)
+					),
+					List.of(
+						new SearchPlace(0, 0, ATTRIBUTE, null, "title", null),
+						new SearchPlace(1, 0, ATTRIBUTE, null, "legacy", OUTDATED),
+						new SearchPlace(2, 1, ATTRIBUTE, null, "name", NO_INDEX)
+					),
+					List.of(
+						new QueryWord(0, "kdyz", 0, 4, false, List.of(),
+							List.of(new WordInGroup(0, List.of(STOP_WORD)))),
+						new QueryWord(1, "abc123", 5, 11, false,
+							List.of(new WordPart("abc", 5, 8), new WordPart("123", 8, 11)),
+							List.of(new WordInGroup(0, List.of(SEARCHED, SEARCHED, SEARCHED)))),
+						new QueryWord(2, "když", 12, 16, true, List.of(),
+							List.of(new WordInGroup(0, List.of(KEPT_FOR_COMPLETION))))
+					)
+				)
+			)));
+			assertEquals("""
+				textMatches('kdyz abc123 když') · source 0 · en · LIVE · PREPARED
+				path: filterBy › textMatches
+				places: 3 in 2 groups
+				group 0 · analyzer accentedStop · 2 places
+				  title
+				  legacy: SKIPPED (OUTDATED)
+				group 1 · analyzer text · through category · target ARCHIVED · 1 place
+				  name: SKIPPED (NO_INDEX)
+				word 1 "kdyz": DROPPED
+				  group 0: STOP_WORD
+				word 2 "abc123" · parts "abc", "123"
+				  group 0: SEARCHED · part 1 SEARCHED · part 2 SEARCHED
+				word 3 "když…"
+				  group 0: KEPT_FOR_COMPLETION""", record.toString());
+		}
+
+		/** Reasons and field labels remain visible alongside the word suffix derived from group outcomes. */
+		@Test
+		@DisplayName("Prints reasons, singular counts, namespaced labels and absent or withdrawn words")
+		void shouldPrintReasonAndSuffixWhenSearchIsEmpty() {
+			final TextMatchingExplanation record = new TextMatchingExplanation(List.of(
+				new TextSearch(0, PATH, "!!! ", Locale.ENGLISH, LIVE, false, MATCHES_NOTHING,
+					NO_WORDS, null),
+				new TextSearch(1, PATH, "amber ", Locale.ENGLISH, LIVE, false, MATCHES_NOTHING, NO_CURRENT_PLACE,
+					new SearchPreparation(
+						List.of(new SearchGroup(0, List.of("text"), null, null)),
+						List.of(new SearchPlace(0, 0, ASSOCIATED_DATA, null, "notes", UNKNOWN_FIELD)),
+						List.of(new QueryWord(0, "amber", 0, 5, false, List.of(), List.of()))
+					)),
+				new TextSearch(2, PATH, "with", Locale.ENGLISH, LIVE, false, MATCHES_NOTHING, FINAL_WORD_WITHDRAWN,
+					new SearchPreparation(
+						List.of(new SearchGroup(0, List.of("text", "plain"), null, null)),
+						List.of(
+							new SearchPlace(0, 0, REFERENCE_ATTRIBUTE, "labels", "note", null),
+							new SearchPlace(1, 0, ASSOCIATED_DATA, null, "notes", null)
+						),
+						List.of(new QueryWord(0, "with", 0, 4, true, List.of(),
+							List.of(new WordInGroup(0, List.of(WITHDRAWN)))))
+					))
+			));
+			assertEquals("""
+				textMatches('!!!\s') · source 0 · en · LIVE · MATCHES_NOTHING (NO_WORDS)
+				path: filterBy › textMatches
+				textMatches('amber\s') · source 1 · en · LIVE · MATCHES_NOTHING (NO_CURRENT_PLACE)
+				path: filterBy › textMatches
+				places: 1 place in 1 group
+				group 0 · analyzer text · 1 place
+				  notes (associated data): SKIPPED (UNKNOWN_FIELD)
+				word 1 "amber": not searched
+				textMatches('with') · source 2 · en · LIVE · MATCHES_NOTHING (FINAL_WORD_WITHDRAWN)
+				path: filterBy › textMatches
+				places: 2 in 1 group
+				group 0 · analyzer text, plain · 2 places
+				  labels.note, notes (associated data)
+				word 1 "with…": WITHDRAWN
+				  group 0: WITHDRAWN""", record.toString());
 		}
 	}
 }

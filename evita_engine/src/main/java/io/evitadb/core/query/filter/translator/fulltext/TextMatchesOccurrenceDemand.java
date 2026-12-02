@@ -86,6 +86,16 @@ public final class TextMatchesOccurrenceDemand {
 		return this.outputs.contains(output);
 	}
 
+	/**
+	 * Checks whether the request needs preparation evidence. Every output whose record names words, groups
+	 * or places joins this predicate.
+	 *
+	 * @return true when a requested output needs preparation evidence
+	 */
+	public boolean needsPreparationEvidence() {
+		return this != NONE && contains(Output.TEXT_MATCHING);
+	}
+
 	/** Data the engine can collect for a request. */
 	public enum Output {
 		/** Query occurrences and the formulas prepared in each candidate. */

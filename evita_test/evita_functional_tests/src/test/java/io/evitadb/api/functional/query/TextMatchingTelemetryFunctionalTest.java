@@ -32,7 +32,15 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPlace;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordPart;
+import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.core.Evita;
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanner;
@@ -40,6 +48,7 @@ import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.QueryPlanningTestSupport;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
@@ -51,15 +60,24 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TREES;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason.*;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.*;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SkipReason.*;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome.*;
+import static io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents.REFERENCED_ENTITY;
+import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSITION;
+import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.core.query.QueryPlanningTestSupport.*;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
@@ -77,12 +95,65 @@ import static org.junit.jupiter.api.Assertions.*;
 class TextMatchingTelemetryFunctionalTest {
 	private static final String CATALOG = "testCatalog";
 	private static final String DATA = "textMatchingTelemetry";
+	private static final String PREPARATION_DATA = "textMatchingPreparation";
+	private static final String ARTICLE = "Article";
+	private static final String CATEGORY = "Category";
+	private static final String CATEGORY_REF = "category";
 	private static final TextMatchesOccurrenceDemand ACTIVE = TextMatchesOccurrenceDemand.of(TEXT_MATCHING);
 
 	/** Creates the shared searchable dataset. */
 	@DataSet(DATA)
 	void createDataSet(@Nonnull Evita evita) {
 		QueryPlanningTestSupport.createDataSet(evita, CATALOG);
+	}
+
+	/** Creates two owner scopes whose searchable postings each contain at most one entity per field and term. */
+	@DataSet(PREPARATION_DATA)
+	void createPreparationDataSet(@Nonnull Evita evita) {
+		evita.updateCatalog(CATALOG, session -> {
+			session.getCatalogSchema().openForWrite()
+				.withFulltextLanguage("en", language -> language.wordNumberSplit())
+				.withFulltextResource("accentedStops", wordList("když"))
+				.withFulltextAnalyzer("accentedStop", a -> a.words(lowercase(), stopWords(resource("accentedStops"))))
+				.withFulltextAnalyzer("plain", a -> a.words(lowercase(), asciiFolding()))
+				.updateVia(session);
+			session.defineEntitySchema(CATEGORY).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("name", String.class, a -> a.localized().searchableInScope(LIVE, ARCHIVED))
+				.updateVia(session);
+			session.defineEntitySchema(ARTICLE).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("title", String.class,
+					a -> a.localized().searchableInScope(LIVE, ARCHIVED).analyzer("accentedStop"))
+				.withAttribute("body", String.class, a -> a.localized().searchableInScope(LIVE, ARCHIVED))
+				.withAttribute("legacy", String.class,
+					a -> a.localized().searchableInScope(LIVE, ARCHIVED).analyzer("plain"))
+				.withAttribute("subtitle", String.class,
+					a -> a.localized().nullable().searchableInScope(LIVE, ARCHIVED))
+				.withAssociatedData("notes", String.class, a -> a.localized().searchableInScope(LIVE, ARCHIVED))
+				.withReferenceToEntity(CATEGORY_REF, CATEGORY, Cardinality.ZERO_OR_MORE,
+					ref -> ref.indexedForFilteringInScope(LIVE, ARCHIVED)
+						.indexedWithComponents(REFERENCED_ENTITY)
+						.indexedWithComponentsInScope(ARCHIVED, REFERENCED_ENTITY)
+						.searchableThroughInScope(COMPOSITION, BigDecimal.ONE, LIVE, ARCHIVED))
+				.updateVia(session);
+			session.upsertEntity(session.createNewEntity(CATEGORY, 1)
+				.setAttribute("name", Locale.ENGLISH, "canopy"));
+			session.upsertEntity(session.createNewEntity(ARTICLE, 1)
+				.setAttribute("title", Locale.ENGLISH, "když abc123 kdyžkoli amber")
+				.setAttribute("body", Locale.ENGLISH, "sapphire")
+				.setAttribute("legacy", Locale.ENGLISH, "antique")
+				.setAssociatedData("notes", Locale.ENGLISH, "parchment")
+				.setReference(CATEGORY_REF, 1));
+			session.upsertEntity(session.createNewEntity(ARTICLE, 2).setScope(ARCHIVED)
+				.setAttribute("title", Locale.ENGLISH, "glacier")
+				.setAttribute("body", Locale.ENGLISH, "harbor")
+				.setAttribute("legacy", Locale.ENGLISH, "relic")
+				.setAssociatedData("notes", Locale.ENGLISH, "vellum"));
+		});
+		evita.updateCatalog(CATALOG, session -> {
+			session.getCatalogSchema().openForWrite()
+				.withFulltextAnalyzer("plain", a -> a.words(lowercase(), asciiFolding(), englishPossessive()))
+				.updateVia(session);
+		});
 	}
 
 	/** Exercises the searches that appear on the response root. */
@@ -98,9 +169,11 @@ class TextMatchingTelemetryFunctionalTest {
 				final TextMatchingExplanation record = explanation(recorded(evita, session,
 					search(scope(LIVE, ARCHIVED), textMatches("amber "))));
 				assertEquals(List.of(
-					new TextSearch(0, "filterBy › textMatches", "amber ", Locale.ENGLISH, LIVE, false, PREPARED),
-					new TextSearch(0, "filterBy › textMatches", "amber ", Locale.ENGLISH, ARCHIVED, false, PREPARED)
-				), record.searches());
+					new TextSearch(0, "filterBy › textMatches", "amber ", Locale.ENGLISH, LIVE, false,
+						PREPARED, null, null),
+					new TextSearch(0, "filterBy › textMatches", "amber ", Locale.ENGLISH, ARCHIVED, false,
+						PREPARED, null, null)
+				), frameSearches(record));
 			});
 		}
 
@@ -114,10 +187,10 @@ class TextMatchingTelemetryFunctionalTest {
 				final TextMatchingExplanation record = explanation(recorded(evita, session, search(or(branch, branch))));
 				assertEquals(List.of(
 					new TextSearch(0, "filterBy › or › and[0] › textMatches", "amber ", Locale.ENGLISH, LIVE, false,
-						PREPARED),
+						PREPARED, null, null),
 					new TextSearch(1, "filterBy › or › and[1] › textMatches", "amber ", Locale.ENGLISH, LIVE, false,
-						PREPARED)
-				), record.searches());
+						PREPARED, null, null)
+				), frameSearches(record));
 			});
 		}
 
@@ -128,7 +201,7 @@ class TextMatchingTelemetryFunctionalTest {
 		void shouldAttachEmptyRecordWhenQueryHasNoText(@Nonnull Evita evita) {
 			evita.queryCatalog(CATALOG, session -> {
 				final Query query = query(collection(OWNER), require(queryTelemetry()));
-				assertEquals(List.of(), explanation(recorded(evita, session, query)).searches());
+				assertEquals(List.of(), frameSearches(explanation(recorded(evita, session, query))));
 			});
 		}
 
@@ -141,8 +214,9 @@ class TextMatchingTelemetryFunctionalTest {
 				final TextMatchingExplanation record = explanation(recorded(evita, session,
 					search(textMatches("amber "), referenceHaving(LABELS, entityPrimaryKeyInSet(999)))));
 				assertEquals(List.of(new TextSearch(
-					0, "filterBy › textMatches", "amber ", Locale.ENGLISH, null, false, NO_DATA
-				)), record.searches());
+					0, "filterBy › textMatches", "amber ", Locale.ENGLISH, null, false, NO_DATA,
+					null, null
+				)), frameSearches(record));
 			});
 		}
 
@@ -159,8 +233,9 @@ class TextMatchingTelemetryFunctionalTest {
 				assertEquals(List.of(3, 4), keys(response));
 				assertEquals(List.of(new TextSearch(
 					0, "filterBy › or › referenceHaving › inScope › textMatches", "amber ",
-					Locale.ENGLISH, null, false, NOT_TRANSLATED
-				)), explanation(response).searches());
+					Locale.ENGLISH, null, false, NOT_TRANSLATED,
+					null, null
+				)), frameSearches(explanation(response)));
 			});
 		}
 
@@ -173,11 +248,14 @@ class TextMatchingTelemetryFunctionalTest {
 				final Query unsupported = query(collection(OWNER),
 					filterBy(entityLocaleEquals(Locale.GERMAN), textMatches("amber ")), require(queryTelemetry()));
 				assertEquals(List.of(new TextSearch(
-					0, "filterBy › textMatches", "amber ", Locale.GERMAN, LIVE, false, MATCHES_NOTHING
-				)), explanation(recorded(evita, session, unsupported)).searches());
+					0, "filterBy › textMatches", "amber ", Locale.GERMAN, LIVE, false, MATCHES_NOTHING,
+					null, null
+				)), frameSearches(explanation(recorded(evita, session, unsupported))));
+				final Query dropped = search(textMatches("the and of "));
 				assertEquals(List.of(new TextSearch(
-					0, "filterBy › textMatches", "the and of ", Locale.ENGLISH, LIVE, false, MATCHES_NOTHING
-				)), explanation(recorded(evita, session, search(textMatches("the and of ")))).searches());
+					0, "filterBy › textMatches", "the and of ", Locale.ENGLISH, LIVE, false, MATCHES_NOTHING,
+					null, null
+				)), frameSearches(explanation(recorded(evita, session, dropped))));
 			});
 		}
 
@@ -190,8 +268,9 @@ class TextMatchingTelemetryFunctionalTest {
 				final TextMatchingExplanation record = explanation(recorded(evita, session,
 					search(not(textMatches("onyx ")))));
 				assertEquals(List.of(new TextSearch(
-					0, "filterBy › not › textMatches", "onyx ", Locale.ENGLISH, LIVE, true, PREPARED
-				)), record.searches());
+					0, "filterBy › not › textMatches", "onyx ", Locale.ENGLISH, LIVE, true, PREPARED,
+					null, null
+				)), frameSearches(record));
 			});
 		}
 
@@ -203,8 +282,9 @@ class TextMatchingTelemetryFunctionalTest {
 			evita.queryCatalog(CATALOG, session -> {
 				final Query query = search(referenceHaving(LABELS, textMatches("onyx ")));
 				assertEquals(List.of(new TextSearch(
-					0, "filterBy › referenceHaving › textMatches", "onyx ", Locale.ENGLISH, LIVE, false, PREPARED
-				)), explanation(recorded(evita, session, query)).searches());
+					0, "filterBy › referenceHaving › textMatches", "onyx ", Locale.ENGLISH, LIVE, false, PREPARED,
+					null, null
+				)), frameSearches(explanation(recorded(evita, session, query))));
 			});
 		}
 
@@ -219,12 +299,12 @@ class TextMatchingTelemetryFunctionalTest {
 					groupHaving(textMatches("silver "))));
 				assertEquals(List.of(
 					new TextSearch(0, "filterBy › referenceHaving › entityHaving › and › textMatches[0]", "amber ",
-						Locale.ENGLISH, LIVE, false, DETAIL_UNAVAILABLE),
+						Locale.ENGLISH, LIVE, false, DETAIL_UNAVAILABLE, null, null),
 					new TextSearch(1, "filterBy › referenceHaving › entityHaving › and › textMatches[1]", "green ",
-						Locale.ENGLISH, LIVE, false, DETAIL_UNAVAILABLE),
+						Locale.ENGLISH, LIVE, false, DETAIL_UNAVAILABLE, null, null),
 					new TextSearch(2, "filterBy › referenceHaving › groupHaving › textMatches", "silver ",
-						Locale.ENGLISH, LIVE, false, DETAIL_UNAVAILABLE)
-				), explanation(recorded(evita, session, query)).searches());
+						Locale.ENGLISH, LIVE, false, DETAIL_UNAVAILABLE, null, null)
+				), frameSearches(explanation(recorded(evita, session, query))));
 			});
 		}
 	}
@@ -249,7 +329,8 @@ class TextMatchingTelemetryFunctionalTest {
 				final QueryPlanningContext context = context(evita, CATALOG, session, verified, ACTIVE);
 				final QueryPlan plan = QueryPlanner.planQuery(context);
 				assertNull(context.getTelemetryRoot().getTextMatching());
-				assertEquals(explanation(recorded(evita, session, expected)), explanation(plan.execute()));
+				assertEquals(frameSearches(explanation(recorded(evita, session, expected))),
+					frameSearches(explanation(plan.execute())));
 			});
 		}
 
@@ -268,6 +349,7 @@ class TextMatchingTelemetryFunctionalTest {
 					final QueryPlan plan = QueryPlanner.planQuery(context);
 					assertSame(TextMatchesOccurrences.EMPTY, plan.getTextMatchesOccurrences());
 					assertNull(field(context, "textMatchesOccurrenceEnumeration"));
+					assertNull(field(context, "fulltextPreparationEvidence"));
 					final QueryTelemetry telemetry = plan.execute().getExtraResult(QueryTelemetry.class);
 					if (mode == null) {
 						assertNull(telemetry);
@@ -277,10 +359,16 @@ class TextMatchingTelemetryFunctionalTest {
 					}
 				}
 				final Query query = search(textMatches("amber "));
-				final QueryPlan occurrencePlan = QueryPlanner.planQuery(context(
+				final QueryPlanningContext context = context(
 					evita, CATALOG, session, query, TextMatchesOccurrenceDemand.of(OCCURRENCE_FORMULAS)
-				));
-				assertEquals(1, occurrencePlan.getTextMatchesOccurrences().occurrences().size());
+				);
+				final QueryPlan occurrencePlan = QueryPlanner.planQuery(context);
+				assertNull(field(context, "fulltextPreparationEvidence"));
+				final TextMatchesOccurrences occurrences = occurrencePlan.getTextMatchesOccurrences();
+				assertEquals(1, occurrences.occurrences().size());
+				assertEquals(1, occurrences.bindings(0).size());
+				assertTrue(occurrences.bindings(0).stream().map(ScopeBinding.class::cast)
+					.allMatch(binding -> binding.preparations().isEmpty()));
 				assertNull(occurrencePlan.execute().getExtraResult(QueryTelemetry.class).getTextMatching());
 			});
 		}
@@ -337,6 +425,310 @@ class TextMatchingTelemetryFunctionalTest {
 				}
 			});
 		}
+
+		/** Exercises drops, splits, completion, stale places, composition and negation with and without evidence. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Preserves results and raw plan hashes for the detailed preparation shapes")
+		void shouldReturnSamePlansWhenPreparationDetailsAreRecorded(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterConstraint dropped = textMatches("když kdyz amber ", inAttribute("title"));
+				final Query completion = articleSearch(textMatches("amber když", inAttribute("title")));
+				final List<Query> shapes = List.of(
+					articleSearch(dropped),
+					articleSearch(textMatches("abc123 ", inAttribute("title"))),
+					query(completion.getCollection(), completion.getFilterBy(), orderBy(relevanceText())),
+					articleSearch(textMatches("amber ")),
+					articleSearch(scope(LIVE, ARCHIVED), textMatches("sapphire ")),
+					articleSearch(and(dropped, not(dropped)))
+				);
+				for (final Query shape : shapes) {
+					final Query query = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
+						require(queryTelemetry(plan())));
+					assertPreparationParity(evita, session, query, null, ACTIVE);
+				}
+
+				final Query query = query(collection(ARTICLE), articleSearch(dropped).getFilterBy(),
+					require(queryTelemetry(plan())));
+				assertPreparationParity(evita, session, query, TextMatchesOccurrenceDemand.of(OCCURRENCE_FORMULAS),
+					TextMatchesOccurrenceDemand.of(OCCURRENCE_FORMULAS, TEXT_MATCHING));
+
+				// Successful lifts create deferred impact views whose query-local identities enter the raw hash.
+				// The strict hash case above visits both composed target scopes with a term from the owner's body.
+				final Query composed = query(collection(ARTICLE),
+					articleSearch(scope(LIVE, ARCHIVED), textMatches("canopy ")).getFilterBy(),
+					require(queryTelemetry(plan())));
+				final EvitaResponse<?> baseline = QueryPlanner.planQuery(context(
+					evita, CATALOG, session, composed, null
+				)).execute();
+				final EvitaResponse<?> response = recorded(evita, session, composed);
+				assertEquals(List.of(1), keys(baseline));
+				assertEquals(keys(baseline), keys(response));
+				assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount());
+			});
+		}
+
+	}
+
+	/** Verifies the execution groups, fields and analysis of the published preparation. */
+	@Nested
+	@DisplayName("Preparation detail")
+	class PreparationDetail {
+
+		/** A stale analyzer group and an unknown field are visible without participating in preparation. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Reports the execution groups, places and reasons for skipping fields")
+		void shouldListGroupsPlacesAndSkipReasonsWhenTextIsPrepared(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final TextSearch search = explanation(recorded(evita, session,
+					articleSearch(scope(LIVE), textMatches("amber ")))).searches().getFirst();
+				assertEquals(PREPARED, search.outcome());
+				assertNull(search.emptyReason());
+				assertEquals(List.of(
+					new SearchGroup(0, List.of("plain"), null, null),
+					new SearchGroup(1, List.of("text"), null, null),
+					new SearchGroup(2, List.of("accentedStop"), null, null),
+					new SearchGroup(3, List.of("text"), CATEGORY_REF, LIVE)
+				), search.preparation().groups());
+				assertEquals(List.of(
+					new SearchPlace(0, 0, FulltextFieldKind.ATTRIBUTE, null, "legacy", OUTDATED),
+					new SearchPlace(1, 1, FulltextFieldKind.ATTRIBUTE, null, "subtitle", UNKNOWN_FIELD),
+					new SearchPlace(2, 1, FulltextFieldKind.ATTRIBUTE, null, "body", null),
+					new SearchPlace(3, 1, FulltextFieldKind.ASSOCIATED_DATA, null, "notes", null),
+					new SearchPlace(4, 2, FulltextFieldKind.ATTRIBUTE, null, "title", null),
+					new SearchPlace(5, 3, FulltextFieldKind.ATTRIBUTE, null, "name", null)
+				), search.preparation().places());
+				assertEquals(List.of(
+					new WordInGroup(1, List.of(SEARCHED)),
+					new WordInGroup(2, List.of(SEARCHED)),
+					new WordInGroup(3, List.of(SEARCHED))
+				), search.preparation().words().getFirst().groups());
+			});
+		}
+
+		/** The target scope distinguishes the group while the composing reference and key identify the place. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Shares one composed place id across target and owner scopes")
+		void shouldGiveComposedPlaceOneIdWhenTwoTargetScopesAreSearched(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final List<TextSearch> searches = explanation(recorded(evita, session,
+					articleSearch(scope(LIVE, ARCHIVED), textMatches("canopy ")))).searches();
+				assertEquals(List.of(LIVE, ARCHIVED), searches.stream().map(TextSearch::scope).toList());
+				for (final TextSearch search : searches) {
+					assertEquals(0, search.source());
+					assertEquals(List.of(
+						new SearchGroup(3, List.of("text"), CATEGORY_REF, LIVE),
+						new SearchGroup(4, List.of("text"), CATEGORY_REF, ARCHIVED)
+					), search.preparation().groups().stream()
+						.filter(group -> CATEGORY_REF.equals(group.through())).toList());
+					assertEquals(List.of(
+						new SearchPlace(5, 3, FulltextFieldKind.ATTRIBUTE, null, "name", null),
+						new SearchPlace(5, 4, FulltextFieldKind.ATTRIBUTE, null, "name", NO_INDEX)
+					), search.preparation().places().stream().filter(place -> place.name().equals("name")).toList());
+				}
+			});
+		}
+
+		/** The entered and folded spellings take distinct drop paths and retain their original ids. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Distinguishes analyzer-empty and folded stop words before a searched word")
+		void shouldReportChainEmptyAndStopWordWhenWordsAreDropped(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final TextSearch search = explanation(recorded(evita, session,
+					articleSearch(textMatches("když kdyz amber ", inAttribute("title"))))).searches().getFirst();
+				assertEquals(List.of(
+					new QueryWord(0, "když", 0, 4, false, List.of(),
+						List.of(new WordInGroup(0, List.of(CHAIN_EMPTY)))),
+					new QueryWord(1, "kdyz", 5, 9, false, List.of(),
+						List.of(new WordInGroup(0, List.of(STOP_WORD)))),
+					new QueryWord(2, "amber", 10, 15, false, List.of(),
+						List.of(new WordInGroup(0, List.of(SEARCHED))))
+				), search.preparation().words());
+			});
+		}
+
+		/** The built-in English analyzer stops a word the accented-only stop list leaves searchable. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Reports each analyzer group's outcome for the same word")
+		void shouldReportOutcomePerGroupWhenGroupsTreatWordDifferently(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final TextSearch search = explanation(recorded(evita, session,
+					articleSearch(textMatches("the amber ")))).searches().getFirst();
+				assertEquals(List.of(
+					new WordInGroup(1, List.of(CHAIN_EMPTY)),
+					new WordInGroup(2, List.of(SEARCHED)),
+					new WordInGroup(3, List.of(CHAIN_EMPTY))
+				), search.preparation().words().getFirst().groups());
+			});
+		}
+
+		/** Original and part offsets address the NFC text, including after a decomposed leading word. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Preserves each split part and its NFC offsets")
+		void shouldListPartsAndOffsetsWhenWordIsSplit(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				for (final String raw : List.of("x abc123 ", "cafe\u0301 abc123 ")) {
+					final String nfc = Normalizer.normalize(raw, Normalizer.Form.NFC);
+					final int start = nfc.indexOf("abc123");
+					final TextSearch search = explanation(recorded(evita, session,
+						articleSearch(textMatches(raw, inAttribute("title"))))).searches().getFirst();
+					assertEquals(raw, search.text());
+					assertEquals(new QueryWord(1, "abc123", start, start + 6, false, List.of(
+						new WordPart("abc", start, start + 3),
+						new WordPart("123", start + 3, start + 6)
+					), List.of(new WordInGroup(0, List.of(SEARCHED, SEARCHED, SEARCHED)))),
+						search.preparation().words().get(1));
+					if (!raw.equals(nfc)) {
+						assertNotEquals(raw.indexOf("abc123"), search.preparation().words().get(1).startOffset());
+					}
+				}
+			});
+		}
+
+		/** A word still open at the end of the input is marked even when it has split parts. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Marks only the open final word and prints its ellipsis")
+		void shouldMarkUnfinishedWordWhenTextIsOpen(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final TextMatchingExplanation record = explanation(recorded(evita, session,
+					articleSearch(textMatches("amber abc123", inAttribute("title")))));
+				assertEquals(List.of(false, true),
+					record.searches().getFirst().preparation().words().stream().map(QueryWord::unfinished).toList());
+				assertTrue(record.toString().contains("word 2 \"abc123…\" · parts \"abc\", \"123\""));
+			});
+		}
+
+		/** A chain-empty fragment is admitted if the dictionary completes it to a longer term. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Keeps an unfinished stop word for its completion")
+		void shouldKeepStopWordForCompletionWhenFragmentCompletes(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<?> response = recorded(evita, session,
+					articleSearch(textMatches("amber když", inAttribute("title"))));
+				assertEquals(List.of(1), keys(response));
+				final QueryWord word = explanation(response).searches().getFirst().preparation().words().get(1);
+				assertTrue(word.unfinished());
+				assertEquals(List.of(new WordInGroup(0, List.of(KEPT_FOR_COMPLETION))), word.groups());
+			});
+		}
+
+		/** A search with no current place has no word outcomes in any group. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Reports no current place when the selector names only a stale field")
+		void shouldReportNoCurrentPlaceWhenOnlyOutdatedPlaceIsSelected(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final TextMatchingExplanation record = explanation(recorded(evita, session,
+					articleSearch(textMatches("antique ", inAttribute("legacy")))));
+				final TextSearch search = record.searches().getFirst();
+				assertEquals(MATCHES_NOTHING, search.outcome());
+				assertEquals(NO_CURRENT_PLACE, search.emptyReason());
+				assertEquals(List.of(), search.preparation().words().getFirst().groups());
+				assertTrue(record.toString().contains("word 1 \"antique\": not searched"));
+			});
+		}
+
+		/** Equal occurrences at different filter paths describe the same preparation. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Reports equal details at distinct paths that share a preparation")
+		void shouldShareOnePreparationWhenEqualTextStandsAtTwoPaths(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterConstraint text = textMatches("když amber ", inAttribute("title"));
+				final List<TextSearch> searches = explanation(recorded(evita, session,
+					articleSearch(and(text, not(text))))).searches();
+				assertEquals(List.of(0, 1), searches.stream().map(TextSearch::source).toList());
+				assertNotEquals(searches.getFirst().path(), searches.getLast().path());
+				assertNotNull(searches.getFirst().preparation());
+				assertEquals(searches.getFirst().preparation(), searches.getLast().preparation());
+			});
+		}
+
+		/** Planning reaches each early exit and distinguishes it from a memoized preparation with dropped words. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Explains every empty preparation in the shared catalog")
+		void shouldGiveEveryEmptySearchItsReason(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query unsupported = preparationSearch(OWNER, Locale.GERMAN, textMatches("amber "));
+				final Query textless = preparationSearch(COMPOSITION_OWNER, Locale.ENGLISH, textMatches("amber "));
+				final Query archived = preparationSearch(GROUP, Locale.ENGLISH,
+					scope(LIVE, ARCHIVED), textMatches("silver "));
+				final Query missingLocale = preparationSearch(OWNER, Locale.FRENCH,
+					scope(LIVE, ARCHIVED), textMatches("amber "));
+				final Map<Query, EmptyReason> exits = Map.of(
+					unsupported, LOCALE_NOT_IN_SCHEMA,
+					textless, NO_SEARCHABLE_PLACE,
+					archived, NO_ENTITIES_IN_SCOPE,
+					missingLocale, NO_TEXT_IN_LOCALE,
+					search(textMatches("!!! ")), NO_WORDS,
+					search(textMatches("the and of ")), ALL_WORDS_DROPPED
+				);
+				for (final Map.Entry<Query, EmptyReason> exit : exits.entrySet()) {
+					final List<TextSearch> searches = explanation(recorded(evita, session, exit.getKey())).searches();
+					final List<TextSearch> empty = searches.stream()
+						.filter(search -> search.outcome() == MATCHES_NOTHING).toList();
+					assertFalse(empty.isEmpty(), exit.getKey()::toString);
+					for (final TextSearch search : empty) {
+						assertEquals(exit.getValue(), search.emptyReason(), exit.getKey()::toString);
+						if (exit.getValue() == ALL_WORDS_DROPPED) {
+							assertEquals(List.of("the", "and", "of"),
+								search.preparation().words().stream().map(QueryWord::text).toList());
+							assertTrue(search.preparation().words().stream().allMatch(word ->
+								word.groups().equals(List.of(new WordInGroup(0, List.of(CHAIN_EMPTY))))));
+						} else {
+							assertNull(search.preparation());
+						}
+					}
+					if (exit.getKey() == archived) {
+						assertEquals(List.of(PREPARED, MATCHES_NOTHING),
+							searches.stream().map(TextSearch::outcome).toList());
+						assertEquals(List.of(LIVE, ARCHIVED), searches.stream().map(TextSearch::scope).toList());
+					}
+				}
+			});
+		}
+
+		/** Reference-row fields keep the reference and the field name as distinct identifiers. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Identifies a reference attribute in the body's execution group")
+		void shouldListReferenceAttributePlaceWhenTextIsInReferenceBody(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query query = search(referenceHaving(LABELS, textMatches("onyx ")));
+				final TextSearch search = explanation(recorded(evita, session, query)).searches().getFirst();
+				assertEquals(List.of(new SearchGroup(0, List.of("text"), null, null)), search.preparation().groups());
+				assertEquals(List.of(
+					new SearchPlace(0, 0, FulltextFieldKind.REFERENCE_ATTRIBUTE, LABELS, "note", null)
+				), search.preparation().places());
+			});
+		}
+
+		/** Alternative translation visits do not change the winning plan's published word list. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Publishes one copy of each prepared word when alternatives are verified")
+		void shouldShowSamePreparationWhenSeveralCandidatesTranslateText(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query ordinary = search(textMatches("amber onyx "),
+					referenceHaving(LINKED, entityPrimaryKeyInSet(1)), entityPrimaryKeyBetween(1, 2));
+				final Query verified = query(ordinary.getCollection(), ordinary.getFilterBy(), require(queryTelemetry(),
+					debug(VERIFY_ALTERNATIVE_INDEX_RESULTS, VERIFY_POSSIBLE_CACHING_TREES)));
+				final TextMatchingExplanation expected = explanation(recorded(evita, session, ordinary));
+				final TextMatchingExplanation actual = explanation(recorded(evita, session, verified));
+				assertEquals(expected, actual);
+				assertEquals(1, actual.searches().size());
+				assertEquals(List.of("amber", "onyx"),
+					actual.searches().getFirst().preparation().words().stream().map(QueryWord::text).toList());
+			});
+		}
 	}
 
 	/** Pins the text written by the public records. */
@@ -353,12 +745,32 @@ class TextMatchingTelemetryFunctionalTest {
 				assertEquals("""
 					textMatches('amber\s') · source 0 · en · LIVE · PREPARED
 					path: filterBy › textMatches
+					places: 3 in 1 group
+					group 0 · analyzer text · 3 places
+					  name, singleLabels.note, labels.note
+					word 1 "amber"
+					  group 0: SEARCHED
 					textMatches('amber\s') · source 0 · en · ARCHIVED · PREPARED
 					path: filterBy › textMatches
+					places: 2 in 1 group
+					group 0 · analyzer text · 2 places
+					  name, labels.note
+					word 1 "amber"
+					  group 0: SEARCHED
 					textMatches('green\s') · source 1 · en · LIVE · negated · PREPARED
 					path: filterBy › not › textMatches
+					places: 3 in 1 group
+					group 0 · analyzer text · 3 places
+					  name, singleLabels.note, labels.note
+					word 1 "green"
+					  group 0: SEARCHED
 					textMatches('green\s') · source 1 · en · ARCHIVED · negated · PREPARED
-					path: filterBy › not › textMatches""", explanation(recorded(evita, session, query)).toString());
+					path: filterBy › not › textMatches
+					places: 2 in 1 group
+					group 0 · analyzer text · 2 places
+					  name, labels.note
+					word 1 "green"
+					  group 0: SEARCHED""", explanation(recorded(evita, session, query)).toString());
 				assertEquals("no text searched", explanation(recorded(evita, session, search())).toString());
 			});
 		}
@@ -382,6 +794,33 @@ class TextMatchingTelemetryFunctionalTest {
 					" · LIVE · PREPARED\n     path: filterBy › textMatches\n"), profile);
 			});
 		}
+	}
+
+	/** Projects the fields covered by the original publication assertions. */
+	@Nonnull
+	private static List<TextSearch> frameSearches(@Nonnull TextMatchingExplanation explanation) {
+		return explanation.searches().stream().map(search -> new TextSearch(
+			search.source(), search.path(), search.text(), search.locale(), search.scope(), search.negated(),
+			search.outcome(), null, null
+		)).toList();
+	}
+
+	/** Plans an English search against the preparation fixture with the requested owner scopes. */
+	@Nonnull
+	private static Query articleSearch(@Nonnull FilterConstraint... filters) {
+		return preparationSearch(ARTICLE, Locale.ENGLISH, filters);
+	}
+
+	/** Builds a telemetry request for fulltext in the specified collection and locale. */
+	@Nonnull
+	private static Query preparationSearch(
+		@Nonnull String entityType, @Nonnull Locale locale, @Nonnull FilterConstraint... filters
+	) {
+		final List<FilterConstraint> children = new ArrayList<>(filters.length + 1);
+		children.add(entityLocaleEquals(locale));
+		children.addAll(List.of(filters));
+		return query(collection(entityType), filterBy(children.toArray(FilterConstraint[]::new)),
+			require(queryTelemetry()));
 	}
 
 	/** Builds a search on the shared owner collection with an English query locale and telemetry. */
@@ -416,6 +855,24 @@ class TextMatchingTelemetryFunctionalTest {
 	private static List<Integer> keys(@Nonnull EvitaResponse<?> response) {
 		return response.getRecordData().stream().map(EntityReference.class::cast)
 			.map(EntityReference::getPrimaryKey).toList();
+	}
+
+	/** Compares executed responses and formula plans with evidence as the only difference. */
+	private static void assertPreparationParity(
+		@Nonnull Evita evita, @Nonnull EvitaSessionContract session, @Nonnull Query query,
+		@Nullable TextMatchesOccurrenceDemand baselineDemand, @Nonnull TextMatchesOccurrenceDemand recordedDemand
+	) {
+		final EvitaResponse<?> baseline = QueryPlanner.planQuery(context(
+			evita, CATALOG, session, query, baselineDemand
+		)).execute();
+		final EvitaResponse<?> response = QueryPlanner.planQuery(context(
+			evita, CATALOG, session, query, recordedDemand
+		)).execute();
+		assertEquals(keys(baseline), keys(response), query::toString);
+		assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount(), query::toString);
+		assertSameFormulaPlan(baseline.getExtraResult(QueryTelemetry.class).getPlan(),
+			response.getExtraResult(QueryTelemetry.class).getPlan(), query);
+		assertFalse(explanation(response).searches().isEmpty(), query::toString);
 	}
 
 	/** Compares the reported formula identity by structure and observed result counts. */

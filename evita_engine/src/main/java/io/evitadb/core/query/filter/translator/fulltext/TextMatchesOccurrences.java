@@ -25,6 +25,7 @@ package io.evitadb.core.query.filter.translator.fulltext;
 
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.dataType.Scope;
+import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 
 import javax.annotation.Nonnull;
@@ -130,20 +131,30 @@ public final class TextMatchesOccurrences {
 
 	/**
 	 * Prepared membership formulas of one own-text or direct-reference occurrence in an owner scope.
+	 * Preparation evidence is borrowed from the root's side table and is read-only.
 	 *
 	 * @param scope owner scope
 	 * @param formulas formulas prepared for distinct processing inputs
+	 * @param preparations evidence aligned with the formulas, empty when the demand did not require evidence
 	 */
-	public record ScopeBinding(@Nonnull Scope scope, @Nonnull List<Formula> formulas) implements Binding {
+	public record ScopeBinding(
+		@Nonnull Scope scope, @Nonnull List<Formula> formulas, @Nonnull List<FulltextPreparationEvidence> preparations
+	) implements Binding {
 
 		/**
-		 * Freezes the formulas of a scope.
+		 * Freezes the formula and preparation lists of a scope.
 		 *
 		 * @param scope owner scope
 		 * @param formulas formulas prepared for distinct processing inputs
+		 * @param preparations evidence aligned with the formulas, or empty
 		 */
 		public ScopeBinding {
+			Assert.isPremiseValid(
+				preparations.isEmpty() || preparations.size() == formulas.size(),
+				"Fulltext preparation evidence must align with the formulas of its scope."
+			);
 			formulas = List.copyOf(formulas);
+			preparations = List.copyOf(preparations);
 		}
 	}
 

@@ -27,6 +27,7 @@ package io.evitadb.index.fulltext;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.utils.Assert;
@@ -76,7 +77,7 @@ public record FulltextFieldDefinition(
 				yield new FulltextFieldDefinition(key, data.getAnalyzer(), data.getLengthPivot());
 			}
 			case ATTRIBUTE, REFERENCE_ATTRIBUTE -> {
-				final AttributeSchemaContract attribute = key.kind() == FulltextFieldKey.FieldKind.ATTRIBUTE ?
+				final AttributeSchemaContract attribute = key.kind() == FulltextFieldKind.ATTRIBUTE ?
 					schema.getAttribute(key.name()).orElse(null) :
 					schema.getReferenceOrThrowException(key.referenceName()).getAttribute(key.name()).orElse(null);
 				Assert.isPremiseValid(attribute != null, "Fulltext field `" + key + "` has no attribute schema.");

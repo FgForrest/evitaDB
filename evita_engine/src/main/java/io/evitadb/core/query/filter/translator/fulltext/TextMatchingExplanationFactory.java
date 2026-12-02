@@ -25,15 +25,22 @@ package io.evitadb.core.query.filter.translator.fulltext;
 
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPlace;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPreparation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.filter.FilterConstraintPath;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.PreparationPlace;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.Binding;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.NestedBinding;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
 import io.evitadb.dataType.Scope;
+import io.evitadb.index.fulltext.FulltextFieldKey;
+import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.CollectionUtils;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -52,6 +59,8 @@ public final class TextMatchingExplanationFactory {
 
 	/**
 	 * Describes preparations using only the published bindings and the query that supplied their positions.
+	 * When a scope has several preparations, the first prepared pair supplies the detail. For an empty scope,
+	 * the first pair supplies the detail.
 	 *
 	 * @param occurrences occurrences and bindings of the executed plan
 	 * @param filterBy normalized main filter that supplied the occurrence positions; null only when the query has no
@@ -74,10 +83,24 @@ public final class TextMatchingExplanationFactory {
 			final List<Binding> bindings = occurrences.bindings(occurrence.id());
 			if (emptyIndexSelection || bindings.isEmpty()) {
 				searches.add(search(occurrence, path, locale, null,
-					emptyIndexSelection ? SearchOutcome.NO_DATA : SearchOutcome.NOT_TRANSLATED));
+					emptyIndexSelection ? SearchOutcome.NO_DATA : SearchOutcome.NOT_TRANSLATED, null, Map.of()));
 			} else {
-				for (final Map.Entry<Scope, SearchOutcome> entry : outcomesByScope(bindings).entrySet()) {
-					searches.add(search(occurrence, path, locale, entry.getKey(), entry.getValue()));
+				final Map<Scope, SearchOutcome> outcomes = outcomesByScope(bindings);
+				final Map<Scope, FulltextPreparationEvidence> preparations = new EnumMap<>(Scope.class);
+				final Map<Place, Integer> placeIds = CollectionUtils.createHashMap(8);
+				for (final Map.Entry<Scope, SearchOutcome> entry : outcomes.entrySet()) {
+					final FulltextPreparationEvidence evidence =
+						representative(bindings, entry.getKey(), entry.getValue());
+					if (evidence != null && evidence.isFilled()) {
+						preparations.put(entry.getKey(), evidence);
+						for (final PreparationPlace place : evidence.places()) {
+							placeIds.computeIfAbsent(place.place(), ignored -> placeIds.size());
+						}
+					}
+				}
+				for (final Map.Entry<Scope, SearchOutcome> entry : outcomes.entrySet()) {
+					searches.add(search(occurrence, path, locale, entry.getKey(), entry.getValue(),
+						preparations.get(entry.getKey()), placeIds));
 				}
 			}
 		}
@@ -114,6 +137,35 @@ public final class TextMatchingExplanationFactory {
 	}
 
 	/**
+	 * Selects the first pair whose formula is nonempty for a prepared scope, or the first pair for an empty scope.
+	 * A nested association hides all details of its scope.
+	 *
+	 * @param bindings published bindings of one occurrence
+	 * @param scope owner scope whose search is being described
+	 * @param outcome outcome determined from all bindings in the scope
+	 * @return selected pair's evidence, null when the search has no applicable or recorded pair
+	 */
+	@Nullable
+	private static FulltextPreparationEvidence representative(
+		@Nonnull List<Binding> bindings, @Nonnull Scope scope, @Nonnull SearchOutcome outcome
+	) {
+		if (outcome == SearchOutcome.DETAIL_UNAVAILABLE) {
+			return null;
+		}
+		for (final Binding binding : bindings) {
+			if (binding instanceof ScopeBinding prepared && prepared.scope() == scope) {
+				for (int i = 0; i < prepared.formulas().size(); i++) {
+					if (outcome == SearchOutcome.MATCHES_NOTHING ||
+						prepared.formulas().get(i) != EmptyFormula.INSTANCE) {
+						return prepared.preparations().isEmpty() ? null : prepared.preparations().get(i);
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * Builds one search of an occurrence.
 	 *
 	 * @param occurrence occurrence supplying the source id, text and negation
@@ -121,6 +173,8 @@ public final class TextMatchingExplanationFactory {
 	 * @param locale locale of the main query, null when it has none
 	 * @param scope owner scope of the preparation, null for the single search of an untranslated occurrence
 	 * @param outcome state of the preparation in that scope
+	 * @param evidence filled evidence of the selected preparation, null when unavailable
+	 * @param placeIds place ids assigned in first-seen scope, group and field order for this source
 	 * @return search describing the occurrence in the scope
 	 */
 	@Nonnull
@@ -129,10 +183,27 @@ public final class TextMatchingExplanationFactory {
 		@Nonnull String path,
 		@Nullable Locale locale,
 		@Nullable Scope scope,
-		@Nonnull SearchOutcome outcome
+		@Nonnull SearchOutcome outcome,
+		@Nullable FulltextPreparationEvidence evidence,
+		@Nonnull Map<Place, Integer> placeIds
 	) {
+		final List<SearchGroup> groups = evidence == null ? null : evidence.groups();
+		final SearchPreparation preparation;
+		if (groups == null) {
+			preparation = null;
+		} else {
+			final List<SearchPlace> places = new ArrayList<>(evidence.places().size());
+			for (final PreparationPlace place : evidence.places()) {
+				final FulltextFieldKey field = place.place().key();
+				places.add(new SearchPlace(placeIds.get(place.place()), place.group(), field.kind(),
+					field.referenceName(), field.name(), place.skipped()));
+			}
+			preparation = new SearchPreparation(groups, places, evidence.words());
+		}
 		return new TextSearch(
-			occurrence.id(), path, occurrence.constraint().getText(), locale, scope, occurrence.negated(), outcome
+			occurrence.id(), path, occurrence.constraint().getText(), locale, scope, occurrence.negated(), outcome,
+			evidence != null && outcome == SearchOutcome.MATCHES_NOTHING ? evidence.emptyReason() : null,
+			preparation
 		);
 	}
 }

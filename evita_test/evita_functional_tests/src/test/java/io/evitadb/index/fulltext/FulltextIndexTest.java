@@ -23,12 +23,12 @@
 
 package io.evitadb.index.fulltext;
 
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.fulltext.FieldLengthTable.LengthBlock;
 import io.evitadb.index.fulltext.FieldLengthTable.LengthBlockEmission;
-import io.evitadb.index.fulltext.FulltextFieldKey.FieldKind;
 import io.evitadb.index.fulltext.FulltextIndex.DictionaryPage;
 import io.evitadb.index.fulltext.FulltextIndex.Field;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Expansion;
@@ -389,13 +389,16 @@ class FulltextIndexTest {
 		@DisplayName("A reference name is required for a reference attribute and refused for every other kind")
 		void shouldRefuseMisplacedReferenceName() {
 			assertThrows(
-				GenericEvitaInternalError.class, () -> new FulltextFieldKey(FieldKind.REFERENCE_ATTRIBUTE, null, "name")
+				GenericEvitaInternalError.class,
+				() -> new FulltextFieldKey(FulltextFieldKind.REFERENCE_ATTRIBUTE, null, "name")
 			);
 			assertThrows(
-				GenericEvitaInternalError.class, () -> new FulltextFieldKey(FieldKind.ATTRIBUTE, "brand", "name")
+				GenericEvitaInternalError.class,
+				() -> new FulltextFieldKey(FulltextFieldKind.ATTRIBUTE, "brand", "name")
 			);
 			assertThrows(
-				GenericEvitaInternalError.class, () -> new FulltextFieldKey(FieldKind.ASSOCIATED_DATA, "brand", "name")
+				GenericEvitaInternalError.class,
+				() -> new FulltextFieldKey(FulltextFieldKind.ASSOCIATED_DATA, "brand", "name")
 			);
 			assertEquals("brand", referenceAttribute("brand", "name").referenceName());
 			assertNull(associatedData("name").referenceName());

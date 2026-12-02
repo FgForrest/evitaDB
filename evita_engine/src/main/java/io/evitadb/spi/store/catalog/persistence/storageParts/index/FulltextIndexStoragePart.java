@@ -23,6 +23,7 @@
 
 package io.evitadb.spi.store.catalog.persistence.storageParts.index;
 
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.ValueManifest;
 import io.evitadb.spi.store.catalog.persistence.storageParts.KeyCompressor;
@@ -156,7 +157,7 @@ public class FulltextIndexStoragePart implements StoragePart {
 		 * @param referenceValues dictionary metadata for reference fields, null otherwise
 		 */
 		public FieldEntry {
-			Assert.isPremiseValid((key.kind() == FulltextFieldKey.FieldKind.REFERENCE_ATTRIBUTE) ==
+			Assert.isPremiseValid((key.kind() == FulltextFieldKind.REFERENCE_ATTRIBUTE) ==
 				(referenceValues != null), "Reference dictionary metadata must match the field kind!");
 			for (int i = 0; i < lengthBlocks.length; i++) {
 				final int block = lengthBlocks[i];

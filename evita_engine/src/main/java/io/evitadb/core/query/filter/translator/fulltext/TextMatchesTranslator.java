@@ -34,6 +34,13 @@ import io.evitadb.api.query.filter.ReferenceIn;
 import io.evitadb.api.query.filter.EntityIn;
 import io.evitadb.api.query.filter.Not;
 import io.evitadb.api.query.filter.TextMatches;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SkipReason;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordPart;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
@@ -59,6 +66,7 @@ import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
 import io.evitadb.core.query.filter.VirtualPartitionRows;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.PreparationPlace;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.EntityIndex;
@@ -256,7 +264,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		}
 		// All selector validation precedes shortcuts, including locales with no indexed data.
 		if (!entitySchema.getLocales().contains(locale)) {
-			bindEmpty(filterByVisitor, scopes);
+			bindEmpty(filterByVisitor, scopes, EmptyReason.LOCALE_NOT_IN_SCHEMA);
 			return EmptyFormula.INSTANCE;
 		}
 
@@ -284,7 +292,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			}
 		}
 		if (analyzers.isEmpty()) {
-			bindEmpty(filterByVisitor, scopes);
+			bindEmpty(filterByVisitor, scopes, EmptyReason.NO_SEARCHABLE_PLACE);
 			return EmptyFormula.INSTANCE;
 		}
 		final CompiledFulltextAnalyzer first = analyzers.iterator().next();
@@ -350,6 +358,10 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 
 		final FulltextTermExpansion expansion = new FulltextTermExpansion(queryContext.getFulltextTypoParameters());
 		final Map<Scope, Formula> formulasByScope = new EnumMap<>(Scope.class);
+		final boolean needsEvidence = queryContext.getRootTextMatchesOccurrenceDemand().needsPreparationEvidence();
+		final TextMatchesOccurrenceBinder occurrenceBinder = filterByVisitor.getTextMatchesOccurrenceBinder();
+		final Map<Scope, FulltextPreparationEvidence> evidenceByScope =
+			needsEvidence && occurrenceBinder != null ? new EnumMap<>(Scope.class) : null;
 		for (final Map.Entry<Scope, FulltextFieldDefinition[]> entry : fieldsByScope.entrySet()) {
 			final Scope scope = entry.getKey();
 			final GlobalEntityIndex globalIndex = queryContext
@@ -358,41 +370,66 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			final FulltextIndex fulltextIndex = globalIndex == null ? null : globalIndex.getFulltextIndex(locale);
 			if (globalIndex == null || (fulltextIndex == null && sources == null) || searchTokens.length == 0) {
 				formulasByScope.put(scope, EmptyFormula.INSTANCE);
+				if (evidenceByScope != null) {
+					final EmptyReason reason;
+					if (globalIndex == null) {
+						reason = EmptyReason.NO_ENTITIES_IN_SCOPE;
+					} else if (fulltextIndex == null && sources == null) {
+						reason = EmptyReason.NO_TEXT_IN_LOCALE;
+					} else {
+						reason = EmptyReason.NO_WORDS;
+					}
+					evidenceByScope.put(scope, FulltextPreparationEvidence.sharedEmpty(reason));
+				}
 			} else {
-				formulasByScope.put(
-					scope,
-					queryContext.computeOnlyOnce(
-						List.of((EntityIndex) globalIndex), textMatches,
-						() -> {
-							final Formula prepared = prepareUnionFormula(
-								queryContext, entitySchema, scope, locale, fulltextIndex, groupsByScope.get(scope),
-								searchTokens, unfinished, expansion,
-								globalIndex.getRecordsWithLanguageFormula(locale).getEstimatedCardinality(),
-								scoringPolicy, new SourceIdentity(textMatches, entityType, locale,
-									referenceSchema == null ? null : referenceSchema.getName())
-							);
-							return referenceSchema != null && prepared instanceof FulltextFormula union ?
-								createReferenceFormula(fulltextIndex, union, queryContext, entitySchema,
-									referenceSchema, scope) : prepared;
-						}, scoringPolicy.computeHash(LongHashFunction.xx3()),
-						sources == null ? fulltextIndex.getId() :
-							sourceIdentity(
-								groupsByScope.get(scope), queryContext, locale, fulltextIndex, scoringPolicy),
-						// the reference and a kind marker keep a body's membership formula apart from the union
-						// memoized for an equal top-level constraint, and from an equal body of another reference
-						referenceSchema == null ? 0L : LongHashFunction.xx3().hashChars(referenceSchema.getName()),
-						referenceSchema == null ? 0L : 1L,
-						// analyzers of every processed scope decide the shared split, so an equal constraint planned
-						// under `inScope` must not reuse the formula of a wider scope set, nor the other way round
-						processedScopes
-					)
-				);
+				final List<EntityIndex> indexes = List.of(globalIndex);
+				final long[] keys = {
+					scoringPolicy.computeHash(LongHashFunction.xx3()),
+					sources == null ? fulltextIndex.getId() :
+						sourceIdentity(
+							groupsByScope.get(scope), queryContext, locale, fulltextIndex, scoringPolicy),
+					// the reference and a kind marker keep a body's membership formula apart from the union
+					// memoized for an equal top-level constraint, and from an equal body of another reference
+					referenceSchema == null ? 0L : LongHashFunction.xx3().hashChars(referenceSchema.getName()),
+					referenceSchema == null ? 0L : 1L,
+					// analyzers of every processed scope decide the shared split, so an equal constraint planned
+					// under `inScope` must not reuse the formula of a wider scope set, nor the other way round
+					processedScopes
+				};
+				final FulltextPreparationEvidence evidence = needsEvidence ?
+					queryContext.getFulltextPreparationEvidence(indexes, textMatches, keys) : null;
+				final Supplier<Formula> supplier = evidence == null ? () -> {
+					final Formula prepared = prepareUnionFormula(
+						queryContext, entitySchema, scope, locale, fulltextIndex, groupsByScope.get(scope),
+						searchTokens, unfinished, expansion,
+						globalIndex.getRecordsWithLanguageFormula(locale).getEstimatedCardinality(),
+						scoringPolicy, new SourceIdentity(textMatches, entityType, locale,
+							referenceSchema == null ? null : referenceSchema.getName()), null
+					);
+					return referenceSchema != null && prepared instanceof FulltextFormula union ?
+						createReferenceFormula(fulltextIndex, union, queryContext, entitySchema,
+							referenceSchema, scope) : prepared;
+				} : () -> {
+					final Formula prepared = prepareUnionFormula(
+						queryContext, entitySchema, scope, locale, fulltextIndex, groupsByScope.get(scope),
+						searchTokens, unfinished, expansion,
+						globalIndex.getRecordsWithLanguageFormula(locale).getEstimatedCardinality(),
+						scoringPolicy, new SourceIdentity(textMatches, entityType, locale,
+							referenceSchema == null ? null : referenceSchema.getName()), evidence
+					);
+					return referenceSchema != null && prepared instanceof FulltextFormula union ?
+						createReferenceFormula(fulltextIndex, union, queryContext, entitySchema,
+							referenceSchema, scope) : prepared;
+				};
+				formulasByScope.put(scope, queryContext.computeOnlyOnce(indexes, textMatches, supplier, keys));
+				if (evidenceByScope != null) {
+					evidenceByScope.put(scope, evidence);
+				}
 			}
 		}
 
-		final TextMatchesOccurrenceBinder occurrenceBinder = filterByVisitor.getTextMatchesOccurrenceBinder();
 		if (occurrenceBinder != null) {
-			occurrenceBinder.bindFormulas(formulasByScope);
+			occurrenceBinder.bindFormulas(formulasByScope, evidenceByScope);
 		}
 		if (referenceSchema != null) {
 			return resolveReferenceText(filterByVisitor, textMatches, formulasByScope);
@@ -407,15 +444,24 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	 *
 	 * @param filterByVisitor visitor of the translating candidate, whose collector is absent when inactive
 	 * @param scopes scopes the text constraint processes
+	 * @param reason reason the preparation ended before consulting the memo
 	 */
-	private static void bindEmpty(@Nonnull FilterByVisitor filterByVisitor, @Nonnull Set<Scope> scopes) {
+	private static void bindEmpty(
+		@Nonnull FilterByVisitor filterByVisitor, @Nonnull Set<Scope> scopes, @Nonnull EmptyReason reason
+	) {
 		final TextMatchesOccurrenceBinder binder = filterByVisitor.getTextMatchesOccurrenceBinder();
 		if (binder != null) {
 			final Map<Scope, Formula> formulasByScope = new EnumMap<>(Scope.class);
+			final Map<Scope, FulltextPreparationEvidence> evidenceByScope =
+				filterByVisitor.getQueryContext().getRootTextMatchesOccurrenceDemand().needsPreparationEvidence() ?
+					new EnumMap<>(Scope.class) : null;
 			for (final Scope scope : scopes) {
 				formulasByScope.put(scope, EmptyFormula.INSTANCE);
+				if (evidenceByScope != null) {
+					evidenceByScope.put(scope, FulltextPreparationEvidence.sharedEmpty(reason));
+				}
 			}
-			binder.bindFormulas(formulasByScope);
+			binder.bindFormulas(formulasByScope, evidenceByScope);
 		}
 	}
 
@@ -1359,16 +1405,21 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	 * @param documentCount cardinality of the scope global index's locale bitmap, known before query execution
 	 * @param scoringPolicy schema place weights and coefficient
 	 * @param sourceIdentity structural search origin, excluding the processed scopes used by preparation
+	 * @param evidence empty evidence for this memo miss, filled before every return and carrying the reason when the
+	 *                 result is empty; null when preparation facts are not requested
 	 * @return retained union preparation used directly at top level and as the reference matcher's scoring input,
-	 *         or empty when all words were dropped
+	 *         or empty when no word survives preparation
 	 */
 	@Nonnull
 	private static Formula prepareUnionFormula(
 		@Nonnull QueryPlanningContext context, @Nonnull EntitySchemaContract entitySchema, @Nonnull Scope scope,
 		@Nonnull Locale locale, @Nullable FulltextIndex ownIndex, @Nonnull List<AnalyzedFieldGroup> groups,
 		@Nonnull QueryToken[] tokens, boolean unfinished, @Nonnull FulltextTermExpansion expansion, int documentCount,
-		@Nonnull FulltextScoringPolicy scoringPolicy, @Nonnull SourceIdentity sourceIdentity
+		@Nonnull FulltextScoringPolicy scoringPolicy, @Nonnull SourceIdentity sourceIdentity,
+		@Nullable FulltextPreparationEvidence evidence
 	) {
+		final PreparationDetails detail = evidence == null ? null :
+			new PreparationDetails(groups.size(), tokens, unfinished);
 		final List<int[]> fieldIds = new ArrayList<>(groups.size());
 		boolean composed = false;
 		for (final AnalyzedFieldGroup group : groups) {
@@ -1384,6 +1435,14 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		for (int g = 0; g < groups.size(); g++) {
 			final AnalyzedFieldGroup group = groups.get(g);
 			final SearchableSource source = group.source();
+			if (detail != null) {
+				final Set<String> analyzers = CollectionUtils.createLinkedHashSet(group.fields().length);
+				for (final FulltextFieldDefinition field : group.fields()) {
+					analyzers.add(field.analyzer());
+				}
+				detail.groups.add(new SearchGroup(g, List.copyOf(analyzers),
+					source == null ? null : source.reference().getName(), source == null ? null : source.scope()));
+			}
 			final FulltextIndex index;
 			final float[] fieldWeights;
 			final int[] places;
@@ -1405,8 +1464,23 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			int count = 0;
 			for (final FulltextFieldDefinition field : group.fields()) {
 				final int id = index == null ? FulltextIndex.UNKNOWN_FIELD_ID : index.getFieldId(field.key());
-				if (id != FulltextIndex.UNKNOWN_FIELD_ID && index.isFieldCurrent(
-					id, group.analyzer().fingerprint().index(), field.lengthPivot())) {
+				final boolean current = id != FulltextIndex.UNKNOWN_FIELD_ID && index.isFieldCurrent(
+					id, group.analyzer().fingerprint().index(), field.lengthPivot());
+				if (detail != null) {
+					final SkipReason skipped;
+					if (current) {
+						skipped = null;
+					} else if (index == null) {
+						skipped = SkipReason.NO_INDEX;
+					} else if (id == FulltextIndex.UNKNOWN_FIELD_ID) {
+						skipped = SkipReason.UNKNOWN_FIELD;
+					} else {
+						skipped = SkipReason.OUTDATED;
+					}
+					detail.places.add(new PreparationPlace(g,
+						new Place(source == null ? null : source.reference().getName(), field.key()), skipped));
+				}
+				if (current) {
 					ids[count++] = id;
 					final double weight = (double) policy.weight(field.key()) *
 						(source == null ? 1f : scoringPolicy.referenceWeight(source.reference().getName()));
@@ -1440,6 +1514,9 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		boolean finalWordOrdinary = false;
 		for (int i = 0; i < tokens.length; i++) {
 			final int partCount = tokens[i].wordCount();
+			if (detail != null) {
+				detail.outcomes[i] = new WordOutcome[groups.size()][];
+			}
 			final List<List<ExpandedTerm>> batches = new ArrayList<>(groups.size() * partCount);
 			for (int b = 0; b < groups.size() * partCount; b++) {
 				batches.add(List.of());
@@ -1452,6 +1529,10 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				final AnalyzedFieldGroup group = groups.get(g);
 				final FulltextIndex groupIndex = composed ? indexes.get(g) : ownIndex;
 				final float[] groupWeights = composed ? weights.get(g) : ownWeights;
+				final WordOutcome[] outcomes = detail == null ? null : new WordOutcome[partCount];
+				if (detail != null) {
+					detail.outcomes[i][g] = outcomes;
+				}
 				for (int part = 0; part < partCount; part++) {
 					final QueryToken word = tokens[i].wordAt(part);
 					final String[] alternatives = group.alternatives()[i][part];
@@ -1462,6 +1543,9 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 					// Stop recognition depends on exact corpus collisions, never on a fuzzy neighbour.
 					final boolean dropped = isDropped(group.analyzer(), word.surfaceForm(), alternatives,
 						() -> isKnownToIndex(groupIndex, new QueryToken(word.surfaceForm(), alternatives)));
+					if (outcomes != null && dropped) {
+						outcomes[part] = alternatives.length == 0 ? WordOutcome.CHAIN_EMPTY : WordOutcome.STOP_WORD;
+					}
 					if (dropped && !hasFragment) {
 						continue;
 					}
@@ -1473,6 +1557,9 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 					}
 					batches.set(g * partCount + part, expanded);
 					kept = true;
+					if (outcomes != null) {
+						outcomes[part] = dropped ? WordOutcome.KEPT_FOR_COMPLETION : WordOutcome.SEARCHED;
+					}
 					if (dropped) {
 						// Only the final word takes the unfinished policy, so only its batches get here.
 						if (completionOnly == null) {
@@ -1497,9 +1584,17 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				}
 				partCounts[expandedTokens.size()] = partCount;
 				expandedTokens.add(collected);
+				if (detail != null) {
+					detail.originalWords.add(i);
+				}
 			}
 		}
 		if (expandedTokens.isEmpty()) {
+			if (detail != null) {
+				final EmptyReason reason = fieldIds.stream().anyMatch(ids -> ids.length > 0) ?
+					EmptyReason.ALL_WORDS_DROPPED : EmptyReason.NO_CURRENT_PLACE;
+				detail.fill(evidence, reason);
+			}
 			return EmptyFormula.INSTANCE;
 		}
 		ExpandedTerm[][][] words = expandedTokens.toArray(ExpandedTerm[][][]::new);
@@ -1516,10 +1611,20 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 						admitted = true;
 					} else {
 						finalWord[b] = new ExpandedTerm[0];
+						if (detail != null) {
+							final int partCount = partCounts[last];
+							detail.outcomes[tokens.length - 1][b / partCount][b % partCount] = WordOutcome.WITHDRAWN;
+						}
 					}
 				}
 			}
 			if (!admitted) {
+				if (detail != null) {
+					detail.originalWords.removeLast();
+					if (last == 0) {
+						detail.fill(evidence, EmptyReason.FINAL_WORD_WITHDRAWN);
+					}
+				}
 				if (last == 0) {
 					return EmptyFormula.INSTANCE;
 				}
@@ -1530,8 +1635,82 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				retained[last] = finalWord;
 			}
 		}
-		return FulltextPostingsBudget.toFormula(
+		final Formula formula = FulltextPostingsBudget.toFormula(
 			retained, Arrays.copyOf(partCounts, words.length), scoringPolicy, placeIdentities, sourceIdentity);
+		if (detail != null) {
+			detail.fill(evidence, null);
+		}
+		return formula;
+	}
+
+	/** Mutable preparation facts confined to the recorded memo supplier until it fills the shared evidence. */
+	private static final class PreparationDetails {
+		/** Execution groups in expansion order. */
+		private final List<SearchGroup> groups;
+		/** Places in group and field order. */
+		private final List<PreparationPlace> places;
+		/** Shared word split, including dropped words. */
+		private final QueryToken[] tokens;
+		/** Whether the final word takes the unfinished policy. */
+		private final boolean unfinished;
+		/** Outcomes by original word, group and part. Groups without current fields have no part array. */
+		private final WordOutcome[][][] outcomes;
+		/** The original word position for each compacted word still admitted. */
+		private final List<Integer> originalWords;
+
+		/**
+		 * Starts collecting evidence for a memo miss.
+		 *
+		 * @param groupCount number of execution groups
+		 * @param tokens shared split in original word order
+		 * @param unfinished whether the final word is unfinished
+		 */
+		private PreparationDetails(int groupCount, @Nonnull QueryToken[] tokens, boolean unfinished) {
+			this.groups = new ArrayList<>(groupCount);
+			this.places = new ArrayList<>(groupCount);
+			this.tokens = tokens;
+			this.unfinished = unfinished;
+			this.outcomes = new WordOutcome[tokens.length][][];
+			this.originalWords = new ArrayList<>(tokens.length);
+		}
+
+		/**
+		 * Publishes immutable word and place facts when the formula has been prepared.
+		 *
+		 * @param evidence shared memo entry to fill
+		 * @param reason reason for an empty formula, null when the preparation produced a formula
+		 */
+		private void fill(@Nonnull FulltextPreparationEvidence evidence, @Nullable EmptyReason reason) {
+			final List<QueryWord> words = new ArrayList<>(this.tokens.length);
+			for (int i = 0; i < this.tokens.length; i++) {
+				final QueryToken token = this.tokens[i];
+				final List<WordPart> parts = new ArrayList<>(token.wordCount() - 1);
+				for (int part = 1; part < token.wordCount(); part++) {
+					final QueryToken piece = token.wordAt(part);
+					parts.add(new WordPart(piece.surfaceForm(), wordStartOffset(piece), piece.endOffset()));
+				}
+				final WordOutcome[][] inGroups = this.outcomes[i];
+				final List<WordInGroup> groupsOfWord = new ArrayList<>(inGroups.length);
+				for (int g = 0; g < inGroups.length; g++) {
+					if (inGroups[g] != null) {
+						groupsOfWord.add(new WordInGroup(g, Arrays.asList(inGroups[g])));
+					}
+				}
+				words.add(new QueryWord(i, token.surfaceForm(), wordStartOffset(token), token.endOffset(),
+					this.unfinished && i == this.tokens.length - 1, parts, groupsOfWord));
+			}
+			evidence.fill(reason, this.groups, this.places, words, this.originalWords);
+		}
+
+		/**
+		 * Recovers the start of a query token from its NFC slice and the end of that slice.
+		 *
+		 * @param token word or part produced by the shared query split
+		 * @return inclusive UTF-16 offset in the NFC query text
+		 */
+		private static int wordStartOffset(@Nonnull QueryToken token) {
+			return token.endOffset() - token.surfaceForm().length();
+		}
 	}
 
 	/**

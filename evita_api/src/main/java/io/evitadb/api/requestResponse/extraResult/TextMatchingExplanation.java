@@ -23,6 +23,7 @@
 
 package io.evitadb.api.requestResponse.extraResult;
 
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.Scope;
 
@@ -51,8 +52,7 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 	}
 
 	/**
-	 * Renders two lines per search: the text, source, locale and scope when present, negation when set, and outcome,
-	 * then the path.
+	 * Renders the header and path of each search, followed by any recorded groups, places and words.
 	 *
 	 * @return the search lines, or `no text searched` for an empty record
 	 */
@@ -78,13 +78,149 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 			if (search.negated()) {
 				result.append(" · negated");
 			}
-			result.append(" · ").append(search.outcome()).append("\npath: ").append(search.path());
+			result.append(" · ").append(search.outcome());
+			if (search.emptyReason() != null) {
+				result.append(" (").append(search.emptyReason()).append(')');
+			}
+			result.append("\npath: ").append(search.path());
+			final SearchPreparation preparation = search.preparation();
+			if (preparation != null) {
+				appendPlaces(result, preparation.groups(), preparation.places());
+				for (final QueryWord word : preparation.words()) {
+					appendWord(result, word);
+				}
+			}
 		}
 		return result.toString();
 	}
 
 	/**
+	 * Appends the place counts and field labels for each execution group.
+	 *
+	 * @param result text of the record being built
+	 * @param groups execution groups, in preparation order
+	 * @param places all current and skipped place entries, including views sharing the same id
+	 */
+	private static void appendPlaces(
+		@Nonnull StringBuilder result, @Nonnull List<SearchGroup> groups, @Nonnull List<SearchPlace> places
+	) {
+		result.append("\nplaces: ").append(places.size());
+		if (places.size() == 1) {
+			result.append(" place");
+		}
+		result.append(" in ");
+		appendCount(result, groups.size(), "group");
+		for (final SearchGroup group : groups) {
+			final List<SearchPlace> inGroup = places.stream().filter(place -> place.group() == group.group()).toList();
+			result.append("\ngroup ").append(group.group()).append(" · analyzer ")
+				.append(String.join(", ", group.analyzers()));
+			if (group.through() != null) {
+				result.append(" · through ").append(group.through()).append(" · target ").append(group.targetScope());
+			}
+			result.append(" · ");
+			appendCount(result, inGroup.size(), "place");
+			boolean first = true;
+			for (final SearchPlace place : inGroup) {
+				if (place.skipped() == null) {
+					result.append(first ? "\n  " : ", ").append(placeLabel(place));
+					first = false;
+				}
+			}
+			for (final SearchPlace place : inGroup) {
+				if (place.skipped() != null) {
+					result.append("\n  ").append(placeLabel(place)).append(": SKIPPED (").append(place.skipped())
+						.append(')');
+				}
+			}
+		}
+	}
+
+	/**
+	 * Appends a count and the corresponding singular or plural label.
+	 *
+	 * @param result text of the record being built
+	 * @param count number of entries
+	 * @param label singular label
+	 */
+	private static void appendCount(@Nonnull StringBuilder result, int count, @Nonnull String label) {
+		result.append(count).append(' ').append(label);
+		if (count != 1) {
+			result.append('s');
+		}
+	}
+
+	/**
+	 * Provides a field label qualified according to the kind of entity data.
+	 *
+	 * @param place place whose label will be rendered
+	 * @return the place's display label
+	 */
+	@Nonnull
+	private static String placeLabel(@Nonnull SearchPlace place) {
+		return switch (place.kind()) {
+			case ATTRIBUTE -> place.name();
+			case ASSOCIATED_DATA -> place.name() + " (associated data)";
+			case REFERENCE_ATTRIBUTE -> place.reference() + "." + place.name();
+		};
+	}
+
+	/**
+	 * Appends one original word, its split parts and the outcomes of each applicable execution group.
+	 *
+	 * @param result text of the record being built
+	 * @param word word of the shared split
+	 */
+	private static void appendWord(@Nonnull StringBuilder result, @Nonnull QueryWord word) {
+		result.append("\nword ").append(word.word() + 1).append(" \"").append(word.text());
+		if (word.unfinished()) {
+			result.append('…');
+		}
+		result.append('"');
+		if (!word.parts().isEmpty()) {
+			result.append(" · parts ");
+			for (int i = 0; i < word.parts().size(); i++) {
+				if (i > 0) {
+					result.append(", ");
+				}
+				result.append('"').append(word.parts().get(i).text()).append('"');
+			}
+		}
+		result.append(wordSuffix(word.groups()));
+		for (final WordInGroup group : word.groups()) {
+			result.append("\n  group ").append(group.group()).append(": ").append(group.outcomes().get(0));
+			for (int i = 1; i < group.outcomes().size(); i++) {
+				result.append(" · part ").append(i).append(' ').append(group.outcomes().get(i));
+			}
+		}
+	}
+
+	/**
+	 * Derives the display suffix from the preparation outcomes of the original and its parts.
+	 *
+	 * @param groups outcomes in each group that had current places
+	 * @return suffix including its separator, or an empty string when any outcome still participates
+	 */
+	@Nonnull
+	private static String wordSuffix(@Nonnull List<WordInGroup> groups) {
+		if (groups.isEmpty()) {
+			return ": not searched";
+		}
+		boolean withdrawn = false;
+		for (final WordInGroup group : groups) {
+			for (final WordOutcome outcome : group.outcomes()) {
+				if (outcome == WordOutcome.SEARCHED || outcome == WordOutcome.KEPT_FOR_COMPLETION) {
+					return "";
+				}
+				withdrawn |= outcome == WordOutcome.WITHDRAWN;
+			}
+		}
+		return withdrawn ? ": WITHDRAWN" : ": DROPPED";
+	}
+
+	/**
 	 * One occurrence in an owner scope, or one entry without a scope when no translation took place.
+	 * Group ids are local to the search, place ids are local to the source, and word ids are positions in the
+	 * shared split, including dropped words. Offsets address the NFC text. The text form numbers words from one.
 	 *
 	 * @param source occurrence id, counting from 0 in filter order; every search of one occurrence shares it
 	 * @param path names of the constraints from the filter root to the occurrence, separated by ` › `; a name that
@@ -97,6 +233,9 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 	 *                scoring: own text can still score under a negation, while text under an odd number of `not`
 	 *                inside a `referenceHaving` body gives the owners no positive row score
 	 * @param outcome state of the preparation for this search
+	 * @param emptyReason reason for a recorded `MATCHES_NOTHING` outcome, including exits before preparation,
+	 *                    null otherwise
+	 * @param preparation detail of the search's preparation, null when no preparation detail was recorded
 	 */
 	public record TextSearch(
 		int source,
@@ -105,8 +244,42 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 		@Nullable Locale locale,
 		@Nullable Scope scope,
 		boolean negated,
-		@Nonnull SearchOutcome outcome
+		@Nonnull SearchOutcome outcome,
+		@Nullable EmptyReason emptyReason,
+		@Nullable SearchPreparation preparation
 	) implements Serializable {
+	}
+
+	/**
+	 * Recorded preparation detail of one search. The `preparation` component of {@link TextSearch} is null exactly
+	 * when no preparation detail was recorded. This covers `NOT_TRANSLATED`, `NO_DATA`, `DETAIL_UNAVAILABLE`,
+	 * early exits before the preparation memo and degraded reads with missing or unfilled evidence.
+	 *
+	 * Group ids are zero-based within the search and place ids are zero-based within the source occurrence.
+	 * Word ids are zero-based positions in the shared split, including dropped words.
+	 *
+	 * @param groups execution groups in preparation order
+	 * @param places searched and skipped place views in group and field order
+	 * @param words words of the shared split in original order
+	 */
+	public record SearchPreparation(
+		@Nonnull List<SearchGroup> groups,
+		@Nonnull List<SearchPlace> places,
+		@Nonnull List<QueryWord> words
+	) implements Serializable {
+
+		/**
+		 * Freezes the lists of recorded preparation detail.
+		 *
+		 * @param groups execution groups in preparation order
+		 * @param places searched and skipped place views in group and field order
+		 * @param words words of the shared split in original order
+		 */
+		public SearchPreparation {
+			groups = List.copyOf(groups);
+			places = List.copyOf(places);
+			words = List.copyOf(words);
+		}
 	}
 
 	/** What preparing one text occurrence in a scope produced. */
@@ -121,5 +294,156 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 		NO_DATA,
 		/** A nested `entityHaving` or `groupHaving` preparation has no details in this record. */
 		DETAIL_UNAVAILABLE
+	}
+
+	/** The point at which preparation stopped with an empty formula. */
+	public enum EmptyReason {
+		/** The owner schema does not declare the query locale. */
+		LOCALE_NOT_IN_SCHEMA,
+		/** No places supplied an analyzer for the search. */
+		NO_SEARCHABLE_PLACE,
+		/** The owner scope has no global entity index. */
+		NO_ENTITIES_IN_SCOPE,
+		/** The owner scope has no fulltext index for the locale and the search has no composed sources. */
+		NO_TEXT_IN_LOCALE,
+		/** The shared split emitted no words. */
+		NO_WORDS,
+		/** Every place in the preparation failed the field gate. */
+		NO_CURRENT_PLACE,
+		/** The analysis and completion gates admitted no words. */
+		ALL_WORDS_DROPPED,
+		/** The postings budget cut every completion of the sole remaining word. */
+		FINAL_WORD_WITHDRAWN
+	}
+
+	/** Why a place did not participate in preparation. */
+	public enum SkipReason {
+		/** The place's collection has no fulltext index for this locale and scope. */
+		NO_INDEX,
+		/** The index never saw the field or has retired it. */
+		UNKNOWN_FIELD,
+		/**
+		 * The field failed the current-field check. It requires `!isFieldRetired(fieldId)`,
+		 * `field.indexFingerprint() == fingerprint` and `Double.compare(field.lengthPivot(), lengthPivot) == 0`.
+		 */
+		OUTDATED
+	}
+
+	/** What preparing one original word or part in one group did. */
+	public enum WordOutcome {
+		/** The word participated in the search, even if it had no expansions. */
+		SEARCHED,
+		/** The analysis chain emitted no terms for the word. */
+		CHAIN_EMPTY,
+		/** The folded spelling was a stop word and no indexed term collided with it. */
+		STOP_WORD,
+		/** A dropped word stayed in the search for its completions. */
+		KEPT_FOR_COMPLETION,
+		/** The postings budget cut the last completion of a completion-only word or part. */
+		WITHDRAWN
+	}
+
+	/**
+	 * Places expanded together by one analyzer, sharing one expansion and cap per word.
+	 * Each target scope of a composed reference is a separate execution source.
+	 *
+	 * @param group zero-based id within the search
+	 * @param analyzers distinct analyzer names in field order
+	 * @param through composing reference name, null for the owner's own fields
+	 * @param targetScope scope of the composing reference's target, null for the owner's own fields
+	 */
+	public record SearchGroup(
+		int group, @Nonnull List<String> analyzers, @Nullable String through, @Nullable Scope targetScope
+	) implements Serializable {
+
+		/**
+		 * Freezes the analyzer names of this group.
+		 *
+		 * @param group zero-based id within the search
+		 * @param analyzers distinct analyzer names in field order
+		 * @param through composing reference name, null for the owner's own fields
+		 * @param targetScope scope of the target, null for the owner's own fields
+		 */
+		public SearchGroup {
+			analyzers = List.copyOf(analyzers);
+		}
+	}
+
+	/**
+	 * One place within a group's expansion, possibly skipped.
+	 *
+	 * @param place zero-based id per source, shared by views of the same logical place
+	 * @param group zero-based group id within this search
+	 * @param kind kind of entity data that holds the text
+	 * @param reference reference owning a reference attribute, null for other kinds
+	 * @param name name of the field
+	 * @param skipped reason the place was skipped, null when it was searched
+	 */
+	public record SearchPlace(
+		int place, int group, @Nonnull FulltextFieldKind kind, @Nullable String reference, @Nonnull String name,
+		@Nullable SkipReason skipped
+	) implements Serializable {
+	}
+
+	/**
+	 * One word of the shared split, including words dropped during preparation.
+	 *
+	 * @param word zero-based position in the shared split, printed from one in the text form
+	 * @param text original spelling in the NFC text
+	 * @param startOffset inclusive UTF-16 offset in the NFC text
+	 * @param endOffset exclusive UTF-16 offset in the NFC text
+	 * @param unfinished whether the search applied the unfinished-word policy to this word
+	 * @param parts pieces of a split word, in text order
+	 * @param groups outcomes in groups that had current places, in group order
+	 */
+	public record QueryWord(
+		int word, @Nonnull String text, int startOffset, int endOffset, boolean unfinished,
+		@Nonnull List<WordPart> parts, @Nonnull List<WordInGroup> groups
+	) implements Serializable {
+
+		/**
+		 * Freezes the parts and group outcomes of a word.
+		 *
+		 * @param word zero-based position in the shared split
+		 * @param text original spelling in the NFC text
+		 * @param startOffset inclusive UTF-16 offset in the NFC text
+		 * @param endOffset exclusive UTF-16 offset in the NFC text
+		 * @param unfinished whether the word takes the unfinished-word policy
+		 * @param parts pieces of a split word
+		 * @param groups outcomes in groups that had current places
+		 */
+		public QueryWord {
+			parts = List.copyOf(parts);
+			groups = List.copyOf(groups);
+		}
+	}
+
+	/**
+	 * One piece of an original word.
+	 *
+	 * @param text original spelling in the NFC text
+	 * @param startOffset inclusive UTF-16 offset in the NFC text
+	 * @param endOffset exclusive UTF-16 offset in the NFC text
+	 */
+	public record WordPart(@Nonnull String text, int startOffset, int endOffset) implements Serializable {
+	}
+
+	/**
+	 * Outcomes of the original word and its parts in one group with a current place.
+	 *
+	 * @param group zero-based group id within this search
+	 * @param outcomes the original's outcome at index zero and the outcome of part k at index k
+	 */
+	public record WordInGroup(int group, @Nonnull List<WordOutcome> outcomes) implements Serializable {
+
+		/**
+		 * Freezes the original word's and parts' outcomes in this group.
+		 *
+		 * @param group zero-based group id within this search
+		 * @param outcomes original outcome followed by the part outcomes
+		 */
+		public WordInGroup {
+			outcomes = List.copyOf(outcomes);
+		}
 	}
 }
