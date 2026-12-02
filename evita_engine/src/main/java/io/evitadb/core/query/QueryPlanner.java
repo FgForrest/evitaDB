@@ -154,6 +154,8 @@ public class QueryPlanner {
 	 * A query the index selection proves to match nothing is answered by an empty plan, but its phases 1, 2 and 4
 	 * are still planned over empty indexes and thrown away - see {@link #planOverEmptyIndexes}.
 	 *
+	 * Both the occurrence formulas and text matching outputs use the main filter's enumeration and bindings.
+	 *
 	 * With no output requested, occurrence collection performs no per-request allocation, enumeration, binding or
 	 * retention of query-specific occurrence data. A constant number of null checks, field loads and the existing
 	 * constructor delegation are allowed. The two shared marker stores are constant-time.
@@ -187,7 +189,8 @@ public class QueryPlanner {
 			final IndexSelectionResult<?> indexSelectionResult = selectIndexes(context);
 			final TextMatchesOccurrenceDemand demand = context.getTextMatchesOccurrenceDemand();
 			final List<TextMatchesOccurrence> occurrences =
-				demand != TextMatchesOccurrenceDemand.NONE && demand.contains(Output.OCCURRENCE_FORMULAS) ?
+				demand != TextMatchesOccurrenceDemand.NONE &&
+					(demand.contains(Output.OCCURRENCE_FORMULAS) || demand.contains(Output.TEXT_MATCHING)) ?
 					context.getTextMatchesOccurrenceEnumeration() : null;
 
 			// if we found empty target index, we may quickly return empty result - one key condition is not fulfilled

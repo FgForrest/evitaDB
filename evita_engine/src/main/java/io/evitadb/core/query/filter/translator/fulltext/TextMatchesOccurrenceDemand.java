@@ -89,6 +89,8 @@ public final class TextMatchesOccurrenceDemand {
 	/** Data the engine can collect for a request. */
 	public enum Output {
 		/** Query occurrences and the formulas prepared in each candidate. */
-		OCCURRENCE_FORMULAS
+		OCCURRENCE_FORMULAS,
+		/** Record of each `textMatches` of the executed plan's main filter, attached to the telemetry root. */
+		TEXT_MATCHING
 	}
 }

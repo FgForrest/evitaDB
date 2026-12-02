@@ -27,26 +27,20 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
-import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.query.filter.EntityHaving;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.ReferenceHaving;
 import io.evitadb.api.query.filter.TextMatches;
 import io.evitadb.api.requestResponse.EvitaRequest;
-import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
-import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
-import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
-import io.evitadb.api.requestResponse.schema.Cardinality;
-import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.core.Evita;
-import io.evitadb.core.cache.NoCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanBuilder;
 import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
+import io.evitadb.core.query.QueryPlanningTestSupport;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
@@ -66,8 +60,6 @@ import io.evitadb.core.query.algebra.prefetch.PrefetchFormulaVisitor;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
-import io.evitadb.index.EntityIndex;
-import io.evitadb.index.EntityIndexKey;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.ReducedEntityIndex;
 import io.evitadb.index.VirtualReferencePartition;
@@ -81,9 +73,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
-import java.lang.reflect.Field;
-import java.lang.reflect.Proxy;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -96,7 +85,7 @@ import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TREES;
 import static io.evitadb.api.query.require.QueryTelemetryContent.PLAN;
-import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSITION;
+import static io.evitadb.core.query.QueryPlanningTestSupport.*;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
 import static io.evitadb.dataType.Scope.ARCHIVED;
 import static io.evitadb.dataType.Scope.LIVE;
@@ -113,95 +102,12 @@ import static org.junit.jupiter.api.Assertions.*;
 class TextMatchesOccurrenceBindingFunctionalTest {
 	private static final String CATALOG = "testCatalog";
 	private static final String DATA = "occurrenceBindings";
-	private static final String OWNER = "Owner";
-	private static final String TARGET = "Target";
-	private static final String GROUP = "TargetGroup";
-	private static final String LABELS = "labels";
-	private static final String SINGLE_LABELS = "singleLabels";
-	private static final String LINKED = "linked";
-	private static final String COMPOSITION_OWNER = "CompositionOwner";
-	private static final String TEXTLESS_TARGET = "TextlessTarget";
 	private static final TextMatchesOccurrenceDemand ACTIVE = TextMatchesOccurrenceDemand.of(OCCURRENCE_FORMULAS);
 
-	/** Creates shared, single-owner and reflected partitions alongside scoped searchable fields. */
+	/** Creates the shared searchable dataset. */
 	@DataSet(DATA)
 	void createDataSet(@Nonnull Evita evita) {
-		evita.updateCatalog(CATALOG, session -> {
-			session.defineEntitySchema(TARGET).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-				.withAttribute("name", String.class, attr -> attr.localized().searchableInScope(LIVE, ARCHIVED))
-				.withAttribute("size", Integer.class, attr -> attr.filterable())
-				.updateVia(session);
-			session.defineEntitySchema(GROUP).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-				.withAttribute("name", String.class, attr -> attr.localized().searchableInScope(LIVE, ARCHIVED))
-				.withAttribute("available", Boolean.class, attr -> attr.filterable())
-				.updateVia(session);
-			session.defineEntitySchema(TEXTLESS_TARGET).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-				.withAttribute("name", String.class, attr -> attr.localized())
-				.updateVia(session);
-			session.defineEntitySchema(COMPOSITION_OWNER).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-				.withAttribute("name", String.class, attr -> attr.localized())
-				.withReferenceToEntity("composed", TEXTLESS_TARGET, Cardinality.ZERO_OR_MORE,
-					ref -> ref.indexedForFiltering().searchableThrough(COMPOSITION))
-				.updateVia(session);
-			session.defineEntitySchema(OWNER).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH, Locale.FRENCH)
-				.withAttribute("name", String.class, attr -> attr.localized().searchableInScope(LIVE, ARCHIVED))
-				.withReferenceToEntity(LABELS, TARGET, Cardinality.ZERO_OR_MORE,
-					ref -> ref.indexedForFilteringInScope(LIVE, ARCHIVED).faceted()
-						.indexedWithComponents(ReferenceIndexedComponents.REFERENCED_ENTITY,
-							ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY)
-						.indexedWithComponentsInScope(ARCHIVED, ReferenceIndexedComponents.REFERENCED_ENTITY,
-							ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY)
-						.withGroupTypeRelatedToEntity(GROUP)
-						.bucketedInScope(LIVE, "size",
-							ExpressionFactory.parse("$reference.referencedEntity?.attributes['size'] ?? 0"),
-							ExpressionFactory.parse("$reference.groupEntity?.attributes['available'] == true"))
-						.withAttribute("note", String.class,
-							attr -> attr.localized().searchableInScope(LIVE, ARCHIVED)))
-				.withReferenceToEntity(SINGLE_LABELS, TARGET, Cardinality.ZERO_OR_MORE,
-					ref -> ref.indexedForFiltering().indexedWithComponents(ReferenceIndexedComponents.REFERENCED_ENTITY)
-						.withAttribute("note", String.class, attr -> attr.localized().searchable()))
-				.withReferenceToEntity(LINKED, TARGET, Cardinality.ZERO_OR_MORE,
-					ref -> ref.indexedForFilteringAndPartitioning()
-						.indexedWithComponents(ReferenceIndexedComponents.REFERENCED_ENTITY))
-				.updateVia(session);
-			session.getEntitySchemaOrThrowException(TARGET).openForWrite()
-				.withReflectedReferenceToEntity("owners", OWNER, LINKED).updateVia(session);
-			for (int pk = 1; pk <= 12; pk++) {
-				final String label = switch (pk) {
-					case 1 -> "amber green copper";
-					case 2 -> "green";
-					default -> "amber green";
-				};
-				session.upsertEntity(session.createNewEntity(TARGET, pk)
-					.setAttribute("name", Locale.ENGLISH, label)
-					.setAttribute("size", pk * 10));
-			}
-			session.upsertEntity(session.createNewEntity(TARGET, 101).setScope(ARCHIVED)
-				.setAttribute("name", Locale.ENGLISH, "copper").setAttribute("size", 1010));
-			session.upsertEntity(session.createNewEntity(GROUP, 1)
-				.setAttribute("name", Locale.ENGLISH, "silver").setAttribute("available", true));
-			session.upsertEntity(session.createNewEntity(TEXTLESS_TARGET, 1)
-				.setAttribute("name", Locale.ENGLISH, "plain"));
-			session.upsertEntity(session.createNewEntity(COMPOSITION_OWNER, 1)
-				.setAttribute("name", Locale.ENGLISH, "plain").setReference("composed", 1));
-			final List<String> ownerTerms = List.of("onyx", "jade", "quartz", "opal");
-			for (int pk = 1; pk <= 4; pk++) {
-				final int target = pk <= 2 ? 1 : pk - 1;
-				final String label = "amber green " + ownerTerms.get(pk - 1);
-				final EntityBuilder owner = session.createNewEntity(OWNER, pk)
-					.setScope(pk == 4 ? ARCHIVED : LIVE)
-					.setAttribute("name", Locale.ENGLISH, label)
-					.setReference(LABELS, target, row -> row.setGroup(GROUP, 1)
-						.setAttribute("note", Locale.ENGLISH, label));
-				if (pk == 1) {
-					owner.setReference(SINGLE_LABELS, 1, row -> row.setAttribute("note", Locale.ENGLISH, "amber"));
-					for (int linked = 1; linked <= 12; linked++) {
-						owner.setReference(LINKED, linked);
-					}
-				}
-				session.upsertEntity(owner);
-			}
-		});
+		QueryPlanningTestSupport.createDataSet(evita, CATALOG);
 	}
 
 	/** Captures the requested scopes before the filter post-processor combines them. */
@@ -287,7 +193,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 				final Query query = search(scope(LIVE, ARCHIVED), referenceHaving(LABELS,
 					entityPrimaryKeyInSet(targetKey), inScope(scope, textMatches(scope == LIVE ? "onyx " : "opal "))
 				));
-				final QueryPlanningContext context = context(evita, session, query, ACTIVE);
+				final QueryPlanningContext context = context(evita, CATALOG, session, query, ACTIVE);
 				final Class<?> representation = scope == LIVE ?
 					ReducedEntityIndex.class : VirtualReferencePartition.class;
 				assertTrue(representation.isInstance(context.resolvePartitionsOfTargetForRead(
@@ -311,7 +217,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	void shouldBindWhenBodyIsEvaluatedThroughVirtualPartitions(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
 			final QueryPlanningContext context = context(
-				evita, session, search(referenceHaving(SINGLE_LABELS, textMatches("amber "))), ACTIVE
+				evita, CATALOG, session, search(referenceHaving(SINGLE_LABELS, textMatches("amber "))), ACTIVE
 			);
 			assertInstanceOf(VirtualReferencePartition.class, context.resolvePartitionsOfTargetForRead(
 				context.getSchema(), context.getSchema().getReferenceOrThrowException(SINGLE_LABELS), LIVE, 1
@@ -329,7 +235,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	void shouldBindOnceWhenBodyIsTranslatedPerPartition(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
 			final QueryPlanningContext context = context(
-				evita, session, search(referenceHaving(LABELS, textMatches("amber "))), ACTIVE
+				evita, CATALOG, session, search(referenceHaving(LABELS, textMatches("amber "))), ACTIVE
 			);
 			assertInstanceOf(ReducedEntityIndex.class, context.resolvePartitionsOfTargetForRead(
 				context.getSchema(), context.getSchema().getReferenceOrThrowException(LABELS), LIVE, 1
@@ -427,7 +333,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	@DisplayName("Binds the memoized empty formula when the analyzer drops all words")
 	void shouldBindEmptyWhenAllWordsAreDropped(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
-			final QueryPlanningContext context = context(evita, session, search(textMatches("the and of ")), ACTIVE);
+			final QueryPlanningContext context = context(evita, CATALOG, session, search(textMatches("the and of ")), ACTIVE);
 			final TextMatchesOccurrences first = candidate(context, visitor(context)).build()
 				.getTextMatchesOccurrences();
 			final TextMatchesOccurrences second = candidate(context, visitor(context)).build()
@@ -449,7 +355,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 			final Query query = query(collection(COMPOSITION_OWNER), filterBy(
 				entityLocaleEquals(Locale.ENGLISH), textMatches("amber ")
 			));
-			final QueryPlanningContext context = context(evita, session, query, ACTIVE);
+			final QueryPlanningContext context = context(evita, CATALOG, session, query, ACTIVE);
 			assertTrue(context.getSchema().getLocales().contains(Locale.ENGLISH));
 			assertTrue(context.getGlobalEntityIndexIfExists(COMPOSITION_OWNER, LIVE).isPresent());
 			final TextMatchesOccurrences snapshot = QueryPlanner.planQuery(context).getTextMatchesOccurrences();
@@ -482,7 +388,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	@DisplayName("Leaves a text occurrence unbound when inScope does not visit its children")
 	void shouldLeaveUnboundWhenInScopeSkipsTheScope(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
-			final QueryPlanningContext context = context(evita, session,
+			final QueryPlanningContext context = context(evita, CATALOG, session,
 				search(scope(LIVE, ARCHIVED), inScope(ARCHIVED, textMatches("amber "))), ACTIVE);
 			final FilterByVisitor visitor = visitor(context);
 			final QueryPlan result = visitor.getProcessingScope().doWithScope(
@@ -596,7 +502,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 		evita.queryCatalog(CATALOG, session -> {
 			final Query query = search(scope(ARCHIVED), or(entityPrimaryKeyInSet(4),
 				referenceHaving(LABELS, groupHaving(scope(LIVE, ARCHIVED), textMatches("silver ")))));
-			final QueryPlanningContext context = context(evita, session, query, ACTIVE);
+			final QueryPlanningContext context = context(evita, CATALOG, session, query, ACTIVE);
 			assertTrue(context.getGlobalEntityIndexIfExists(GROUP, ARCHIVED).isEmpty());
 			final TextMatchesOccurrences snapshot = QueryPlanner.planQuery(context).getTextMatchesOccurrences();
 			assertEquals(1, snapshot.bindings(0).size());
@@ -617,7 +523,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 		evita.queryCatalog(CATALOG, session -> {
 			final Query query = search(scope(LIVE, ARCHIVED),
 				referenceHaving(LABELS, groupHaving(textMatches("silver "))));
-			final QueryPlanningContext context = context(evita, session, query, ACTIVE);
+			final QueryPlanningContext context = context(evita, CATALOG, session, query, ACTIVE);
 			assertTrue(context.getGlobalEntityIndexIfExists(GROUP, LIVE).isPresent());
 			assertTrue(context.getGlobalEntityIndexIfExists(GROUP, ARCHIVED).isEmpty());
 			final TextMatchesOccurrences snapshot = QueryPlanner.planQuery(context).getTextMatchesOccurrences();
@@ -642,7 +548,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 		evita.queryCatalog(CATALOG, session -> {
 			final Query query = search(referenceHaving(LABELS,
 				entityHaving(scope(LIVE, ARCHIVED), textMatches("copper "))));
-			final QueryPlanningContext context = context(evita, session, query, ACTIVE);
+			final QueryPlanningContext context = context(evita, CATALOG, session, query, ACTIVE);
 			assertTrue(context.getGlobalEntityIndexIfExists(TARGET, LIVE).orElseThrow()
 				.getAllPrimaryKeys().contains(1));
 			assertArrayEquals(new int[]{101},
@@ -697,7 +603,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	void shouldAssociateNestedTextWhenLaterCandidateHitsNestedMemo(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
 			final QueryPlanningContext context = context(
-				evita, session, search(referenceHaving(LABELS, entityHaving(textMatches("amber ")))), ACTIVE
+				evita, CATALOG, session, search(referenceHaving(LABELS, entityHaving(textMatches("amber ")))), ACTIVE
 			);
 			final TextMatchesOccurrences first = candidate(context, visitor(context)).build()
 				.getTextMatchesOccurrences();
@@ -716,7 +622,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	void shouldKeepDistinctFormulasWhenOneOccurrenceIsTranslatedInDifferentScopeSets(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
 			final QueryPlanningContext context = context(
-				evita, session, search(scope(LIVE, ARCHIVED), textMatches("amber ")), ACTIVE
+				evita, CATALOG, session, search(scope(LIVE, ARCHIVED), textMatches("amber ")), ACTIVE
 			);
 			final FilterByVisitor visitor = visitor(context);
 			visitor.getProcessingScope().doWithScope(Set.of(LIVE), () -> {
@@ -741,7 +647,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	@DisplayName("Binds the same formula on a later candidate's preparation memo hit")
 	void shouldBindOnMemoHitWhenLaterCandidateReusesPreparation(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
-			final QueryPlanningContext context = context(evita, session, search(textMatches("amber ")), ACTIVE);
+			final QueryPlanningContext context = context(evita, CATALOG, session, search(textMatches("amber ")), ACTIVE);
 			final TextMatchesOccurrences first = candidate(context, visitor(context)).build()
 				.getTextMatchesOccurrences();
 			final TextMatchesOccurrences second = candidate(context, visitor(context)).build()
@@ -758,7 +664,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	void shouldThrowBeforeBindingWhenSelectorIsInvalid(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
 			final QueryPlanningContext context = context(
-				evita, session, search(textMatches("amber ", inAttribute("unknown"))), ACTIVE
+				evita, CATALOG, session, search(textMatches("amber ", inAttribute("unknown"))), ACTIVE
 			);
 			final FilterByVisitor visitor = visitor(context);
 			assertThrows(EvitaInvalidUsageException.class, () -> visitor.visit(context.getFilterBy()));
@@ -791,7 +697,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	@DisplayName("Publishes per-visitor immutable snapshots and reuses them across builders")
 	void shouldPublishOwnSnapshotPerCandidateWhenBuiltFromSeparateVisitors(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
-			final QueryPlanningContext context = context(evita, session, search(textMatches("amber ")), ACTIVE);
+			final QueryPlanningContext context = context(evita, CATALOG, session, search(textMatches("amber ")), ACTIVE);
 			final FilterByVisitor firstVisitor = visitor(context);
 			final QueryPlanBuilder first = candidate(context, firstVisitor);
 			final TextMatchesOccurrences snapshot = first.build().getTextMatchesOccurrences();
@@ -821,7 +727,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 				textMatches("amber "), referenceHaving(LINKED, entityPrimaryKeyInSet(1)),
 				entityPrimaryKeyBetween(1, 2)),
 				require(debug(VERIFY_ALTERNATIVE_INDEX_RESULTS, VERIFY_POSSIBLE_CACHING_TREES)));
-			final QueryPlanningContext context = context(evita, session, query, ACTIVE);
+			final QueryPlanningContext context = context(evita, CATALOG, session, query, ACTIVE);
 			final IndexSelectionVisitor selection = new IndexSelectionVisitor(context);
 			selection.visit(query.getFilterBy());
 			assertEquals(2, selection.getTargetIndexes().stream().filter(TargetIndexes::isEligibleForSeparateQueryPlan)
@@ -853,7 +759,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	@DisplayName("Publishes the shared empty snapshot from nested planning")
 	void shouldPublishEmptyWhenPlanIsNested(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
-			final QueryPlanningContext context = context(evita, session, search(textMatches("amber ")), ACTIVE);
+			final QueryPlanningContext context = context(evita, CATALOG, session, search(textMatches("amber ")), ACTIVE);
 			assertSame(TextMatchesOccurrences.EMPTY, QueryPlanner.planNestedQuery(context, () -> "nested search")
 				.getTextMatchesOccurrences());
 			assertNull(field(context, "textMatchesOccurrenceEnumeration"));
@@ -883,7 +789,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 				final Query query = query(collection(OWNER),
 					filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("amber ")),
 					require == null ? null : require(require));
-				final QueryPlanningContext context = context(evita, session, query, null);
+				final QueryPlanningContext context = context(evita, CATALOG, session, query, null);
 				assertNull(field(context, "textMatchesOccurrenceDemand"));
 				assertEquals(require != null, context.getCurrentStep() != null);
 				assertSame(TextMatchesOccurrences.EMPTY, QueryPlanner.planQuery(context).getTextMatchesOccurrences());
@@ -905,30 +811,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	/** Plans through the normal root planner using an explicitly opted-in request. */
 	@Nonnull
 	private static QueryPlan plan(@Nonnull Evita evita, @Nonnull EvitaSessionContract session, @Nonnull Query query) {
-		return QueryPlanner.planQuery(context(evita, session, query, ACTIVE));
-	}
-
-	/** Creates the same root context and telemetry node as production. */
-	@Nonnull
-	private static QueryPlanningContext context(
-		@Nonnull Evita evita, @Nonnull EvitaSessionContract session, @Nonnull Query query,
-		@Nullable TextMatchesOccurrenceDemand demand
-	) {
-		final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(CATALOG);
-		final EntityCollection collection = (EntityCollection) catalog
-			.getCollectionForEntityOrThrowException(query.getCollection().getEntityType());
-		final Map<EntityIndexKey, EntityIndex> indexes = field(collection, "indexes");
-		final Map<Integer, EntityIndex> byPk = field(collection, "indexesByPrimaryKey");
-		final EvitaSessionContract actualSession = Proxy.isProxyClass(session.getClass()) ?
-			field(Proxy.getInvocationHandler(session), "evitaSession") : session;
-		final EvitaRequest request = new EvitaRequest(query, OffsetDateTime.now(), EntityReference.class, null);
-		final QueryTelemetry telemetry = request.isQueryTelemetryRequested() ?
-			QueryTelemetry.root(QueryPhase.OVERALL) : null;
-		return demand == null ?
-			new QueryPlanningContext(catalog, collection, actualSession, request, telemetry, indexes, byPk,
-				NoCacheSupervisor.INSTANCE) :
-			new QueryPlanningContext(catalog, collection, actualSession, request, telemetry, indexes, byPk,
-				NoCacheSupervisor.INSTANCE, demand);
+		return QueryPlanner.planQuery(context(evita, CATALOG, session, query, ACTIVE));
 	}
 
 	/** Configures a main-filter visitor over the real global indexes like the planner's default candidate. */
@@ -982,15 +865,4 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 			.map(EntityReference.class::cast).map(EntityReference::getPrimaryKey).sorted().toList();
 	}
 
-	/** Reads existing private state without adding an accessor used exclusively by tests. */
-	@SuppressWarnings("unchecked")
-	private static <T> T field(@Nonnull Object instance, @Nonnull String name) {
-		try {
-			final Field field = instance.getClass().getDeclaredField(name);
-			field.setAccessible(true);
-			return (T) field.get(instance);
-		} catch (ReflectiveOperationException ex) {
-			throw new AssertionError(ex);
-		}
-	}
 }

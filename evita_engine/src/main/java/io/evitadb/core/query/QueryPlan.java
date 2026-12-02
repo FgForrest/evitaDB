@@ -46,7 +46,9 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.prefetch.PrefetchOrder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaPlanVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchingExplanationFactory;
 import io.evitadb.core.query.response.TransactionalDataRelatedStructure;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.Sorter;
@@ -387,6 +389,7 @@ public class QueryPlan {
 
 				recordQueryMetrics(executionContext, result, prefetchedDataSuitableForFiltering);
 
+				writeTelemetryExplanations(executionContext);
 				executionContext.finalizeTelemetry();
 
 				ofNullable(this.queryContext.getQueryFinishedEvent())
@@ -474,6 +477,24 @@ public class QueryPlan {
 			if (executionContext.isTelemetryPlanCollected()) {
 				telemetryRoot.recordPlan(FormulaPlanVisitor.toPlan(this.filter));
 			}
+		}
+	}
+
+	/**
+	 * Attaches every debug record of the executed plan here, after the metrics and formula plan have been recorded
+	 * and while the response still holds the open telemetry root. Each record uses
+	 * {@link QueryExecutionContext#isTelemetryOutputCollected(Output)} with its own output. Dry runs never write
+	 * records. Writing the text matching record is timed within the existing execution step.
+	 *
+	 * @param executionContext context that determines which requested records reach the response
+	 */
+	private void writeTelemetryExplanations(@Nonnull QueryExecutionContext executionContext) {
+		if (executionContext.isTelemetryOutputCollected(Output.TEXT_MATCHING)) {
+			this.queryContext.getTelemetryRoot().recordTextMatching(
+				TextMatchingExplanationFactory.create(
+					this.textMatchesOccurrences, this.queryContext.getFilterBy(), this.queryContext.getLocale()
+				)
+			);
 		}
 	}
 

@@ -32,6 +32,8 @@ import org.junit.jupiter.api.Test;
 
 import org.junit.jupiter.api.Tag;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.QUERY;
@@ -255,6 +257,89 @@ class QueryTelemetryTest implements EvitaTestSupport {
 			final String result = telemetry.toString();
 			// nested step should be indented
 			assertTrue(result.contains("     PLANNING"));
+		}
+	}
+
+	/** Exercises storage, value semantics and rendering of the text matching record. */
+	@Nested
+	@DisplayName("Text matching record")
+	class TextMatchingRecord {
+		/** Recording returns the node and preserves the exact record. */
+		@Test
+		@DisplayName("Stores the record and returns the node")
+		void shouldReturnNodeWhenRecordingTextMatching() {
+			final QueryTelemetry node = new QueryTelemetry(QueryPhase.OVERALL);
+			final TextMatchingExplanation record = new TextMatchingExplanation(List.of());
+			assertNull(node.getTextMatching());
+			assertSame(node, node.recordTextMatching(record));
+			assertSame(record, node.getTextMatching());
+		}
+
+		/** Record presence participates in telemetry equality. */
+		@Test
+		@DisplayName("Distinguishes nodes that differ only by their record")
+		void shouldCompareUnequalWhenOnlyRecordDiffers() {
+			final QueryTelemetry first = new QueryTelemetry(QueryPhase.OVERALL, 100L, 500L,
+				new String[0], new QueryTelemetry[0]);
+			final QueryTelemetry second = new QueryTelemetry(QueryPhase.OVERALL, 100L, 500L,
+				new String[0], new QueryTelemetry[0]);
+			assertEquals(first, second);
+			second.recordTextMatching(new TextMatchingExplanation(List.of()));
+			assertNotEquals(first, second);
+			first.recordTextMatching(new TextMatchingExplanation(List.of()));
+			assertEquals(first, second);
+		}
+
+		/** Metrics and plan data alone leave the original timings text intact. */
+		@Test
+		@DisplayName("Retains the exact timings text when the record is absent")
+		void shouldKeepOriginalTextWhenTextMatchingIsAbsent() {
+			final QueryTelemetry root = new QueryTelemetry(QueryPhase.OVERALL);
+			final QueryTelemetry step = root.addStep(QueryPhase.PLANNING, "alternate");
+			root.recordMetric(StepMetric.RECORDS_RETURNED, 1);
+			root.recordPlan(new FormulaPlan(0, null, 0L, "winner", 1, 1L, 1, List.of()));
+			step.recordPlan(new FormulaPlan(0, null, 0L, "alternate", 2, null, null, List.of()));
+			assertEquals("OVERALL: 0\n     PLANNING(alternate) : 0\n", root.toString());
+			root.recordTextMatching(new TextMatchingExplanation(List.of()));
+			assertTrue(root.toString().contains("\n   · textMatching:\n     no text searched\n     PLANNING"));
+			assertFalse(root.toString().contains("#0 alternate"));
+		}
+
+		/** Expanded telemetry prints metrics in enum order and plan references at their tree depth. */
+		@Test
+		@DisplayName("Prints the metrics, plan hierarchy and record when present")
+		void shouldAppendDetailsWhenTextMatchingIsPresent() {
+			final QueryTelemetry root = new QueryTelemetry(QueryPhase.OVERALL);
+			root.recordMetric(StepMetric.PREFETCHED, false).recordMetric(StepMetric.ACTUAL_CARDINALITY, 4)
+				.recordMetric(StepMetric.ESTIMATED_CARDINALITY, 6);
+			root.recordPlan(new FormulaPlan(0, null, 0L, "parent", 6, 3L, 4, List.of(
+				new FormulaPlan(1, null, 1L, "child", 2, null, null, List.of()),
+				new FormulaPlan(1, 1, 1L, null, 0, null, null, List.of())
+			)));
+			root.recordTextMatching(new TextMatchingExplanation(List.of()));
+			final String result = root.toString();
+			assertTrue(result.contains("\n   · metrics: ESTIMATED_CARDINALITY=6, ACTUAL_CARDINALITY=4, PREFETCHED=false"));
+			assertTrue(result.contains("""
+
+				   · plan:
+				     #0 parent · estimated 6 · actual 3 · result 4
+				       #1 child · estimated 2
+				       → #1
+				   · textMatching:
+				     no text searched
+				"""));
+			root.recordMetric(StepMetric.PREFETCHED, true);
+			assertTrue(root.toString().contains(
+				"\n   · metrics: ESTIMATED_CARDINALITY=6, ACTUAL_CARDINALITY=4, PREFETCHED=true\n"));
+		}
+
+		/** A record without metrics or plan adds only its own section to the timings text. */
+		@Test
+		@DisplayName("Prints only the record section when no metrics or plan are recorded")
+		void shouldPrintRecordOnlyWhenNoMetricsAndNoPlanAreRecorded() {
+			final QueryTelemetry root = new QueryTelemetry(QueryPhase.OVERALL);
+			root.recordTextMatching(new TextMatchingExplanation(List.of()));
+			assertEquals("OVERALL: 0\n   · textMatching:\n     no text searched\n", root.toString());
 		}
 	}
 

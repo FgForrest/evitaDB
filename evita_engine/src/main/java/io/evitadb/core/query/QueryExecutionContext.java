@@ -58,6 +58,8 @@ import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.extraResult.CacheableEvitaResponseExtraResultComputer;
 import io.evitadb.core.query.extraResult.EvitaResponseExtraResultComputer;
 import io.evitadb.core.query.fetch.ReferencedEntityFetcher;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
 import io.evitadb.core.query.response.ServerEntityDecorator;
 import io.evitadb.dataType.array.CompositeIntArray;
 import io.evitadb.function.TriFunction;
@@ -608,6 +610,18 @@ public class QueryExecutionContext implements Closeable {
 	 */
 	public boolean isTelemetryPlanCollected() {
 		return isTelemetryCollected() && this.queryContext.getEvitaRequest().isQueryTelemetryPlanRequested();
+	}
+
+	/**
+	 * Guards each executed-plan debug record before its writer produces any data. The output must be requested
+	 * and the telemetry must reach the response, which excludes verification dry runs.
+	 *
+	 * @param output debug record the writer would attach
+	 * @return true when the requested record will be kept in the telemetry response
+	 */
+	public boolean isTelemetryOutputCollected(@Nonnull Output output) {
+		final TextMatchesOccurrenceDemand demand = this.queryContext.getTextMatchesOccurrenceDemand();
+		return demand != TextMatchesOccurrenceDemand.NONE && demand.contains(output) && isTelemetryCollected();
 	}
 
 	/**
