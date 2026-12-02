@@ -26,12 +26,17 @@ package io.evitadb.test.client.query.graphql;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.require.QueryTelemetry;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
+import io.evitadb.externalApi.api.catalog.dataApi.constraint.GenericDataLocator;
+import io.evitadb.externalApi.api.catalog.dataApi.constraint.ManagedEntityTypePointer;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ExtraResultsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FormulaPlanDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryMetricsDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.FormulaPlanNodeDescriptor;
+import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.QueryTelemetryHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.QueryTelemetryNodeDescriptor;
+import io.evitadb.test.client.query.graphql.GraphQLOutputFieldsBuilder.Argument;
+import io.evitadb.test.client.query.graphql.GraphQLOutputFieldsBuilder.ArgumentSupplier;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -48,19 +53,38 @@ public class QueryTelemetryConverter extends RequireConverter {
 		super(catalogSchema, query);
 	}
 
+	/**
+	 * Adds the `queryTelemetry` field for the passed constraint to the extra results.
+	 *
+	 * @param extraResultsBuilder builder of the extra results object
+	 * @param entityType          queried entity type, which roots the data locator of the `parts` argument
+	 * @param queryTelemetry      the constraint to convert, nothing is added when null
+	 */
 	public void convert(@Nonnull GraphQLOutputFieldsBuilder extraResultsBuilder,
+	                    @Nonnull String entityType,
 	                    @Nullable QueryTelemetry queryTelemetry) {
 		if (queryTelemetry == null) {
 			return;
 		}
 
-		// selecting `plan` is how this API opts into the formula plan - there is no field argument - so a
-		// constraint that asked for it must be translated into the selection set, or the generated query would
-		// silently come back without the plan the EvitaQL and REST tabs of the same sample do show
+		// the parts of the profile travel in the `parts` argument, whose value is the value of the constraint
+		// itself; a bare `queryTelemetry()` needs no argument at all
+		final ArgumentSupplier[] arguments = queryTelemetry.getChildren().length == 0
+			? new ArgumentSupplier[0]
+			: new ArgumentSupplier[]{
+				(offset, multipleArguments) -> new Argument(
+					QueryTelemetryHeaderDescriptor.PARTS,
+					offset,
+					multipleArguments,
+					convertRequireConstraint(
+						new GenericDataLocator(new ManagedEntityTypePointer(entityType)),
+						queryTelemetry
+					).orElseThrow()
+				)
+			};
+		// the plan is requested through the argument, but it still has to be selected to come back at all
 		final boolean planRequested = queryTelemetry.isPlanRequested();
 
-		// the telemetry field is a typed object rather than an opaque scalar, so it needs an explicit selection
-		// set; the tree arrives flattened, which is why `level` and `stepsCount` are selected in place of `steps`
 		extraResultsBuilder.addObjectField(
 			ExtraResultsDescriptor.QUERY_TELEMETRY,
 			telemetryBuilder -> {
@@ -102,7 +126,8 @@ public class QueryTelemetryConverter extends RequireConverter {
 							.addPrimitiveField(FormulaPlanNodeDescriptor.CHILDREN_COUNT)
 					);
 				}
-			}
+			},
+			arguments
 		);
 	}
 }

@@ -36,6 +36,7 @@ import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.order.OrderGroupBy;
 import io.evitadb.api.query.require.HierarchyNode;
 import io.evitadb.api.query.require.HierarchyStopAt;
+import io.evitadb.api.query.require.QueryTelemetry;
 import io.evitadb.api.query.require.Spacing;
 import io.evitadb.api.requestResponse.extraResult.ReferenceSummary.RequestImpact;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
@@ -46,6 +47,7 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.DataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.EntityDataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ExternalEntityTypePointer;
+import io.evitadb.externalApi.api.catalog.dataApi.constraint.GenericDataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.HierarchyDataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ManagedEntityTypePointer;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.SegmentDataLocator;
@@ -340,7 +342,7 @@ public class FullResponseObjectBuilder {
 			// add inScope only for fields that operate on user data
 			extraResultFields.add(buildExtraResultsInScopeField(entitySchema, extraResultFields));
 		}
-		extraResultFields.add(buildQueryTelemetryField());
+		extraResultFields.add(buildQueryTelemetryField(entitySchema));
 
 		extraResultFields.forEach(extraResultField ->
 			this.buildingContext.registerFieldToObject(
@@ -1271,7 +1273,17 @@ public class FullResponseObjectBuilder {
 	}
 
 	@Nonnull
-	private BuiltFieldDescriptor buildQueryTelemetryField() {
+	private BuiltFieldDescriptor buildQueryTelemetryField(@Nonnull EntitySchemaContract entitySchema) {
+		// the parts of the profile are typed from the `QUERY_TELEMETRY` constraint domain, so a new part shows up
+		// in the argument without any change here
+		final DataLocator queryTelemetryDataLocator = new GenericDataLocator(
+			new ManagedEntityTypePointer(entitySchema.getName())
+		);
+		final GraphQLInputType partsConstraint = this.complementaryRequireConstraintSchemaBuilder.build(
+			queryTelemetryDataLocator,
+			QueryTelemetry.class
+		);
+
 		return new BuiltFieldDescriptor(
 			ExtraResultsDescriptor.QUERY_TELEMETRY
 				.to(this.fieldBuilderTransformer)
@@ -1279,6 +1291,9 @@ public class FullResponseObjectBuilder {
 				// selects - so it is published flattened into a pre-order list carrying `level`, the same trade
 				// `LevelInfo` makes for the hierarchy extra result, rather than as an untyped JSON scalar
 				.type(nonNull(list(nonNull(typeRef(QueryTelemetryNodeDescriptor.THIS.name())))))
+				.argument(QueryTelemetryHeaderDescriptor.PARTS
+					.to(this.argumentBuilderTransformer)
+					.type(partsConstraint))
 				.build(),
 			QueryTelemetryDataFetcher.getInstance()
 		);
