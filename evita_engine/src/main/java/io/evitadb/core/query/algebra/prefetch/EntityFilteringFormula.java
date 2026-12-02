@@ -31,6 +31,7 @@ import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation;
 import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.FilteredPriceRecords;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.ResolvedFilteredPriceRecords;
@@ -138,6 +139,19 @@ public class EntityFilteringFormula extends AbstractFormula
 			"Entity filtering formula has no fulltext scores to give - its alternative provides none!"
 		);
 		return ((FulltextScoreAccessor) this.alternative).getFulltextScores(candidates, weights);
+	}
+
+	@Nonnull
+	@Override
+	public FulltextScoreExplanation explainFulltextScores(
+		@Nonnull int[] keys,
+		@Nonnull Map<Place, Float> weights
+	) {
+		Assert.isPremiseValid(
+			providesFulltextScores(),
+			"Entity filtering formula has no fulltext scores to give - its alternative provides none!"
+		);
+		return ((FulltextScoreAccessor) this.alternative).explainFulltextScores(keys, weights);
 	}
 
 	/** Forwards query-origin metadata when the body alternative exposes a text source. */

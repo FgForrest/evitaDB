@@ -24,6 +24,7 @@
 package io.evitadb.core.query.algebra.fulltext;
 
 import io.evitadb.core.query.algebra.base.ConstantFormula;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.MappedReferenceScores;
 import io.evitadb.index.bitmap.ArrayBitmap;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
@@ -50,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
  * Verifies {@link ReferenceOwnerFulltextScoreAccessor} - how the scores of referenced entities are carried over to
@@ -156,6 +158,49 @@ class ReferenceOwnerFulltextScoreAccessorTest {
 			assertArrayEquals(new int[]{11, 12}, result.primaryKeys());
 		}
 
+		/** A single owner can take its best quality and best strength from different targets. */
+		@Test
+		@DisplayName("Retains the odd strength before rounding and the better quality from another target")
+		void shouldKeepPreFactorStrengthWhenTwoTargetsWinDifferentLanes() {
+			final ReferenceOwnerFulltextScoreAccessor accessor = createAccessor(Map.of(
+				1, WORSE | (9L << FulltextScoringPolicy.STRENGTH_SHIFT), 2, BETTER
+			));
+			final int[] keys = {11, 13};
+			final MappedReferenceScores explanation = accessor.explainFulltextScores(keys, Map.of());
+			final long expected = BETTER | (5L << FulltextScoringPolicy.STRENGTH_SHIFT);
+			assertSame(keys, explanation.keys());
+			assertSame(accessor, explanation.source());
+			assertArrayEquals(new int[]{9, 0}, explanation.strengthBeforeFactor());
+			assertArrayEquals(new long[]{expected, 0}, explanation.composites());
+			final Result larger = accessor.getFulltextScores(new int[]{10, 11, 12, 13}, Map.of());
+			assertArrayEquals(new long[]{larger.composites()[1], larger.composites()[3]}, explanation.composites());
+			assertEquals(0.5f, FulltextScoringPolicy.REFERENCE_TARGET_FACTOR);
+		}
+
+		/** Empty explanation and ordinary scoring retain their distinct target traversal behavior. */
+		@Test
+		@DisplayName("Empty explanations skip target scoring and empty ordinary scoring retains target work")
+		void shouldSkipTargetScoringWhenThereAreNoExplainedKeys() {
+			final ScoringFormula targets = new ScoringFormula(new ArrayBitmap(1), Map.of(1, WORSE), true);
+			final ReferenceOwnerFulltextScoreAccessor accessor = ReferenceOwnerFulltextScoreAccessor.create(
+				targets, OWNERS, () -> defaultScoringPolicy()
+			);
+			assertNotNull(accessor);
+			final int[] keys = {};
+			final MappedReferenceScores explanation = accessor.explainFulltextScores(keys, Map.of());
+			assertSame(keys, explanation.keys());
+			assertArrayEquals(new long[0], explanation.composites());
+			assertArrayEquals(new int[0], explanation.strengthBeforeFactor());
+			assertEquals(0, targets.scoringCalls);
+
+			final Result scored = accessor.getFulltextScores(keys, Map.of());
+			assertSame(keys, scored.primaryKeys());
+			assertArrayEquals(new long[0], scored.composites());
+			assertEquals(0, scored.matchedDocuments());
+			assertEquals(1, targets.scoringCalls);
+			assertEquals(1L, scored.postingsWalked());
+		}
+
 		/**
 		 * Creates the accessor over a target filter matching targets 1, 2 and 3 and scoring them as passed.
 		 *
@@ -187,6 +232,8 @@ class ReferenceOwnerFulltextScoreAccessorTest {
 		 * The answer to {@link #providesFulltextScores()}.
 		 */
 		private final boolean providesScores;
+		/** Number of target scoring requests. */
+		private int scoringCalls;
 
 		/**
 		 * Creates the formula.
@@ -213,11 +260,13 @@ class ReferenceOwnerFulltextScoreAccessorTest {
 			@Nonnull int[] candidates,
 			@Nonnull Map<FulltextScoringPolicy.Place, Float> weights
 		) {
+			this.scoringCalls++;
 			final long[] candidateComposites = new long[candidates.length];
 			for (int i = 0; i < candidates.length; i++) {
 				candidateComposites[i] = this.composites.getOrDefault(candidates[i], 0L);
 			}
-			return new Result(candidates, candidateComposites, 0, 0L);
+			// The fixture accounts for one walked posting per target key.
+			return new Result(candidates, candidateComposites, 0, candidates.length);
 		}
 	}
 

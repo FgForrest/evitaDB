@@ -36,12 +36,10 @@ import io.evitadb.api.query.order.RelevanceText;
 import io.evitadb.api.query.order.RelevanceTextEntitySpecificationOrderConstraint;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponse;
-import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
-import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
 import io.evitadb.core.cache.CacheAnteroom;
 import io.evitadb.core.cache.CacheSupervisor;
@@ -85,7 +83,6 @@ import java.util.stream.Stream;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.order.OrderDirection.ASC;
-import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSITION;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.ORDER;
@@ -123,142 +120,7 @@ class FulltextPlaceWeightsFunctionalTest implements EvitaTestSupport {
 			.minimalUsageThreshold(1).cacheSizeInBytes(1_000_000L).build(), this.scheduler);
 		this.evita.defineCatalog(TEST_CATALOG);
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			for (int kind = 0; kind < TYPES.length; kind++) {
-				final int placeKind = kind;
-				final String target = TYPES[kind] + "Block";
-				session.defineEntitySchema(target).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-					.withAttribute("text", String.class, a -> a.localized().nullable()
-						.searchableInScope(Scope.values()).lengthPivot(25)
-						.searchWeight(placeKind == 4 ? valueOf(6) : valueOf(2)))
-					.withAttribute("hidden", String.class, a -> a.localized().nullable())
-					.withAttribute("liveOnly", String.class, a -> a.localized().nullable().searchable())
-					.withAssociatedData("text", String.class, a -> a.localized().nullable()
-						.searchableInScope(Scope.values()).lengthPivot(25)
-						.searchWeight(placeKind == 5 ? valueOf(6) : valueOf(2)))
-					.withAssociatedData("hidden", String.class, a -> a.localized().nullable())
-					.withAssociatedData("liveOnly", String.class, a -> a.localized().nullable().searchable())
-					.withReferenceToEntity("child", target, Cardinality.ZERO_OR_MORE, r -> r.indexedForFiltering())
-					.withReferenceTo("tags", "Tag", Cardinality.ZERO_OR_MORE,
-						r -> r.indexedForFilteringInScope(Scope.values())
-						.withAttribute("text", String.class, a -> a.localized().nullable()
-							.searchableInScope(Scope.values()).lengthPivot(25).searchWeight(valueOf(4))))
-					.updateVia(session);
-				for (int id = 104; id <= 107; id++) {
-					final EntityBuilder block = session.createNewEntity(target, id)
-						.setAttribute("text", Locale.ENGLISH, id == 104 ? "quartz" : "plain")
-						.setAssociatedData("text", Locale.ENGLISH, id == 105 ? "quartz" : "plain");
-					if (id == 104) block.setAttribute("liveOnly", Locale.ENGLISH, "zircon")
-						.setAssociatedData("liveOnly", Locale.ENGLISH, "jasper");
-					if (id == 107) block.setReference("tags", 1,
-						r -> r.setAttribute("text", Locale.ENGLISH, "quartz")).setReference("child", 104);
-					session.upsertEntity(block);
-				}
-			}
-			for (int kind = 0; kind <= TYPES.length; kind++) {
-				final int placeKind = kind;
-				final String type = kind == TYPES.length ? "Empty" : TYPES[kind];
-				final String target = kind == TYPES.length ? "BaseBlock" : type + "Block";
-				session.defineEntitySchema(type).withoutGeneratedPrimaryKey().withHierarchy().withLocale(Locale.ENGLISH)
-					.withAttribute("text", String.class, a -> a.localized().nullable()
-						.searchableInScope(Scope.values()).lengthPivot(25)
-						.searchWeight(placeKind == 1 ? valueOf(3) : valueOf(1)))
-					.withAttribute("other", String.class, a -> a.localized().nullable().searchable())
-					.withAttribute("scopeCounter", String[].class,
-						a -> a.localized().nullable().searchableInScope(Scope.values()))
-					.withAttribute("hidden", String.class, a -> a.localized().nullable())
-					.withAttribute("liveOnly", String.class, a -> a.localized().nullable().searchable())
-					.withAssociatedData("text", String.class, a -> a.localized().nullable()
-						.searchableInScope(Scope.values()).lengthPivot(25)
-						.searchWeight(placeKind == 2 ? valueOf(3) : valueOf(1)))
-					.withAssociatedData("hidden", String.class, a -> a.localized().nullable())
-					.withAssociatedData("liveOnly", String.class, a -> a.localized().nullable().searchable())
-					.withReferenceToEntity("r", target, Cardinality.ZERO_OR_MORE,
-						r -> r.indexedForFilteringInScope(Scope.values())
-						.searchableThroughInScope(COMPOSITION, valueOf(0.5), Scope.values())
-						.withAttribute("text", String.class, a -> a.localized().nullable()
-						.searchableInScope(Scope.values()).lengthPivot(25)
-							.searchWeight(placeKind == 3 ? valueOf(3) : valueOf(1)))
-						.withAttribute("hidden", String.class, a -> a.localized().nullable())
-						.withAttribute("liveOnly", String.class, a -> a.localized().nullable().searchable()))
-					.withReferenceToEntity("s", "BaseBlock", Cardinality.ZERO_OR_MORE,
-						r -> r.indexedForFilteringInScope(Scope.values())
-							.searchableThroughInScope(COMPOSITION, valueOf(0.5), Scope.values()))
-					.withReferenceToEntity("raw", target, Cardinality.ZERO_OR_MORE, r -> r.indexedForFiltering())
-					.withReferenceToEntity("live", target, Cardinality.ZERO_OR_MORE,
-						r -> r.indexedForFiltering().searchableThrough(COMPOSITION))
-					.updateVia(session);
-				if (type.equals("Empty")) continue;
-				for (final int id : ALL) {
-					final EntityBuilder owner = session.createNewEntity(type, id)
-						.setAttribute("text", Locale.ENGLISH, id == 1 ? "quartz" : "plain")
-						.setAssociatedData("text", Locale.ENGLISH, id == 2 ? "quartz" : "plain");
-					if (id == 1) owner.setAttribute("scopeCounter", Locale.ENGLISH,
-						new String[]{"cobalt", "ochre", "opal"});
-					if (id == 2) owner.setAttribute("liveOnly", Locale.ENGLISH, "cobalt")
-						.setAssociatedData("liveOnly", Locale.ENGLISH, "ochre")
-						.setReference("r", 106, r -> r.setAttribute("liveOnly", Locale.ENGLISH, "opal"));
-					if (id == 6) owner.setAttribute("scopeCounter", Locale.ENGLISH, new String[]{"zircon", "jasper"});
-					if (id == 3) owner.setReference("r", 106,
-						r -> r.setAttribute("text", Locale.ENGLISH, "quartz"));
-					if (id == 4 || id == 5 || id == 7) owner.setReference("r", 100 + id);
-					if (id == 6) owner.setReference("s", 104);
-					session.upsertEntity(owner);
-				}
-			}
-			session.defineEntitySchema("Scopes").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-				.withAttribute("text", String.class, a -> a.localized().nullable().searchableInScope(Scope.values()))
-				.withAssociatedData("text", String.class,
-					a -> a.localized().nullable().searchableInScope(Scope.values()))
-				.updateVia(session);
-			for (int id = 1; id <= 4; id++) {
-				final EntityBuilder entity = session.createNewEntity("Scopes", id);
-				if (id % 2 == 1) entity.setAttribute("text", Locale.ENGLISH, "quartz");
-				else entity.setAssociatedData("text", Locale.ENGLISH, "quartz");
-				session.upsertEntity(entity);
-				if (id >= 3) session.archiveEntity("Scopes", id);
-			}
-			session.defineEntitySchema("Predicate").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-				.withReferenceTo("r", "Tag", Cardinality.ZERO_OR_MORE, r -> r.indexedForFiltering()
-					.withAttribute("a", String.class, a -> a.localized().nullable().searchable())
-					.withAttribute("b", String.class, a -> a.localized().nullable().searchable()))
-				.updateVia(session);
-			for (int id = 1; id <= 3; id++) {
-				final int key = id;
-				session.upsertEntity(session.createNewEntity("Predicate", id).setReference("r", 100 + id,
-					r -> r.setAttribute("a", Locale.ENGLISH, key == 2 ? "plain" : "quartz")
-						.setAttribute("b", Locale.ENGLISH, key == 1 ? "plain" : "quartz")));
-			}
-			session.defineEntitySchema("FacetTree").withoutGeneratedPrimaryKey().withHierarchy()
-				.withLocale(Locale.ENGLISH)
-				.withAttribute("targetOnly", String.class, a -> a.localized().nullable().searchable())
-				.withAssociatedData("text", String.class, a -> a.localized().nullable().searchable())
-				.updateVia(session);
-			for (final String type : new String[]{"FacetOwner", "EmptyFacetOwner"}) {
-				session.defineEntitySchema(type).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-					.withAttribute("text", String.class, a -> a.localized().nullable().searchable())
-					.withAssociatedData("text", String.class, a -> a.localized().nullable().searchable())
-					.withReferenceToEntity("r", "FacetTree", Cardinality.ZERO_OR_MORE,
-						r -> r.indexedForFiltering().faceted()).updateVia(session);
-			}
-			session.upsertEntity(session.createNewEntity("FacetTree", 104)
-				.setAttribute("targetOnly", Locale.ENGLISH, "quartz")
-				.setAssociatedData("text", Locale.ENGLISH, "quartz"));
-			session.upsertEntity(session.createNewEntity("FacetTree", 105).setParent(104)
-				.setAttribute("targetOnly", Locale.ENGLISH, "quartz")
-				.setAssociatedData("text", Locale.ENGLISH, "quartz"));
-			session.upsertEntity(session.createNewEntity("FacetOwner", 1).setReference("r", 104)
-				.setAttribute("text", Locale.ENGLISH, "quartz"));
-			session.upsertEntity(session.createNewEntity("FacetOwner", 2).setReference("r", 105)
-				.setAssociatedData("text", Locale.ENGLISH, "quartz"));
-			// A self-reference must use schema defaults for its target even when the owner's own place is overridden.
-			session.defineEntitySchema("Self").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-				.withAttribute("text", String.class, a -> a.localized().nullable().searchable())
-				.withReferenceToEntity("r", "Self", Cardinality.ZERO_OR_MORE,
-					r -> r.indexedForFilteringInScope(Scope.values())
-							.searchableThroughInScope(COMPOSITION, valueOf(0.5), Scope.values())).updateVia(session);
-			session.upsertEntity(session.createNewEntity("Self", 1).setAttribute("text", Locale.ENGLISH, "quartz"));
-			session.upsertEntity(session.createNewEntity("Self", 2)
-				.setAttribute("text", Locale.ENGLISH, "plain").setReference("r", 1));
+			FulltextRankingFixtures.definePlaceWeights(session, TYPES, ALL);
 		});
 	}
 

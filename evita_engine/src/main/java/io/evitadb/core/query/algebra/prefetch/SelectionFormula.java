@@ -30,6 +30,7 @@ import io.evitadb.core.query.algebra.ChildrenDependentFormula;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation;
 import io.evitadb.core.query.algebra.infra.SkipFormula;
 import io.evitadb.core.query.algebra.price.FilteredOutPriceRecordAccessor;
 import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
@@ -404,6 +405,20 @@ public class SelectionFormula extends AbstractFormula
 			() -> "Selection formula wraps " + accessors.size() + " fulltext score accessors, exactly one expected!"
 		);
 		return accessors.get(0).getFulltextScores(candidates, weights);
+	}
+
+	@Nonnull
+	@Override
+	public FulltextScoreExplanation explainFulltextScores(
+		@Nonnull int[] keys,
+		@Nonnull Map<Place, Float> weights
+	) {
+		final List<FulltextScoreAccessor> accessors = findInnerScoreAccessors();
+		Assert.isPremiseValid(
+			accessors.size() == 1,
+			() -> "Selection formula wraps " + accessors.size() + " fulltext score accessors, exactly one expected!"
+		);
+		return accessors.get(0).explainFulltextScores(keys, weights);
 	}
 
 	/** Forwards the structural origin of the same delegate that supplies the scoring vector. */
