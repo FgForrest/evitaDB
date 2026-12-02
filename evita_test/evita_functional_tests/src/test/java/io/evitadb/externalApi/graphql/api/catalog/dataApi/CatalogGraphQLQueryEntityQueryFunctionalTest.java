@@ -11149,6 +11149,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 			.body(ERRORS_PATH, hasSize(greaterThan(0)))
 			.body(ERRORS_PATH + "[0].message", containsString("multiple different"));
 	}
+
 	/**
 	 * Builds the response body path of a property of a single formula plan node.
 	 *

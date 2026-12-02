@@ -146,8 +146,9 @@ The classes that pin the decision:
 ## Consequences & open follow-ups
 
 - **evitaLab** injects `queryTelemetry(PLAN)` into EvitaQL and `"queryTelemetry": "PLAN"` into REST, both of which
-  are now refused. It has to inject `queryTelemetry(plan())` and `"queryTelemetry": {"plan": true}`. If its GraphQL
-  console relies on selecting `plan` to get the plan, it has to send `queryTelemetry(parts: { plan: true })` too. The lab bundled
+  are now refused. It has to inject `queryTelemetry(plan())` and `"queryTelemetry": {"plan": true}`. If its
+  GraphQL console relies on selecting `plan` to get the plan, it has to send `queryTelemetry(parts: { plan: true })`
+  too. The lab bundled
   in `evita_external_api_lab` keeps the old injection until a lab release that carries the change is bundled.
 - **Traffic recordings with the bare 2026.2 `queryTelemetry()` stay unreadable**, as the superseded record documents.
   The container now writes a child count, and a 2026.2 recording carries zero bytes for the constraint. A cheap
