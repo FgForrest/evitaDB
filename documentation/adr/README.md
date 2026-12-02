@@ -33,6 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-02 | [A gRPC session applies the commit behaviour it requests; a warming-up session echoes the default](2026-12-02-grpc-session-applies-requested-commit-behaviour.md) | fix | accepted | #2132, #2153, PR #2141, PR #2156 |
 | 2026-12-01 | [Compound elements must be comparable, checked once on the finished entity schema where a change touches them](2026-12-01-compound-elements-checked-on-finished-schema.md) | fix | accepted | #2049, PR #2128 |
 | 2026-12-01 | [Ask for the parts of a query profile with child constraints of queryTelemetry, not with an enumerated level](2026-12-01-query-telemetry-parts-as-child-constraints.md) | feature | accepted | #2135, PR #2136 |
 | 2026-11-30 | [Number catalog folders from one engine-wide counter seeded from every token the engine state names](2026-11-30-engine-global-catalog-folder-generation.md) | refactor | accepted | #1573, PR #2114 |
