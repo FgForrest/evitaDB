@@ -38,7 +38,6 @@ import javax.annotation.Nullable;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.PrimitiveIterator.OfInt;
-import java.util.function.IntFunction;
 
 /**
  * Query-local one-level projection from target postings to owners. One instance belongs to a reference and owner
@@ -52,7 +51,7 @@ final class FulltextTermLifter {
 	/** Content hashes of the same owner postings, computed once per distinct target. */
 	private final IntLongHashMap ownerHashesByTarget = new IntLongHashMap(16);
 	/** Partition lookup in the owner's scope. */
-	@Nonnull private final IntFunction<Bitmap> ownerLookup;
+	@Nonnull private final OwnerLookup ownerLookup;
 	/** Successful lifts reused when the completion gate reprices a query. */
 	private final Map<ExpandedTerm, PreparedTerm> prepared = new IdentityHashMap<>();
 
@@ -60,8 +59,23 @@ final class FulltextTermLifter {
 	 * Creates a lifter for one reference in one owner scope.
 	 * @param ownerLookup resolves all materialized or virtual owner partitions of a target
 	 */
-	FulltextTermLifter(@Nonnull IntFunction<Bitmap> ownerLookup) {
+	FulltextTermLifter(@Nonnull OwnerLookup ownerLookup) {
 		this.ownerLookup = ownerLookup;
+	}
+
+	/** Resolves the owners of an unboxed target and optionally accounts for assembly of its posting list. */
+	@FunctionalInterface
+	interface OwnerLookup {
+		/**
+		 * Resolves the target's owner postings in this lifter's scope. The lookup reports only the owner postings it
+		 * reads itself, such as a union of several partitions; a single partition returned as it is stays unread
+		 * here, and the lifter counts its own hash read of the result.
+		 * @param target target primary key
+		 * @param attempt optional evidence for postings read while combining owner partitions
+		 * @return owner postings, possibly empty
+		 */
+		@Nonnull
+		Bitmap apply(int target, @Nullable FulltextLiftAttempt attempt);
 	}
 
 	/**
@@ -69,16 +83,30 @@ final class FulltextTermLifter {
 	 * @param term target-space expansion with the composed weight already attached
 	 * @param placeId query-local identity shared across target scopes for this reference and target place
 	 * @param remaining inclusive allowance; exact terms are uncapped
+	 * @param attempt optional evidence for this lift
 	 * @return lifted expansion and target-plus-owner work, or null on overflow
 	 */
 	@Nullable
-	PreparedTerm prepare(@Nonnull ExpandedTerm term, int placeId, long remaining) {
+	PreparedTerm prepare(
+		@Nonnull ExpandedTerm term, int placeId, long remaining, @Nullable FulltextLiftAttempt attempt
+	) {
+		if (attempt != null) {
+			attempt.begin(placeId);
+		}
 		final PreparedTerm memoized = this.prepared.get(term);
 		if (memoized != null) {
-			return memoized.cost() <= remaining ? memoized : null;
+			final boolean refused = memoized.cost() > remaining;
+			if (attempt != null) {
+				attempt.reuse(memoized, refused);
+			}
+			return refused ? null : memoized;
 		}
-		long cost = term.postings().size();
+		final int targetCount = term.postings().size();
+		long cost = targetCount;
 		if (cost > remaining) {
+			if (attempt != null) {
+				attempt.refuse(cost, 0);
+			}
 			return null;
 		}
 		final BaseBitmap postings = new BaseBitmap();
@@ -87,9 +115,13 @@ final class FulltextTermLifter {
 		final OfInt targets = term.postings().iterator();
 		while (targets.hasNext()) {
 			final int target = targets.nextInt();
-			final Bitmap owners = ownersOf(target);
-			cost += owners.size();
+			final Bitmap owners = ownersOf(target, attempt);
+			final int ownerCount = owners.size();
+			cost += ownerCount;
 			if (cost > remaining) {
+				if (attempt != null) {
+					attempt.refuse(cost, cost - targetCount - ownerCount);
+				}
 				return null;
 			}
 			postings.addAll(owners);
@@ -101,23 +133,37 @@ final class FulltextTermLifter {
 			placeId, term.term(), postings, impacts, term.distance(), term.exactness(), placeId, term.weight(),
 			provenance == 0L ? 1L : provenance), cost);
 		this.prepared.put(term, result);
+		if (attempt != null) {
+			attempt.lifted(result, cost - targetCount);
+		}
 		return result;
 	}
 
 	/**
 	 * Resolves a target once, retaining empty answers as well. HPPC supports every signed int key, including zero.
 	 * @param target target primary key
+	 * @param attempt optional evidence for this lift
 	 * @return owners in this lifter's owner scope
 	 */
 	@Nonnull
-	private Bitmap ownersOf(int target) {
+	private Bitmap ownersOf(int target, @Nullable FulltextLiftAttempt attempt) {
 		final Bitmap cached = this.ownersByTarget.get(target);
 		if (cached != null) {
+			if (attempt != null) {
+				attempt.readTarget(false);
+			}
 			return cached;
 		}
-		final Bitmap owners = this.ownerLookup.apply(target);
+		final Bitmap owners = this.ownerLookup.apply(target, attempt);
 		this.ownersByTarget.put(target, owners);
-		this.ownerHashesByTarget.put(target, owners.getContentHash(LongHashFunction.xx3()));
+		final long hash;
+		if (attempt == null) {
+			hash = owners.getContentHash(LongHashFunction.xx3());
+		} else {
+			attempt.readTarget(true);
+			hash = owners.getContentHashWithReadCount(LongHashFunction.xx3(), attempt::readOwnerPostings);
+		}
+		this.ownerHashesByTarget.put(target, hash);
 		return owners;
 	}
 

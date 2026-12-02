@@ -30,6 +30,7 @@ import java.io.Serializable;
 import java.util.PrimitiveIterator.OfInt;
 import java.util.Spliterator;
 import java.util.Spliterators;
+import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
 
@@ -201,6 +202,22 @@ public interface Bitmap extends Iterable<Integer>, Serializable {
 	 */
 	default long getContentHash(@Nonnull LongHashFunction hashFunction) {
 		return hashFunction.hashInts(getArray());
+	}
+
+	/**
+	 * Hashes the record ids and reports the number of postings read when the hash is computed. Implementations
+	 * that memoize the hash omit the callback on a memo hit.
+	 * @param hashFunction function used to hash the record ids
+	 * @param postingsRead receives the number of ids read for hashing
+	 * @return the same hash as the ordinary content hash
+	 */
+	default long getContentHashWithReadCount(
+		@Nonnull LongHashFunction hashFunction, @Nonnull IntConsumer postingsRead
+	) {
+		final int[] records = getArray();
+		final long hash = hashFunction.hashInts(records);
+		postingsRead.accept(records.length);
+		return hash;
 	}
 
 	/**

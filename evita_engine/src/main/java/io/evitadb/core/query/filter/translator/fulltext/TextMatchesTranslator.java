@@ -663,12 +663,14 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	 * @param reference eligible reference, including a reflected reference's own declaration
 	 * @param scope owner scope
 	 * @param target target primary key, with no sign restriction
+	 * @param attempt optional evidence for owner postings read while uniting partitions
 	 * @return owner primary keys, possibly empty
 	 */
 	@Nonnull
-	private static Bitmap ownersOf(
+	static Bitmap ownersOf(
 		@Nonnull QueryPlanningContext context, @Nonnull EntitySchemaContract schema,
-		@Nonnull ReferenceSchemaContract reference, @Nonnull Scope scope, int target
+		@Nonnull ReferenceSchemaContract reference, @Nonnull Scope scope, int target,
+		@Nullable FulltextLiftAttempt attempt
 	) {
 		final ReferencePartition[] partitions = context.resolvePartitionsOfTargetForRead(
 			schema, reference, scope, target);
@@ -680,7 +682,14 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		}
 		final BaseBitmap owners = new BaseBitmap();
 		for (final ReferencePartition partition : partitions) {
-			owners.addAll(partition.getAllPrimaryKeys());
+			final Bitmap postings = partition.getAllPrimaryKeys();
+			if (attempt == null) {
+				owners.addAll(postings);
+			} else {
+				final int[] ownerIds = postings.getArray();
+				owners.addAll(ownerIds);
+				attempt.readOwnerPostings(ownerIds.length);
+			}
 		}
 		return owners;
 	}
@@ -700,9 +709,9 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	) {
 		final long limit = FulltextPostingsBudget.limit(words.length, documentCount);
 		if (preparations != null) {
-			return FulltextPostingsBudget.retainLifted(words, limit, preparations, partCounts);
+			return FulltextPostingsBudget.retainLifted(words, limit, preparations, partCounts, null);
 		}
-		return FulltextPostingsBudget.retain(words, limit);
+		return FulltextPostingsBudget.retain(words, limit, null);
 	}
 
 	/**
@@ -1418,9 +1427,10 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			}
 			if (source != null) {
 				final FulltextTermLifter lifter = lifters.computeIfAbsent(source.reference().getName(),
-					ignored -> new FulltextTermLifter(target -> ownersOf(context, entitySchema, source.reference(),
-						scope, target)));
-				preparations[g] = (term, remaining) -> lifter.prepare(term, places[term.fieldId()], remaining);
+					ignored -> new FulltextTermLifter((target, attempt) ->
+						ownersOf(context, entitySchema, source.reference(), scope, target, attempt)));
+				preparations[g] = (term, remaining, attempt) ->
+					lifter.prepare(term, places[term.fieldId()], remaining, attempt);
 			}
 		}
 		final List<ExpandedTerm[][]> expandedTokens = new ArrayList<>(tokens.length);
@@ -1457,7 +1467,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 					}
 					final List<ExpandedTerm> expanded = expansion.expand(
 						groupIndex, fieldIds.get(g), groupWeights, alternatives, group.surfaces()[i][part], fragments,
-						lastUnfinished);
+						lastUnfinished, null);
 					if (dropped && !containsCompletion(expanded)) {
 						continue;
 					}

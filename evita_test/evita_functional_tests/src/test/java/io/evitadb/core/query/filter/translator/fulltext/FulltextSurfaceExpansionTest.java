@@ -28,6 +28,7 @@ import io.evitadb.api.configuration.FulltextOptions;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.builder.InternalCatalogSchemaBuilder;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextTermReach.Kind;
 import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextIndex;
@@ -127,6 +128,64 @@ class FulltextSurfaceExpansionTest {
 		}
 	}
 
+	/** Surface-lane contributions through the shipped English stemmer. */
+	@Nested
+	@DisplayName("Surface evidence")
+	class SurfaceEvidence {
+		/** A surface hit suppressed by the exact guard still witnesses that exact stem. */
+		@Test
+		@DisplayName("Credits the exact surface even when the variant already selected its stem")
+		void shouldListSurfaceExactReachWhenVariantExactAlreadyHoldsStem() {
+			final ExpansionResult result = expandRunning("running", false, "run");
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_EXACT, 0, 0),
+				new FulltextTermReach(Kind.SURFACE_EXACT, 0, 0)), result.evidence().reaches("run"));
+		}
+
+		/** The lane's canOffer guard declines the tied stem without losing its second witness. */
+		@Test
+		@DisplayName("Credits a lane typo that ties the retained variant's distance")
+		void shouldListTiedSurfaceTypoWhenHeapAlreadyHoldsStemAtThatDistance() {
+			final ExpansionResult result = expandRunning("runnign", false, "runn");
+			assertEquals(1, result.terms().getFirst().distance());
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_TYPO, 0, 1),
+				new FulltextTermReach(Kind.SURFACE_TYPO, 0, 1)), result.evidence().reaches("run"));
+		}
+
+		/** The folded fragment extends the surface, even though its variant cannot extend the stem. */
+		@Test
+		@DisplayName("Identifies the fragment's surface prefix independently of stem prefixes")
+		void shouldListFragmentSurfacePrefixApartFromStemPrefix() {
+			final ExpansionResult result = expandRunning("runni", true, "runni");
+			assertEquals(List.of(new FulltextTermReach(Kind.FRAGMENT_SURFACE_PREFIX, 0, 0)),
+				result.evidence().reaches("run"));
+		}
+
+		/** A later lane's cross-class reach stays attached to the exact stem. */
+		@Test
+		@DisplayName("Credits the later surface lanes when the exact leg already selected their stem")
+		void shouldListLaterLaneReachesWhenVariantExactAlreadyHoldsStem() {
+			final ExpansionResult typo = expandRunning("runnign", false, "run");
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_EXACT, 0, 0),
+				new FulltextTermReach(Kind.SURFACE_TYPO, 0, 1)), typo.evidence().reaches("run"));
+			final ExpansionResult prefix = expandRunning("runni", true, "run");
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_EXACT, 0, 0),
+				new FulltextTermReach(Kind.VARIANT_PREFIX, 0, 0),
+				new FulltextTermReach(Kind.FRAGMENT_SURFACE_PREFIX, 0, 0)), prefix.evidence().reaches("run"));
+		}
+
+		/** Supplies the shipped English analyzer for each evidence case. */
+		@Nonnull
+		private ExpansionResult expandRunning(
+			@Nonnull String typed, boolean unfinished, @Nonnull String... variants
+		) {
+			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
+				final CompiledFulltextAnalyzer analyzer = registry.getCompiledAnalyzer(
+					FulltextAnalysisTestSupport.SCHEMA, "text", Locale.ENGLISH);
+				return expandEnglishWithEvidence(analyzer, typed, unfinished, variants);
+			}
+		}
+	}
+
 	/** Profile-owned folded spaces and the common cap of each merged leg. */
 	@Nested
 	@DisplayName("Lane policy and merged caps")
@@ -149,7 +208,7 @@ class FulltextSurfaceExpansionTest {
 					final List<ExpandedTerm> actual = new FulltextTermExpansion(
 						new FulltextTypoParameters(100, 200, 1, true, true, false, 4, 4))
 						.expand(index, new int[]{index.getFieldId(field)}, unitWeights(index), new String[0], typed,
-							new String[0], false);
+							new String[0], false, null);
 					assertEquals(profile.equals("folded-lane") ? 1 : 0, actual.size());
 					if (!actual.isEmpty()) {
 						assertEquals(FulltextTermExactness.EXACT, actual.getFirst().exactness());
@@ -174,7 +233,7 @@ class FulltextSurfaceExpansionTest {
 				index.addValue(FulltextFieldKey.attribute("title"), 1001, analyzer, 25, null, "surfzz");
 				final List<ExpandedTerm> actual = new FulltextTermExpansion(new FulltextTypoParameters(new FulltextOptions()))
 					.expand(index, new int[]{id}, unitWeights(index), new String[]{"stem"}, new String[]{"surf"},
-						new String[]{"surf"}, true);
+						new String[]{"surf"}, true, null);
 				final List<String> prefixes = actual.stream().filter(t -> t.exactness() == FulltextTermExactness.PREFIX)
 					.map(ExpandedTerm::term).toList();
 				final List<String> winners = new ArrayList<>();
@@ -207,7 +266,7 @@ class FulltextSurfaceExpansionTest {
 				index.addValue(FulltextFieldKey.attribute("title"), 1000, analyzer, 25, null, "surf" + popularSuffix);
 				final List<ExpandedTerm> actual = new FulltextTermExpansion(new FulltextTypoParameters(new FulltextOptions()))
 					.expand(index, new int[]{id}, unitWeights(index), new String[]{"stem" + querySuffix},
-						new String[]{"surf" + querySuffix}, new String[0], false);
+						new String[]{"surf" + querySuffix}, new String[0], false, null);
 				final List<String> winners = new ArrayList<>();
 				winners.add("w" + popularSuffix);
 				winners.addAll(new ArrayList<>(stems).subList(0, CAP - 1));
@@ -330,13 +389,21 @@ class FulltextSurfaceExpansionTest {
 	private static List<ExpandedTerm> expand(
 		CompiledFulltextAnalyzer analyzer, String typed, boolean unfinished, String... variants
 	) {
+		return expandEnglishWithEvidence(analyzer, typed, unfinished, variants).terms();
+	}
+
+	/** Expands the English running fixture in both modes. */
+	@Nonnull
+	private static ExpansionResult expandEnglishWithEvidence(
+		@Nonnull CompiledFulltextAnalyzer analyzer, @Nonnull String typed, boolean unfinished,
+		@Nonnull String... variants
+	) {
 		final FulltextIndex index = new FulltextIndex();
 		final FulltextFieldKey field = FulltextFieldKey.attribute("description");
 		index.addValue(field, 1, analyzer, 25.0, null, "running");
 		final int id = index.getFieldId(field);
-		return new FulltextTermExpansion(new FulltextTypoParameters(new FulltextOptions()))
-			.expand(index, new int[]{id}, unitWeights(index), variants, new String[]{typed}, new String[]{typed},
-				unfinished);
+		return expandWithParity(new FulltextTypoParameters(new FulltextOptions()), index, new int[]{id},
+			unitWeights(index), variants, new String[]{typed}, new String[]{typed}, unfinished);
 	}
 
 	/** Creates equal-length alphabetical surfaces with controlled posting stems. */
@@ -371,7 +438,7 @@ class FulltextSurfaceExpansionTest {
 	private static void expandFanout(FulltextIndex index, boolean exactExcluded, boolean guided) {
 		final List<ExpandedTerm> result = new FulltextTermExpansion(new FulltextTypoParameters(new FulltextOptions()))
 			.expand(index, new int[]{0}, unitWeights(index), exactExcluded ? new String[]{"root"} : new String[0],
-				guided ? new String[]{"sury"} : new String[0], new String[]{guided ? "sury" : "surf"}, true);
+				guided ? new String[]{"sury"} : new String[0], new String[]{guided ? "sury" : "surf"}, true, null);
 		assertEquals(exactExcluded ? 1 : CAP, result.size());
 		if (exactExcluded) {
 			assertEquals("root", result.getFirst().term());

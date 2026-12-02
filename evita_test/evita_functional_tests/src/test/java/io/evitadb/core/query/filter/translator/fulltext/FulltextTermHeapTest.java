@@ -24,6 +24,7 @@
 package io.evitadb.core.query.filter.translator.fulltext;
 
 import com.sun.management.ThreadMXBean;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextTermHeap.Entry;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.ArrayBitmap;
@@ -33,7 +34,11 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import javax.annotation.Nonnull;
 import java.lang.management.ManagementFactory;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -55,6 +60,65 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class FulltextTermHeapTest {
 	/** Same capacity as the production collectors. */
 	private static final int CAP = effectiveTermsPerLeg();
+	/** The heap exposes holding entries without allocating evidence or changing ordering. */
+	@Nested
+	@DisplayName("Offer results")
+	class OfferResults {
+		/** Offers identify the current occupant even when a duplicate leaves it unchanged. */
+		@Test
+		@DisplayName("Returns the holding entry for inserts, duplicates and replacements")
+		void shouldReturnHoldingEntryForEveryOfferOutcome() {
+			final FulltextTermHeap heap = new FulltextTermHeap(1);
+			final Bitmap postings = new ArrayBitmap(1);
+			final ImpactView impacts = ImpactView.of(new byte[]{1});
+			final Entry entry = heap.offer("first", postings, impacts, 2, 1);
+			assertSame(heap.get(0), entry);
+			assertSame(entry, heap.offer("first", postings, impacts, 1, 1));
+			assertEquals(1, entry.distance());
+			assertSame(entry, heap.offer("first", postings, impacts, 1, 1));
+			assertSame(entry, heap.offer("first", postings, impacts, 2, 1));
+			assertEquals(1, entry.distance());
+			assertNull(heap.offer("loser", postings, impacts, 2, 1));
+			assertSame(entry, heap.offer("winner", postings, impacts, 0, 1));
+			assertEquals("winner", entry.term());
+			assertEquals(0, entry.distance());
+		}
+
+		/** Borrowed characters can find a slot without rearranging the collector. */
+		@Test
+		@DisplayName("Finds retained stems by borrowed characters without reordering entries")
+		void shouldFindRetainedEntryWithoutReordering() {
+			final FulltextTermHeap heap = new FulltextTermHeap(2);
+			final Bitmap postings = new ArrayBitmap(1);
+			final ImpactView impacts = ImpactView.of(new byte[]{1});
+			final Entry winner = heap.offer("winner", postings, impacts, 0, 1);
+			final Entry other = heap.offer("other", postings, impacts, 1, 1);
+			assertSame(other, heap.get(0));
+			assertSame(winner, heap.get(1));
+			assertSame(winner, heap.find(new StringBuilder("winner")));
+			assertNull(heap.find(new StringBuilder("absent")));
+			assertSame(other, heap.get(0));
+			assertSame(winner, heap.get(1));
+		}
+
+		/** Evidence lives outside production collectors and never increases the size of their objects. */
+		@Test
+		@DisplayName("Keeps evidence state out of heap and entry instances")
+		void shouldKeepCollectorAndEntryFreeOfEvidenceState() {
+			// Field names are pinned on purpose: only this check sees evidence state leak into the plain path.
+			assertEquals(Set.of("heap", "size"), instanceFields(FulltextTermHeap.class));
+			assertEquals(Set.of("term", "postings", "impacts", "distance", "frequency", "termHash"),
+				instanceFields(Entry.class));
+		}
+
+		/** Reads instance fields while ignoring class constants. */
+		@Nonnull
+		private Set<String> instanceFields(@Nonnull Class<?> type) {
+			return Set.copyOf(Arrays.stream(type.getDeclaredFields())
+				.filter(field -> !Modifier.isStatic(field.getModifiers())).map(Field::getName).toList());
+		}
+	}
+
 	/** Bounded selection independent of traversal order. */
 	@Nested
 	@DisplayName("Top term selection")

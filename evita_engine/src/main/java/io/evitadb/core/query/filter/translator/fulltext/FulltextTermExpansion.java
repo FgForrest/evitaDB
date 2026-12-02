@@ -24,6 +24,8 @@
 package io.evitadb.core.query.filter.translator.fulltext;
 
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextTermHeap.Entry;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextTermReach.Kind;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.Bitmap;
@@ -99,45 +101,62 @@ final class FulltextTermExpansion {
 	 * @param surfaces query-prepared typed words in the lane normalization space
 	 * @param fragments normalized raw fragments prepared around stop removal
 	 * @param unfinished whether the actual final raw word remains unclosed
+	 * @param evidence fresh evidence filled by this expansion only, which a second expansion refuses; null on every
+	 *                 ordinary query
 	 * @return field-specific expansions with their best distance and exactness
 	 */
 	@Nonnull
 	List<ExpandedTerm> expand(
 		@Nonnull FulltextIndex index, @Nonnull int[] fieldIds, @Nonnull float[] weightsByFieldId,
 		@Nonnull String[] variants,
-		@Nonnull String[] surfaces, @Nonnull String[] fragments, boolean unfinished
+		@Nonnull String[] surfaces, @Nonnull String[] fragments, boolean unfinished,
+		@Nullable FulltextExpansionEvidence evidence
 	) {
+		if (evidence != null) {
+			evidence.begin();
+		}
 		final Map<String, Candidate> exact = CollectionUtils.createLinkedHashMap(variants.length);
-		for (final String variant : variants) {
+		for (int v = 0; v < variants.length; v++) {
+			final String variant = variants[v];
 			for (final int fieldId : fieldIds) {
 				final FieldTerm term = lookUpTerm(index, fieldId, variant);
 				if (term != null) {
 					offer(exact, fieldId, variant, term.postings(), term.impacts(), 0,
 						FulltextTermExactness.EXACT, term.postings().size());
+					if (evidence != null) {
+						evidence.attachSelected(variant, List.of(new FulltextTermReach(Kind.VARIANT_EXACT, v, 0)));
+					}
 				}
 			}
 		}
 		final long[] phases = wordPhases(index, fieldIds);
 		final SurfaceTermCollector lane = new SurfaceTermCollector(index, fieldIds, exact);
 		for (final long phase : phases) {
-			for (final String surface : surfaces) {
+			for (int input = 0; input < surfaces.length; input++) {
+				final String surface = surfaces[input];
 				final SurfaceFormCursor cursor = index.exactSurfaceFormCursor(phase, surface);
 				while (cursor.next()) {
-					lane.collectUnlessExact(cursor.stemCharacters(), null);
+					lane.collectUnlessExact(cursor.stemCharacters(), null, evidence, input);
 				}
 			}
+		}
+		if (evidence != null) {
+			evidence.finishLeg(FulltextTermExactness.EXACT, exact.size(), 0);
 		}
 		final boolean prefixAllowed = expandsUnfinishedWord(fragments, unfinished);
 		final boolean openEnd = prefixAllowed && fragmentLength(fragments) >= this.parameters.openEndedStartLength();
 		final Map<String, Candidate> prefix = prefixAllowed
-			? collectPrefixes(index, fieldIds, phases, variants, fragments, exact, lane)
+			? collectPrefixes(index, fieldIds, phases, variants, fragments, exact, lane, evidence)
 			: CollectionUtils.createHashMap(0);
 		final Map<String, Candidate> typo = collectTypos(
-			index, fieldIds, phases, variants, surfaces, exact, prefix, openEnd, lane);
+			index, fieldIds, phases, variants, surfaces, exact, prefix, openEnd, lane, evidence);
 		final List<ExpandedTerm> result = new ArrayList<>(viewCount(exact) + viewCount(prefix) + viewCount(typo));
 		append(result, exact, weightsByFieldId);
 		append(result, prefix, weightsByFieldId);
 		append(result, typo, weightsByFieldId);
+		if (evidence != null) {
+			evidence.finish();
+		}
 		return result;
 	}
 
@@ -150,13 +169,14 @@ final class FulltextTermExpansion {
 	 * @param fragments normalized raw fragments
 	 * @param exact uncapped exact matches excluded from this leg
 	 * @param lane reusable exact field lookup shared by lane hits
+	 * @param evidence optional evidence for this expansion
 	 * @return at most `TERMS_PER_LEG` stems, including their views in every searched field holding them
 	 */
 	@Nonnull
 	private Map<String, Candidate> collectPrefixes(
 		@Nonnull FulltextIndex index, @Nonnull int[] fieldIds, @Nonnull long[] phases,
 		@Nonnull String[] variants, @Nonnull String[] fragments, @Nonnull Map<String, Candidate> exact,
-		@Nonnull SurfaceTermCollector lane
+		@Nonnull SurfaceTermCollector lane, @Nullable FulltextExpansionEvidence evidence
 	) {
 		final Set<String> prefixes = CollectionUtils.createHashSet(fragments.length + variants.length);
 		for (final String fragment : fragments) {
@@ -169,29 +189,73 @@ final class FulltextTermExpansion {
 				prefixes.add(variant);
 			}
 		}
+		final Map<String, List<FulltextTermReach>> prefixInputs = evidence == null ? null :
+			prefixInputs(variants, fragments);
 		final FulltextTermHeap[] fields = newHeaps(fieldIds.length);
 		for (int f = 0; f < fieldIds.length; f++) {
 			final FulltextTermHeap heap = fields[f];
 			for (final String fragment : prefixes) {
-				index.forEachTerm(fieldIds[f], fragment, (term, postings, impacts) -> {
+				final List<FulltextTermReach> reaches = prefixInputs == null ? null : prefixInputs.get(fragment);
+				index.forEachTerm(fieldIds[f], fragment, evidence == null ? (term, postings, impacts) -> {
 					if (!exact.containsKey(term)) {
 						heap.offer(term, postings, impacts, 0, postings.size());
+					}
+					return true;
+				} : (term, postings, impacts) -> {
+					if (!exact.containsKey(term)) {
+						evidence.attachSlot(heap.offer(term, postings, impacts, 0, postings.size()), reaches);
+					} else {
+						evidence.attachSelected(term, reaches);
 					}
 					return true;
 				});
 			}
 		}
 		for (final long phase : phases) {
-			for (final String fragment : fragments) {
+			for (int input = 0; input < fragments.length; input++) {
+				final String fragment = fragments[input];
 				if (!fragment.isEmpty()) {
 					final SurfaceFormCursor cursor = index.surfaceFormCursor(phase, fragment);
 					while (cursor.next()) {
-						lane.collectUnlessExact(cursor.stemCharacters(), fields);
+						lane.collectUnlessExact(cursor.stemCharacters(), fields, evidence, input);
 					}
 				}
 			}
 		}
-		return select(index, fieldIds, fields, FulltextTermExactness.PREFIX);
+		return select(index, fieldIds, fields, FulltextTermExactness.PREFIX, evidence);
+	}
+
+	/**
+	 * Maps coalesced stem prefix walks to every corresponding original input.
+	 * @param variants analyzed alternatives
+	 * @param fragments normalized raw fragments
+	 * @return the reaches shared by all hits of each nonempty prefix string
+	 */
+	@Nonnull
+	private static Map<String, List<FulltextTermReach>> prefixInputs(
+		@Nonnull String[] variants, @Nonnull String[] fragments
+	) {
+		final Map<String, List<FulltextTermReach>> inputs = CollectionUtils.createHashMap(
+			variants.length + fragments.length);
+		addPrefixInputs(inputs, variants, Kind.VARIANT_PREFIX);
+		addPrefixInputs(inputs, fragments, Kind.FRAGMENT_PREFIX);
+		return inputs;
+	}
+
+	/**
+	 * Adds one input array's prefix reaches, preserving its original indexes.
+	 * @param inputs coalesced prefix walks and corresponding reaches
+	 * @param words supplied input array
+	 * @param kind walk kind identifying that array
+	 */
+	private static void addPrefixInputs(
+		@Nonnull Map<String, List<FulltextTermReach>> inputs, @Nonnull String[] words, @Nonnull Kind kind
+	) {
+		for (int i = 0; i < words.length; i++) {
+			if (!words[i].isEmpty()) {
+				inputs.computeIfAbsent(words[i], ignored -> new ArrayList<>()).add(new FulltextTermReach(kind, i, 0));
+			}
+		}
 	}
 
 	/**
@@ -210,6 +274,7 @@ final class FulltextTermExpansion {
 	 * @param prefix selected prefix matches; discarded prefixes may compete through a positive-distance path
 	 * @param openEnd whether a matching prefix accepts the remaining suffix
 	 * @param lane reusable exact field lookup shared by lane hits
+	 * @param evidence optional evidence for this expansion
 	 * @return at most `TERMS_PER_LEG` fuzzy stems with all their field views
 	 */
 	@Nonnull
@@ -217,13 +282,15 @@ final class FulltextTermExpansion {
 		@Nonnull FulltextIndex index, @Nonnull int[] fieldIds, @Nonnull long[] phases,
 		@Nonnull String[] variants, @Nonnull String[] surfaces, @Nonnull Map<String, Candidate> exact,
 		@Nonnull Map<String, Candidate> prefix, boolean openEnd,
-		@Nonnull SurfaceTermCollector lane
+		@Nonnull SurfaceTermCollector lane, @Nullable FulltextExpansionEvidence evidence
 	) {
 		if (!anyAllowsEdits(variants) && !anyAllowsEdits(surfaces)) {
 			return CollectionUtils.createHashMap(0);
 		}
 		final FulltextTermHeap[] fields = newHeaps(fieldIds.length);
-		for (final String variant : variants) {
+		for (int v = 0; v < variants.length; v++) {
+			final int input = v;
+			final String variant = variants[v];
 			final int edits = this.parameters.maxEdits(variant);
 			if (edits == 0) {
 				continue;
@@ -231,15 +298,29 @@ final class FulltextTermExpansion {
 			final FulltextDictionaryWalker walker = walker(variant, edits, openEnd);
 			for (int f = 0; f < fieldIds.length; f++) {
 				final FulltextTermHeap heap = fields[f];
-				index.forEachTerm(fieldIds[f], walker, (term, postings, impacts, distance, frequency) -> {
-					if (distance > 0 && !exact.containsKey(term) && !prefix.containsKey(term)) {
-						heap.offer(term, postings, impacts, distance, frequency);
-					}
-					return true;
-				});
+				index.forEachTerm(fieldIds[f], walker, evidence == null ?
+					(term, postings, impacts, distance, frequency) -> {
+						if (distance > 0 && !exact.containsKey(term) && !prefix.containsKey(term)) {
+							heap.offer(term, postings, impacts, distance, frequency);
+						}
+						return true;
+					} : (term, postings, impacts, distance, frequency) -> {
+						if (distance > 0) {
+							final List<FulltextTermReach> reach = List.of(
+								new FulltextTermReach(Kind.VARIANT_TYPO, input, distance));
+							if (!exact.containsKey(term) && !prefix.containsKey(term)) {
+								evidence.attachSlot(heap.offer(term, postings, impacts, distance, frequency), reach);
+							} else {
+								evidence.attachSelected(term, reach);
+							}
+						}
+						return true;
+					});
 			}
 		}
-		for (final String surface : surfaces) {
+		for (int v = 0; v < surfaces.length; v++) {
+			final int input = v;
+			final String surface = surfaces[v];
 			final int edits = this.parameters.maxEdits(surface);
 			if (edits == 0) {
 				continue;
@@ -248,18 +329,31 @@ final class FulltextTermExpansion {
 				this.parameters.openEndedStartLength();
 			final FulltextDictionaryWalker walker = walker(surface, edits, surfaceOpenEnd);
 			for (final long phase : phases) {
-				walker.walkSurface(index, phase, (cursor, distance) -> {
+				walker.walkSurface(index, phase, evidence == null ? (cursor, distance) -> {
 					if (distance > 0) {
 						lane.prepare(cursor.stemCharacters());
 						if (!exact.containsKey(lane.probe) && !prefix.containsKey(lane.probe)) {
-							lane.collect(distance, fields);
+							lane.collect(distance, fields, null, 0);
+						}
+					}
+					return true;
+				} : (cursor, distance) -> {
+					if (distance > 0) {
+						lane.prepare(cursor.stemCharacters());
+						final Candidate exactHit = exact.get(lane.probe);
+						final Candidate excluded = exactHit == null ? prefix.get(lane.probe) : exactHit;
+						if (excluded == null) {
+							lane.collect(distance, fields, evidence, input);
+						} else {
+							evidence.attachSelected(excluded.term,
+								List.of(new FulltextTermReach(Kind.SURFACE_TYPO, input, distance)));
 						}
 					}
 					return true;
 				});
 			}
 		}
-		return select(index, fieldIds, fields, FulltextTermExactness.FUZZY);
+		return select(index, fieldIds, fields, FulltextTermExactness.FUZZY, evidence);
 	}
 
 	/**
@@ -339,12 +433,13 @@ final class FulltextTermExpansion {
 	 * @param fieldIds searched field generations
 	 * @param fields bounded field survivors
 	 * @param exactness this leg's matching class
+	 * @param evidence optional evidence for this expansion
 	 * @return selected terms in deterministic leg order, with every available field view
 	 */
 	@Nonnull
 	private static Map<String, Candidate> select(
 		@Nonnull FulltextIndex index, @Nonnull int[] fieldIds, @Nonnull FulltextTermHeap[] fields,
-		@Nonnull FulltextTermExactness exactness
+		@Nonnull FulltextTermExactness exactness, @Nullable FulltextExpansionEvidence evidence
 	) {
 		final Map<String, Candidate> union = CollectionUtils.createHashMap(fieldIds.length * TERMS_PER_LEG);
 		for (int f = 0; f < fields.length; f++) {
@@ -371,6 +466,18 @@ final class FulltextTermExpansion {
 				}
 			}
 			selected.put(candidate.term, candidate);
+		}
+		if (evidence != null) {
+			// Only global winners carry reaches, including into views reacquired from other fields.
+			for (final FulltextTermHeap heap : fields) {
+				for (int i = 0; i < heap.size(); i++) {
+					final Entry entry = heap.get(i);
+					if (selected.containsKey(entry.term())) {
+						evidence.select(entry);
+					}
+				}
+			}
+			evidence.finishLeg(exactness, count, ordered.length - count);
 		}
 		return selected;
 	}
@@ -531,20 +638,33 @@ final class FulltextTermExpansion {
 		 * exact lane leg itself collected through an earlier surface or phase.
 		 * @param stem borrowed cursor characters, unchanged until collection finishes
 		 * @param heaps common prefix collectors, or null for the uncapped exact leg
+		 * @param evidence optional evidence for this expansion
+		 * @param input position in the fragment array in the prefix leg, in the surface array in the exact leg
 		 */
-		private void collectUnlessExact(@Nonnull CharSequence stem, @Nullable FulltextTermHeap[] heaps) {
+		private void collectUnlessExact(
+			@Nonnull CharSequence stem, @Nullable FulltextTermHeap[] heaps,
+			@Nullable FulltextExpansionEvidence evidence, int input
+		) {
 			prepare(stem);
 			if (!this.exact.containsKey(this.probe)) {
-				collect(0, heaps);
+				collect(0, heaps, evidence, input);
+			} else if (evidence != null) {
+				evidence.attachSelected(this.exact.get(this.probe).term, surfaceReach(0, heaps, input));
 			}
 		}
 
 		/**
 		 * Finds field frequencies, tests competitiveness, then freezes and acquires views for retained hits only.
+		 * With evidence, a hit the heap declines still leaves its reach on the slot when that heap already holds
+		 * the stem.
 		 * @param distance accepted folded distance
 		 * @param heaps common prefix/typo collectors, or null for the uncapped exact leg
+		 * @param evidence optional evidence for this expansion
+		 * @param input position in the fragment array in the prefix leg, in the surface array otherwise
 		 */
-		private void collect(int distance, @Nullable FulltextTermHeap[] heaps) {
+		private void collect(
+			int distance, @Nullable FulltextTermHeap[] heaps, @Nullable FulltextExpansionEvidence evidence, int input
+		) {
 			String retained = null;
 			for (int i = 0; i < this.lookups.length; i++) {
 				final FulltextIndex.TermLookup lookup = this.lookups[i];
@@ -556,14 +676,51 @@ final class FulltextTermExpansion {
 					if (retained == null) {
 						retained = this.probe.characters.toString();
 					}
+					final Entry entry;
 					if (heaps == null) {
 						offer(this.exact, this.fieldIds[i], retained, lookup.postings(), lookup.impacts(), 0,
 							FulltextTermExactness.EXACT, frequency);
+						entry = null;
 					} else {
-						heaps[i].offer(retained, lookup.postings(), lookup.impacts(), distance, frequency);
+						entry = heaps[i].offer(retained, lookup.postings(), lookup.impacts(), distance, frequency);
+					}
+					if (evidence != null) {
+						final List<FulltextTermReach> reach = surfaceReach(distance, heaps, input);
+						if (heaps == null) {
+							evidence.attachSelected(retained, reach);
+						} else {
+							evidence.attachSlot(entry, reach);
+						}
+					}
+				} else if (evidence != null) {
+					final Entry entry = heaps[i].find(this.probe.characters);
+					if (entry != null) {
+						evidence.attachSlot(entry, surfaceReach(distance, heaps, input));
 					}
 				}
 			}
+		}
+
+		/**
+		 * Labels a recorded lane hit by the leg that evaluated it.
+		 * @param distance lane hit distance
+		 * @param heaps bounded prefix/typo collectors, or null for exact
+		 * @param input position in the fragment array in the prefix leg, in the surface array otherwise
+		 * @return the lane reach to attach
+		 */
+		@Nonnull
+		private static List<FulltextTermReach> surfaceReach(
+			int distance, @Nullable FulltextTermHeap[] heaps, int input
+		) {
+			final Kind kind;
+			if (distance > 0) {
+				kind = Kind.SURFACE_TYPO;
+			} else if (heaps == null) {
+				kind = Kind.SURFACE_EXACT;
+			} else {
+				kind = Kind.FRAGMENT_SURFACE_PREFIX;
+			}
+			return List.of(new FulltextTermReach(kind, input, distance));
 		}
 	}
 

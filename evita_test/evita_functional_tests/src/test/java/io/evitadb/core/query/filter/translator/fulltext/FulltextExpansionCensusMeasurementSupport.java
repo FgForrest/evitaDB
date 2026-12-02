@@ -373,7 +373,7 @@ public class FulltextExpansionCensusMeasurementSupport implements EvitaTestSuppo
 					final long start = System.nanoTime();
 					List<ExpandedTerm> expanded = dropped && !expansion.expandsUnfinishedWord(fragments, last)
 						? List.of() : expansion.expand(index, group.ids(), unitWeights(index), variants, surfaces,
-							fragments, last);
+							fragments, last, null);
 					final long nanos = System.nanoTime() - start;
 					if (dropped && expanded.stream().noneMatch(t -> t.exactness() == FulltextTermExactness.PREFIX)) {
 						expanded = List.of();

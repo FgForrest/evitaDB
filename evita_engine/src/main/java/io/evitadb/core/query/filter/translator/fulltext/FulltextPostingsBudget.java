@@ -26,6 +26,7 @@ package io.evitadb.core.query.filter.translator.fulltext;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor.SourceIdentity;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextBudgetEvidence.Unit;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
 import io.evitadb.index.fulltext.FulltextTermExactness;
 import io.evitadb.utils.Assert;
@@ -85,11 +86,21 @@ final class FulltextPostingsBudget {
 	 * @param words words in query order, each containing group/part batches in collection order; field views of
 	 *              each stem must be contiguous within a batch and share exactness
 	 * @param limit nonnegative inclusive summed-postings allowance
+	 * @param evidence fresh evidence filled by this pass only, which a second pass refuses; null on every ordinary
+	 *                 query
 	 * @return retained words; unchanged arrays are shared and inputs are never modified
 	 */
 	@Nonnull
-	static ExpandedTerm[][][] retain(@Nonnull ExpandedTerm[][][] words, long limit) {
+	static ExpandedTerm[][][] retain(
+		@Nonnull ExpandedTerm[][][] words, long limit, @Nullable FulltextBudgetEvidence evidence
+	) {
+		if (evidence != null) {
+			evidence.begin(Unit.POSTINGS, limit, words);
+		}
 		long sum = exactPostings(words);
+		if (evidence != null) {
+			evidence.reserve(sum);
+		}
 		boolean stopped = false;
 		ExpandedTerm[][][] result = words;
 		for (int w = 0; w < words.length; w++) {
@@ -103,7 +114,8 @@ final class FulltextPostingsBudget {
 						end++;
 					}
 					boolean keep = batch[start].exactness() == FulltextTermExactness.EXACT;
-					if (!keep && !stopped) {
+					final boolean stoppedBeforeStem = stopped;
+					if (!keep && !stoppedBeforeStem) {
 						long postings = 0;
 						for (int v = start; v < end; v++) {
 							postings += batch[v].postings().size();
@@ -114,6 +126,9 @@ final class FulltextPostingsBudget {
 						} else {
 							stopped = true;
 						}
+					}
+					if (evidence != null) {
+						evidence.stem(w, b, batch, start, end, keep ? count : -1, keep || !stoppedBeforeStem);
 					}
 					if (keep) {
 						if (kept != null) {
@@ -154,9 +169,11 @@ final class FulltextPostingsBudget {
 		 * Lifts one term within the remaining work allowance.
 		 * @param term expansion in the target primary-key space
 		 * @param remaining inclusive work allowance; exact terms receive `Long.MAX_VALUE`
+		 * @param attempt optional evidence for the lift
 		 * @return owner expansion and its cost, or null on overflow
 		 */
-		@Nullable PreparedTerm prepare(@Nonnull ExpandedTerm term, long remaining);
+		@Nullable
+		PreparedTerm prepare(@Nonnull ExpandedTerm term, long remaining, @Nullable FulltextLiftAttempt attempt);
 	}
 
 	/**
@@ -166,13 +183,18 @@ final class FulltextPostingsBudget {
 	 * @param limit inclusive work allowance
 	 * @param preparations lifting of each group, shared across its parts
 	 * @param partCounts number of ranges of every word
+	 * @param evidence fresh evidence filled by this pass only, which a second pass refuses; null on every ordinary
+	 *                 query
 	 * @return retained owner-space expansions, without modifying the input
 	 */
 	@Nonnull
 	static ExpandedTerm[][][] retainLifted(
 		@Nonnull ExpandedTerm[][][] words, long limit, @Nonnull TermPreparation[] preparations,
-		@Nonnull int[] partCounts
+		@Nonnull int[] partCounts, @Nullable FulltextBudgetEvidence evidence
 	) {
+		if (evidence != null) {
+			evidence.begin(Unit.TARGET_AND_OWNER_POSTINGS, limit, words);
+		}
 		final ExpandedTerm[][][] result = new ExpandedTerm[words.length][][];
 		long sum = 0;
 		for (int w = 0; w < words.length; w++) {
@@ -183,13 +205,18 @@ final class FulltextPostingsBudget {
 				final TermPreparation preparation = preparations[b / partCounts[w]];
 				for (int t = 0; t < batch.length; t++) {
 					if (batch[t].exactness() == FulltextTermExactness.EXACT) {
-						final PreparedTerm prepared = prepareOrKeep(preparation, batch[t], Long.MAX_VALUE);
+						final PreparedTerm prepared = evidence == null
+							? prepareOrKeep(preparation, batch[t], Long.MAX_VALUE, null)
+							: prepareRecordedView(preparation, batch[t], Long.MAX_VALUE, evidence, w, b, t);
 						Assert.isPremiseValid(prepared != null, "Exact fulltext terms must always be retained!");
 						result[w][b][t] = prepared.term();
 						sum += prepared.cost();
 					}
 				}
 			}
+		}
+		if (evidence != null) {
+			evidence.reserve(sum);
 		}
 		boolean stopped = sum > limit;
 		for (int w = 0; w < words.length; w++) {
@@ -208,8 +235,11 @@ final class FulltextPostingsBudget {
 						long cost = 0;
 						keep = true;
 						for (int t = start; t < end; t++) {
-							final PreparedTerm prepared = prepareOrKeep(preparation, batch[t], limit - sum - cost);
-							if (prepared == null || prepared.cost() > limit - sum - cost) {
+							final long remaining = limit - sum - cost;
+							final PreparedTerm prepared = evidence == null
+								? prepareOrKeep(preparation, batch[t], remaining, null)
+								: prepareRecordedView(preparation, batch[t], remaining, evidence, w, b, t);
+							if (prepared == null || prepared.cost() > remaining) {
 								keep = false;
 								stopped = true;
 								break;
@@ -221,6 +251,9 @@ final class FulltextPostingsBudget {
 							sum += cost;
 						}
 					}
+					if (evidence != null) {
+						evidence.stem(w, b, batch, start, end, keep ? count : -1, false);
+					}
 					if (keep) {
 						System.arraycopy(kept, start, kept, count, end - start);
 						count += end - start;
@@ -230,7 +263,33 @@ final class FulltextPostingsBudget {
 				result[w][b] = Arrays.copyOf(kept, count);
 			}
 		}
+		if (evidence != null) {
+			evidence.finish();
+		}
 		return result;
+	}
+
+	/**
+	 * Prepares a field view and records its result before the stem's atomic retention decision.
+	 * @param preparation lifting of the term's group, null for an own group
+	 * @param term expansion to prepare
+	 * @param remaining inclusive work allowance
+	 * @param evidence pass evidence receiving the preparation
+	 * @param word compacted word index
+	 * @param batch raw batch index
+	 * @param view input field view index
+	 * @return prepared field view, or null on refusal
+	 */
+	@Nullable
+	private static PreparedTerm prepareRecordedView(
+		@Nullable TermPreparation preparation, @Nonnull ExpandedTerm term, long remaining,
+		@Nonnull FulltextBudgetEvidence evidence, int word, int batch, int view
+	) {
+		final FulltextLiftAttempt attempt = preparation == null ? null : new FulltextLiftAttempt();
+		final PreparedTerm prepared = prepareOrKeep(preparation, term, remaining, attempt);
+		final long cost = prepared != null && prepared.cost() <= remaining ? prepared.cost() : 0;
+		evidence.stage(word, batch, view, prepared, cost, attempt);
+		return prepared;
 	}
 
 	/**
@@ -238,14 +297,16 @@ final class FulltextPostingsBudget {
 	 * @param preparation lifting of the term's group, null for an own group
 	 * @param term expansion to prepare
 	 * @param remaining inclusive work allowance handed to the lifting; an own group ignores it
+	 * @param attempt optional evidence for a lifted view
 	 * @return the prepared term with its cost, or null when the lifting overflows the allowance
 	 */
 	@Nullable
 	private static PreparedTerm prepareOrKeep(
-		@Nullable TermPreparation preparation, @Nonnull ExpandedTerm term, long remaining
+		@Nullable TermPreparation preparation, @Nonnull ExpandedTerm term, long remaining,
+		@Nullable FulltextLiftAttempt attempt
 	) {
 		return preparation == null ? new PreparedTerm(term, term.postings().size()) :
-			preparation.prepare(term, remaining);
+			preparation.prepare(term, remaining, attempt);
 	}
 
 	/**

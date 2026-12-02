@@ -44,6 +44,7 @@ import java.io.Serializable;
 import java.util.*;
 import java.util.function.Consumer;
 
+import static io.evitadb.core.query.filter.translator.fulltext.FulltextExpansionTestSupport.expandWithParity;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.test.fulltext.FulltextAnalysisTestSupport.collectTerms;
 
@@ -92,11 +93,11 @@ final class FulltextSurfaceTestSupport {
 	) {
 		final FulltextIndex index = new FulltextIndex();
 		index.addValue(FulltextFieldKey.attribute("title"), 1, analyzer, 25, null, indexed);
-		return new FulltextTermExpansion(new FulltextTypoParameters(new FulltextOptions())).expand(index, new int[]{0},
+		return expandWithParity(new FulltextTypoParameters(new FulltextOptions()), index, new int[]{0},
 			unitWeights(index),
 			collectTerms(analyzer.word(), query).stream().map(t -> t.term()).toArray(String[]::new),
 			collectTerms(analyzer.surface(), query).stream().map(t -> t.term()).toArray(String[]::new),
-			fragments, true);
+			fragments, true).terms();
 	}
 
 	/** A provider retaining the SPI's participation default. */
