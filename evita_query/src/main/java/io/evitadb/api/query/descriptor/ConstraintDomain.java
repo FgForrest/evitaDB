@@ -66,6 +66,7 @@ import lombok.Getter;
  * - `{@link #FACET}`: Facet-specific filtering and summarization
  * - `{@link #SEGMENT}`: Result segmentation for pagination or grouping
  * - `{@link #TEXT}`: Searchable places selected or weighted inside `textMatches` and `relevanceText`
+ * - `{@link #QUERY_TELEMETRY}`: Parts of the query profile requested by `queryTelemetry`
  *
  * **Example Usage**
  *
@@ -293,6 +294,20 @@ public enum ConstraintDomain {
 	 * the same base filtering.
 	 */
 	SEGMENT,
+	/**
+	 * Domain of the parts a query profile is asked to carry, i.e. the children of the `queryTelemetry` requirement.
+	 *
+	 * **Typical Constraints:**
+	 * - `plan` (adds the formula plan to the query profile)
+	 *
+	 * **Context:**
+	 * Entered only through the child parameter of `queryTelemetry`. The parts have their own domain rather than
+	 * {@link #GENERIC}, because every generic require constraint is offered directly in the top-level `require`
+	 * container of the external APIs, where a profile part on its own means nothing. A new part declares this
+	 * domain and is offered inside `queryTelemetry` with no change to the container or to the API builders.
+	 */
+	QUERY_TELEMETRY,
+
 	/**
 	 * Domain of the children of `textMatches` and `relevanceText`, shared by filtering and ordering.
 	 * Only searchable places are offered in this domain.

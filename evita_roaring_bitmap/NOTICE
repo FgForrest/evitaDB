@@ -8,9 +8,9 @@ module for the original copyright and contributor list.
 
 Synced from fork github.com/novoj/RoaringBitmap, commit f27cd538,
 which corresponds to upstream RoaringBitmap v1.6.12 (base commit 952f8ce7).
-Upstream master has been reviewed through commit f6643240 (effective
-coverage v1.6.28, the newest release, plus the unreleased deserialization
-fixes of #895 that follow it on master); see UPSTREAM_SYNC.md for the
+Upstream master has been reviewed through commit 0f02d33a (effective
+coverage v1.6.29, the newest release, plus the unreleased fixes of #909,
+#910 and #914 that follow it on master); see UPSTREAM_SYNC.md for the
 per-commit ledger.
 
 Modifications by FG Forrest, a.s. for evitaDB:

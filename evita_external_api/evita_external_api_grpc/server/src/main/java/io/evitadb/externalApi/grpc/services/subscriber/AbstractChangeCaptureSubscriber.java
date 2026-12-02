@@ -30,7 +30,7 @@ import io.evitadb.core.executor.Scheduler;
 import io.evitadb.externalApi.grpc.exception.ClosedGrpcStreamException;
 import io.evitadb.externalApi.grpc.generated.GrpcHeartBeat;
 import io.evitadb.externalApi.grpc.services.interceptors.GlobalExceptionHandlerInterceptor;
-import io.evitadb.externalApi.grpc.utils.GrpcTimeoutUtil;
+import io.evitadb.externalApi.utils.RequestTimeoutUtil;
 import io.evitadb.utils.IOUtils;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -170,8 +170,8 @@ public abstract class AbstractChangeCaptureSubscriber<CAPTURE, RESPONSE>
 		this.versionSupplier = versionSupplier;
 		this.serviceContext = serviceContext;
 		// captured once, before the first capture is delivered - re-reading it per message would compound
-		// the budget instead of restating it, see `GrpcTimeoutUtil#captureRequestTimeoutMillis`
-		this.responseTimeoutMillis = GrpcTimeoutUtil.captureRequestTimeoutMillis(this.serviceContext);
+		// the budget instead of restating it, see `RequestTimeoutUtil#captureRequestTimeoutMillis`
+		this.responseTimeoutMillis = RequestTimeoutUtil.captureRequestTimeoutMillis(this.serviceContext);
 		final long idleTimeoutMillis = this.serviceContext.config().server().config().idleTimeoutMillis();
 		this.heartBeatDelay = resolveHeartBeatDelay(this.responseTimeoutMillis, idleTimeoutMillis);
 		this.heartBeatTask = new DelayedAsyncTask(
@@ -277,7 +277,7 @@ public abstract class AbstractChangeCaptureSubscriber<CAPTURE, RESPONSE>
 			markStreamDead(ex);
 			return;
 		}
-		GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(this.serviceContext, this.responseTimeoutMillis);
+		RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(this.serviceContext, this.responseTimeoutMillis);
 		this.subscription.request(1);
 	}
 
@@ -427,7 +427,7 @@ public abstract class AbstractChangeCaptureSubscriber<CAPTURE, RESPONSE>
 			markStreamDead(ex);
 			return -1L;
 		}
-		GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(this.serviceContext, this.responseTimeoutMillis);
+		RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(this.serviceContext, this.responseTimeoutMillis);
 		// reschedule at the regular interval
 		return 0L;
 	}

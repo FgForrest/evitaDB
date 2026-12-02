@@ -218,6 +218,7 @@ public class ReferenceOwnerFulltextScoreAccessor implements FulltextScoreAccesso
 			}
 			final OfInt owners = this.ownerLookup.apply(targets[i]).iterator();
 			while (owners.hasNext()) {
+				// Each owner is looked up independently in the signed candidate array.
 				final int index = Arrays.binarySearch(candidates, owners.nextInt());
 				if (index >= 0) {
 					composites[index] = FulltextScoreCombiner.mergeBest(composite, composites[index]);

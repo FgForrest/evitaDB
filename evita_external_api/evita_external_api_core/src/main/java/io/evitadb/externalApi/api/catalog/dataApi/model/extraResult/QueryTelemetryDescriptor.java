@@ -167,14 +167,14 @@ public interface QueryTelemetryDescriptor {
 
 	/**
 	 * Structure of the formula this phase built or ran, published only for a query that asked for it with
-	 * `queryTelemetry(PLAN)`. It is nullable twice over: null on every phase of a query that did not ask, and null
+	 * `queryTelemetry(plan())`. It is nullable twice over: null on every phase of a query that did not ask, and null
 	 * on the phases of one that did but that own no formula.
 	 */
 	PropertyDescriptor PLAN = PropertyDescriptor.builder()
 		.name("plan")
 		.description("""
 			Structure of the formula the query engine built for this phase - what it was computing, as opposed to
-			how long that took. Present only when the query asked for it with `queryTelemetry(PLAN)`, and then only
+			how long that took. Present only when the query asked for it with `queryTelemetry(plan())`, and then only
 			on the phases that own a formula: each index-selection alternative carries the candidate it costed
 			(including the ones that lost), and the root carries the plan that actually ran.
 			""")

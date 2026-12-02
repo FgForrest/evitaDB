@@ -25,6 +25,7 @@ package io.evitadb.api.functional.attribute;
 import io.evitadb.api.query.require.DefaultPrefetchRequirementCollector;
 import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
+import io.evitadb.api.requestResponse.data.structure.ReferenceComparator;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
@@ -38,7 +39,8 @@ import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.*;
 
 import javax.annotation.Nonnull;
-import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -133,12 +135,17 @@ class DeclaredNormalizationReferenceOrderingFunctionalTest implements EvitaTestS
 				this.evita.queryCatalog(TEST_CATALOG, session -> {
 					final SealedEntity entity = session.getEntity("Owner", 1,
 						referenceContentWithAttributes("targets")).orElseThrow();
-					final List<ReferenceContract> references = new ArrayList<>(entity.getReferences("targets"));
-					references.sort(ReferenceOrderByVisitor.getComparator(context,
-						new DefaultPrefetchRequirementCollector(), orderBy(attributeNatural(attribute)),
-						owner.getInternalSchema(), owner.getInternalSchema().getReferenceOrThrowException("targets"))
-						.comparator());
-					assertEquals(List.of(1, 2, 3), references.stream()
+					final Collection<ReferenceContract> ownerReferences = entity.getReferences("targets");
+					final ReferenceContract[] references = ownerReferences.toArray(ReferenceContract[]::new);
+					final ReferenceComparator comparator = ReferenceOrderByVisitor.getComparator(
+						context, new DefaultPrefetchRequirementCollector(), orderBy(attributeNatural(attribute)),
+						owner.getInternalSchema(), owner.getInternalSchema().getReferenceOrThrowException("targets"),
+						Set.of(entity.getScope())
+					).comparator();
+					ReferenceComparator.sort(
+						comparator, entity.getPrimaryKey(), entity.getScope(), references, 0, references.length, ownerReferences
+					);
+					assertEquals(List.of(1, 2, 3), Arrays.stream(references)
 						.map(ReferenceContract::getReferencedPrimaryKey).toList());
 					return null;
 				});

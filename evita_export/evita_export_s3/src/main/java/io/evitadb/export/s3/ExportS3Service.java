@@ -286,7 +286,7 @@ public class ExportS3Service implements ExportService {
 			null,
 			"S3 export file service purging task",
 			scheduler,
-			this::purgeFiles,
+			this::purgeFilesLoggingFailure,
 			5, TimeUnit.MINUTES
 		);
 		this.purgeTask.schedule();
@@ -487,6 +487,29 @@ public class ExportS3Service implements ExportService {
 		}
 	}
 
+	/**
+	 * Runs one purge pass the way {@link #purgeFiles()} does, but logs a failure of the whole pass instead of throwing
+	 * it. The periodic purge is planned again only by its own run, and only when that run returns: a pass that threw
+	 * would stop the purge until the engine restarts, and in {@link #close()} it would keep the S3 client open. The
+	 * guards around each delete inside the pass still let it carry on past a single file; this guard catches what fails
+	 * the pass as a whole, such as an expiration too long for its cutoff to be a date.
+	 *
+	 * @return `0`, the value a successful pass returns, so that the task plans its next run one full period after
+	 * this one and never sooner
+	 */
+	private long purgeFilesLoggingFailure() {
+		try {
+			return purgeFiles();
+		} catch (RuntimeException e) {
+			log.error(
+				"Purging the exported files from S3 failed; whatever this pass did not delete stays until the next " +
+					"purge.",
+				e
+			);
+			return 0L;
+		}
+	}
+
 	@Override
 	public long purgeFiles() {
 		final OffsetDateTime thresholdDate = OffsetDateTime.now().minusSeconds(
@@ -496,20 +519,26 @@ public class ExportS3Service implements ExportService {
 		return 0L;
 	}
 
+	/**
+	 * Purges the exported objects created before the threshold, then the oldest ones until the bucket fits its size
+	 * limit.
+	 *
+	 * Both passes walk a snapshot of the file list, because other callers - a client delete, a removal notification -
+	 * remove files from the live list while the purge waits for S3. Indexing the live list would then run past its
+	 * end, and the pass would stop short of the remaining expired files and of the size trim.
+	 *
+	 * @param thresholdDate files strictly older than this date are removed
+	 */
 	@Override
 	public void purgeFiles(@Nonnull OffsetDateTime thresholdDate) {
-		// Delete files older than threshold
+		// Delete files older than threshold, oldest first - from a snapshot, as other callers shrink the live list
 		final CopyOnWriteArrayList<FileForFetch> fileList = getFiles();
-		final int size = fileList.size();
-		for (int i = size - 1; i >= 0; i--) {
-			final FileForFetch file = fileList.get(i);
+		final FileForFetch[] filesToCheck = fileList.toArray(new FileForFetch[0]);
+		for (int i = filesToCheck.length - 1; i >= 0; i--) {
+			final FileForFetch file = filesToCheck[i];
 			if (file.created().isBefore(thresholdDate)) {
 				log.info("Purging file from S3, because it has been created before {}: {}", thresholdDate, file);
-				try {
-					deleteFile(file.fileId());
-				} catch (Exception e) {
-					log.error("Failed to purge file from S3: {}", file, e);
-				}
+				purgeFile(file);
 			}
 		}
 
@@ -528,15 +557,11 @@ public class ExportS3Service implements ExportService {
 				long savedSize = 0L;
 				for (final FileForFetch file : sortedFiles) {
 					log.info("Purging the oldest file from S3, because the storage grew too big: {}", file);
-					try {
-						final long fileSize = file.totalSizeInBytes();
-						deleteFile(file.fileId());
-						savedSize += fileSize;
+					if (purgeFile(file)) {
+						savedSize += file.totalSizeInBytes();
 						if (totalSize - savedSize <= this.s3Options.getSizeLimitBytes()) {
 							break;
 						}
-					} catch (Exception e) {
-						log.error("Failed to purge file from S3: {}", file, e);
 					}
 				}
 			}
@@ -545,6 +570,34 @@ public class ExportS3Service implements ExportService {
 		}
 	}
 
+	/**
+	 * Deletes one selected export, accepting deletions completed by another caller after the selection.
+	 *
+	 * @param file the export selected for purging
+	 * @return true when the export has left the listing, removed here or by another caller, even if its remote
+	 * object could not be removed; false when the deletion failed
+	 */
+	private boolean purgeFile(@Nonnull FileForFetch file) {
+		try {
+			deleteFile(file.fileId());
+			return true;
+		} catch (FileForFetchNotFoundException e) {
+			// This removal also frees space that the size trim counted in its snapshot.
+			log.debug("File {} was deleted by another caller before the purge reached it.", file);
+			return true;
+		} catch (Exception e) {
+			log.error("Failed to purge file from S3: {}", file, e);
+			return false;
+		}
+	}
+
+	/**
+	 * Stops the periodic purge and refresh, runs one last purge pass and closes the S3 client. A failure of the last
+	 * pass is logged rather than thrown, so that it cannot keep the client open.
+	 *
+	 * @throws IOException declared by the {@link java.io.Closeable} contract; this implementation absorbs the failure
+	 * of every step
+	 */
 	@Override
 	public void close() throws IOException {
 		// Stop purging task
@@ -555,8 +608,8 @@ public class ExportS3Service implements ExportService {
 				closeIfNotNull(this.notificationIterator);
 			}
 		);
-		// Run final purge
-		purgeFiles();
+		// Run final purge - guarded, so that a failing pass cannot keep the S3 client below from being closed
+		purgeFilesLoggingFailure();
 		// Close MinIO client
 		IOUtils.closeQuietly(this.minioClient::close);
 	}

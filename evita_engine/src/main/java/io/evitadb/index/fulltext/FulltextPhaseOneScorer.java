@@ -27,6 +27,8 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
+import io.evitadb.index.bitmap.SingleRecordBitmap;
+import io.evitadb.index.bitmap.SortedArrayBitmap;
 import io.evitadb.roaringbitmap.PeekableIntRankIterator;
 import io.evitadb.utils.Assert;
 
@@ -34,6 +36,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.ThreadSafe;
 import java.util.Arrays;
+import java.util.PrimitiveIterator.OfInt;
 
 /**
  * Phase 1 of fulltext ranking: scores every candidate entity against the query's tokens in one pass over the
@@ -97,6 +100,14 @@ import java.util.Arrays;
  * counted. The skipping merge reads the list where it is stored: it jumps over postings, so it takes the position
  * from the rank the posting list's own iterator keeps while it skips. Either way positions only grow, so the impact
  * reader only ever moves forward, crossing each chunk boundary of a chunked bucket at most once.
+ *
+ * The candidates ascend in signed order, while a posting list keeps its records - and the impacts aligned with them -
+ * in unsigned order. The two agree between keys of one sign and disagree across zero: a negative key leads the
+ * candidates but trails every posting list. Every merge compares signed, so a call whose candidates are all
+ * non-negative merges each expansion in one run, in which a negative posting can only be passed over. A call with
+ * negative candidates merges each expansion in two runs, each pairing keys of one sign in the posting list's order:
+ * the non-negative candidates first, then the negative candidates against the negative postings. Positions still only
+ * grow across the two runs, with each merge bounded by its candidate range.
  *
  * The galloping merge is what lets a short posting list against a large candidate set stay within the phase-1
  * budget: it lifted the cells meeting the budget from 25 to 32 of 36 in the index-core measurements of the fulltext
@@ -199,10 +210,10 @@ public final class FulltextPhaseOneScorer {
 	 * {@link io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree.BucketCursor#impacts()}). The impacts are read in
 	 * place; the postings are read in place too, except that a linear or galloping merge first decodes a roaring
 	 * posting list into a buffer its scoring thread reuses. Neither may be written while the expansion is in use. The
-	 * impacts follow the posting list's own record order, which is unsigned; entity primary keys are never negative, so
-	 * it is their ascending order too.
+	 * impacts follow the posting list's own record order, which is unsigned: a negative primary key comes after every
+	 * non-negative one.
 	 *
-	 * @param postings primary keys of the entities containing the term, ascending
+	 * @param postings primary keys of the entities containing the term, ascending in unsigned order
 	 * @param impacts  impact byte of each posting, the i-th belonging to the i-th posting
 	 * @param distance edit distance at which the term matched the token, `0` for exact and prefix matches
 	 * @param exactness matching class, EXACT when this word contributes no EXACTNESS penalty
@@ -325,6 +336,9 @@ public final class FulltextPhaseOneScorer {
 		final byte[] tokenTypo = new byte[candidateCount];
 		final byte[] tokenExactness = new byte[candidateCount];
 		final PartCoverage coverage = partEnds == null ? null : new PartCoverage(candidateCount, matchedTokens);
+		// the negative candidates lead the signed candidate order but trail every posting list (see the class
+		// documentation); without them, every expansion merges in a single run, exactly as if keys had no sign
+		final int negativeCandidates = negativeCount(candidates);
 		final PostingFeed feed = POSTING_FEED.get();
 		long postingsWalked = 0L;
 
@@ -361,19 +375,23 @@ public final class FulltextPhaseOneScorer {
 					// stored one-based, so `0` in the typo lane means "this token did not hit the candidate"
 					final byte distance = (byte) (expansion.distance() + 1);
 					final ImpactView.Reader impacts = expansion.impacts().reader();
-					final boolean expansionHit = switch (chooseMerge(strategy, candidateCount, postingCount)) {
-						case LINEAR -> linearMerge(
-							candidates, feed.reset(postings), impacts, distance, placeImpact, tokenTypo,
-							expansion.exactness() == FulltextTermExactness.EXACT, tokenExactness, wordCoverage
+					final boolean exact = expansion.exactness() == FulltextTermExactness.EXACT;
+					final boolean expansionHit;
+					if (negativeCandidates == 0) {
+						final MergeStrategy merge = chooseMerge(strategy, candidateCount, postingCount);
+						if (merge != MergeStrategy.SKIPPING) {
+							feed.reset(postings);
+						}
+						expansionHit = mergeRun(
+							merge, candidates, 0, candidateCount, postings, feed, 0, impacts, distance, placeImpact,
+							tokenTypo, exact, tokenExactness, wordCoverage
 						);
-						case GALLOPING -> gallopingMerge(
-							candidates, feed.reset(postings), impacts, distance, placeImpact, tokenTypo,
-							expansion.exactness() == FulltextTermExactness.EXACT, tokenExactness, wordCoverage
+					} else {
+						expansionHit = mergeBySign(
+							strategy, candidates, negativeCandidates, postings, feed, impacts, distance, placeImpact,
+							tokenTypo, exact, tokenExactness, wordCoverage
 						);
-						case SKIPPING -> skippingMerge(candidates, postings, impacts, distance, placeImpact, tokenTypo,
-							expansion.exactness() == FulltextTermExactness.EXACT, tokenExactness, wordCoverage);
-						case ADAPTIVE -> throw new GenericEvitaInternalError("The merge choice never yields ADAPTIVE!");
-					};
+					}
 					anyHit |= expansionHit;
 					if (expansionHit && placeWordStamps[place] != token + 1) {
 						placeWordStamps[place] = token + 1;
@@ -446,8 +464,9 @@ public final class FulltextPhaseOneScorer {
 
 	/**
 	 * Scores every candidate without selection, returning composites aligned with the input primary keys.
-	 * Candidates ascend in signed integer order; postings ascend in unsigned order. These agree because entity
-	 * primary keys are never negative. Expansion arrays and their borrowed postings/impacts are only read.
+	 * Candidates ascend in signed integer order; postings ascend in unsigned order. The two disagree only across
+	 * zero, and a negative key scores like any other (see the class documentation). Expansion arrays and their
+	 * borrowed postings/impacts are only read.
 	 *
 	 * @param candidates sorted distinct primary keys
 	 * @param tokens the query words, each as the expansions it produced across every profile group; a word without
@@ -495,6 +514,51 @@ public final class FulltextPhaseOneScorer {
 			}
 		}
 		return Arrays.copyOf(ids, distinct);
+	}
+
+	/**
+	 * Counts the negative candidates, which form the prefix of the signed candidate order. A call without one pays a
+	 * single comparison.
+	 *
+	 * @param candidates sorted distinct candidate primary keys, ascending in signed order
+	 * @return how many candidates are negative - the index of the first non-negative candidate
+	 */
+	private static int negativeCount(@Nonnull int[] candidates) {
+		if (candidates.length == 0 || candidates[0] >= 0) {
+			return 0;
+		}
+		final int position = Arrays.binarySearch(candidates, 0);
+		return position >= 0 ? position : -position - 1;
+	}
+
+	/**
+	 * Returns the position of the first negative posting of a list, which keeps its records in unsigned order - the
+	 * number of its non-negative postings.
+	 *
+	 * @param postings     the posting list
+	 * @param postingCount the number of its postings, positive
+	 * @return the position of the first negative posting, or `postingCount` when the list holds none
+	 */
+	private static int firstNegativePosting(@Nonnull Bitmap postings, int postingCount) {
+		if (postings instanceof final SingleRecordBitmap single) {
+			return single.getRecordId() < 0 ? 0 : postingCount;
+		}
+		if (postings instanceof RoaringBitmapBackedBitmap || postings instanceof SortedArrayBitmap) {
+			if (postings.getLast() >= 0) {
+				return postingCount;
+			}
+			// These tiers encode the unsigned insertion point when MIN_VALUE is absent.
+			final int position = postings.indexOf(Integer.MIN_VALUE);
+			return position >= 0 ? position : -position - 1;
+		}
+
+		// A generic lookup may report only a miss. Count the unsigned prefix in the same order the feed reads it.
+		final OfInt records = postings.iterator();
+		int position = 0;
+		while (records.hasNext() && records.nextInt() >= 0) {
+			position++;
+		}
+		return position;
 	}
 
 	/**
@@ -583,10 +647,139 @@ public final class FulltextPhaseOneScorer {
 	}
 
 	/**
+	 * Runs the chosen merge of one expansion over a run of candidates.
+	 *
+	 * @param merge          the merge to run, never {@link MergeStrategy#ADAPTIVE}
+	 * @param candidates     the candidates, ascending
+	 * @param candidateFrom  index of the run's first candidate
+	 * @param candidateTo    index just past the run's last candidate
+	 * @param postings       the expansion's postings
+	 * @param feed           the posting feed, standing at posting `postingFrom` of `postings` for a linear or a
+	 *                       galloping merge; the skipping merge reads `postings` itself
+	 * @param postingFrom    position in the posting list of the feed's next posting - the offset of its impact byte
+	 * @param impacts        reader of the impact bytes aligned to the postings
+	 * @param distance       the expansion's one-based edit distance
+	 * @param placeImpact    the persistent raw maximum of the expansion's place, by candidate
+	 * @param tokenTypo      the per-token typo lane, by candidate
+	 * @param exact          whether this expansion is EXACT
+	 * @param tokenExactness whether any exact expansion of this word hit, by candidate
+	 * @param coverage       the split-word coverage to forward each hit to, `null` for an ordinary word
+	 * @return true when at least one candidate of the run was hit
+	 */
+	private static boolean mergeRun(
+		@Nonnull MergeStrategy merge,
+		@Nonnull int[] candidates,
+		int candidateFrom,
+		int candidateTo,
+		@Nonnull Bitmap postings,
+		@Nonnull PostingFeed feed,
+		int postingFrom,
+		@Nonnull ImpactView.Reader impacts,
+		byte distance,
+		@Nonnull byte[] placeImpact,
+		@Nonnull byte[] tokenTypo,
+		boolean exact,
+		@Nonnull byte[] tokenExactness,
+		@Nullable PartCoverage coverage
+	) {
+		return switch (merge) {
+			case LINEAR -> linearMerge(
+				candidates, candidateFrom, candidateTo, feed, postingFrom, impacts, distance, placeImpact, tokenTypo,
+				exact, tokenExactness, coverage
+			);
+			case GALLOPING -> gallopingMerge(
+				candidates, candidateFrom, candidateTo, feed, postingFrom, impacts, distance, placeImpact, tokenTypo,
+				exact, tokenExactness, coverage
+			);
+			case SKIPPING -> skippingMerge(
+				candidates, candidateFrom, candidateTo, postings, impacts, distance, placeImpact, tokenTypo, exact,
+				tokenExactness, coverage
+			);
+			case ADAPTIVE -> throw new GenericEvitaInternalError("The merge choice never yields ADAPTIVE!");
+		};
+	}
+
+	/**
+	 * Merges one expansion against candidates that include negative keys, in two runs that each pair keys of one sign
+	 * in the posting list's unsigned order: the non-negative candidates against the postings from the first one on,
+	 * then the negative candidates against the negative postings. Inside a run signed and unsigned order agree, so
+	 * each run is an ordinary merge, chosen for its own lengths. The first run may pass over the negative postings,
+	 * which match none of its candidates, so it is priced by the whole list; the second starts at the first negative
+	 * posting, reusing the feed's decode of the list when the first run decoded it.
+	 *
+	 * @param strategy           the requested merge strategy
+	 * @param candidates         the candidates, ascending in signed order
+	 * @param negativeCandidates how many candidates are negative, at least one
+	 * @param postings           the expansion's postings, not empty
+	 * @param feed               the posting feed of the scoring thread
+	 * @param impacts            reader of the impact bytes aligned to the postings
+	 * @param distance           the expansion's one-based edit distance
+	 * @param placeImpact        the persistent raw maximum of the expansion's place, by candidate
+	 * @param tokenTypo          the per-token typo lane, by candidate
+	 * @param exact              whether this expansion is EXACT
+	 * @param tokenExactness     whether any exact expansion of this word hit, by candidate
+	 * @param coverage           the split-word coverage to forward each hit to, `null` for an ordinary word
+	 * @return true when at least one candidate was hit
+	 */
+	private static boolean mergeBySign(
+		@Nonnull MergeStrategy strategy,
+		@Nonnull int[] candidates,
+		int negativeCandidates,
+		@Nonnull Bitmap postings,
+		@Nonnull PostingFeed feed,
+		@Nonnull ImpactView.Reader impacts,
+		byte distance,
+		@Nonnull byte[] placeImpact,
+		@Nonnull byte[] tokenTypo,
+		boolean exact,
+		@Nonnull byte[] tokenExactness,
+		@Nullable PartCoverage coverage
+	) {
+		final int candidateCount = candidates.length;
+		final int postingCount = postings.size();
+		final int firstNegativePosting = firstNegativePosting(postings, postingCount);
+		boolean hit = false;
+		boolean fed = false;
+		if (negativeCandidates < candidateCount && firstNegativePosting > 0) {
+			final MergeStrategy merge = chooseMerge(strategy, candidateCount - negativeCandidates, postingCount);
+			fed = merge != MergeStrategy.SKIPPING;
+			if (fed) {
+				feed.reset(postings);
+			}
+			hit = mergeRun(
+				merge, candidates, negativeCandidates, candidateCount, postings, feed, 0, impacts, distance,
+				placeImpact, tokenTypo, exact, tokenExactness, coverage
+			);
+		}
+		if (firstNegativePosting < postingCount) {
+			final MergeStrategy merge = chooseMerge(
+				strategy, negativeCandidates, postingCount - firstNegativePosting
+			);
+			if (merge != MergeStrategy.SKIPPING) {
+				if (!fed) {
+					feed.reset(postings);
+				}
+				// a list of negative postings only is fed from its start, exactly as a single run would feed it
+				if (firstNegativePosting > 0) {
+					feed.restartAt(postings, firstNegativePosting);
+				}
+			}
+			hit |= mergeRun(
+				merge, candidates, 0, negativeCandidates, postings, feed, firstNegativePosting, impacts, distance,
+				placeImpact, tokenTypo, exact, tokenExactness, coverage
+			);
+		}
+		return hit;
+	}
+
+	/**
 	 * Merges one expansion by walking the candidates and the postings with two cursors.
 	 *
 	 * @param candidates     the candidates, ascending
+	 * @param candidateFrom  index of the run's first candidate
+	 * @param candidateTo    index just past the run's last candidate
 	 * @param postings       the expansion's postings, fed in batches
+	 * @param postingFrom    position in the posting list of the feed's next posting - the offset of its impact byte
 	 * @param impacts        reader of the impact bytes aligned to the postings
 	 * @param distance       the expansion's one-based edit distance
 	 * @param placeImpact    the persistent raw maximum of the expansion's place, by candidate
@@ -598,7 +791,10 @@ public final class FulltextPhaseOneScorer {
 	 */
 	private static boolean linearMerge(
 		@Nonnull int[] candidates,
+		int candidateFrom,
+		int candidateTo,
 		@Nonnull PostingFeed postings,
+		int postingFrom,
 		@Nonnull ImpactView.Reader impacts,
 		byte distance,
 		@Nonnull byte[] placeImpact,
@@ -607,19 +803,18 @@ public final class FulltextPhaseOneScorer {
 		@Nonnull byte[] tokenExactness,
 		@Nullable PartCoverage coverage
 	) {
-		final int candidateCount = candidates.length;
 		final int[] batch = postings.buffer();
 		boolean hit = false;
-		int candidateIndex = 0;
+		int candidateIndex = candidateFrom;
 		// position of the batch's first posting in the posting list - the offset of its impact byte
-		int batchStart = 0;
-		while (candidateIndex < candidateCount) {
+		int batchStart = postingFrom;
+		while (candidateIndex < candidateTo) {
 			final int batchLength = postings.next();
 			if (batchLength == 0) {
 				break;
 			}
 			int batchIndex = 0;
-			while (batchIndex < batchLength && candidateIndex < candidateCount) {
+			while (batchIndex < batchLength && candidateIndex < candidateTo) {
 				final int candidate = candidates[candidateIndex];
 				final int posting = batch[batchIndex];
 				if (candidate < posting) {
@@ -645,7 +840,10 @@ public final class FulltextPhaseOneScorer {
 	 * Merges one expansion by visiting every posting in order and galloping the candidate cursor to it.
 	 *
 	 * @param candidates     the candidates, ascending
+	 * @param candidateFrom  index of the run's first candidate
+	 * @param candidateTo    index just past the run's last candidate
 	 * @param postings       the expansion's postings, fed in batches
+	 * @param postingFrom    position in the posting list of the feed's next posting - the offset of its impact byte
 	 * @param impacts        reader of the impact bytes aligned to the postings
 	 * @param distance       the expansion's one-based edit distance
 	 * @param placeImpact    the persistent raw maximum of the expansion's place, by candidate
@@ -657,7 +855,10 @@ public final class FulltextPhaseOneScorer {
 	 */
 	private static boolean gallopingMerge(
 		@Nonnull int[] candidates,
+		int candidateFrom,
+		int candidateTo,
 		@Nonnull PostingFeed postings,
+		int postingFrom,
 		@Nonnull ImpactView.Reader impacts,
 		byte distance,
 		@Nonnull byte[] placeImpact,
@@ -666,21 +867,20 @@ public final class FulltextPhaseOneScorer {
 		@Nonnull byte[] tokenExactness,
 		@Nullable PartCoverage coverage
 	) {
-		final int candidateCount = candidates.length;
 		final int[] batch = postings.buffer();
 		boolean hit = false;
-		int from = 0;
+		int from = candidateFrom;
 		// position of the batch's first posting in the posting list - the offset of its impact byte
-		int batchStart = 0;
-		while (from < candidateCount) {
+		int batchStart = postingFrom;
+		while (from < candidateTo) {
 			final int batchLength = postings.next();
 			if (batchLength == 0) {
 				break;
 			}
-			for (int batchIndex = 0; batchIndex < batchLength && from < candidateCount; batchIndex++) {
+			for (int batchIndex = 0; batchIndex < batchLength && from < candidateTo; batchIndex++) {
 				final int posting = batch[batchIndex];
-				from = gallopTo(candidates, from, posting);
-				if (from < candidateCount && candidates[from] == posting) {
+				from = gallopTo(candidates, from, candidateTo, posting);
+				if (from < candidateTo && candidates[from] == posting) {
 					recordHit(from, impacts.impactAt(batchStart + batchIndex), distance, placeImpact, tokenTypo,
 						exact, tokenExactness, coverage);
 					hit = true;
@@ -703,6 +903,8 @@ public final class FulltextPhaseOneScorer {
 	 * with; they are searched per candidate, which answers the position as well.
 	 *
 	 * @param candidates     the candidates, ascending
+	 * @param candidateFrom  index of the run's first candidate
+	 * @param candidateTo    index just past the run's last candidate
 	 * @param postings       the expansion's postings
 	 * @param impacts        reader of the impact bytes aligned to the postings
 	 * @param distance       the expansion's one-based edit distance
@@ -715,6 +917,8 @@ public final class FulltextPhaseOneScorer {
 	 */
 	private static boolean skippingMerge(
 		@Nonnull int[] candidates,
+		int candidateFrom,
+		int candidateTo,
 		@Nonnull Bitmap postings,
 		@Nonnull ImpactView.Reader impacts,
 		byte distance,
@@ -724,12 +928,11 @@ public final class FulltextPhaseOneScorer {
 		@Nonnull byte[] tokenExactness,
 		@Nullable PartCoverage coverage
 	) {
-		final int candidateCount = candidates.length;
 		boolean hit = false;
 		if (postings instanceof final RoaringBitmapBackedBitmap roaringBacked) {
 			final PeekableIntRankIterator cursor = roaringBacked.getRoaringBitmap().getIntRankIterator();
-			int candidateIndex = 0;
-			while (candidateIndex < candidateCount) {
+			int candidateIndex = candidateFrom;
+			while (candidateIndex < candidateTo) {
 				final int candidate = candidates[candidateIndex];
 				cursor.advanceIfNeeded(candidate);
 				if (!cursor.hasNext()) {
@@ -744,12 +947,12 @@ public final class FulltextPhaseOneScorer {
 					);
 					hit = true;
 					candidateIndex++;
-				} else if (++candidateIndex < candidateCount) {
-					candidateIndex = gallopTo(candidates, candidateIndex, posting);
+				} else if (++candidateIndex < candidateTo) {
+					candidateIndex = gallopTo(candidates, candidateIndex, candidateTo, posting);
 				}
 			}
 		} else {
-			for (int candidateIndex = 0; candidateIndex < candidateCount; candidateIndex++) {
+			for (int candidateIndex = candidateFrom; candidateIndex < candidateTo; candidateIndex++) {
 				final int position = postings.indexOf(candidates[candidateIndex]);
 				if (position >= 0) {
 					recordHit(candidateIndex, impacts.impactAt(position), distance, placeImpact, tokenTypo,
@@ -766,27 +969,24 @@ public final class FulltextPhaseOneScorer {
 	 * ahead of it - in exponential steps, then binary inside the last step.
 	 *
 	 * @param candidates the candidates, ascending
-	 * @param from       index to search from, below the candidate count
+	 * @param from       index to search from, below `to`
+	 * @param to         index just past the last candidate to search
 	 * @param target     the value to find
-	 * @return index of the first candidate at or above `target` from `from` on, or the candidate count when there is
-	 * none
+	 * @return index of the first candidate at or above `target` in `[from, to)`, or `to` when there is none
 	 */
-	private static int gallopTo(@Nonnull int[] candidates, int from, int target) {
-		final int candidateCount = candidates.length;
+	private static int gallopTo(@Nonnull int[] candidates, int from, int to, int target) {
 		int low = from;
 		if (candidates[low] >= target) {
 			return low;
 		}
+		// probe `step` past the last candidate known to lie below the target, doubling the step while the probe stays
+		// inside the run; `low - from` is always `step - 1`, so a step is doubled only below 2^30 and never overflows
 		int step = 1;
-		int high = low + 1;
-		while (high < candidateCount && candidates[high] < target) {
-			low = high;
+		while (probeInRun(low, step, to) && candidates[low + step] < target) {
+			low += step;
 			step <<= 1;
-			high = low + step;
 		}
-		if (high > candidateCount) {
-			high = candidateCount;
-		}
+		int high = probeInRun(low, step, to) ? low + step : to;
 		low++;
 		while (low < high) {
 			final int mid = (low + high) >>> 1;
@@ -797,6 +997,20 @@ public final class FulltextPhaseOneScorer {
 			}
 		}
 		return low;
+	}
+
+	/**
+	 * Returns whether the probe `step` past `low` lies inside a run of candidates ending at `to`. The step is compared
+	 * with the distance left to the end rather than the probe with the end itself: `to - low` always fits an int,
+	 * while `low + step` wraps around once a run is longer than half the int range.
+	 *
+	 * @param low  index of the last candidate known to lie below the target, below `to`
+	 * @param step distance of the probe from `low`, positive
+	 * @param to   index just past the run's last candidate
+	 * @return true when the probe `low + step` is below `to`
+	 */
+	static boolean probeInRun(int low, int step, int to) {
+		return step < to - low;
 	}
 
 	/**
@@ -998,7 +1212,7 @@ public final class FulltextPhaseOneScorer {
 	 * container by container, in its unsigned record order (never {@link Bitmap#getArray()}, which moves negative ids
 	 * first and would misalign the impacts) - into one decode buffer that grows to the longest list decoded and is
 	 * reused for every shorter one, and handed out as a single batch; the small tiers of a bucket (a single record, a
-	 * sorted array of a few records) are read by position through one reusable buffer.
+	 * sorted array of a few records) write directly into one reusable buffer in unsigned order.
 	 *
 	 * The copy is measured, not assumed: feeding a roaring list through its batch iterator instead - no copy, one
 	 * small buffer - was 5-7 % slower on posting-dense queries of a production CMS catalog and faster on none. The
@@ -1006,7 +1220,8 @@ public final class FulltextPhaseOneScorer {
 	 * allocated the call's longest list once per query, most of what a fresh array per list costs.
 	 *
 	 * One feed per thread ({@link #POSTING_FEED}) serves every expansion of every scoring call on that thread,
-	 * re-targeted by {@link #reset(Bitmap)} and let go of the last list by {@link #release()}.
+	 * re-targeted by {@link #reset(Bitmap)}, restarted by {@link #restartAt(Bitmap, int)} for the negative run, and
+	 * let go of the last list by {@link #release()}.
 	 */
 	private static final class PostingFeed {
 		/**
@@ -1019,26 +1234,19 @@ public final class FulltextPhaseOneScorer {
 		private int[] batches = this.buffer;
 		/**
 		 * The buffer roaring lists are decoded into, as long as the longest one decoded so far; the current list
-		 * occupies its prefix of {@link #decodedLength} postings, and what lies past it is left over from longer lists.
+		 * occupies its prefix of {@link #wholeBatchLength} postings, and what lies past it is left over from longer lists.
 		 */
 		private int[] decoded = new int[0];
 		/**
-		 * How many postings of {@link #decoded} the current roaring list fills, `-1` when the current list is a small
-		 * tier or the feed points at no list.
+		 * Number of postings already loaded into the buffer for a roaring or single-record list.
+		 * A value of `-1` means batches are filled on demand or the feed has been released.
 		 */
-		private int decodedLength = -1;
-		/**
-		 * Whether the decoded current list has been handed out as its single batch already.
-		 */
-		private boolean decodedServed;
-		/**
-		 * The current posting list when it is a small tier, read by position; `null` for a roaring list.
-		 */
-		@Nullable private Bitmap positionalPostings;
-		/**
-		 * Position of the next posting to read from {@link #positionalPostings}.
-		 */
+		private int wholeBatchLength = -1;
+		/** The current unsigned array and the position of its next batch. */
+		@Nullable private SortedArrayBitmap arrayPostings;
 		private int nextPosition;
+		/** Fallback for bitmap implementations outside the bucket tiers. */
+		@Nullable private OfInt otherPostings;
 
 		/** Creates a reusable posting feed for one scoring thread. */
 		private PostingFeed() { }
@@ -1051,22 +1259,55 @@ public final class FulltextPhaseOneScorer {
 		 */
 		@Nonnull
 		PostingFeed reset(@Nonnull Bitmap postings) {
+			this.wholeBatchLength = -1;
+			this.batches = this.buffer;
+			this.arrayPostings = null;
+			this.otherPostings = null;
 			if (postings instanceof final RoaringBitmapBackedBitmap roaringBacked) {
 				final int postingCount = postings.size();
 				if (this.decoded.length < postingCount) {
 					this.decoded = new int[postingCount];
 				}
-				this.decodedLength = roaringBacked.getRoaringBitmap().decodeInto(this.decoded);
+				this.wholeBatchLength = roaringBacked.getRoaringBitmap().decodeInto(this.decoded);
 				this.batches = this.decoded;
-				this.decodedServed = false;
-				this.positionalPostings = null;
-			} else {
-				this.decodedLength = -1;
-				this.batches = this.buffer;
-				this.positionalPostings = postings;
+			} else if (postings instanceof final SingleRecordBitmap single) {
+				this.buffer[0] = single.getRecordId();
+				this.wholeBatchLength = 1;
+			} else if (postings instanceof final SortedArrayBitmap array) {
+				this.arrayPostings = array;
 				this.nextPosition = 0;
+			} else {
+				this.otherPostings = postings.iterator();
 			}
 			return this;
+		}
+
+		/**
+		 * Starts feeding the current list again at its first negative posting, for the second of an expansion's two
+		 * runs. A roaring list is not decoded again: its negative suffix moves to the front of the decode buffer and is
+		 * handed out as the next batch, whether the first run read the whole-list batch or left it unread. A sorted
+		 * array resumes at the position, and any other bitmap is iterated again from its start, past `position`
+		 * records. Each expansion restarts at most once, so overwriting the decoded prefix loses nothing.
+		 *
+		 * @param postings the posting list the feed was last reset to
+		 * @param position the first negative posting, after at least one non-negative posting and before the end of
+		 *                 the list
+		 */
+		void restartAt(@Nonnull Bitmap postings, int position) {
+			if (this.batches == this.decoded) {
+				final int remaining = postings.size() - position;
+				System.arraycopy(this.decoded, position, this.decoded, 0, remaining);
+				this.wholeBatchLength = remaining;
+			} else if (this.arrayPostings != null) {
+				this.nextPosition = position;
+			} else {
+				// A singleton cannot have both runs. Rewind the iterator for other bitmap implementations.
+				final OfInt iterator = postings.iterator();
+				for (int i = 0; i < position; i++) {
+					iterator.nextInt();
+				}
+				this.otherPostings = iterator;
+			}
 		}
 
 		/**
@@ -1075,8 +1316,9 @@ public final class FulltextPhaseOneScorer {
 		 * {@link #reset(Bitmap)} the feed points at no list.
 		 */
 		void release() {
-			this.positionalPostings = null;
-			this.decodedLength = -1;
+			this.arrayPostings = null;
+			this.otherPostings = null;
+			this.wholeBatchLength = -1;
 			this.batches = this.buffer;
 		}
 
@@ -1097,24 +1339,25 @@ public final class FulltextPhaseOneScorer {
 		 * @return how many postings the batch holds, `0` once the posting list is exhausted
 		 */
 		int next() {
-			final int decodedLength = this.decodedLength;
-			if (decodedLength >= 0) {
-				if (this.decodedServed) {
-					return 0;
-				}
-				this.decodedServed = true;
-				return decodedLength;
+			final int wholeBatchLength = this.wholeBatchLength;
+			if (wholeBatchLength >= 0) {
+				this.wholeBatchLength = 0;
+				return wholeBatchLength;
 			}
-			final Bitmap postings = this.positionalPostings;
+			final SortedArrayBitmap array = this.arrayPostings;
+			if (array != null) {
+				final int batchLength = array.copyRecordsTo(this.nextPosition, this.buffer);
+				this.nextPosition += batchLength;
+				return batchLength;
+			}
+			final OfInt postings = this.otherPostings;
 			if (postings == null) {
 				throw new GenericEvitaInternalError("The posting feed was read before it was reset!");
 			}
-			final int end = Math.min(postings.size(), this.nextPosition + this.buffer.length);
-			final int batchLength = end - this.nextPosition;
-			for (int i = 0; i < batchLength; i++) {
-				this.buffer[i] = postings.get(this.nextPosition + i);
+			int batchLength = 0;
+			while (batchLength < this.buffer.length && postings.hasNext()) {
+				this.buffer[batchLength++] = postings.nextInt();
 			}
-			this.nextPosition = end;
 			return batchLength;
 		}
 

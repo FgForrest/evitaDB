@@ -266,13 +266,6 @@ class FulltextFormulaTest {
 			return super.getRange(start, end);
 		}
 
-		/** Counts positional record reads. */
-		@Override
-		public int get(int index) {
-			this.contentReads++;
-			return super.get(index);
-		}
-
 		/** Counts first-record reads. */
 		@Override
 		public int getFirst() {

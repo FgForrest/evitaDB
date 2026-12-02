@@ -107,7 +107,7 @@ public interface FulltextScoreAccessor {
 	 * represented by a zero composite.
 	 *
 	 * @param candidates primary keys of the entities to rank — typically the final result of the whole filter —
-	 *                   ascending and distinct
+	 *                   distinct and ascending in signed integer order
 	 * @param weights immutable overrides of this relevance ordering, keyed in the source owner namespace
 	 * @return all candidate primary keys and their aligned composites, as {@link FulltextPhaseOneScorer} defines them
 	 * @throws io.evitadb.exception.GenericEvitaInternalError when {@link #providesFulltextScores()} is false

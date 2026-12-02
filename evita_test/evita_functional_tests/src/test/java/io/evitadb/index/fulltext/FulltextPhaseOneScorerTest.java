@@ -33,21 +33,31 @@ import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor.SourceIdenti
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreCombiner;
 import io.evitadb.core.query.algebra.fulltext.ReferenceOwnerFulltextScoreAccessor;
 import io.evitadb.index.bPlusTree.ImpactView;
+import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree;
+import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree.BucketCursor;
+import io.evitadb.index.bitmap.ArrayBitmap;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
+import io.evitadb.index.bitmap.EmptyBitmap;
+import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.index.bitmap.SingleRecordBitmap;
 import io.evitadb.index.bitmap.SortedArrayBitmap;
+import io.evitadb.index.bitmap.TransactionalBitmap;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Expansion;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.MergeStrategy;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
+import io.evitadb.utils.CollectionUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import net.openhft.hashing.LongHashFunction;
 
@@ -58,11 +68,18 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Random;
 import java.util.Map;
+import java.util.PrimitiveIterator.OfInt;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 import static io.evitadb.api.query.QueryConstraints.textMatches;
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.defaultScoringPolicy;
+import static io.evitadb.index.fulltext.FulltextIndexTestSupport.rankedScores;
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.scoreTopN;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
@@ -115,6 +132,70 @@ class FulltextPhaseOneScorerTest {
 	 */
 	private static int lane(long composite, int shift) {
 		return (int) ((composite >>> shift) & 0xFFL);
+	}
+
+	/**
+	 * Posting-list shapes built from the keys of {@link #mixedSignKeys()}: lists
+	 * holding keys of both signs or of one sign only, single records from one integer extreme to the other, and no
+	 * posting at all.
+	 */
+	enum PostingTier {
+
+		/** A roaring bitmap holding every key. */
+		ROARING(keys -> new BaseBitmap(keys)),
+		/** A sorted array holding every key, in the unsigned order it keeps its records in. */
+		SORTED_ARRAY(keys -> new SortedArrayBitmap(unsignedOrder(keys))),
+		/** A generic bitmap in unsigned record order whose lookup misses at the negative boundary. */
+		GENERIC_ARRAY(keys -> new ArrayBitmap(
+			Arrays.stream(unsignedOrder(keys)).filter(key -> key != Integer.MIN_VALUE).toArray()
+		)),
+		/** A roaring bitmap holding the negative keys only. */
+		NEGATIVE_ROARING(keys -> new BaseBitmap(Arrays.copyOf(keys, firstNonNegative(keys)))),
+		/** A sorted array holding the negative keys only, whose unsigned order is their signed order. */
+		NEGATIVE_SORTED_ARRAY(keys -> new SortedArrayBitmap(Arrays.copyOf(keys, firstNonNegative(keys)))),
+		/** A roaring bitmap holding the non-negative keys only. */
+		NON_NEGATIVE_ROARING(keys -> new BaseBitmap(Arrays.copyOfRange(keys, firstNonNegative(keys), keys.length))),
+		/** A sorted array holding the non-negative keys only. */
+		NON_NEGATIVE_SORTED_ARRAY(keys ->
+			new SortedArrayBitmap(Arrays.copyOfRange(keys, firstNonNegative(keys), keys.length))),
+		/** A single record holding the smallest integer. */
+		MIN_VALUE_RECORD(keys -> new SingleRecordBitmap(Integer.MIN_VALUE)),
+		/** A single record holding a negative key. */
+		NEGATIVE_RECORD(keys -> new SingleRecordBitmap(-1)),
+		/** A single record holding zero. */
+		ZERO_RECORD(keys -> new SingleRecordBitmap(0)),
+		/** A single record holding a positive key. */
+		NON_NEGATIVE_RECORD(keys -> new SingleRecordBitmap(1)),
+		/** A single record holding the largest integer. */
+		MAX_VALUE_RECORD(keys -> new SingleRecordBitmap(Integer.MAX_VALUE)),
+		/** No posting at all. */
+		EMPTY(keys -> EmptyBitmap.INSTANCE);
+
+		/**
+		 * Builds the posting list of this tier from the fixture keys.
+		 */
+		@Nonnull private final Function<int[], Bitmap> factory;
+
+		/**
+		 * Creates the tier.
+		 *
+		 * @param factory builds the posting list from the fixture keys
+		 */
+		PostingTier(@Nonnull Function<int[], Bitmap> factory) {
+			this.factory = factory;
+		}
+
+		/**
+		 * Builds the posting list of this tier.
+		 *
+		 * @param keys distinct keys ascending in signed order, mixing negative and non-negative ones
+		 * @return the posting list
+		 */
+		@Nonnull
+		Bitmap postingsOf(@Nonnull int[] keys) {
+			return this.factory.apply(keys);
+		}
+
 	}
 
 	/** Real formulas exercise the decided two-level rule without adding a public coefficient API. */
@@ -836,6 +917,282 @@ class FulltextPhaseOneScorerTest {
 		}
 
 		@Test
+		@DisplayName("Posting-driven merges reuse the scratch buffer and request no iterator from either small tier")
+		void shouldReadSmallTiersWithoutAllocatingIterators() {
+			final AtomicReference<int[]> scratch = new AtomicReference<>();
+			final Bitmap single = new SingleRecordBitmap(3) {
+				@Override
+				public OfInt iterator() {
+					return fail("A single posting should be read directly");
+				}
+
+				@Override
+				public int[] getArray() {
+					return fail("A single posting should not need a new array");
+				}
+			};
+			final Bitmap array = new SortedArrayBitmap(new int[]{1, 2, -1}) {
+				@Override
+				public OfInt iterator() {
+					return fail("Array postings should be copied directly");
+				}
+
+				@Override
+				public int copyRecordsTo(int start, @Nonnull int[] destination) {
+					final int[] previous = scratch.getAndSet(destination);
+					if (previous != null) {
+						assertSame(previous, destination, "Across expansions and scoring calls");
+					}
+					return super.copyRecordsTo(start, destination);
+				}
+			};
+			final Expansion[][] tokens = {
+				{finiteExpansion(single, ImpactView.of(new byte[]{45}), 0)},
+				{finiteExpansion(array, ImpactView.of(new byte[]{10, 20, (byte) 200}), 0)}
+			};
+			for (final MergeStrategy strategy : new MergeStrategy[]{MergeStrategy.LINEAR, MergeStrategy.GALLOPING}) {
+				final Result result = scoreTopN(new int[]{1, 2, 3, 4}, tokens, 4, strategy);
+				assertArrayEquals(new int[]{3, 2, 1}, result.primaryKeys(), strategy.name());
+				assertEquals(45 * 8, FulltextScoringPolicy.strength(result.composites()[0]), strategy.name());
+				assertEquals(20 * 8, FulltextScoringPolicy.strength(result.composites()[1]), strategy.name());
+				assertEquals(10 * 8, FulltextScoringPolicy.strength(result.composites()[2]), strategy.name());
+				final Result mixed = scoreTopN(new int[]{-1, 1, 2, 3}, tokens, 4, strategy);
+				assertArrayEquals(new int[]{-1, 3, 2, 1}, mixed.primaryKeys(), strategy.name());
+				assertEquals(200 * 8, FulltextScoringPolicy.strength(mixed.composites()[0]), strategy.name());
+			}
+			assertNotNull(scratch.get(), "The sorted tier should copy into the reusable scratch buffer");
+		}
+
+		/**
+		 * Checks both impact positions when the generic bitmap reports a miss for the first possible negative key.
+		 *
+		 * @param strategy requested strategy for each merge
+		 */
+		@ParameterizedTest
+		@EnumSource(MergeStrategy.class)
+		@DisplayName("Scores both signs when generic bitmap lookup misses at the sign boundary")
+		void shouldScoreBothSignsWhenGenericBitmapLacksMinimumKey(@Nonnull MergeStrategy strategy) {
+			final Expansion[][] tokens = {
+				{finiteExpansion(new ArrayBitmap(1, -1), ImpactView.of(new byte[]{10, (byte) 200}), 0)}
+			};
+			final Result result = scoreTopN(new int[]{-1, 1}, tokens, 2, strategy);
+			assertEquals(2, result.matchedDocuments());
+			assertArrayEquals(new int[]{-1, 1}, result.primaryKeys());
+			assertEquals(200 * 8, FulltextScoringPolicy.strength(result.composites()[0]));
+			assertEquals(10 * 8, FulltextScoringPolicy.strength(result.composites()[1]));
+		}
+
+		/**
+		 * Counts decodes of one expansion while forcing both sign runs to read the posting feed.
+		 *
+		 * @param strategy posting-driven merge forced for both runs
+		 */
+		@ParameterizedTest
+		@EnumSource(value = MergeStrategy.class, names = {"LINEAR", "GALLOPING"})
+		@DisplayName("Reuses one Roaring decode when both sign runs read the posting feed")
+		void shouldDecodeOnceWhenBothSignRunsReadTheFeed(@Nonnull MergeStrategy strategy) {
+			final AtomicInteger decodes = new AtomicInteger();
+			final PersistentRoaringBitmap postings = new PersistentRoaringBitmap() {
+				/** Counts bulk decodes while preserving the original posting order. */
+				@Override
+				public int decodeInto(@Nonnull int[] target) {
+					decodes.incrementAndGet();
+					return super.decodeInto(target);
+				}
+			};
+			postings.add(1, 2, -2, -1);
+			final Expansion[][] tokens = {
+				{finiteExpansion(new BaseBitmap(postings), ImpactView.of(new byte[]{10, 20, 30, 40}), 0)}
+			};
+			final int[] candidates = {-2, -1, 1, 2};
+			final Result expected = naiveScore(candidates, tokens, candidates.length);
+			final Result actual = scoreTopN(candidates, tokens, candidates.length, strategy);
+			assertArrayEquals(expected.primaryKeys(), actual.primaryKeys());
+			assertArrayEquals(expected.composites(), actual.composites());
+			assertEquals(1, decodes.get());
+		}
+
+		/**
+		 * Compares full scores across sign boundaries and adaptive strategy transitions.
+		 *
+		 * @param strategy requested strategy for each merge
+		 * @param tier shape of the posting list
+		 */
+		@ParameterizedTest(name = "{0} merge, {1} posting list")
+		@MethodSource("io.evitadb.index.fulltext.FulltextPhaseOneScorerTest#mergesAndTiers")
+		@DisplayName("Every merge scores negative primary keys beside non-negative ones like a naive lookup")
+		void shouldScoreMixedSignKeysLikeNaiveLookup(@Nonnull MergeStrategy strategy, @Nonnull PostingTier tier) {
+			// candidates ascend signed, so the negative keys lead them; a posting list keeps its records unsigned, so
+			// the negative keys trail it
+			final int[] keys = mixedSignKeys();
+			final Bitmap postings = tier.postingsOf(keys);
+			// the oracle reads the impacts in the list's iterator order, which the generic tier's feed reads too, so
+			// that order is pinned to the unsigned order of the list's keys, computed without the iterator
+			assertArrayEquals(unsignedOrder(signedAscending(postings.getArray())), recordOrder(postings));
+			final byte[] impacts = new byte[postings.size()];
+			new Random(-1).nextBytes(impacts);
+			final Expansion[][] tokens = {{finiteExpansion(postings, ImpactView.of(impacts), 0)}};
+			final int[] negativeKeys = Arrays.copyOf(keys, firstNonNegative(keys));
+			final int[] nonNegativeKeys = Arrays.copyOfRange(keys, negativeKeys.length, keys.length);
+			final int[][] candidateSets = {
+				// every key: each run is priced by its own candidates against the postings it may walk - the 303
+				// non-negative ones against the whole list of 5,305, the 5,002 negative ones against its negative tail
+				// - and on the lists of both signs both runs merge linearly
+				keys,
+				// a negative key beside one non-negative key: both runs skip through the long list
+				{-1, 1},
+				// hits and misses at both integer extremes, around zero and at every container boundary
+				{
+					Integer.MIN_VALUE, Integer.MIN_VALUE + 1, -70_001, -70_000, -5_001, -5_000, -2, -1, 0, 1, 2, 300,
+					65_535, 70_000, 70_001, 70_002, Integer.MAX_VALUE - 1, Integer.MAX_VALUE
+				},
+				// one sign only, and no candidate at all
+				{Integer.MIN_VALUE, -70_000, -4_000, -1},
+				{0, 1, 299, 70_001, Integer.MAX_VALUE},
+				{},
+				// on the lists of both signs the two runs choose unlike merges, so the posting feed passes between
+				// them: linear, then skipping (303 against 5,305, then 1 against 5,002)
+				signedAscending(nonNegativeKeys, new int[]{-1}),
+				// skipping, then linear on a feed the first run never read (1 against 5,305, then 5,002 against 5,002)
+				signedAscending(negativeKeys, new int[]{1}),
+				// galloping, then linear on the same feed (50,001 against 5,305, then 5,002 against 5,002)
+				signedAscending(negativeKeys, IntStream.rangeClosed(0, 50_000).toArray()),
+				// skipping, then galloping (1 against 5,305, then 60,001 against 5,002)
+				signedAscending(
+					new int[]{Integer.MIN_VALUE, 1}, IntStream.rangeClosed(-60_000, -1).toArray()
+				)
+			};
+			for (int set = 0; set < candidateSets.length; set++) {
+				final int[] candidates = candidateSets[set];
+				final int topN = Math.max(1, candidates.length);
+				final Result expected = naiveScore(candidates, tokens, topN);
+				final Result actual = scoreTopN(candidates, tokens, topN, strategy);
+				final String message = "candidate set " + set;
+				assertArrayEquals(expected.primaryKeys(), actual.primaryKeys(), message);
+				assertArrayEquals(expected.composites(), actual.composites(), message);
+				assertEquals(expected.matchedDocuments(), actual.matchedDocuments(), message);
+			}
+		}
+
+		/**
+		 * Several expansions of each word write the same per-candidate typo, exactness and impact lanes from both sign
+		 * runs, while the posting feed moves from one tier of list to another between them.
+		 *
+		 * @param strategy requested strategy for each merge
+		 */
+		@ParameterizedTest
+		@EnumSource(MergeStrategy.class)
+		@DisplayName("Every merge keeps each word's best lanes across both sign runs of several expansions")
+		void shouldKeepWordLanesAcrossSignRunsOfSeveralExpansions(@Nonnull MergeStrategy strategy) {
+			final int[] keys = mixedSignKeys();
+			final Random random = new Random(11);
+			// each word holds a list of both signs, one of negative keys only and one of non-negative keys only, each
+			// with its own distance and exactness, and consecutive expansions alternate the tier the feed reads
+			final Expansion[][] tokens = {
+				{
+					randomExpansion(random, new TransactionalBitmap(sample(random, keys, 2)), 2,
+						FulltextTermExactness.FUZZY),
+					randomExpansion(random, PostingTier.NEGATIVE_SORTED_ARRAY.postingsOf(sample(random, keys, 40)), 0,
+						FulltextTermExactness.EXACT),
+					randomExpansion(random, PostingTier.NON_NEGATIVE_ROARING.postingsOf(sample(random, keys, 3)), 0,
+						FulltextTermExactness.PREFIX)
+				},
+				{
+					randomExpansion(random, PostingTier.GENERIC_ARRAY.postingsOf(sample(random, keys, 30)), 1,
+						FulltextTermExactness.FUZZY),
+					randomExpansion(random, PostingTier.SORTED_ARRAY.postingsOf(sample(random, keys, 50)), 0,
+						FulltextTermExactness.EXACT),
+					randomExpansion(random, PostingTier.NEGATIVE_RECORD.postingsOf(keys), 3,
+						FulltextTermExactness.FUZZY)
+				}
+			};
+			final int[][] candidateSets = {
+				keys,
+				{-1, 1},
+				{Integer.MIN_VALUE, -70_000, -2, -1, 0, 1, 2, 70_000, Integer.MAX_VALUE},
+				signedAscending(Arrays.copyOf(keys, firstNonNegative(keys)), IntStream.rangeClosed(0, 50_000).toArray())
+			};
+			for (int set = 0; set < candidateSets.length; set++) {
+				final int[] candidates = candidateSets[set];
+
+				final Result expected = naiveScore(candidates, tokens, candidates.length);
+				final Result actual = scoreTopN(candidates, tokens, candidates.length, strategy);
+
+				final String message = "candidate set " + set;
+				assertArrayEquals(expected.primaryKeys(), actual.primaryKeys(), message);
+				assertArrayEquals(expected.composites(), actual.composites(), message);
+				assertEquals(expected.matchedDocuments(), actual.matchedDocuments(), message);
+			}
+		}
+
+		/**
+		 * Reads the impacts of a bucket the way the dictionary hands them out - chunked by roaring container - so the
+		 * run of negative candidates enters the impact reader two chunks past the one the first run left it in.
+		 *
+		 * @param strategy requested strategy for each merge
+		 */
+		@ParameterizedTest
+		@EnumSource(MergeStrategy.class)
+		@DisplayName("Every merge reads both sign runs from a bucket whose impacts are chunked by container")
+		void shouldScoreBothSignRunsFromChunkedBucketImpacts(@Nonnull MergeStrategy strategy) {
+			final TransactionalBucketBPlusTree<Integer> tree =
+				new TransactionalBucketBPlusTree<>(5, Integer.class, null);
+			tree.enableImpacts();
+			final Map<Integer, Integer> impactOf = CollectionUtils.createHashMap(200);
+			final Random random = new Random(5);
+			// two containers of each sign, 200 records in all - more than a bucket's array tier holds, so the bucket is
+			// a roaring bitmap whose impacts are kept as one chunk per container
+			for (final int container : new int[]{0, 1, 0xFFFE, 0xFFFF}) {
+				for (int i = 0; i < 50; i++) {
+					final int key = (container << 16) | (i * 7);
+					final int impact = random.nextInt(256);
+					tree.addRecord(1, key, (byte) impact);
+					impactOf.put(key, impact);
+				}
+			}
+			final BucketCursor<Integer> cursor = tree.cursor();
+			assertTrue(cursor.next());
+			final Bitmap postings = cursor.records();
+			assertInstanceOf(RoaringBitmapBackedBitmap.class, postings);
+			final Expansion[][] tokens = {{finiteExpansion(postings, cursor.impacts(), 0)}};
+			// a hit and a miss for every other record of the first container and of both negative ones, none in the
+			// second container, so the first run leaves the reader in the first chunk
+			final int[] candidates = IntStream.of(0, 0xFFFE, 0xFFFF)
+				.flatMap(container -> IntStream.range(0, 25)
+					.flatMap(i -> IntStream.of((container << 16) | (i * 14), (container << 16) | (i * 14 + 1))))
+				.sorted()
+				.toArray();
+
+			final long[] composites = FulltextPhaseOneScorer.scoreAll(
+				candidates, tokens, strategy, null, defaultScoringPolicy()
+			).composites();
+
+			for (int i = 0; i < candidates.length; i++) {
+				final Integer impact = impactOf.get(candidates[i]);
+				if (impact == null) {
+					assertEquals(0L, composites[i], "miss " + candidates[i]);
+				} else {
+					assertEquals(impact * 8, FulltextScoringPolicy.strength(composites[i]), "hit " + candidates[i]);
+				}
+			}
+		}
+
+		/** Projects the strongest target score to its positive owner from the tail of the posting list. */
+		@Test
+		@DisplayName("A negative referenced entity key passes its score to its owners like a non-negative one")
+		void shouldScoreOwnersOfNegativeReferencedEntityKey() {
+			// the targets are scored as candidates of their own: target -1 leads them in signed order but trails its
+			// posting list, whose impacts are therefore given in unsigned order
+			final FulltextFormula targets = formula(defaultScoringPolicy(),
+				weightedTerm(0, 1, 0, 1, 100, 2, 50, -1, 200));
+			final ReferenceOwnerFulltextScoreAccessor owners = ReferenceOwnerFulltextScoreAccessor.create(
+				targets, target -> new BaseBitmap(target == -1 ? 3 : target), () -> defaultScoringPolicy()
+			);
+			assertNotNull(owners);
+			assertArrayEquals(new int[]{3, 1, 2}, rankedScores(owners, new int[]{1, 2, 3}, 3).primaryKeys());
+		}
+
+		@Test
 		@DisplayName("A call reads only its own list from the decode buffer a longer list of an earlier call filled")
 		void shouldScoreAShortListAfterALongerOneOnTheSameThread() {
 			// the thread's decode buffer keeps the longer list past the shorter one's prefix: every even number up
@@ -913,6 +1270,25 @@ class FulltextPhaseOneScorerTest {
 			assertEquals(
 				expected, FulltextPhaseOneScorer.chooseMerge(MergeStrategy.ADAPTIVE, candidateCount, postingCount)
 			);
+		}
+
+		/** Covers the exclusive end of a run even when the probe position would exceed the int range. */
+		@Test
+		@DisplayName("A galloping probe past the end of a run stays outside it even where the index would overflow")
+		void shouldKeepGallopingProbeOutsideRunWhereIndexWouldOverflow() {
+			// a search from index 1 over a run ending at 2^30 + 1 probes 2^30 last; the next probe, 2^30 past it, is
+			// beyond the run, and beyond the int range too
+			assertFalse(FulltextPhaseOneScorer.probeInRun(1 << 30, 1 << 30, (1 << 30) + 1));
+			assertFalse(FulltextPhaseOneScorer.probeInRun(1 << 30, 1 << 30, Integer.MAX_VALUE));
+			// at the top of the int range the last index of the run is inside, the end itself is not
+			assertTrue(FulltextPhaseOneScorer.probeInRun((1 << 30) - 2, 1 << 30, Integer.MAX_VALUE));
+			assertFalse(FulltextPhaseOneScorer.probeInRun((1 << 30) - 1, 1 << 30, Integer.MAX_VALUE));
+			assertTrue(FulltextPhaseOneScorer.probeInRun(Integer.MAX_VALUE - 2, 1, Integer.MAX_VALUE));
+			assertFalse(FulltextPhaseOneScorer.probeInRun(Integer.MAX_VALUE - 1, 1, Integer.MAX_VALUE));
+			// ordinary runs: the probe is inside up to the run's last candidate, and outside from its end on
+			assertTrue(FulltextPhaseOneScorer.probeInRun(5, 4, 10));
+			assertFalse(FulltextPhaseOneScorer.probeInRun(5, 5, 10));
+			assertFalse(FulltextPhaseOneScorer.probeInRun(5, 8, 10));
 		}
 
 		@Test
@@ -1137,6 +1513,47 @@ class FulltextPhaseOneScorerTest {
 			assertEquals(4, result.matchedDocuments());
 		}
 
+		/**
+		 * Each expansion of a split word reaches the coverage from two sign runs. Every negative key is hit exactly
+		 * like a non-negative twin, so both must count the same parts, on every tier of list that keeps both signs.
+		 *
+		 * @param strategy requested strategy for each merge
+		 */
+		@ParameterizedTest
+		@EnumSource(MergeStrategy.class)
+		@DisplayName("Counts the covered parts of a negative key like those of its non-negative twin")
+		void shouldCountCoverageOfNegativeKeysLikeTheirTwins(@Nonnull MergeStrategy strategy) {
+			// the twins hold the whole word, both parts, part one twice and part two, in this order
+			final int[][] twins = {{-70_000, 70_000}, {-2, 2}, {-1, 1}, {-65_537, 65_537}};
+			final int[] coveredParts = {2, 2, 1, 1};
+			// the twins each expansion hits: the original, two expansions of part one and one of part two
+			final int[][] hits = {{0}, {0, 1, 2}, {2}, {0, 1, 3}};
+			final int[] candidates = {-70_000, -65_537, -3, -2, -1, 0, 1, 2, 65_537, 70_000};
+			for (final PostingTier tier : new PostingTier[]{
+				PostingTier.ROARING, PostingTier.SORTED_ARRAY, PostingTier.GENERIC_ARRAY
+			}) {
+				final Expansion[] word = new Expansion[hits.length];
+				for (int e = 0; e < hits.length; e++) {
+					final Bitmap postings = tier.postingsOf(
+						signedAscending(Arrays.stream(hits[e]).mapToObj(twin -> twins[twin]).toArray(int[][]::new))
+					);
+					word[e] = finiteExpansion(postings, ImpactView.of(new byte[postings.size()]), 0);
+				}
+
+				final Result result = FulltextPhaseOneScorer.scoreAll(
+					candidates, new Expansion[][]{word}, strategy, new int[][]{{1, 3, 4}}, defaultScoringPolicy()
+				);
+
+				for (int twin = 0; twin < twins.length; twin++) {
+					for (final int key : twins[twin]) {
+						assertEquals(coveredParts[twin],
+							lane(result.composites()[Arrays.binarySearch(candidates, key)], 56), tier + " key " + key);
+					}
+				}
+				assertEquals(8, result.matchedDocuments(), tier.name());
+			}
+		}
+
 		/** A row holding only the original's end describes a word without parts, which counts once like any other. */
 		@Test
 		@DisplayName("Scores a word whose row holds only the original's end like an ordinary word")
@@ -1269,7 +1686,8 @@ class FulltextPhaseOneScorerTest {
 
 	/**
 	 * Scores the candidates by looking every candidate up in every posting list - the definition the merges must
-	 * reproduce, computed without any of them.
+	 * reproduce, computed without any of them. A posting's impact is found at its position in the posting list's own
+	 * record order, which is unsigned, so a negative posting is found after every non-negative one.
 	 *
 	 * @param candidates the candidates, ascending
 	 * @param tokens     the query tokens
@@ -1284,7 +1702,7 @@ class FulltextPhaseOneScorerTest {
 			postings[t] = new int[tokens[t].length][];
 			impacts[t] = new byte[tokens[t].length][];
 			for (int e = 0; e < tokens[t].length; e++) {
-				postings[t][e] = tokens[t][e].postings().getArray();
+				postings[t][e] = recordOrder(tokens[t][e].postings());
 				impacts[t][e] = tokens[t][e].impacts().toArray();
 			}
 		}
@@ -1300,7 +1718,7 @@ class FulltextPhaseOneScorerTest {
 				int tokenImpact = 0;
 				boolean exact = false;
 				for (int e = 0; e < tokens[t].length; e++) {
-					final int position = Arrays.binarySearch(postings[t][e], candidates[c]);
+					final int position = SortedArrayBitmap.unsignedBinarySearch(postings[t][e], candidates[c]);
 					if (position >= 0) {
 						final int typo = tokens[t][e].distance() + 1;
 						exact |= tokens[t][e].exactness() == FulltextTermExactness.EXACT;
@@ -1342,6 +1760,118 @@ class FulltextPhaseOneScorerTest {
 			selectedComposites[i] = composites[order[i]];
 		}
 		return new Result(primaryKeys, selectedComposites, matchedDocuments, 0L);
+	}
+
+	/**
+	 * Reads a posting list in its own record order - the unsigned order its impacts are aligned with, unlike
+	 * {@link Bitmap#getArray()}, which answers in signed order.
+	 *
+	 * @param postings the posting list
+	 * @return its postings, sorted by unsigned comparison
+	 */
+	@Nonnull
+	private static int[] recordOrder(@Nonnull Bitmap postings) {
+		final int[] values = new int[postings.size()];
+		final OfInt iterator = postings.iterator();
+		for (int i = 0; i < values.length; i++) {
+			values[i] = iterator.nextInt();
+		}
+		return values;
+	}
+
+	/**
+	 * Returns signed-ascending keys in the unsigned order a sorted-array posting list keeps them in: the negative keys,
+	 * which lead in signed order, move behind the non-negative ones.
+	 *
+	 * @param signedAscending distinct keys, ascending in signed order
+	 * @return the same keys, ascending in unsigned order
+	 */
+	@Nonnull
+	private static int[] unsignedOrder(@Nonnull int[] signedAscending) {
+		final int negativeCount = firstNonNegative(signedAscending);
+		final int nonNegativeCount = signedAscending.length - negativeCount;
+		final int[] unsigned = new int[signedAscending.length];
+		System.arraycopy(signedAscending, negativeCount, unsigned, 0, nonNegativeCount);
+		System.arraycopy(signedAscending, 0, unsigned, nonNegativeCount, negativeCount);
+		return unsigned;
+	}
+
+	/**
+	 * Returns the index of the first non-negative key of signed-ascending keys - the number of negative ones.
+	 *
+	 * @param signedAscending distinct keys, ascending in signed order
+	 * @return the index of the first non-negative key, or the length when every key is negative
+	 */
+	private static int firstNonNegative(@Nonnull int[] signedAscending) {
+		final int position = Arrays.binarySearch(signedAscending, 0);
+		return position >= 0 ? position : -position - 1;
+	}
+
+	/**
+	 * Merges key arrays into one, distinct and ascending in signed order - the order candidates come in.
+	 *
+	 * @param parts the keys, in any order
+	 * @return the distinct keys of every part, ascending in signed order
+	 */
+	@Nonnull
+	private static int[] signedAscending(@Nonnull int[]... parts) {
+		return Arrays.stream(parts).flatMapToInt(IntStream::of).sorted().distinct().toArray();
+	}
+
+	/**
+	 * Keeps each key with a probability of one in `oneIn`, preserving the order of the keys.
+	 *
+	 * @param random the source of randomness
+	 * @param keys   the keys to draw from
+	 * @param oneIn  the inverse of the probability a key is kept
+	 * @return the kept keys
+	 */
+	@Nonnull
+	private static int[] sample(@Nonnull Random random, @Nonnull int[] keys, int oneIn) {
+		return Arrays.stream(keys).filter(key -> random.nextInt(oneIn) == 0).toArray();
+	}
+
+	/**
+	 * Builds an expansion of the only place, weighted 1, with random impacts.
+	 *
+	 * @param random    the source of the impacts
+	 * @param postings  the posting list
+	 * @param distance  the edit distance
+	 * @param exactness the matching class
+	 * @return the expansion
+	 */
+	@Nonnull
+	private static Expansion randomExpansion(
+		@Nonnull Random random, @Nonnull Bitmap postings, int distance, @Nonnull FulltextTermExactness exactness
+	) {
+		final byte[] impacts = new byte[postings.size()];
+		random.nextBytes(impacts);
+		return new Expansion(postings, ImpactView.of(impacts), distance, exactness, 0, 1.0f);
+	}
+
+	/**
+	 * Builds the keys of the mixed-sign fixture, ascending in signed order: both integer extremes, zero, a sparse and a
+	 * dense negative container and two non-negative containers - 5,002 negative keys and 303 non-negative ones.
+	 *
+	 * @return the keys
+	 */
+	@Nonnull
+	private static int[] mixedSignKeys() {
+		return signedAscending(
+			new int[]{Integer.MIN_VALUE, -70_000, 70_000, 70_001, Integer.MAX_VALUE},
+			IntStream.range(-5_000, 300).toArray()
+		);
+	}
+
+	/**
+	 * Supplies every merge strategy against every tier of posting list.
+	 *
+	 * @return the strategy and tier pairs
+	 */
+	@Nonnull
+	static Stream<Arguments> mergesAndTiers() {
+		return Arrays.stream(MergeStrategy.values())
+			.flatMap(strategy -> Arrays.stream(PostingTier.values()).map(tier -> Arguments.of(strategy, tier)));
 	}
 
 	/**

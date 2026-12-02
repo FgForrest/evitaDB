@@ -38,6 +38,8 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.ExportOptions;
 import io.evitadb.api.configuration.FulltextOptions;
 import io.evitadb.api.configuration.StorageOptions;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.core.Evita;
 import io.evitadb.driver.EvitaClient;
 import io.evitadb.driver.config.ClientTlsOptions;
@@ -1105,6 +1107,35 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 		}
 	}
 
+	@Test
+	void shouldResolveGraphQLQueryComplexityLimitsFromConfiguration() {
+		// the limits passed as property overrides must reach the GraphQL options
+		final EvitaServer evitaServer = new EvitaServer(
+			getPathInTargetDirectory(DIR_EVITA_SERVER_TEST),
+			constructTestArguments(
+				new HashMap<>(),
+				List.of(
+					property("api.endpoints.graphQL.maxQueryDepth", "15"),
+					property("api.endpoints.graphQL.maxQueryFieldsCount", "2000")
+				),
+				Set.of(GraphQLProvider.CODE)
+			)
+		);
+		try {
+			evitaServer.run();
+
+			final GraphQLProvider graphQLProvider = evitaServer.getExternalApiServer()
+				.getExternalApiProviderByCode(GraphQLProvider.CODE);
+			assertNotNull(graphQLProvider);
+			assertEquals(15, graphQLProvider.getConfiguration().getMaxQueryDepth());
+			assertEquals(2000, graphQLProvider.getConfiguration().getMaxQueryFieldsCount());
+		} catch (Exception ex) {
+			fail(ex);
+		} finally {
+			closeServerAndEvita(evitaServer);
+		}
+	}
+
 	/**
 	 * A user configuration that leaves `parallelize` absent, empty or `null` must keep the documented default of
 	 * parallel GraphQL fetching, while an explicit `false` still turns it off. The YAML merge lets an empty or
@@ -1143,6 +1174,32 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 		} finally {
 			closeServerAndEvita(evitaServer);
 		}
+	}
+
+	/**
+	 * Verifies the conflict policy resolved from the bundled YAML, and that a startup argument overrides it in the
+	 * scalar, the deprecated list and the object form.
+	 *
+	 * @param override the startup argument value, or null to use the bundled configuration
+	 * @param expected the expected conflict policy
+	 */
+	@ParameterizedTest
+	@DisplayName("Should resolve the bundled conflict policy and honor a startup override")
+	@CsvSource({", ENTITY", "NONE, NONE", "'[COLLECTION]', COLLECTION", "'{ policy: CATALOG }', CATALOG"})
+	void shouldResolveConflictPolicyFromBundledYaml(@Nullable String override, @Nonnull ConflictPolicy expected) {
+		final Map<String, String> arguments = constructTestArguments(SystemProvider.CODE);
+		if (override != null) {
+			arguments.put("transaction.conflictPolicy", override);
+		}
+
+		runServerAndAssert(
+			getPathInTargetDirectory(DIR_EVITA_SERVER_TEST),
+			arguments,
+			server -> assertEquals(
+				new ConflictResolution(expected),
+				server.getEvita().getConfiguration().transaction().conflictPolicy()
+			)
+		);
 	}
 
 	@Test

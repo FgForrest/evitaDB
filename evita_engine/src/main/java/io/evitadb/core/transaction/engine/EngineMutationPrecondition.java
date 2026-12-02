@@ -24,6 +24,7 @@
 package io.evitadb.core.transaction.engine;
 
 import io.evitadb.api.exception.UnexpectedCatalogIncarnationException;
+import io.evitadb.core.engine.CatalogFolderContext;
 import io.evitadb.core.engine.ExpandedEngineState;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
 
@@ -44,15 +45,11 @@ import java.util.Objects;
  * - It is *readable for a catalog that has become unusable*. The question is whether the catalog was substituted,
  *   not whether it is healthy, and a corrupted target is exactly when getting this wrong is most expensive.
  *   `CatalogContract#getCatalogId` is unavailable there - `UnusableCatalog` throws from it - so it cannot answer.
- * - It *never repeats for a name while the process runs*. The token embeds a generation counter that is only ever
- *   moved forwards, so a catalog dropped and recreated under the same name is necessarily bound to a different
- *   token. See `Evita#catalogGenerationSequences`, which carries that guarantee and explains its bounds.
+ * - It *never repeats while the process runs, for any name*. The token embeds a generation from the
+ *   engine-wide counter in {@link CatalogFolderContext}, so a recreated catalog receives a different token.
  *
- * That second property is what makes the comparison meaningful rather than merely plausible, and it is why the
- * counters are not reclaimed when a name stops being referenced. It is also **bounded by the process**: the
- * counter is in memory, and nothing records a durable generation peak today. A precondition may therefore only be
- * used by work that cannot outlive the process that started it - which is true of the in-flight tasks that use it,
- * and would not be true of anything resumed from durable state after a restart.
+ * A precondition belongs to in-flight work within one process. A later process can draw generations that
+ * no persisted binding, tombstone or directory carries, so an expectation must expire with its process.
  *
  * Where the check runs, and why there: {@link EngineTransactionManager#applyMutation}, after the mutation's own
  * applicability check and before its conflict keys are registered. From registration onwards the conflict keys

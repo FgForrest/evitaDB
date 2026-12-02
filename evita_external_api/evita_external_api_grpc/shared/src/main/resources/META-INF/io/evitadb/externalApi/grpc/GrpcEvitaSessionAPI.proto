@@ -565,7 +565,8 @@ message GrpcEntityCollectionSizeResponse {
 
 // Request for Close, which commits or rollbacks the changes in the session and terminates it.
 message GrpcCloseRequest {
-  // Contains the requested commit behaviour
+  // Contains the requested commit behaviour. If omitted, the server uses the proto3 zero value,
+  // `WAIT_FOR_CONFLICT_RESOLUTION`.
   GrpcCommitBehavior commitBehaviour = 1;
   // Name of the catalog to which the session relates.
   string catalogName = 2;

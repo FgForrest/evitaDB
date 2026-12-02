@@ -77,8 +77,8 @@ import static org.mockito.Mockito.when;
  *
  * `appendWalAndStoreState` is the boundary: it appends the write-ahead log record and rewrites the bootstrap in
  * one critical section, and once it returns the mutation survives a restart whatever happens next. The work that
- * follows it - notifying change-capture subscribers, discharging tombstones, retiring generation counters - can
- * still fail, and two things must hold when it does.
+ * follows it includes notifying change-capture subscribers and discharging tombstones. Two conditions must hold
+ * if that work fails.
  *
  * **The in-memory publish must not be lost.** `SystemChangeObserver#processMutation` throws when the observer has
  * closed underneath an in-flight operation, and it runs before the publish. Left unguarded, that leaves durable
@@ -146,7 +146,11 @@ class EngineTransactionManagerCommitBoundaryTest implements EvitaTestSupport {
 	) {
 		lastSetState.set(initialState);
 		final StorageOptions storage = StorageOptions.builder().storageDirectory(storageDirectory).build();
-		final ServerOptions server = ServerOptions.builder().transactionTimeoutInMilliseconds(5_000L).build();
+		// no progress retention: the mocked engine has no scheduler for the registry's cleanup task
+		final ServerOptions server = ServerOptions.builder()
+			.transactionTimeoutInMilliseconds(5_000L)
+			.engineMutationProgressRetentionInSeconds(0)
+			.build();
 		final EvitaConfiguration configuration = mock(EvitaConfiguration.class);
 		when(configuration.storage()).thenReturn(storage);
 		when(configuration.server()).thenReturn(server);

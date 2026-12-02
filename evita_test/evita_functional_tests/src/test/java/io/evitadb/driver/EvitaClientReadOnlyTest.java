@@ -73,6 +73,7 @@ import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.AttributeHistogram;
+import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.ReferenceSummary;
 import io.evitadb.api.requestResponse.extraResult.Hierarchy;
 import io.evitadb.api.requestResponse.extraResult.Hierarchy.LevelInfo;
@@ -1308,6 +1309,50 @@ class EvitaClientReadOnlyTest implements TestConstants, EvitaTestSupport {
 		final ReferenceSummary referenceSummary = result.getExtraResult(ReferenceSummary.class);
 		assertNotNull(referenceSummary);
 		assertFalse(referenceSummary.getReferenceStatistics().isEmpty());
+	}
+
+	/**
+	 * Tests that a query asking for the formula plan gets the plan back from the server. The `plan()` child travels
+	 * inside the query text the client sends, so the server must parse it back and render the plan for it.
+	 *
+	 * @param evitaClient the EvitaClient instance injected by the test framework
+	 * @param products map of product entities available for testing
+	 */
+	@Test
+	@DisplayName("get the executed formula plan when the query telemetry asks for it")
+	@UseDataSet(EVITA_CLIENT_DATA_SET)
+	void shouldGetExecutedFormulaPlanWhenTelemetryAsksForPlan(
+		EvitaClient evitaClient,
+		Map<Integer, SealedEntity> products
+	) {
+		final Locale locale = products.values()
+			.stream()
+			.flatMap(it -> it.getAllLocales().stream())
+			.findFirst()
+			.orElseThrow();
+
+		final EvitaResponse<EntityReference> result = evitaClient.queryCatalog(
+			TEST_CATALOG,
+			session -> {
+				return session.query(
+					query(
+						collection(Entities.PRODUCT),
+						filterBy(entityLocaleEquals(locale)),
+						require(queryTelemetry(plan()))
+					),
+					EntityReference.class
+				);
+			}
+		);
+
+		final QueryTelemetry telemetry = result.getExtraResult(QueryTelemetry.class);
+		assertNotNull(telemetry, "Query telemetry must be present - it is the observable this test reads!");
+		final FormulaPlan plan = telemetry.getPlan();
+		assertNotNull(plan, "The root must carry the plan that was actually executed!");
+		assertNotNull(plan.description(), "The described occurrence of a formula must say what it is!");
+		assertNull(plan.refTo(), "The plan root can never be a back-reference - nothing precedes it!");
+		assertNotNull(plan.actualCost(), "The executed plan must report the cost it really incurred!");
+		assertNotNull(plan.resultCount(), "The executed plan must report how many records it produced!");
 	}
 
 	/**

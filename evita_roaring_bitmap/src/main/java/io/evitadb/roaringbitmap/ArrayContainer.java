@@ -406,11 +406,12 @@ public final class ArrayContainer extends Container implements Cloneable {
 	}
 
 	/**
-	 * Membership test via binary search; O(log n).
+	 * Membership test via `Util.searchForContains`: a lower-bound search finished by a short linear
+	 * scan; `O(log n)`.
 	 */
 	@Override
 	public boolean contains(final char x) {
-		return Util.unsignedBinarySearch(this.content, 0, this.cardinality, x) >= 0;
+		return Util.searchForContains(this.content, this.cardinality, x) >= 0;
 	}
 
 	/**

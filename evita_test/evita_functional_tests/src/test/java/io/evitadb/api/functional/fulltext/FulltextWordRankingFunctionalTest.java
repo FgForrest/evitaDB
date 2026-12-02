@@ -23,16 +23,32 @@
 
 package io.evitadb.api.functional.fulltext;
 
+import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.core.Evita;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
 import java.util.Arrays;
 import java.util.Locale;
+
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.and;
+import static io.evitadb.api.query.QueryConstraints.collection;
+import static io.evitadb.api.query.QueryConstraints.entityLocaleEquals;
+import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
+import static io.evitadb.api.query.QueryConstraints.filterBy;
+import static io.evitadb.api.query.QueryConstraints.inAttribute;
+import static io.evitadb.api.query.QueryConstraints.or;
+import static io.evitadb.api.query.QueryConstraints.orderBy;
+import static io.evitadb.api.query.QueryConstraints.page;
+import static io.evitadb.api.query.QueryConstraints.relevanceText;
+import static io.evitadb.api.query.QueryConstraints.require;
+import static io.evitadb.api.query.QueryConstraints.textMatches;
 import static io.evitadb.api.query.parser.DefaultQueryParser.getInstance;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.test.TestTags.*;
@@ -90,6 +106,21 @@ class FulltextWordRankingFunctionalTest implements EvitaTestSupport {
 					a + " " + (b + " ").repeat(8)));
 				session.upsertEntity(session.createNewEntity(type, 2).setAttribute("title", Locale.ENGLISH,
 					(a + " ").repeat(8) + b));
+			}
+			session.defineEntitySchema("mixedSignKeys").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("text", String.class, a -> a.localized().searchable().analyzer("lower"))
+				.withAttribute("other", String.class, a -> a.localized().nullable().searchable().analyzer("lower"))
+				.updateVia(session);
+			// -1 and 1 match both sources, the other key and the filler only weaken its second source
+			session.upsertEntity(session.createNewEntity("mixedSignKeys", -1)
+				.setAttribute("text", Locale.ENGLISH, "quartz")
+				.setAttribute("other", Locale.ENGLISH, "cobalt " + "zzzz ".repeat(200)));
+			session.upsertEntity(session.createNewEntity("mixedSignKeys", 1)
+				.setAttribute("text", Locale.ENGLISH, "quartz")
+				.setAttribute("other", Locale.ENGLISH, "cobalt"));
+			for (int pk = 2; pk < 300; pk++) {
+				session.upsertEntity(session.createNewEntity("mixedSignKeys", pk)
+					.setAttribute("text", Locale.ENGLISH, "quartz"));
 			}
 			final String[] coverageValues = {
 				"needle UHD7800", "needle UHD 7800", "needle UHD", "needle 7800", "needle neither"
@@ -210,6 +241,35 @@ class FulltextWordRankingFunctionalTest implements EvitaTestSupport {
 				type, Locale.ENGLISH, reversed ? b : a, reversed ? a : b, 1, 100
 			));
 			assertArrayEquals(new int[]{1, 2}, actual);
+		}
+	}
+
+	/** Checks ranking across the sign boundary with multiple matching score sources. */
+	@Nested
+	@DisplayName("Mixed-sign primary keys")
+	class MixedSignKeys {
+		/**
+		 * A negative key leads the candidates but trails every posting list.
+		 *
+		 * @param narrowed whether to restrict the candidates to two keys, exercising skipping on the long list
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Scores a negative key from both sources beside non-negative keys, narrowed or not")
+		void shouldScoreNegativeKeyFromBothSources(boolean narrowed) {
+			final FilterConstraint sources = or(
+				textMatches("quartz ", inAttribute("text")), textMatches("cobalt ", inAttribute("other"))
+			);
+			final int[] actual = queryPrimaryKeys(query(
+				collection("mixedSignKeys"),
+				filterBy(
+					entityLocaleEquals(Locale.ENGLISH),
+					narrowed ? and(entityPrimaryKeyInSet(-1, 1), sources) : sources
+				),
+				orderBy(relevanceText()),
+				require(page(1, 2))
+			));
+			assertArrayEquals(new int[]{1, -1}, actual);
 		}
 	}
 

@@ -23,6 +23,7 @@
 
 package io.evitadb.externalApi.rest.api.catalog.dataApi;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
@@ -72,6 +73,7 @@ import io.evitadb.externalApi.rest.api.catalog.dataApi.model.extraResult.LevelIn
 import io.evitadb.externalApi.rest.api.testSuite.TestDataGenerator;
 import io.evitadb.test.Entities;
 import io.evitadb.test.annotation.UseDataSet;
+import io.evitadb.test.tester.RestOpenApiAssertions;
 import io.evitadb.test.tester.RestTester;
 import io.evitadb.test.tester.RestTester.Request;
 import io.evitadb.utils.Assert;
@@ -82,9 +84,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -110,6 +114,7 @@ import static io.evitadb.test.generator.DataGenerator.*;
 import static io.evitadb.utils.AssertionUtils.assertSortedResultEquals;
 import static io.evitadb.utils.MapBuilder.map;
 import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -1182,6 +1187,62 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			.executeAndThen()
 			.statusCode(200)
 			.body(DATA_PATH, equalTo(createEntityDtos(entities, true)));
+	}
+
+	/**
+	 * Rejects duplicate wrappers for different scopes in the query requirements.
+	 *
+	 * @param tester the REST test client
+	 */
+	@Test
+	@UseDataSet(REST_HUNDRED_ARCHIVED_PRODUCTS_WITH_ARCHIVE)
+	@DisplayName("Rejects duplicate inScope properties in query requirements")
+	void shouldRejectDuplicateScopeRequirements(@Nonnull RestTester tester) {
+		tester.test(TEST_CATALOG)
+			.post("/PRODUCT/query")
+			.requestBody("""
+				{
+					"filterBy": {"scope": ["LIVE", "ARCHIVED"]},
+					"require": {
+						"inScope": {"scope": "ARCHIVED", "require": {"queryTelemetry": true}},
+						"inScope": {"scope": "LIVE", "require": {"attributeHistogram": {
+							"requestedBucketCount": 5, "attributeNames": ["quantity"]
+						}}}
+					}
+				}
+				""")
+			.executeAndThen()
+			.statusCode(400)
+			.body("message", containsString("inScope"));
+	}
+
+	/**
+	 * Rejects duplicate constraints within a scoped requirements object.
+	 *
+	 * @param tester the REST test client
+	 */
+	@Test
+	@UseDataSet(REST_HUNDRED_ARCHIVED_PRODUCTS_WITH_ARCHIVE)
+	@DisplayName("Rejects a duplicate property within scoped query requirements")
+	void shouldRejectDuplicateNestedRequirements(@Nonnull RestTester tester) {
+		tester.test(TEST_CATALOG)
+			.post("/PRODUCT/query")
+			.requestBody("""
+				{
+					"require": {
+						"inScope": {
+							"scope": "LIVE",
+							"require": {
+								"attributeHistogram": {"requestedBucketCount": 5, "attributeNames": ["quantity"]},
+								"attributeHistogram": {"requestedBucketCount": 6, "attributeNames": ["quantity"]}
+							}
+						}
+					}
+				}
+				""")
+			.executeAndThen()
+			.statusCode(400)
+			.body("message", containsString("attributeHistogram"));
 	}
 
 	@Test
@@ -5361,12 +5422,9 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 		// separate things and only this exercises all three - a property the OpenAPI document declares but the
 		// serializer never emits would pass every unit test and still break every generated client
 		//
-		// note the require shape: `queryTelemetry` used to be `true`, the form a constraint with no arguments
-		// takes. It now carries a `QueryTelemetryContent` level, and a single-argument constraint is published
-		// unwrapped - as the bare value, not an object around it. `"TIMINGS"` is the default this asserts;
-		// `"PLAN"` additionally asks for the formula plan. The break is deliberate and was taken while nothing
-		// consumed the old shape yet, rather than layering a compatible workaround over a shape that was going
-		// to have to change anyway
+		// note the require shape: `true` is the form a constraint without parameters takes, and the form the
+		// released `queryTelemetry` was written in. The constraint is now a container of the additional parts of
+		// the profile, and because it is complete without any of them it keeps accepting `true` for "no parts"
 		tester.test(TEST_CATALOG)
 			.urlPathSuffix("/PRODUCT/query")
 			.httpMethod(Request.METHOD_POST)
@@ -5377,7 +5435,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				             			"number": 1,
 				             			"size": 5
 				             		},
-				             		"queryTelemetry": "TIMINGS"
+				             		"queryTelemetry": true
 				             	}
 				             }
 				             """)
@@ -5427,9 +5485,10 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 	@UseDataSet(REST_THOUSAND_PRODUCTS)
 	@DisplayName("Should return the formula plan when the query telemetry asks for it")
 	void shouldReturnQueryTelemetryWithFormulaPlan(RestTester tester) {
-		// the other half of the require shape: `"PLAN"` in place of `"TIMINGS"` is the whole opt-in. REST keeps
-		// the plan nested, unlike GraphQL which flattens it, so this asserts the nested `children` shape as well
-		// as the fields - a plan whose children never serialize would satisfy every field assertion on the root
+		// the other half of the require shape: the object form keyed by the parts of the profile, `plan` being
+		// the whole opt-in. REST keeps the plan nested, unlike GraphQL which flattens it, so this asserts the
+		// nested `children` shape as well as the fields - a plan whose children never serialize would satisfy
+		// every field assertion on the root
 		tester.test(TEST_CATALOG)
 			.urlPathSuffix("/PRODUCT/query")
 			.httpMethod(Request.METHOD_POST)
@@ -5446,7 +5505,9 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				             			"number": 1,
 				             			"size": 5
 				             		},
-				             		"queryTelemetry": "PLAN"
+				             		"queryTelemetry": {
+				             			"plan": true
+				             		}
 				             	}
 				             }
 				             """)
@@ -5472,7 +5533,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 	@DisplayName("Should omit the formula plan when the query telemetry does not ask for it")
 	void shouldOmitFormulaPlanWhenNotRequested(RestTester tester) {
 		// the zero-cost guarantee stated on the wire: asking for timings must not deliver a plan, because building
-		// one is what the level exists to gate
+		// one is what the `plan` part exists to gate - asked here through the object form without any part
 		tester.test(TEST_CATALOG)
 			.urlPathSuffix("/PRODUCT/query")
 			.httpMethod(Request.METHOD_POST)
@@ -5483,13 +5544,98 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				             			"number": 1,
 				             			"size": 5
 				             		},
-				             		"queryTelemetry": "TIMINGS"
+				             		"queryTelemetry": {}
 				             	}
 				             }
 				             """)
 			.executeAndThen()
 			.statusCode(200)
+			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
 			.body(telemetryPath(QueryTelemetryDescriptor.PLAN), nullValue());
+	}
+
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Should return no query telemetry when the boolean form says false")
+	void shouldReturnNoQueryTelemetryWhenFalse(RestTester tester) {
+		// `false` is the other half of the boolean form, and it meant "no telemetry" for the released constraint
+		// without parameters - a container that accepts `true` must not turn `false` into "telemetry, no parts"
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/PRODUCT/query")
+			.httpMethod(Request.METHOD_POST)
+			.requestBody("""
+				             {
+				             	"require": {
+				             		"page": {
+				             			"number": 1,
+				             			"size": 5
+				             		},
+				             		"queryTelemetry": false
+				             	}
+				             }
+				             """)
+			.executeAndThen()
+			.statusCode(200)
+			.body(DATA_PATH, hasSize(5))
+			.body(telemetryPath(), nullValue());
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = {"\"PLAN\"", "\"TIMINGS\"", "\"true\"", "1"})
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Should refuse a queryTelemetry value that is neither the object form nor a JSON boolean")
+	void shouldRefuseQueryTelemetryValueOutsideOfItsForms(String value, RestTester tester) {
+		// the boolean alternative takes a JSON boolean only: the value conversion would read any other scalar as
+		// `false` and silently drop the telemetry - the pre-release `"PLAN"` included
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/PRODUCT/query")
+			.httpMethod(Request.METHOD_POST)
+			.requestBody("{\"require\": {\"queryTelemetry\": " + value + "}}")
+			.executeAndThen()
+			.statusCode(400);
+	}
+
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Should publish queryTelemetry in the require schema as its object form or the boolean form")
+	void shouldPublishQueryTelemetryAsObjectOrBooleanForm(RestTester tester) throws IOException {
+		// the request deserializer follows the schema, so a form the schema does not declare is refused before it
+		// reaches the constraint resolver - the boolean form works only because the schema offers it
+		final JsonNode document = RestOpenApiAssertions.fetchDocument(tester, TEST_CATALOG);
+		final List<JsonNode> requireProperties = document.path("components").path("schemas")
+			.findValues(ExtraResultsDescriptor.QUERY_TELEMETRY.name())
+			.stream()
+			.filter(property -> property.has("anyOf"))
+			.toList();
+		assertFalse(requireProperties.isEmpty(), "The require container must offer `queryTelemetry`.");
+		for (JsonNode property : requireProperties) {
+			final JsonNode alternatives = property.path("anyOf");
+			assertEquals(2, alternatives.size(), property.toString());
+			final JsonNode container = document.at(alternatives.get(0).path("$ref").asText().substring(1));
+			assertTrue(declaresBooleanType(container.path("properties").path("plan")), container.toString());
+			assertTrue(declaresBooleanType(alternatives.get(1)), property.toString());
+		}
+		// the level this form replaced was never released, so it is gone from the schema altogether
+		assertTrue(document.at("/components/schemas/QueryTelemetryContent").isMissingNode());
+	}
+
+	/**
+	 * Returns whether a served schema declares the boolean type, written either as a single string or as a type set.
+	 *
+	 * @param schema the schema to examine
+	 * @return true when the schema declares `boolean`
+	 */
+	private static boolean declaresBooleanType(@Nonnull JsonNode schema) {
+		final JsonNode type = schema.path("type");
+		if (type.isArray()) {
+			for (JsonNode item : type) {
+				if ("boolean".equals(item.asText())) {
+					return true;
+				}
+			}
+			return false;
+		}
+		return "boolean".equals(type.asText());
 	}
 
 	/**

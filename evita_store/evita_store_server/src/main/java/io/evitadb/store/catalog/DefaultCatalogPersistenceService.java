@@ -35,6 +35,7 @@ import io.evitadb.api.configuration.TransactionOptions;
 import io.evitadb.api.exception.CatalogRequiresUpgradeException;
 import io.evitadb.api.exception.CollectionNotFoundException;
 import io.evitadb.api.exception.EntityTypeAlreadyPresentInCatalogSchemaException;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
@@ -274,6 +275,14 @@ public class DefaultCatalogPersistenceService
 		WAL_FILE_SUFFIX, 3
 	);
 	/**
+	 * Suffix of the file a rewrite of the bootstrap file is staged in: the storage prefix followed by `.boot.tmp`,
+	 * next to the bootstrap file it replaces (see {@link #createBootstrapTempWriteHandle()}).
+	 *
+	 * It must not end in {@link CatalogPersistenceService#BOOT_FILE_SUFFIX}: storage prefix discovery, folder
+	 * classification and the full backup all recognise the bootstrap file by that suffix alone.
+	 */
+	private static final String BOOTSTRAP_TEMP_FILE_SUFFIX = BOOT_FILE_SUFFIX + ".tmp";
+	/**
 	 * The real clock, and the value {@link #CURRENT_TIME_MILLIS} hands out on any thread that has not overridden it.
 	 * Hoisted into a constant so the thread-local initial value costs no allocation per thread.
 	 */
@@ -319,7 +328,7 @@ public class DefaultCatalogPersistenceService
 	private final String catalogName;
 	/**
 	 * Prefix shared by every file in {@link #catalogStoragePath} — the bootstrap file, the catalog data files and the
-	 * WAL files are all named `<prefix>…`.
+	 * WAL files are all named {@code <prefix>…}.
 	 *
 	 * Historically this was always the catalog name, which is why renaming a catalog required physically renaming
 	 * every file in its folder. It is now discovered from the folder's own bootstrap file instead
@@ -363,7 +372,7 @@ public class DefaultCatalogPersistenceService
 	/**
 	 * Wall-clock time (epoch millis, {@link #CURRENT_TIME_MILLIS}) at which the catalog data file was last compacted.
 	 * Backs the {@code minCompactionIntervalMilliseconds} cadence gate for the catalog-file compaction trigger in
-	 * {@link #prepareBootstrap(long, String, int, long, DataStoreMemoryBuffer)}.
+	 * {@link #prepareBootstrap(long, int, long, DataStoreMemoryBuffer)}.
 	 */
 	@Getter(AccessLevel.PACKAGE)
 	private long lastCatalogCompactionAtMillis = getNowEpochMillis();
@@ -380,7 +389,9 @@ public class DefaultCatalogPersistenceService
 	@Nonnull
 	private final AtomicReference<BootstrapWriteOnlyFileHandle> bootstrapWriteHandle;
 	/**
-	 * This lock synchronizes the access to the bootstrap file.
+	 * Serializes bootstrap publication and trimming. Trimming takes this lock under {@link #historyHorizonLock}.
+	 * Retirement handover can take {@link #cpsvLock} and the obsolete-file purge task's scheduling lock.
+	 * Publication releases the bootstrap lock before scheduling the time travel size guard.
 	 */
 	private final ReentrantLock bootstrapWriteLock = new ReentrantLock();
 	/**
@@ -393,16 +404,20 @@ public class DefaultCatalogPersistenceService
 	 * and a record naming version `V` must not be built from an index that has already absorbed `V+1`. A relabel takes
 	 * it too, so that none of those checkpoints can land behind its record: see {@link #publishRelabelledHeader}.
 	 *
-	 * Lives here rather than on {@link CheckpointCoordinator} because the state it guards is this service's -
-	 * {@link #deferredCheckpointBootstrap}, {@link #bootstrapUsed} and the catalog offset index. The coordinator is
-	 * handed the same instance so both paths take one lock, and it exists even when there is no coordinator, which
-	 * is what lets {@link #storeHeader} lock unconditionally instead of branching.
+	 * Lives here rather than on {@link CheckpointCoordinator} because the state it serialises against an owed
+	 * checkpoint is this service's - {@link #deferredCheckpointBootstrap}, {@link #bootstrapUsed} and the catalog
+	 * offset index. The coordinator is handed the same instance so both paths take one lock, and it exists even when
+	 * there is no coordinator, which is what lets {@link #storeHeader} lock unconditionally instead of branching.
 	 *
-	 * This is the outermost lock of this class, never acquired while another of them is held.
-	 * {@link #bootstrapWriteLock}, {@link #cpsvLock} and the write-handle locks are all taken beneath it, in that same
-	 * order on every path, and so is {@link #historyHorizonLock}, by the statistics read at the end of
-	 * {@link #storeHeader}. The only thing beneath it that takes it again is the coordinator, reentrantly, on the
-	 * thread that already holds it.
+	 * A checkpoint is owed only in ALIVE, so a warm-up publication has nothing to serialise against here:
+	 * {@link #goLive(long)} writes both the index and {@link #bootstrapUsed} without this lock. The warm-up
+	 * publishers - flushes, a relabel, the termination's own publication and go-live - are kept apart by the
+	 * catalog's warm-up publication lock and its publication barrier instead.
+	 *
+	 * This is the outermost lock of this class. The publication locks beneath it are ordered
+	 * {@link #bootstrapWriteLock}, {@link #cpsvLock}, then the write-handle locks when nested. Statistics,
+	 * inline size guard execution and inline WAL removal can also take {@link #historyHorizonLock} beneath it.
+	 * The coordinator can reacquire this lock reentrantly on the same thread.
 	 */
 	private final ReentrantLock checkpointLock = new ReentrantLock();
 	/**
@@ -475,6 +490,25 @@ public class DefaultCatalogPersistenceService
 	 */
 	private long lastHandedOverVersion;
 	/**
+	 * Set while a rewrite of the bootstrap file has renamed its replacement into place but the catalog folder has not
+	 * been synced since: the rename is visible, yet a power loss may still undo it and bring back the previous
+	 * bootstrap file - which names the data files the {@link #unpublishedRetirements} are waiting to delete.
+	 *
+	 * Both rewrite paths set it right after their rename when `syncWrites` is on, and a successful folder sync clears
+	 * it. Every publication in {@link #writeCatalogBootstrap} retries the sync while it is set and releases nothing
+	 * until it is clear, so this service's confirm phase never deletes behind a rename that may not survive. The
+	 * service a relabel opens inherits it from the service it replaces, because both write the same bootstrap file.
+	 *
+	 * That confirm phase - this service's, and its relabel successor's - is all it fences. The time-travel size
+	 * guard's sweep and the write-ahead log's processed watermark do not consult it, and a reload of the folder does
+	 * not know it: its obsolete-file purge starts afresh, as it does after a process that exits before a sync succeeds.
+	 *
+	 * Read and written only under {@link #bootstrapWriteLock}, which both rewrite paths and
+	 * {@link #writeCatalogBootstrap} hold - apart from the inheriting constructor, which writes it before the new
+	 * service is handed to anyone, and reads the former service's value under that service's lock.
+	 */
+	private boolean catalogFolderSyncOwed;
+	/**
 	 * The single callback through which the history horizon is applied to the files on disk. It is a no-op unless
 	 * {@link StorageOptions#timeTravelEnabled()} is set - without time travel the files are deleted as soon as their
 	 * last reader leaves and no history accumulates to reclaim in the first place.
@@ -497,30 +531,28 @@ public class DefaultCatalogPersistenceService
 	 * {@link #closed} beneath it, which is what makes the closed checks inside the two long-running paths conclusive
 	 * rather than best-effort.
 	 *
-	 * Lock order: {@link #bootstrapWriteLock} and {@link #cpsvLock} are taken beneath it, by way of
-	 * {@link #trimBootstrapFile(long)}. It is taken beneath only two other locks of this class:
-	 * {@link #checkpointLock}, by the statistics read {@link #computeRetainedHistoryBytes()} at the end of
-	 * {@link #storeHeader}, and {@link #walWriteLock}, when {@link #close()} closes a log that still has rotated-out
-	 * files to report. Neither of those two is ever taken while this one is held, so these edges form no cycle. It is
-	 * notably not taken from the commit thread's {@link #retireDataFile}, which runs under {@link #cpsvLock} and only
-	 * ever *schedules* the guard rather than driving it.
-	 * Moving the floor readers under this lock introduced no new edge - session close already took it a few
-	 * statements later through {@link #retentionStateChanged()}.
+	 * {@link #checkpointLock} and the WAL locks are never taken while this lock is held. Inline WAL removal
+	 * can take this lock under {@link #walWriteLock}, the WAL sync lock and the remover's scheduling and pending
+	 * removals locks. Trimming takes {@link #bootstrapWriteLock} and then {@link #cpsvLock} beneath this lock.
+	 * A deferred purge or sweep can take the scheduling lock of the {@link ObsoleteFileMaintainer} purge task.
+	 * The purge task's callbacks never acquire this lock.
 	 */
 	private final ReentrantLock historyHorizonLock = new ReentrantLock();
 	/**
-	 * The highest history-horizon request a retention floor clamped away, or `-1` when none is outstanding.
+	 * The highest history-horizon request a retention floor clamped away or a failed advance left undone, or `-1`
+	 * when none is outstanding.
 	 *
 	 * Only the write-ahead log driver needs this. It deletes its files *before* reporting the floor they imply and
-	 * then forgets them, so a request refused because a consumer pinned an older version is gone for good - nothing
-	 * will ever report it again, and the bootstrap records pointing at those deleted log files would be retained for
-	 * the rest of the catalog's life. Remembering it lets the release of the pin retry it. The budget driver needs no
-	 * such thing: it re-derives its horizon from scratch on every run.
+	 * then forgets them, so a request refused because a consumer pinned an older version - or one whose trim or purge
+	 * failed - is gone for good: nothing will ever report it again, and the bootstrap records pointing at those deleted
+	 * log files would be retained for the rest of the catalog's life. Remembering it lets the next retention-state
+	 * change retry it. The budget driver needs no such thing: it re-derives its horizon from scratch on every run.
 	 */
 	private final AtomicLong pendingHistoryHorizonRequest = new AtomicLong(-1L);
 	/**
-	 * Enforces {@link StorageOptions#timeTravelSizeLimitBytes()} off the commit thread. `null` when the limit cannot
-	 * bind - either time travel is off, or the operator asked for no limit at all.
+	 * Reclaims unreachable files and enforces {@link StorageOptions#timeTravelSizeLimitBytes()} through the
+	 * scheduler, which may run it inline. Present even with an unlimited budget and `null` only when time travel
+	 * is off.
 	 */
 	@Nullable private final DelayedAsyncTask timeTravelSizeGuardTask;
 	/**
@@ -580,11 +612,13 @@ public class DefaultCatalogPersistenceService
 	private volatile boolean closed;
 
 	/**
-	 * Method returns continuous stream of catalog bootstrap records from the catalog bootstrap file.
+	 * Discovers the storage prefix and streams bootstrap records for a caller without an open service.
 	 *
-	 * @param catalogName     the name of the catalog
+	 * @param catalogName the name of the catalog
+	 * @param catalogStoragePath the folder that holds the bootstrap file
 	 * @param storageSettings the storage options for reading the bootstrap file
-	 * @return the stream of catalog bootstrap records
+	 * @return the stream of catalog bootstrap records, which the caller closes
+	 * @throws BootstrapFileNotFound when the bootstrap file does not exist
 	 */
 	@Nonnull
 	public static Stream<CatalogBootstrap> getCatalogBootstrapRecordStream(
@@ -592,7 +626,26 @@ public class DefaultCatalogPersistenceService
 		@Nonnull Path catalogStoragePath,
 		@Nonnull StorageSettings storageSettings
 	) {
-		final String storagePrefix = discoverStoragePrefix(catalogStoragePath, catalogName);
+		return readCatalogBootstrapRecordStream(
+			discoverStoragePrefix(catalogStoragePath, catalogName), catalogStoragePath, storageSettings
+		);
+	}
+
+	/**
+	 * Streams bootstrap records from the file named by a resolved storage prefix.
+	 *
+	 * @param storagePrefix the prefix of the catalog's files
+	 * @param catalogStoragePath the folder that holds the bootstrap file
+	 * @param storageSettings the settings for reading the bootstrap file
+	 * @return the stream of catalog bootstrap records, which the caller closes
+	 * @throws BootstrapFileNotFound when the bootstrap file does not exist
+	 */
+	@Nonnull
+	private static Stream<CatalogBootstrap> readCatalogBootstrapRecordStream(
+		@Nonnull String storagePrefix,
+		@Nonnull Path catalogStoragePath,
+		@Nonnull StorageSettings storageSettings
+	) {
 		final String bootstrapFileName = getCatalogBootstrapFileName(storagePrefix);
 		final Path bootstrapFilePath = catalogStoragePath.resolve(bootstrapFileName);
 		final File bootstrapFile = bootstrapFilePath.toFile();
@@ -686,20 +739,20 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Retrieves the first catalog bootstrap for a given catalog or NULL if the bootstrap file is empty.
+	 * Reads the first bootstrap record using the storage prefix already resolved for the catalog folder.
 	 *
-	 * @param catalogName     The name of the catalog.
-	 * @param storageSettings The storage options for reading the bootstrap file.
-	 * @return The first catalog bootstrap or NULL if the catalog bootstrap file is empty.
-	 * @throws UnexpectedIOException If there is an error opening the catalog bootstrap file.
+	 * @param storagePrefix the prefix of the catalog's files
+	 * @param catalogStoragePath the folder that holds the bootstrap file
+	 * @param storageSettings the settings for reading the bootstrap file
+	 * @return the first bootstrap record, or an empty optional when no complete record is available
+	 * @throws UnexpectedIOException when opening the bootstrap file fails
 	 */
 	@Nonnull
-	static Optional<CatalogBootstrap> getFirstCatalogBootstrap(
-		@Nonnull String catalogName,
+	private static Optional<CatalogBootstrap> readFirstCatalogBootstrap(
+		@Nonnull String storagePrefix,
 		@Nonnull Path catalogStoragePath,
 		@Nonnull StorageSettings storageSettings
 	) {
-		final String storagePrefix = discoverStoragePrefix(catalogStoragePath, catalogName);
 		final String bootstrapFileName = getCatalogBootstrapFileName(storagePrefix);
 		final Path bootstrapFilePath = catalogStoragePath.resolve(bootstrapFileName);
 		final File bootstrapFile = bootstrapFilePath.toFile();
@@ -718,9 +771,14 @@ public class DefaultCatalogPersistenceService
 	/**
 	 * Retrieves the catalog bootstrap that is valid for passed date and time for a given catalog.
 	 *
-	 * @param catalogName    The name of the catalog.
-	 * @param storageSettings The storage options for reading the bootstrap file.
-	 * @param pastMoment     The moment in time to search for the first catalog bootstrap.
+	 * The bootstrap file is named by the storage prefix the caller has already resolved, never by a prefix discovered
+	 * here again: discovery lists the folder, and a listing that fails reads as an empty folder and falls back to the
+	 * catalog name, which after a relabel names no bootstrap file.
+	 *
+	 * @param storagePrefix      the prefix the catalog's files are named with, which names the bootstrap file
+	 * @param catalogStoragePath the folder that holds the bootstrap file
+	 * @param storageSettings    The storage options for reading the bootstrap file.
+	 * @param pastMoment         The moment in time to search for the first catalog bootstrap.
 	 * @return particular catalog bootstrap record or exception
 	 * @throws UnexpectedIOException             If there is an error opening the catalog bootstrap file.
 	 * @throws TemporalDataNotAvailableException If the catalog bootstrap starts with later record than the specified
@@ -728,7 +786,7 @@ public class DefaultCatalogPersistenceService
 	 */
 	@Nonnull
 	static CatalogBootstrap getCatalogBootstrapForSpecificMoment(
-		@Nonnull String catalogName,
+		@Nonnull String storagePrefix,
 		@Nonnull Path catalogStoragePath,
 		@Nonnull StorageSettings storageSettings,
 		@Nonnull OffsetDateTime pastMoment
@@ -738,30 +796,20 @@ public class DefaultCatalogPersistenceService
 			() -> new TemporalDataNotAvailableException()
 		);
 
-		return localizeLastCatalogBootstrapNotAfter(catalogName, catalogStoragePath, storageSettings, pastMoment);
+		return localizeLastCatalogBootstrapNotAfter(storagePrefix, catalogStoragePath, storageSettings, pastMoment);
 	}
 
 	/**
-	 * Retrieves the catalog bootstrap that is valid for passed date and time for a given catalog.
+	 * Finds the bootstrap record of an exact retained catalog version using this service's storage prefix.
 	 *
-	 * @param catalogName     The name of the catalog.
-	 * @param storageSettings The storage options for reading the bootstrap file.
-	 * @param catalogVersion  The version to search for the catalog bootstrap record.
-	 * @return The first catalog bootstrap or NULL if the catalog bootstrap file is empty.
-	 * @throws UnexpectedIOException             If there is an error opening the catalog bootstrap file.
-	 * @throws TemporalDataNotAvailableException If the catalog bootstrap starts with later record than the specified
-	 *                                           moment or is in the future
+	 * @param catalogVersion the version to find
+	 * @return the bootstrap record for that version
+	 * @throws TemporalDataNotAvailableException when the requested version has no retained record
+	 * @throws UnexpectedIOException when the bootstrap file cannot be read
 	 */
 	@Nonnull
-	static CatalogBootstrap getCatalogBootstrapForSpecificVersion(
-		@Nonnull String catalogName,
-		@Nonnull Path catalogStoragePath,
-		@Nonnull StorageSettings storageSettings,
-		long catalogVersion
-	) {
-		final Optional<CatalogBootstrap> firstBootstrap = getFirstCatalogBootstrap(
-			catalogName, catalogStoragePath, storageSettings
-		);
+	private CatalogBootstrap getCatalogBootstrapForSpecificVersion(long catalogVersion) {
+		final Optional<CatalogBootstrap> firstBootstrap = readFirstCatalogBootstrap();
 		final long firstCatalogVersion = firstBootstrap.map(CatalogBootstrap::catalogVersion).orElse(0L);
 		Assert.isTrue(
 			firstBootstrap
@@ -771,8 +819,8 @@ public class DefaultCatalogPersistenceService
 		);
 
 		try (
-			final Stream<CatalogBootstrap> catalogBootstrapRecordStream = getCatalogBootstrapRecordStream(
-				catalogName, catalogStoragePath, storageSettings
+			final Stream<CatalogBootstrap> catalogBootstrapRecordStream = readCatalogBootstrapRecordStream(
+				this.storagePrefix, this.catalogStoragePath, this.bootstrapStorageSettings
 			)
 		) {
 			final CatalogBootstrap bootstrapRecord = catalogBootstrapRecordStream
@@ -826,14 +874,21 @@ public class DefaultCatalogPersistenceService
 	/**
 	 * Creates a write-only file handle for the bootstrap catalog file.
 	 *
-	 * @param catalogName        the name of the catalog for which the bootstrap handle is to be created
-	 * @param storageSettings     the storage options to configure the file handle
+	 * The file is named after the storage prefix the caller has already resolved, never after a prefix discovered
+	 * here again. Discovery lists the folder, and a listing that fails reads as an empty folder, which falls back to
+	 * the catalog name - after a rename or a replace that is not the prefix, and the handle would open a second
+	 * bootstrap file next to the one the folder holds.
+	 *
+	 * @param catalogName        the name of the catalog, used to label the handle in observability events
+	 * @param storagePrefix      the prefix the catalog's files are named with, which names the bootstrap file
+	 * @param storageSettings    the storage options to configure the file handle
 	 * @param catalogStoragePath the path to the catalog storage directory
 	 * @return a new instance of {@code WriteOnlyFileHandle} configured for the catalog bootstrap file
 	 */
 	@Nonnull
 	static BootstrapWriteOnlyFileHandle createBootstrapWriteOnlyHandle(
 		@Nonnull String catalogName,
+		@Nonnull String storagePrefix,
 		@Nonnull StorageSettings storageSettings,
 		@Nonnull Path catalogStoragePath
 	) {
@@ -845,9 +900,7 @@ public class DefaultCatalogPersistenceService
 			storageSettings.syncWrites(),
 			storageSettings.lockTimeoutSeconds(),
 			storageSettings,
-			catalogStoragePath.resolve(
-				getCatalogBootstrapFileName(discoverStoragePrefix(catalogStoragePath, catalogName))
-			)
+			catalogStoragePath.resolve(getCatalogBootstrapFileName(storagePrefix))
 		);
 	}
 
@@ -862,7 +915,7 @@ public class DefaultCatalogPersistenceService
 	 * millisecond-precise and are far from unique - a warm-up flush burst writes many records inside a single
 	 * millisecond - and an equality hit would land on an arbitrary one of them instead of the last.
 	 *
-	 * @param catalogName     The name of the catalog. Must not be null.
+	 * @param storagePrefix   the prefix the catalog's files are named with, which names the bootstrap file
 	 * @param catalogStoragePath directory the catalog data is stored in, resolved by the engine
 	 * @param storageSettings The storage options containing the storage directory and configuration. Must not be null.
 	 * @param moment          The moment the returned record must not be newer than. Must not be null.
@@ -873,12 +926,11 @@ public class DefaultCatalogPersistenceService
 	 */
 	@Nonnull
 	private static CatalogBootstrap localizeLastCatalogBootstrapNotAfter(
-		@Nonnull String catalogName,
+		@Nonnull String storagePrefix,
 		@Nonnull Path catalogStoragePath,
 		@Nonnull StorageSettings storageSettings,
 		@Nonnull OffsetDateTime moment
 	) {
-		final String storagePrefix = discoverStoragePrefix(catalogStoragePath, catalogName);
 		final String bootstrapFileName = getCatalogBootstrapFileName(storagePrefix);
 		final Path bootstrapFilePath = catalogStoragePath.resolve(bootstrapFileName);
 		if (!bootstrapFilePath.toFile().exists()) {
@@ -932,11 +984,11 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Localizes and retrieves a pair of catalog bootstrap records based on the specified catalog name, storage options,
-	 * and a looked-up value. The method uses a binary search to locate the desired record and its adjacent record within
-	 * the catalog bootstrap file.
+	 * Localizes and retrieves a pair of catalog bootstrap records based on the specified storage prefix, storage
+	 * options, and a looked-up value. The method uses a binary search to locate the desired record and its adjacent
+	 * record within the catalog bootstrap file.
 	 *
-	 * @param catalogName    the name of the catalog for which the bootstrap file is located (must not be null)
+	 * @param storagePrefix  the prefix the catalog's files are named with, which names the bootstrap file
 	 * @param catalogStoragePath directory the catalog data is stored in, resolved by the engine
 	 * @param storageSettings the storage options configuration, including the directory where the catalog files are stored (must not be null)
 	 * @param lookedUpValue  the value to search for within the catalog bootstrap records, must be a type that extends {@code Comparable} (must not be null)
@@ -948,14 +1000,13 @@ public class DefaultCatalogPersistenceService
 	 */
 	@Nonnull
 	private static <T extends Comparable<T>> CatalogBootstrap[] localizeCatalogBootstrapPair(
-		@Nonnull String catalogName,
+		@Nonnull String storagePrefix,
 		@Nonnull Path catalogStoragePath,
 		@Nonnull StorageSettings storageSettings,
 		@Nonnull T lookedUpValue,
 		@Nonnull ToIntBiFunction<CatalogBootstrap, T> comparator,
 		int delta
 	) {
-		final String storagePrefix = discoverStoragePrefix(catalogStoragePath, catalogName);
 		final String bootstrapFileName = getCatalogBootstrapFileName(storagePrefix);
 		final Path bootstrapFilePath = catalogStoragePath.resolve(bootstrapFileName);
 		if (!bootstrapFilePath.toFile().exists()) {
@@ -1174,11 +1225,11 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Returns current date & time in epoch milliseconds. Package-visible so that
+	 * Returns current date and time in epoch milliseconds. Package-visible so that
 	 * {@link DefaultEntityCollectionPersistenceService} can share the same test-overridable clock ({@link #CURRENT_TIME_MILLIS})
 	 * for its own compaction-interval gate.
 	 *
-	 * @return current date & time in epoch milliseconds
+	 * @return current date and time in epoch milliseconds
 	 */
 	static long getNowEpochMillis() {
 		return CURRENT_TIME_MILLIS.get().getAsLong();
@@ -1207,7 +1258,7 @@ public class DefaultCatalogPersistenceService
 	 * starts at the version whose insertion position is passed in.
 	 *
 	 * The service that **serves** the floor must survive: {@link #getStoragePartPersistenceService(long)} resolves
-	 * a version to the closest registered version at or below it, so a service registered at `v <= floor` still
+	 * a version to the closest registered version at or below it, so a service registered at {@code v <= floor} still
 	 * serves everything from the floor upwards. That makes the count differ between the two branches:
 	 *
 	 * - **exact hit** - the insertion position is that version's own index, so all the services below it are
@@ -1241,7 +1292,7 @@ public class DefaultCatalogPersistenceService
 	 *
 	 * With the backward-compatible defaults (`minCompactionIntervalMilliseconds = 0`, `maxWasteActiveShare =
 	 * minimalActiveRecordShare`), `intervalElapsed` is always `true` and branch (a) subsumes branch (b), so this
-	 * collapses to the original `fileBigEnough && activeRecordShare < minimalActiveRecordShare` condition exactly.
+	 * collapses to the original {@code fileBigEnough && activeRecordShare < minimalActiveRecordShare} condition.
 	 *
 	 * @param fileBigEnough             `true` when the file size exceeds `fileSizeCompactionThresholdBytes`
 	 * @param activeRecordShare         the file's current active (non-wasted) record share
@@ -1265,8 +1316,9 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Answers, for a single data store, both halves of what {@link CatalogStatisticsComponent#FRAGMENTATION} reports
-	 * about compaction: whether {@link #shouldCompact} already holds, and - when it does not - when it is projected to.
+	 * Reports whether {@link #shouldCompact} holds now and when it is projected to hold for a data store.
+	 * These are the compaction answers used by
+	 * {@link io.evitadb.api.statistics.CatalogStatisticsComponent#FRAGMENTATION}.
 	 *
 	 * **This is the only place the predicate is evaluated outside the trigger itself**, and it evaluates the same
 	 * function against the same inputs the trigger uses at flush time: the file length the offset index writes to, the
@@ -1543,7 +1595,7 @@ public class DefaultCatalogPersistenceService
 	 * rather than assuming it equals the catalog name.
 	 *
 	 * The bootstrap file is the authority: exactly one `*.boot` exists per catalog folder and its name is
-	 * `<prefix>` + {@link CatalogPersistenceService#BOOT_FILE_SUFFIX}. Discovering the prefix here — inside the
+	 * {@code <prefix>} + {@link CatalogPersistenceService#BOOT_FILE_SUFFIX}. Discovering the prefix here — inside the
 	 * storage layer — is deliberate: the engine binds catalogs to opaque folder tokens and must not learn how files
 	 * inside a folder are named (see `CatalogFolderId`), so the prefix cannot be passed in from
 	 * outside without re-breaching that boundary.
@@ -1678,7 +1730,9 @@ public class DefaultCatalogPersistenceService
 			0, 0, Instant.now().atZone(ZoneId.systemDefault()).toOffsetDateTime(), null
 		);
 		this.bootstrapWriteHandle = new AtomicReference<>(
-			createBootstrapWriteOnlyHandle(catalogName, this.bootstrapStorageSettings, this.catalogStoragePath)
+			createBootstrapWriteOnlyHandle(
+				catalogName, this.storagePrefix, this.bootstrapStorageSettings, this.catalogStoragePath
+			)
 		);
 
 		final long catalogVersion = 0L;
@@ -1711,7 +1765,7 @@ public class DefaultCatalogPersistenceService
 		this.warmUpVersionCardinality = 1;
 
 		if (initialCatalogBootstrap.fileLocation() == null) {
-			this.bootstrapUsed = recordBootstrap(catalogVersion, this.catalogName, 0, null);
+			this.bootstrapUsed = recordBootstrap(catalogVersion, 0, null);
 		} else {
 			this.bootstrapUsed = initialCatalogBootstrap;
 		}
@@ -1828,6 +1882,12 @@ public class DefaultCatalogPersistenceService
 	 * @param allowInlineV4ToV5Upgrade when {@code true} the v4→v5 WAL rewrite runs inline during
 	 *                                 load; when {@code false} a v4 catalog triggers
 	 *                                 {@link CatalogRequiresUpgradeException}
+	 * @throws UnexpectedIOException when the catalog files cannot be read, or the header and bootstrap record that
+	 *                               adapt the stored identity to this catalog cannot be written
+	 * @throws CatalogRequiresUpgradeException when the catalog is stored in protocol version 4 and
+	 *                                         {@code allowInlineV4ToV5Upgrade} is false
+	 * @throws StoredProtocolVersionNotSupportedException when the bootstrap record names a storage protocol version
+	 *                                                    other than the one this build writes
 	 */
 	public DefaultCatalogPersistenceService(
 		@Nonnull CatalogContract catalogInstance,
@@ -1872,134 +1932,138 @@ public class DefaultCatalogPersistenceService
 		);
 		this.walPurgeCallback = this.obsoleteFileMaintainer.createWalPurgeCallback();
 		this.timeTravelSizeGuardTask = createTimeTravelSizeGuardTask(catalogName, this.storageSettings, scheduler);
-		verifyDirectory(this.catalogStoragePath, false);
-		// The bootstrap file is named after the folder's storage prefix, NOT after the directory. The two are the
-		// same string only for as long as a folder is named after its catalog, which stopped being guaranteed
-		// once catalogs became bound to opaque folder tokens - a folder that outlives a rename keeps its
-		// old name. Deriving the prefix from the directory sends the lookup after a `<folder>.boot` that does not
-		// exist, which surfaces far downstream as "no schema found, the data are probably corrupted".
-		// TOBEDONE #538 - introduced with #650 and could be removed later when no version prior to 2025.2 is used
-		// TOBEDONE #538 - original contents:
-		// getLastCatalogBootstrap(<directory name>, this.bootstrapStorageSettings);
-		this.bootstrapUsed = getLastCatalogBootstrapWithAutomaticUpgrade(
-			this.storagePrefix, this.catalogStoragePath, this.bootstrapStorageSettings, this.storageSettings,
-			exportService
-		);
-		this.bootstrapWriteHandle = new AtomicReference<>(
-			createBootstrapWriteOnlyHandle(catalogName, this.bootstrapStorageSettings,this.catalogStoragePath)
-		);
-
-		final long catalogVersion = this.bootstrapUsed.catalogVersion();
-		final Path catalogFilePath = this.catalogStoragePath.resolve(
-			getCatalogDataStoreFileName(this.storagePrefix, this.bootstrapUsed.catalogFileIndex())
-		);
-
-		this.catalogStoragePartPersistenceService = CollectionUtils.createConcurrentHashMap(16);
-		// verifyAndUpgradeStorageFormat can throw CatalogRequiresUpgradeException (for v4 catalogs on
-		// the normal load path) or any I/O exception from storage part service creation. If that
-		// happens after we've already opened observableOutputKeeper, bootstrapWriteHandle, etc.,
-		// those resources must be released — otherwise every failed retry cycle leaks file handles.
-		final CatalogOffsetIndexStoragePartPersistenceService catalogStoragePartPersistenceService;
+		// A failed load can be retried, so keep ownership of opened resources until every load step succeeds.
 		try {
-			catalogStoragePartPersistenceService = verifyAndUpgradeStorageFormat(
-				() -> CatalogOffsetIndexStoragePartPersistenceService.create(
-					this.catalogName,
-					catalogFilePath,
-					this.storageSettings,
-					this.bootstrapUsed,
-					this.recordTypeRegistry,
-					this.offHeapMemoryManager,
-					this.observableOutputKeeper,
-					VERSIONED_KRYO_FACTORY,
-					nonFlushedBlock -> this.reportNonFlushedContents(catalogName, nonFlushedBlock),
-					oldestRecordTimestamp -> reportOldestHistoricalRecord(catalogName, oldestRecordTimestamp.orElse(null)),
-					this.checkpointCoordinator
-				),
-				this.bootstrapUsed.catalogVersion(),
-				allowInlineV4ToV5Upgrade
+			verifyDirectory(this.catalogStoragePath, false);
+			// The bootstrap file is named after the folder's storage prefix, NOT after the directory. The two are the
+			// same string only for as long as a folder is named after its catalog, which stopped being guaranteed
+			// once catalogs became bound to opaque folder tokens - a folder that outlives a rename keeps its
+			// old name. Deriving the prefix from the directory sends the lookup after a `<folder>.boot` that does not
+			// exist, which surfaces far downstream as "no schema found, the data are probably corrupted".
+			// TOBEDONE #538 - introduced with #650 and could be removed later when no version prior to 2025.2 is used
+			// TOBEDONE #538 - original contents:
+			// getLastCatalogBootstrap(<directory name>, this.bootstrapStorageSettings);
+			this.bootstrapUsed = getLastCatalogBootstrapWithAutomaticUpgrade(
+				this.storagePrefix, this.catalogStoragePath, this.bootstrapStorageSettings, this.storageSettings,
+				exportService
 			);
-		} catch (Throwable t) {
-			closeOnConstructorFailure();
-			throw t;
-		}
-
-		if (this.bootstrapUsed.storageProtocolVersion() != STORAGE_PROTOCOL_VERSION) {
-			closeOnConstructorFailure();
-			IOUtils.closeQuietly(catalogStoragePartPersistenceService::close);
-			throw new StoredProtocolVersionNotSupportedException(
-				this.bootstrapUsed.storageProtocolVersion(), STORAGE_PROTOCOL_VERSION
-			);
-		}
-
-		this.catalogStoragePartPersistenceService.put(
-			catalogVersion,
-			catalogStoragePartPersistenceService
-		);
-		this.catalogPersistenceServiceVersions = new long[]{catalogVersion};
-		this.warmUpVersionCardinality = catalogVersion == 0 ? 1 : 0;
-		final CatalogHeader<LogFileRecordReference, CollectionFileReference> catalogHeader =
-			catalogStoragePartPersistenceService.getCatalogHeader(catalogVersion);
-		this.entityCollectionPersistenceServices = CollectionUtils.createConcurrentHashMap(
-			catalogHeader.getEntityTypeFileIndexes().size()
-		);
-
-		// The reference is ALWAYS rebased onto the provider built from the discovered storage prefix. A header's
-		// own provider is fabricated by `CatalogHeaderSerializer` from the catalog name it stored, and
-		// that name and the folder's file prefix now diverge permanently: `replaceWith` writes the new name
-		// into the header and deliberately leaves the files where they are. Trusting the header's provider
-		// therefore addresses `<newName>_N.wal`, a file that does not exist - the WAL of every renamed catalog
-		// that had committed a transaction would be silently abandoned and a fresh empty one created beside it.
-		final LogFileRecordReference logFileRecordReference = catalogHeader.walFileReference() == null ?
-			new LogFileRecordReference(this.walFileNameProvider) :
-			new LogFileRecordReference(this.walFileNameProvider, catalogHeader.walFileReference());
-
-		final File restoreFlagFile = this.catalogStoragePath.resolve(CatalogPersistenceService.RESTORE_FLAG)
-			.toFile();
-		// The name is reconciled unconditionally, in the direction the engine state dictates. That authority
-		// flip is the change here: the name being loaded under no longer comes from the folder, so a
-		// header naming a different catalog stopped being evidence of a mistake and became the ordinary trace of
-		// a rename or replace whose post-commit header rewrite did not land. Refusing the load would turn a
-		// recoverable lag into a catalog reported CORRUPTED; adapting makes the folder agree with the one
-		// durable fact there is.
-		//
-		// The restore flag rides along as a *separate* question - it marks a folder whose bytes were copied from
-		// another catalog, which is the one case that must not inherit the source's identity.
-		final boolean restoreFlagExists = restoreFlagFile.exists();
-		reconcileStoredCatalogIdentity(
-			catalogInstance, catalogVersion, catalogStoragePartPersistenceService, this.bootstrapUsed,
-			restoreFlagExists
-		);
-		if (restoreFlagExists) {
-			// the flag still carries its second meaning - "this folder arrived from outside, regenerate the
-			// naming variants" - which is why it is read here and deleted only once the reconcile has run
-			Assert.isPremiseValid(
-				restoreFlagFile.delete(),
-				() -> new UnexpectedIOException(
-					"Unable to delete restore flag file `" + restoreFlagFile.getAbsolutePath() + "`!",
-					"Unable to delete restore flag file!"
+			this.bootstrapWriteHandle = new AtomicReference<>(
+				createBootstrapWriteOnlyHandle(
+					catalogName, this.storagePrefix, this.bootstrapStorageSettings, this.catalogStoragePath
 				)
 			);
+
+			final long catalogVersion = this.bootstrapUsed.catalogVersion();
+			final Path catalogFilePath = this.catalogStoragePath.resolve(
+				getCatalogDataStoreFileName(this.storagePrefix, this.bootstrapUsed.catalogFileIndex())
+			);
+
+			this.catalogStoragePartPersistenceService = CollectionUtils.createConcurrentHashMap(16);
+			final CatalogOffsetIndexStoragePartPersistenceService catalogStoragePartPersistenceService =
+				verifyAndUpgradeStorageFormat(
+					() -> CatalogOffsetIndexStoragePartPersistenceService.create(
+						this.catalogName,
+						catalogFilePath,
+						this.storageSettings,
+						this.bootstrapUsed,
+						this.recordTypeRegistry,
+						this.offHeapMemoryManager,
+						this.observableOutputKeeper,
+						VERSIONED_KRYO_FACTORY,
+						nonFlushedBlock -> this.reportNonFlushedContents(catalogName, nonFlushedBlock),
+						oldestRecordTimestamp ->
+							reportOldestHistoricalRecord(catalogName, oldestRecordTimestamp.orElse(null)),
+						this.checkpointCoordinator
+					),
+					this.bootstrapUsed.catalogVersion(),
+					allowInlineV4ToV5Upgrade
+				);
+			this.catalogStoragePartPersistenceService.put(catalogVersion, catalogStoragePartPersistenceService);
+			if (this.bootstrapUsed.storageProtocolVersion() != STORAGE_PROTOCOL_VERSION) {
+				throw new StoredProtocolVersionNotSupportedException(
+					this.bootstrapUsed.storageProtocolVersion(), STORAGE_PROTOCOL_VERSION
+				);
+			}
+
+			this.catalogPersistenceServiceVersions = new long[]{catalogVersion};
+			this.warmUpVersionCardinality = catalogVersion == 0 ? 1 : 0;
+			final CatalogHeader<LogFileRecordReference, CollectionFileReference> catalogHeader =
+				catalogStoragePartPersistenceService.getCatalogHeader(catalogVersion);
+			this.entityCollectionPersistenceServices = CollectionUtils.createConcurrentHashMap(
+				catalogHeader.getEntityTypeFileIndexes().size()
+			);
+
+			// The reference is ALWAYS rebased onto the provider built from the discovered storage prefix. A header's
+			// own provider is fabricated by `CatalogHeaderSerializer` from the catalog name it stored, and
+			// that name and the folder's file prefix now diverge permanently: `replaceWith` writes the new name
+			// into the header and deliberately leaves the files where they are. Trusting the header's provider
+			// therefore addresses `<newName>_N.wal`, a file that does not exist - the WAL of every renamed catalog
+			// that had committed a transaction would be silently abandoned and a fresh empty one created beside it.
+			final LogFileRecordReference logFileRecordReference = catalogHeader.walFileReference() == null ?
+				new LogFileRecordReference(this.walFileNameProvider) :
+				new LogFileRecordReference(this.walFileNameProvider, catalogHeader.walFileReference());
+
+			final File restoreFlagFile = this.catalogStoragePath.resolve(CatalogPersistenceService.RESTORE_FLAG)
+				.toFile();
+			// The name is reconciled unconditionally, in the direction the engine state dictates. That authority
+			// flip is the change here: the name being loaded under no longer comes from the folder, so a
+			// header naming a different catalog stopped being evidence of a mistake and became the ordinary trace of
+			// a rename or replace whose post-commit header rewrite did not land. Refusing the load would turn a
+			// recoverable lag into a catalog reported CORRUPTED; adapting makes the folder agree with the one
+			// durable fact there is.
+			//
+			// The restore flag rides along as a *separate* question - it marks a folder whose bytes were copied from
+			// another catalog, which is the one case that must not inherit the source's identity.
+			final boolean restoreFlagExists = restoreFlagFile.exists();
+			reconcileStoredCatalogIdentity(
+				catalogInstance, catalogVersion, catalogStoragePartPersistenceService, this.bootstrapUsed,
+				restoreFlagExists
+			);
+			if (restoreFlagExists) {
+				// the flag still carries its second meaning - "this folder arrived from outside, regenerate the
+				// naming variants" - which is why it is read here and deleted only once the reconcile has run
+				Assert.isPremiseValid(
+					restoreFlagFile.delete(),
+					() -> new UnexpectedIOException(
+						"Unable to delete restore flag file `" + restoreFlagFile.getAbsolutePath() + "`!",
+						"Unable to delete restore flag file!"
+					)
+				);
+			}
+
+			// no restore-flag special case: the rebase above already covers it, and the restore direction (files
+			// renamed, header lagging) is the mirror of the rename direction (header rewritten, files staying)
+			this.catalogWal = createWalIfAnyWalFilePresent(
+				catalogVersion, catalogName,
+				logFileRecordReference,
+				this.storageSettings, scheduler,
+				this::advanceHistoryHorizon,
+				this.catalogStoragePath, this.walKryoPool
+			);
+
+			// the limit may have been lowered while this catalog was down, and nothing else would notice until the next
+			// compaction - which on an idle catalog may never come
+			scheduleTimeTravelSizeGuard();
+			// submitted rather than run inline: what it drives is a bootstrap trim followed by a sweep of the catalog
+			// folder, and reclaiming disk nobody is waiting for has no business lengthening the open of a catalog
+			// somebody is. Nothing later depends on it having run - every other driver re-derives its own horizon
+			this.scheduler.submit(this::reconcileHistoryHorizonWithWal);
+		} catch (Throwable failure) {
+			closeOnConstructorFailure();
+			throw failure;
 		}
-
-		// no restore-flag special case: the rebase above already covers it, and the restore direction (files
-		// renamed, header lagging) is the mirror of the rename direction (header rewritten, files staying)
-		this.catalogWal = createWalIfAnyWalFilePresent(
-			catalogVersion, catalogName,
-			logFileRecordReference,
-			this.storageSettings, scheduler,
-			this::advanceHistoryHorizon,
-			this.catalogStoragePath, this.walKryoPool
-		);
-
-		// the limit may have been lowered while this catalog was down, and nothing else would notice until the next
-		// compaction - which on an idle catalog may never come
-		scheduleTimeTravelSizeGuard();
-		// submitted rather than run inline: what it drives is a bootstrap trim followed by a sweep of the catalog
-		// folder, and reclaiming disk nobody is waiting for has no business lengthening the open of a catalog
-		// somebody is. Nothing later depends on it having run - every other driver re-derives its own horizon
-		this.scheduler.submit(this::reconcileHistoryHorizonWithWal);
 	}
 
+	/**
+	 * Opens the catalog in the same folder under a new name, right after {@link #replaceWith} has relabelled it.
+	 *
+	 * Nothing is renamed on disk, so this service inherits the storage prefix, the settings and the scheduler of the
+	 * service it replaces - and the folder sync that service may still owe ({@link #catalogFolderSyncOwed}).
+	 *
+	 * @param catalogName        the new name of the catalog
+	 * @param catalogStoragePath the folder the catalog's files live in, the same one the former service used
+	 * @param formerService      the service the relabel replaces, already closed
+	 */
 	private DefaultCatalogPersistenceService(
 		@Nonnull String catalogName,
 		@Nonnull Path catalogStoragePath,
@@ -2046,6 +2110,17 @@ public class DefaultCatalogPersistenceService
 		this.walPurgeCallback = this.obsoleteFileMaintainer.createWalPurgeCallback();
 		this.timeTravelSizeGuardTask = createTimeTravelSizeGuardTask(
 			catalogName, this.storageSettings, this.scheduler);
+		// A folder sync the former service still owes is owed by this one too: both write the same bootstrap file
+		// in the same folder, so a relabel whose rename could not be made durable leaves every file this service
+		// retires exposed to that rename being undone. Read under the former service's lock, which every writer of
+		// the flag held - and `replaceWith` constructs this service only after closing the former one, so no writer
+		// can come after this read
+		formerService.bootstrapWriteLock.lock();
+		try {
+			this.catalogFolderSyncOwed = formerService.catalogFolderSyncOwed;
+		} finally {
+			formerService.bootstrapWriteLock.unlock();
+		}
 		verifyDirectory(this.catalogStoragePath, false);
 		// see the sibling constructor above: the bootstrap is found through the folder's storage prefix, never
 		// through the directory name, which is no longer guaranteed to be the catalog's name
@@ -2057,7 +2132,9 @@ public class DefaultCatalogPersistenceService
 			this.exportService
 		);
 		this.bootstrapWriteHandle = new AtomicReference<>(
-			createBootstrapWriteOnlyHandle(catalogName, this.bootstrapStorageSettings, this.catalogStoragePath)
+			createBootstrapWriteOnlyHandle(
+				catalogName, this.storagePrefix, this.bootstrapStorageSettings, this.catalogStoragePath
+			)
 		);
 
 		final long catalogVersion = this.bootstrapUsed.catalogVersion();
@@ -2068,8 +2145,9 @@ public class DefaultCatalogPersistenceService
 		final Path catalogFilePath = this.catalogStoragePath.resolve(catalogFileName);
 
 		this.catalogStoragePartPersistenceService = CollectionUtils.createConcurrentHashMap(16);
-		// a refusal or a failed migration releases what this constructor opened, exactly as the sibling constructor
-		// does - see the explanation there
+		// only a refusal or a failed migration of the storage format below, and the protocol check after it, release
+		// what this constructor opened (see `closeOnConstructorFailure`); unlike the load constructor, whose guard
+		// spans every step from the directory check on, no other step here is guarded
 		final CatalogOffsetIndexStoragePartPersistenceService catalogStoragePartPersistenceService;
 		try {
 			catalogStoragePartPersistenceService = verifyAndUpgradeStorageFormat(
@@ -2142,6 +2220,9 @@ public class DefaultCatalogPersistenceService
 		scheduleTimeTravelSizeGuard();
 	}
 
+	/**
+	 * Publishes catalog and write-ahead log statistics.
+	 */
 	@Override
 	public void emitObservabilityEvents() {
 		// emit statistics event
@@ -2151,7 +2232,7 @@ public class DefaultCatalogPersistenceService
 			this.catalogName,
 			catalogHeader.getEntityTypeFileIndexes().size(),
 			FileUtils.getDirectorySize(this.catalogStoragePath),
-			getFirstCatalogBootstrap(this.catalogName, this.catalogStoragePath, this.bootstrapStorageSettings)
+			readFirstCatalogBootstrap()
 				.map(CatalogBootstrap::timestamp)
 				.orElse(null),
 			computeRetainedHistoryBytes()
@@ -2378,6 +2459,11 @@ public class DefaultCatalogPersistenceService
 		}
 	}
 
+	/**
+	 * {@inheritDoc}
+	 *
+	 * @param dataStoreMemoryBuffer the buffer holding the changes to flush
+	 */
 	@Override
 	public void storeHeader(
 		@Nonnull UUID catalogId,
@@ -2413,7 +2499,7 @@ public class DefaultCatalogPersistenceService
 			// first we need to execute transition to alive state
 			if (catalogState == CatalogState.ALIVE && catalogVersion == 0L) {
 				this.bootstrapUsed = recordBootstrap(
-					catalogVersion, this.catalogName, this.bootstrapUsed.catalogFileIndex(), dataStoreMemoryBuffer);
+					catalogVersion, this.bootstrapUsed.catalogFileIndex(), dataStoreMemoryBuffer);
 				catalogVersion = 1L;
 			}
 			// first store all entity collection headers if they differ
@@ -2464,7 +2550,6 @@ public class DefaultCatalogPersistenceService
 			final CatalogBootstrap deferredBootstrap = this.deferredCheckpointBootstrap;
 			final CatalogBootstrap preparedBootstrap = prepareBootstrap(
 				catalogVersion,
-				this.storagePrefix,
 				// build on the newest record there is, written or not - a compaction inside a deferred round bumped
 				// the file index in that record while `bootstrapUsed` still names the file from before it. Using
 				// `bootstrapUsed` here reuses an index a previous round already took, and the compaction copy then
@@ -2485,7 +2570,7 @@ public class DefaultCatalogPersistenceService
 				return;
 			}
 
-			this.bootstrapUsed = writeCatalogBootstrap(catalogVersion, this.storagePrefix, preparedBootstrap);
+			this.bootstrapUsed = writeCatalogBootstrap(catalogVersion, preparedBootstrap);
 			this.deferredCheckpointBootstrap = null;
 
 			// notify WAL that the new version was successfully stored
@@ -2509,7 +2594,7 @@ public class DefaultCatalogPersistenceService
 					this.catalogName,
 					entityHeaders.size(),
 					FileUtils.getDirectorySize(this.catalogStoragePath),
-					getFirstCatalogBootstrap(this.catalogName, this.catalogStoragePath, this.bootstrapStorageSettings)
+					readFirstCatalogBootstrap()
 						.map(CatalogBootstrap::timestamp)
 						.orElse(null),
 					computeRetainedHistoryBytes()
@@ -2634,24 +2719,15 @@ public class DefaultCatalogPersistenceService
 				final EntityCollectionFileHeader compactedHeader = entityCollectionPersistenceService.compact(
 					this.catalogName, catalogVersion, headerInfoSupplier, newDescriptor.getFileSize()
 				);
-				final DefaultEntityCollectionPersistenceService newPersistenceService = this.entityCollectionPersistenceServices.computeIfAbsent(
+				final DefaultEntityCollectionPersistenceService newPersistenceService = registerCompactedCollection(
 					new CollectionFileReference(
 						entityCollectionHeader.entityType(),
 						entityCollectionHeader.entityTypePrimaryKey(),
 						compactedHeader.entityTypeFileIndex(),
 						compactedHeader.fileLocation()
 					),
-					eType -> new DefaultEntityCollectionPersistenceService(
-						catalogVersion,
-						this.catalogName,
-						this.catalogStoragePath,
-						compactedHeader,
-						this.storageSettings,
-						this.offHeapMemoryManager,
-						this.observableOutputKeeper,
-						this.recordTypeRegistry,
-						this.checkpointCoordinator
-					)
+					catalogVersion,
+					compactedHeader
 				);
 				if (dataStoreBuffer instanceof WarmUpDataStoreMemoryBuffer warmUpDataStoreMemoryBuffer) {
 					warmUpDataStoreMemoryBuffer.setPersistenceService(
@@ -2733,6 +2809,8 @@ public class DefaultCatalogPersistenceService
 
 	@Override
 	public void goLive(long catalogVersion) {
+		// no `checkpointLock`: the catalog is still warming up, so no checkpoint is owed, and the catalog's warm-up
+		// publication lock and its publication barrier keep every other publisher of this service away
 		final CatalogOffsetIndexStoragePartPersistenceService storagePartPersistenceService = getStoragePartPersistenceService(
 			catalogVersion);
 		final CatalogHeader<LogFileRecordReference, CollectionFileReference> currentCatalogHeader = storagePartPersistenceService.getCatalogHeader(
@@ -2756,7 +2834,6 @@ public class DefaultCatalogPersistenceService
 
 		this.bootstrapUsed = recordBootstrap(
 			catalogVersion,
-			this.catalogName,
 			this.bootstrapUsed.catalogFileIndex(),
 			null
 		);
@@ -3393,6 +3470,9 @@ public class DefaultCatalogPersistenceService
 		}
 	}
 
+	/**
+	 * Reclaims data files made obsolete by write-ahead log replay.
+	 */
 	@Override
 	public void purgeAllObsoleteFiles() {
 		// A deleter in its own right, and the only one that consults neither the retention floor nor the directory
@@ -3409,7 +3489,7 @@ public class DefaultCatalogPersistenceService
 		try {
 			final CatalogBootstrap catalogBootstrap = this.storageSettings.timeTravelEnabled() ?
 				// if time travel is enabled we need to keep all the files that are referenced in the bootstrap file
-				getFirstCatalogBootstrap(this.catalogName, this.catalogStoragePath, this.bootstrapStorageSettings)
+				readFirstCatalogBootstrap()
 						.orElse(this.bootstrapUsed) :
 				// otherwise we can remove all the files that are not referenced in the current catalog header
 				this.bootstrapUsed;
@@ -3433,6 +3513,13 @@ public class DefaultCatalogPersistenceService
 						}
 						// bootstrap file is never removed
 						if (name.equals(getCatalogBootstrapFileName(this.storagePrefix))) {
+							return false;
+						}
+						// nor is its staged rewrite: this purge runs at every catalog load, concurrently with the
+						// history trim the load schedules, and removing the staged file under that trim fails its
+						// rename after the published file's handle was already closed. A leftover of a rewrite that
+						// died is harmless - the next rewrite deletes it before it writes
+						if (name.equals(getCatalogBootstrapTempFileName(this.storagePrefix))) {
 							return false;
 						}
 						// WAL is never removed
@@ -3481,6 +3568,16 @@ public class DefaultCatalogPersistenceService
 		}
 	}
 
+	/**
+	 * Creates a task to export the catalog using the bootstrap record for the requested version or time.
+	 *
+	 * @param pastMoment the time to back up when no exact version is supplied, or null for the latest state
+	 * @param catalogVersion the exact version to back up, or null to use the requested time or latest state
+	 * @param includingWAL whether to include the write-ahead log
+	 * @param onStart optional callback to pin the version when the backup starts
+	 * @return the backup task
+	 * @throws TemporalDataNotAvailableException when the requested version or time is outside the retained history
+	 */
 	@Nonnull
 	@Override
 	public ServerTask<?, FileForFetch> createBackupTask(
@@ -3497,12 +3594,10 @@ public class DefaultCatalogPersistenceService
 		checkpoint();
 		final CatalogBootstrap bootstrapRecord;
 		if (catalogVersion != null) {
-			bootstrapRecord = getCatalogBootstrapForSpecificVersion(
-				this.catalogName, this.catalogStoragePath, this.bootstrapStorageSettings, catalogVersion
-			);
+			bootstrapRecord = getCatalogBootstrapForSpecificVersion(catalogVersion);
 		} else if (pastMoment != null) {
 			bootstrapRecord = getCatalogBootstrapForSpecificMoment(
-				this.catalogName, this.catalogStoragePath, this.bootstrapStorageSettings, pastMoment
+				this.storagePrefix, this.catalogStoragePath, this.bootstrapStorageSettings, pastMoment
 			);
 		} else {
 			bootstrapRecord = this.bootstrapUsed;
@@ -3835,36 +3930,116 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Releases the subset of resources that the load ctor has already opened by the time
-	 * {@link #verifyAndUpgradeStorageFormat} is invoked. Invoked from the ctor catch block when
-	 * that call (or anything after it, before field init is complete) throws — so the retry loop
-	 * driven by {@link CatalogRequiresUpgradeException} does not leak file handles per cycle.
+	 * Releases whatever the load constructor has opened when one of its steps throws, so that a load the engine
+	 * retries - the loop driven by {@link CatalogRequiresUpgradeException}, for one - does not leak file handles
+	 * per cycle.
 	 *
-	 * Cannot reuse the full {@link #close()} because some final fields (such as
-	 * {@code entityCollectionPersistenceServices}) are assigned only after the risky section and
-	 * would trip a NullPointerException on early failure.
+	 * Cannot reuse the full {@link #close()}, because some final fields (such as
+	 * {@code entityCollectionPersistenceServices}) are assigned only late in the constructor and would trip a
+	 * NullPointerException on an early failure. A resource that the configuration may leave out or that a failed step
+	 * may not have reached yet is checked before it is closed; the obsolete file maintainer, the output keeper and the
+	 * off-heap memory manager are closed unchecked, because both constructors assign them before any step that can
+	 * end here.
 	 */
 	@SuppressWarnings("ConstantValue")
 	private void closeOnConstructorFailure() {
-		IOUtils.closeQuietly(
-			this.offHeapMemoryManager::close,
-			this.obsoleteFileMaintainer::close,
-			this.observableOutputKeeper::close
-		);
-		final BootstrapWriteOnlyFileHandle bootstrapWriteOnlyFileHandle =
-			this.bootstrapWriteHandle != null ? this.bootstrapWriteHandle.get() : null;
-		if (bootstrapWriteOnlyFileHandle != null) {
-			IOUtils.closeQuietly(bootstrapWriteOnlyFileHandle::close);
+		// A guard submitted during load may already be running. Fence it out before closing the files it uses.
+		this.historyHorizonLock.lock();
+		try {
+			this.closed = true;
+		} finally {
+			this.historyHorizonLock.unlock();
 		}
-		if (this.catalogStoragePartPersistenceService != null) {
-			IOUtils.closeQuietly(
-				this.catalogStoragePartPersistenceService
-					.values()
-					.stream()
-					.map(service -> (ExceptionThrowingRunnable) service::close)
-					.toArray(ExceptionThrowingRunnable[]::new)
+		// File handles take interruptible locks to close, so preserve the caller's interrupt across cleanup.
+		final boolean interrupted = Thread.interrupted();
+		try {
+			if (this.timeTravelSizeGuardTask != null) {
+				IOUtils.closeQuietly(this.timeTravelSizeGuardTask::close);
+			}
+			if (this.checkpointCoordinator != null) {
+				IOUtils.closeQuietly(this.checkpointCoordinator::close);
+			}
+			final CatalogWriteAheadLog openedWal = this.catalogWal;
+			if (openedWal != null) {
+				IOUtils.closeQuietly(openedWal::close);
+			}
+			IOUtils.closeQuietly(this.obsoleteFileMaintainer::close);
+			if (this.catalogStoragePartPersistenceService != null) {
+				IOUtils.closeQuietly(
+					this.catalogStoragePartPersistenceService
+						.values()
+						.stream()
+						.map(service -> (ExceptionThrowingRunnable) service::close)
+						.toArray(ExceptionThrowingRunnable[]::new)
+				);
+				this.catalogStoragePartPersistenceService.clear();
+			}
+			final BootstrapWriteOnlyFileHandle handle =
+				this.bootstrapWriteHandle == null ? null : this.bootstrapWriteHandle.get();
+			if (handle != null) {
+				IOUtils.closeQuietly(handle::close);
+			}
+			IOUtils.closeQuietly(this.observableOutputKeeper::close, this.offHeapMemoryManager::close);
+		} finally {
+			if (interrupted) {
+				Thread.currentThread().interrupt();
+			}
+		}
+	}
+
+	/**
+	 * Opens the storage of a collection that has just been compacted and registers it, unless this service has been
+	 * closed meanwhile.
+	 *
+	 * A compaction runs inside a collection write, and the termination of a warming-up catalog does not wait for the
+	 * collection writes of a flush still in progress - so a compaction can finish after {@link #close()} has closed
+	 * and dropped every registered collection storage, and a storage registered then would keep its file handles open
+	 * for the life of the process. The new storage is therefore opened and registered under
+	 * {@link #historyHorizonLock}, which `close()` flips {@link #closed} under: either it is registered before the
+	 * flip and `close()` closes it with the rest, or the flip came first and nothing is opened at all. The refusal
+	 * throws before the caller parks the retirement of the old file, which stays where the published record names
+	 * it; no published record names the compacted file, so a refused compaction leaves only unreferenced bytes.
+	 *
+	 * The storage is opened under the lock rather than opened first and closed when it turns out not to be needed:
+	 * every storage of one file shares that file's output in {@link #observableOutputKeeper}, so closing a second
+	 * storage would close the output of the one already registered, even in the middle of its write. The price is
+	 * that the open, which reads the offset index of the compacted file, delays the version pins and releases of
+	 * sessions once per compaction. It adds no lock order: the constructor takes only locks of the objects it
+	 * creates, and nothing that holds a bin of {@link #entityCollectionPersistenceServices} waits for the lock.
+	 *
+	 * @param compactedReference the file reference of the compacted collection storage
+	 * @param catalogVersion     the catalog version the compaction ran at
+	 * @param compactedHeader    the header the compaction wrote
+	 * @return the registered storage - the one already registered under the same reference, when there is one
+	 * @throws InstanceTerminatedException when this service has been closed meanwhile
+	 */
+	@Nonnull
+	private DefaultEntityCollectionPersistenceService registerCompactedCollection(
+		@Nonnull CollectionFileReference compactedReference,
+		long catalogVersion,
+		@Nonnull EntityCollectionFileHeader compactedHeader
+	) {
+		this.historyHorizonLock.lock();
+		try {
+			if (this.closed) {
+				throw new InstanceTerminatedException("catalog `" + this.catalogName + "` storage");
+			}
+			return this.entityCollectionPersistenceServices.computeIfAbsent(
+				compactedReference,
+				reference -> new DefaultEntityCollectionPersistenceService(
+					catalogVersion,
+					this.catalogName,
+					this.catalogStoragePath,
+					compactedHeader,
+					this.storageSettings,
+					this.offHeapMemoryManager,
+					this.observableOutputKeeper,
+					this.recordTypeRegistry,
+					this.checkpointCoordinator
+				)
 			);
-			this.catalogStoragePartPersistenceService.clear();
+		} finally {
+			this.historyHorizonLock.unlock();
 		}
 	}
 
@@ -4078,7 +4253,7 @@ public class DefaultCatalogPersistenceService
 	public long getOldestRetainedCatalogVersion() {
 		this.historyHorizonLock.lock();
 		try {
-			return getFirstCatalogBootstrap(this.catalogName, this.catalogStoragePath, this.bootstrapStorageSettings)
+			return readFirstCatalogBootstrap()
 				.map(CatalogBootstrap::catalogVersion)
 				.orElseGet(this::getLastCatalogVersion);
 		} finally {
@@ -4312,9 +4487,8 @@ public class DefaultCatalogPersistenceService
 				catalogHeader.lastEntityCollectionPrimaryKey()
 			);
 
-			// the bootstrap keeps being written under the prefix the folder's files already carry - the files are
-			// not renamed, so naming this record after the incoming catalog would address a `<newName>.boot` that
-			// does not exist and leave the real one holding a stale pointer
+			// the files are not renamed, so this service keeps the prefix they already carry and the record lands in
+			// the same bootstrap file, under the name a reload derives from that prefix
 			// Built on the newest record there is, written or deferred - a compaction inside a deferred round bumped
 			// the file index in that record while `bootstrapUsed` still names the file from before it, and a record
 			// built on the older one publishes that stale file index next to the new offset index location. It must
@@ -4323,10 +4497,8 @@ public class DefaultCatalogPersistenceService
 			final CatalogBootstrap deferredBootstrap = this.deferredCheckpointBootstrap;
 			writeCatalogBootstrap(
 				newCatalogVersion,
-				this.storagePrefix,
 				prepareBootstrap(
 					newCatalogVersion,
-					this.storagePrefix,
 					(deferredBootstrap == null ? this.bootstrapUsed : deferredBootstrap).catalogFileIndex(),
 					getNowEpochMillis(),
 					dataStoreMemoryBuffer,
@@ -4341,8 +4513,8 @@ public class DefaultCatalogPersistenceService
 			// the service reopened at the end of `replaceWith` would load the catalog under the name it had before the
 			// rename. Discarding it is right on the merits rather than merely expedient: the record written above
 			// already did what the owed checkpoint was for, since `prepareBootstrap` flushed the offset index and
-			// `writeCatalogBootstrap` forced the pending syncs at its fence - which is also where the time travel size
-			// guard is scheduled, so the history this record reveals is still accounted for and the discard drops a
+			// `writeCatalogBootstrap` forced the pending syncs at its fence - and it scheduled the time travel size
+			// guard after publishing, so the history this record reveals is still accounted for and the discard drops a
 			// duplicate publication rather than the bookkeeping that rides along with it. Skipping `walProcessedUntil`
 			// is harmless: the marker only decides which rotated-out log files may be deleted, so at worst they stay on
 			// disk for longer, and the reopened service seeds its own marker from the version of this record. The
@@ -4376,7 +4548,7 @@ public class DefaultCatalogPersistenceService
 			"A checkpoint is owed but no bootstrap record was prepared for it!"
 		);
 		final long catalogVersion = preparedBootstrap.catalogVersion();
-		this.bootstrapUsed = writeCatalogBootstrap(catalogVersion, this.storagePrefix, preparedBootstrap);
+		this.bootstrapUsed = writeCatalogBootstrap(catalogVersion, preparedBootstrap);
 		this.deferredCheckpointBootstrap = null;
 		final CatalogWriteAheadLog theCatalogWal = this.catalogWal;
 		if (theCatalogWal != null) {
@@ -4389,7 +4561,6 @@ public class DefaultCatalogPersistenceService
 	 * Records a bootstrap in the catalog.
 	 *
 	 * @param catalogVersion        the version of the catalog
-	 * @param storagePrefix        prefix the catalog's files are named with
 	 * @param catalogFileIndex      the index of the catalog file
 	 * @param dataStoreMemoryBuffer the data store memory buffer
 	 * @return the recorded CatalogBootstrap object
@@ -4397,12 +4568,10 @@ public class DefaultCatalogPersistenceService
 	@Nonnull
 	CatalogBootstrap recordBootstrap(
 		long catalogVersion,
-		@Nonnull String storagePrefix,
 		int catalogFileIndex,
 		@Nullable DataStoreMemoryBuffer dataStoreMemoryBuffer
 	) {
-		return recordBootstrap(
-			catalogVersion, storagePrefix, catalogFileIndex, getNowEpochMillis(), dataStoreMemoryBuffer);
+		return recordBootstrap(catalogVersion, catalogFileIndex, getNowEpochMillis(), dataStoreMemoryBuffer);
 	}
 
 	/**
@@ -4413,7 +4582,6 @@ public class DefaultCatalogPersistenceService
 	 * lives in the former, so it has to run on the thread that wrote the storage parts being pointed at.
 	 *
 	 * @param catalogVersion        the version of the catalog
-	 * @param storagePrefix        prefix the catalog's files are named with
 	 * @param catalogFileIndex      the index of the catalog file
 	 * @param timestamp             the timestamp of the boot record
 	 * @param dataStoreMemoryBuffer the data store memory buffer
@@ -4422,16 +4590,13 @@ public class DefaultCatalogPersistenceService
 	@Nonnull
 	CatalogBootstrap recordBootstrap(
 		long catalogVersion,
-		@Nonnull String storagePrefix,
 		int catalogFileIndex,
 		long timestamp,
 		@Nullable DataStoreMemoryBuffer dataStoreMemoryBuffer
 	) {
 		return writeCatalogBootstrap(
 			catalogVersion,
-			storagePrefix,
-			prepareBootstrap(
-				catalogVersion, storagePrefix, catalogFileIndex, timestamp, dataStoreMemoryBuffer)
+			prepareBootstrap(catalogVersion, catalogFileIndex, timestamp, dataStoreMemoryBuffer)
 		);
 	}
 
@@ -4444,8 +4609,11 @@ public class DefaultCatalogPersistenceService
 	 * while a round is midway through writing `V+1` fails that assertion - and would otherwise have produced a record
 	 * naming `V` while addressing `V+1`. Deferring the *write* of the record is safe; deferring this is not.
 	 *
+	 * The compacted file and the file it retires are named with {@link #storagePrefix}, because that is the name a
+	 * reload derives from the file index in the record. The catalog name would do only until a rename or replace
+	 * parts it from the prefix - after that, a record whose compaction went by the name is unloadable.
+	 *
 	 * @param catalogVersion        the version of the catalog
-	 * @param storagePrefix        prefix the catalog's files are named with
 	 * @param catalogFileIndex      the index of the catalog file to build upon
 	 * @param timestamp             the timestamp of the boot record
 	 * @param dataStoreMemoryBuffer the data store memory buffer
@@ -4454,27 +4622,30 @@ public class DefaultCatalogPersistenceService
 	@Nonnull
 	private CatalogBootstrap prepareBootstrap(
 		long catalogVersion,
-		@Nonnull String storagePrefix,
 		int catalogFileIndex,
 		long timestamp,
 		@Nullable DataStoreMemoryBuffer dataStoreMemoryBuffer
 	) {
-		return prepareBootstrap(
-			catalogVersion, storagePrefix, catalogFileIndex, timestamp, dataStoreMemoryBuffer, true);
+		return prepareBootstrap(catalogVersion, catalogFileIndex, timestamp, dataStoreMemoryBuffer, true);
 	}
 
 	/**
 	 * Builds the bootstrap record, optionally forbidding the compaction of the catalog data file.
 	 *
-	 * @param allowCompaction `false` for a record written at an already flushed version that moves no data, such as
-	 *                        a catalog relabel: compaction registers a new offset index service under the version,
-	 *                        which is already taken there
-	 * @see #prepareBootstrap(long, String, int, long, DataStoreMemoryBuffer)
+	 * @param catalogVersion        the version the record describes; the catalog offset index is flushed up to it
+	 * @param catalogFileIndex      the index of the catalog data file to build upon - the one a compaction replaces
+	 * @param timestamp             the time the record is stamped with, in epoch milliseconds
+	 * @param dataStoreMemoryBuffer the buffer of the session the record is built for, or `null` when none takes part;
+	 *                              a warm-up buffer is pointed at the compacted file when a compaction happens
+	 * @param allowCompaction       `false` for a record written at an already flushed version that moves no data,
+	 *                              such as a catalog relabel: compaction registers a new offset index service under
+	 *                              the version, which is already taken there
+	 * @return the bootstrap record, not yet written to the bootstrap file
+	 * @see #prepareBootstrap(long, int, long, DataStoreMemoryBuffer)
 	 */
 	@Nonnull
 	private CatalogBootstrap prepareBootstrap(
 		long catalogVersion,
-		@Nonnull String storagePrefix,
 		int catalogFileIndex,
 		long timestamp,
 		@Nullable DataStoreMemoryBuffer dataStoreMemoryBuffer,
@@ -4505,7 +4676,7 @@ public class DefaultCatalogPersistenceService
 			);
 
 			final int newCatalogFileIndex = catalogFileIndex + 1;
-			final String compactedFileName = getCatalogDataStoreFileName(storagePrefix, newCatalogFileIndex);
+			final String compactedFileName = getCatalogDataStoreFileName(this.storagePrefix, newCatalogFileIndex);
 			final OffsetIndexDescriptor compactedDescriptor;
 			try (
 				final FileOutputStream compactedFileStream = new FileOutputStream(
@@ -4577,7 +4748,7 @@ public class DefaultCatalogPersistenceService
 
 				retireDataFile(
 					catalogVersion,
-					this.catalogStoragePath.resolve(getCatalogDataStoreFileName(storagePrefix, catalogFileIndex)),
+					this.catalogStoragePath.resolve(getCatalogDataStoreFileName(this.storagePrefix, catalogFileIndex)),
 					() -> removeCatalogPersistenceServiceForVersion(currentVersion)
 				);
 
@@ -4615,11 +4786,10 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Hands a data file over to {@link ObsoleteFileMaintainer} and schedules the time travel size guard.
+	 * Parks a data file's handover to {@link ObsoleteFileMaintainer} until its replacement is published.
 	 *
-	 * With time travel enabled the maintainer runs the removal lambda but skips the `delete()`, and that skipped delete
-	 * is the entire disk cost of the feature - which makes these call sites the only events that grow retained history
-	 * and therefore the only ones the guard needs to be driven by. No polling is needed.
+	 * With time travel enabled the maintainer runs the removal lambda and keeps the file as history. The
+	 * bootstrap publication schedules the size guard after handing over all eligible retirements.
 	 *
 	 * @param catalogVersion the last catalog version that may still use the file
 	 * @param path           path of the file being retired
@@ -4630,7 +4800,8 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Parks the retirement of a data file until the record superseding it is published.
+	 * Parks the retirement of a data file until the record superseding it is published. The action hands the
+	 * file to the maintainer when {@link #releaseUnpublishedRetirements(long)} runs it.
 	 *
 	 * @param catalogVersion       version of the round that supersedes the file; the retirement is released by the
 	 *                             first record at or above it
@@ -4653,10 +4824,9 @@ public class DefaultCatalogPersistenceService
 			new ParkedRetirement(
 				catalogVersion,
 				lastVersionUsingFile,
-				handedOverVersion -> {
-					this.obsoleteFileMaintainer.removeFileWhenNotUsed(handedOverVersion, path, removalLambda);
-					scheduleTimeTravelSizeGuard();
-				}
+				path,
+				handedOverVersion ->
+					this.obsoleteFileMaintainer.removeFileWhenNotUsed(handedOverVersion, path, removalLambda)
 			)
 		);
 	}
@@ -4668,6 +4838,14 @@ public class DefaultCatalogPersistenceService
 	 * pointer chain names the file that replaced it, so nothing a reload follows can reach the retired one. A round
 	 * that failed before publishing simply leaves its entries parked for the next successful one - the files it
 	 * wrote are unreferenced dead space until then, which costs disk and never correctness.
+	 *
+	 * **A runtime failure of a handover is never thrown.** The record is already durable, so a failure escaping here
+	 * would make its caller skip the bookkeeping that settles the publication: the service would keep reporting the
+	 * version before it, the checkpoint it settled would stay owed and be written again, and a ticker would record
+	 * checkpointing as broken. A handover failing with a `RuntimeException` is logged, and the release continues with
+	 * the next entry; an `Error` still propagates.
+	 *
+	 * @param publishedCatalogVersion the version of the durable bootstrap record
 	 */
 	private void releaseUnpublishedRetirements(long publishedCatalogVersion) {
 		ParkedRetirement retirement;
@@ -4678,18 +4856,76 @@ public class DefaultCatalogPersistenceService
 			// the maintainer keeps its list ordered by version, so a file that could be released a version earlier
 			// than the one handed over before it waits for that one instead - never the other way round
 			this.lastHandedOverVersion = Math.max(this.lastHandedOverVersion, retirement.lastVersionUsingFile());
-			retirement.action().accept(this.lastHandedOverVersion);
+			try {
+				retirement.action().accept(this.lastHandedOverVersion);
+			} catch (RuntimeException ex) {
+				// Polled before the action runs, and deliberately not put back: the handover is not idempotent - the
+				// maintainer registers the file before it schedules its purge, so a retry would hand the file over
+				// twice - and an entry that keeps failing at the head would hold back every retirement behind it.
+				// What the failure leaves depends on where it struck: an entry the maintainer already registered may
+				// still be purged normally, an eager removal lambda may have run only in part, and an entry never
+				// registered may leave its file on disk. Older retained records may still name the file.
+				// `purgeAllObsoleteFiles`, which runs when the catalog is loaded, or the size guard's sweep in
+				// `ObsoleteFileMaintainer#reclaimUnreachableFiles` may reclaim it later, but nothing guarantees it -
+				// with time travel off, a dropped collection's file survives the load.
+				log.error(
+					"Failed to hand the data file `{}` of catalog `{}`, retired by the round of version {}, over for " +
+						"removal; the bootstrap record of version {} that supersedes it stands, but the file may be " +
+						"left on disk.",
+					retirement.path(), this.catalogName, retirement.roundVersion(), publishedCatalogVersion, ex
+				);
+			}
 		}
 	}
 
 	/**
-	 * Schedules the time travel size guard, unless it cannot bind at all (time travel off, or no limit configured).
+	 * Syncs the catalog folder if a rewrite of the bootstrap file still owes that sync, and clears the debt once the
+	 * sync succeeds. Must be called under {@link #bootstrapWriteLock}.
+	 *
+	 * @throws UnexpectedIOException when the folder cannot be synced - the debt then stays recorded
+	 */
+	private void syncCatalogFolderIfOwed() {
+		if (this.catalogFolderSyncOwed) {
+			FileUtils.syncDirectory(this.catalogStoragePath);
+			this.catalogFolderSyncOwed = false;
+		}
+	}
+
+	/**
+	 * Settles an owed folder sync before a confirm phase, logging a failure instead of throwing it. Must be called
+	 * under {@link #bootstrapWriteLock}.
+	 *
+	 * The failure is logged at error level on every attempt, because each one means another publication whose
+	 * superseded files this service does not release - harmless for the data, but they accumulate until the folder can
+	 * be synced.
+	 *
+	 * @return true when no folder sync is owed any more and the confirm phase may delete, false when it must not
+	 */
+	private boolean trySyncCatalogFolderIfOwed() {
+		try {
+			syncCatalogFolderIfOwed();
+			return true;
+		} catch (UnexpectedIOException e) {
+			log.error(
+				"Catalog `{}`: the folder `{}` could not be synced after its bootstrap file was replaced, so the " +
+					"replacement may not survive a power loss. This service releases no superseded data file until " +
+					"a sync of the folder succeeds.",
+				this.catalogName, this.catalogStoragePath, e
+			);
+			return false;
+		}
+	}
+
+	/**
+	 * Schedules the size guard when time travel is enabled, including with an unlimited budget.
+	 * Callers must leave {@link #bootstrapWriteLock} released because an inline run takes
+	 * {@link #historyHorizonLock}.
 	 */
 	private void scheduleTimeTravelSizeGuard() {
 		final DelayedAsyncTask theGuardTask = this.timeTravelSizeGuardTask;
 		// `close()` closes the guard task but leaves the field set, and scheduling a closed task throws. `trySchedule`
 		// is what keeps a late arrival - a task cancelled after its catalog went away - from throwing out of a
-		// tear-down path that has no business failing, or out of the commit thread retiring a data file. Reading a
+		// tear-down path that has no business failing, or out of the thread publishing a bootstrap record. Reading a
 		// `closed` flag here and then calling `schedule()` would not do it: the close can land between the two
 		if (theGuardTask != null) {
 			theGuardTask.trySchedule();
@@ -4699,7 +4935,9 @@ public class DefaultCatalogPersistenceService
 	/**
 	 * Takes a hold on the catalog folder for a consumer that reads it **by listing the directory** rather than by
 	 * following a bootstrap record - today that is a full backup, and a point-in-time backup taken during warm-up.
-	 * While the returned lease is open no file is removed from the folder.
+	 * Acquiring the hold waits for an active maintainer deletion pass to finish. While the lease is open, the
+	 * maintainer defers eager warm-up deletions, retired-file purges and sweeps of unreachable data files.
+	 * WAL removal, staged bootstrap replacement and shutdown cleanup proceed independently of the hold.
 	 *
 	 * A version pin cannot stand in for this. The reclamation that removes unreachable files is keyed on
 	 * *reachability*, and a folder walker reads files that no retained record reaches - so no value of the retention
@@ -4759,10 +4997,10 @@ public class DefaultCatalogPersistenceService
 	 *
 	 * Rotation announces the horizon its deletions imply exactly once and then forgets it - it deletes the files
 	 * *before* deriving the floor from them, so nothing can regenerate the announcement afterwards. A request refused
-	 * by a backup's pin is parked in {@link #pendingHistoryHorizonRequest} to be retried on release, and that park is
-	 * in memory only: a shutdown or a crash in between drops it, and everything below it stays retained for the life
-	 * of the catalog although no reader could reach it through replay. On an idle catalog with an unlimited budget
-	 * nothing else ever revisits the question.
+	 * by a backup's pin, or left undone by a failed trim or purge, is parked in {@link #pendingHistoryHorizonRequest}
+	 * to be retried on the next retention-state change, and that park is in memory only: a shutdown or a crash in
+	 * between drops it, and everything below it stays retained for the life of the catalog although no reader could
+	 * reach it through replay. On an idle catalog with an unlimited budget nothing else ever revisits the question.
 	 *
 	 * Deriving the same floor from the files that are actually on disk makes the announcement recoverable rather than
 	 * one-shot, and covers the crash case that no amount of orderly shutdown draining can. The value is identical to
@@ -4791,10 +5029,11 @@ public class DefaultCatalogPersistenceService
 	 *
 	 * It exists because the two things that have to happen are easy to wire to only one of those events. Draining the
 	 * owed request matters most for the write-ahead log driver: {@link AbstractMutationLog#removeWalFiles()} deletes
-	 * its files *before* reporting the floor they imply and then forgets them, so a request the floor refused is never
-	 * made again by anyone, and the bootstrap records pointing at those deleted log files would be retained for the
-	 * rest of the catalog's life. The budget driver needs no such thing - it re-derives its horizon on every run - but
-	 * it does need waking, because a floor that just dropped may have been the only reason it deferred.
+	 * its files *before* reporting the floor they imply and then forgets them, so a request the floor refused or a
+	 * failed trim or purge left undone is never made again by anyone, and the bootstrap records pointing at those
+	 * deleted log files would be retained for the rest of the catalog's life. The budget driver needs no such thing -
+	 * it re-derives its horizon on every run - but it does need waking, because a floor that just dropped may have
+	 * been the only reason it deferred.
 	 */
 	private void retentionStateChanged() {
 		if (this.closed) {
@@ -4814,10 +5053,10 @@ public class DefaultCatalogPersistenceService
 				// rather than losing the request on the first release that happens not to be the blocking one
 				advanceHistoryHorizon(owedRequest);
 			} catch (RuntimeException ex) {
-				// The debt was taken out of the field *before* the attempt, and `advanceHistoryHorizon` only puts it
-				// back when the retention floor refuses it - a trim that failed on transient I/O would drop it for
-				// good, and nobody ever asks again: the write-ahead log driver deletes its files before reporting the
-				// floor they imply and then forgets them
+				// The debt was taken out of the field *before* the attempt. `advanceHistoryHorizon` puts it back itself
+				// when the retention floor refuses it or its trim or purge fails, but a failure before either step
+				// would drop it for good, and nobody ever asks again: the write-ahead log driver deletes its files
+				// before reporting the floor they imply and then forgets them
 				this.pendingHistoryHorizonRequest.accumulateAndGet(owedRequest, Math::max);
 				// and it must not propagate either. Every caller is a notification - a session closing, a pin being
 				// released, a folder hold being given back - and the session-close path in particular reports the
@@ -4846,8 +5085,11 @@ public class DefaultCatalogPersistenceService
 	 *
 	 * The two steps only make sense together and under one lock: the purge does not take the version as its threshold,
 	 * it re-derives the threshold from the oldest record left in the freshly trimmed bootstrap file.
+	 * A request clamped by the retention floor or left incomplete by a runtime failure in either step is saved
+	 * for retry on the next retention-state change.
 	 *
 	 * @param requestedFirstVersionToBeKept the first catalog version whose history should still be reachable
+	 * @throws RuntimeException when trimming the bootstrap file or purging the obsolete files fails
 	 */
 	void advanceHistoryHorizon(long requestedFirstVersionToBeKept) {
 		if (requestedFirstVersionToBeKept <= this.historyHorizon.get()) {
@@ -4879,8 +5121,13 @@ public class DefaultCatalogPersistenceService
 				// the competing driver may have moved past us while we were waiting for it
 				if (effectiveVersionToBeKept > this.historyHorizon.get()) {
 					// first trim the bootstrap records, then reclaim the files the remaining records cannot reach
-					trimBootstrapFile(effectiveVersionToBeKept);
-					this.walPurgeCallback.purgeFilesUpTo(effectiveVersionToBeKept);
+					try {
+						trimBootstrapFile(effectiveVersionToBeKept);
+						this.walPurgeCallback.purgeFilesUpTo(effectiveVersionToBeKept);
+					} catch (RuntimeException ex) {
+						this.pendingHistoryHorizonRequest.accumulateAndGet(requestedFirstVersionToBeKept, Math::max);
+						throw ex;
+					}
 					// the marker is set only once both steps have succeeded. Setting it first would make a failed trim
 					// permanent: the retry arrives with the same version, the monotonicity check above swallows it,
 					// and the bootstrap file stays untrimmed for the rest of the catalog's life
@@ -4909,7 +5156,9 @@ public class DefaultCatalogPersistenceService
 	 * Creates the task that reclaims unreachable data files and keeps retained history within
 	 * {@link StorageOptions#timeTravelSizeLimitBytes()}, or returns `null` when time travel is switched off entirely.
 	 * Compaction is the only event that grows history - with time travel enabled the compacted-away file is kept
-	 * instead of deleted - so the task is driven by compaction rather than polled.
+	 * instead of deleted - but that file becomes history only once the bootstrap record superseding it is published.
+	 * So the task is not polled: every completed bootstrap publication schedules it, and so do a lowered retention
+	 * floor and the opening of the catalog's storage.
 	 *
 	 * The task binds whenever time travel is on, including when the operator asked for an unlimited budget: the budget
 	 * is only half of what it does. Reclaiming files no retained bootstrap record can reach is a correctness property
@@ -4939,14 +5188,15 @@ public class DefaultCatalogPersistenceService
 
 	/**
 	 * Moves the history horizon up until the retained history fits into
-	 * {@link StorageOptions#timeTravelSizeLimitBytes()}. Runs off the commit thread on the guard task.
+	 * {@link StorageOptions#timeTravelSizeLimitBytes()}. Reclaims unreachable files even with an unlimited
+	 * budget. The scheduler may run the guard task on the submitting thread.
 	 *
 	 * Costs one directory listing (where `File.length()` is a stat, not a read) plus `O(log n)` catalog header reads,
 	 * because the retained size is monotone non-increasing in the horizon - see {@link TimeTravelRetention}.
 	 *
 	 * Package-private so a test can run it synchronously instead of racing the scheduler.
 	 *
-	 * @return always `-1`, the guard is scheduled by compaction and never re-plans itself
+	 * @return always `-1`, the guard never re-plans itself - {@link #createTimeTravelSizeGuardTask} names what does
 	 */
 	long enforceTimeTravelSizeLimit() {
 		// held across the measurement too, not just the advance: the bootstrap file is read record by record here and
@@ -5161,10 +5411,24 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Trims the bootstrap file so that it contains only records starting with the bootstrap record precedes the given
-	 * timestamp and all the records following it.
+	 * Trims the bootstrap file so that it holds only the records of the given catalog version and newer.
 	 *
-	 * @param catalogVersion the first catalog version that should remain in bootstrap file
+	 * The file is rewritten rather than cut in place: the kept records are copied into a file staged next to the
+	 * bootstrap file ({@link #createBootstrapTempWriteHandle()}), synced, and renamed over the published file in one
+	 * atomic step, after which the catalog folder is synced so that the rename itself survives a power loss. Both
+	 * syncs are skipped when `syncWrites` is off, like every other bootstrap write. Until the rename the published
+	 * file stays exactly as it was, so a trim that fails leaves the history untrimmed, never missing.
+	 *
+	 * A folder sync that fails after the rename throws: the trimmed file is already the published one, but the caller
+	 * must not purge the files the dropped records reached while a power loss could still bring them back.
+	 * {@link #advanceHistoryHorizon(long)} saves the failed request for retry on the next retention-state change.
+	 * The sync stays owed ({@link #catalogFolderSyncOwed}) until it succeeds.
+	 *
+	 * @param catalogVersion the first catalog version that should remain in the bootstrap file
+	 * @throws UnexpectedIOException     when the replacement cannot be staged or renamed into place, which leaves the
+	 *                                   published file untouched, or when the catalog folder cannot be synced after
+	 *                                   the rename, which leaves the trimmed file published and the folder sync owed
+	 * @throws GenericEvitaInternalError if acquiring the bootstrap lock is interrupted; the interrupt flag is restored
 	 */
 	void trimBootstrapFile(long catalogVersion) {
 		// create tracking event
@@ -5176,35 +5440,53 @@ public class DefaultCatalogPersistenceService
 
 		try {
 			this.bootstrapWriteLock.lockInterruptibly();
-			final BootstrapWriteOnlyFileHandle originalBootstrapHandle = this.bootstrapWriteHandle.get();
-			final BootstrapWriteOnlyFileHandle newBootstrapHandle = createBootstrapTempWriteHandle(this.storagePrefix);
+			try {
+				final BootstrapWriteOnlyFileHandle originalBootstrapHandle = this.bootstrapWriteHandle.get();
+				final BootstrapWriteOnlyFileHandle newBootstrapHandle = createBootstrapTempWriteHandle();
+				try {
+					// copy the retained bootstrap records to the new file
+					copyAllNecessaryBootstrapRecords(
+						catalogVersion, originalBootstrapHandle.getTargetFile(), newBootstrapHandle
+					);
 
-			// copy all bootstrap records since the timestamp to the new file
-			copyAllNecessaryBootstrapRecords(
-				catalogVersion, originalBootstrapHandle.getTargetFile(), newBootstrapHandle);
-
-			// now close both handles
-			originalBootstrapHandle.close();
-			newBootstrapHandle.close();
-			// try to atomically rewrite original bootstrap file
-			FileUtils.rewriteTargetFileAtomically(
-				newBootstrapHandle.getTargetFile(), originalBootstrapHandle.getTargetFile());
-			// we should be the only writer here, so this should always pass
-			Assert.isPremiseValid(
-				this.bootstrapWriteHandle.compareAndSet(
-					originalBootstrapHandle,
-					createBootstrapWriteOnlyHandle(originalBootstrapHandle)
-				),
-				() -> new GenericEvitaInternalError(
-					"Failed to replace the bootstrap write handle in a critical section!")
-			);
-			// remove the persistence services of every generation that just fell below the retained history
-			final int obsoleteServiceCount = countObsoletePersistenceServices(
-				ArrayUtils.computeInsertPositionOfLongInOrderedArray(
-					catalogVersion, this.catalogPersistenceServiceVersions)
-			);
-			for (int i = 0; i < obsoleteServiceCount; i++) {
-				removeCatalogPersistenceServiceForVersion(this.catalogPersistenceServiceVersions[0]);
+					// now close both handles
+					originalBootstrapHandle.close();
+					newBootstrapHandle.close();
+				} catch (RuntimeException | Error e) {
+					closeStagedBootstrapHandleQuietly(newBootstrapHandle, e);
+					throw e;
+				}
+				// try to atomically rewrite original bootstrap file
+				FileUtils.rewriteTargetFileAtomically(
+					newBootstrapHandle.getTargetFile(), originalBootstrapHandle.getTargetFile()
+				);
+				// we should be the only writer here, so this should always pass
+				Assert.isPremiseValid(
+					this.bootstrapWriteHandle.compareAndSet(
+						originalBootstrapHandle,
+						createBootstrapWriteOnlyHandle(originalBootstrapHandle)
+					),
+					() -> new GenericEvitaInternalError(
+						"Failed to replace the bootstrap write handle in a critical section!")
+				);
+				// the rename is atomic but not yet durable - until the folder is synced, a power loss may bring the
+				// untrimmed file back after the caller has already purged the files only the dropped records
+				// reached. A failed sync throws, so the caller skips that purge; the debt stays recorded for this
+				// service's confirm phases
+				if (this.bootstrapStorageSettings.syncWrites()) {
+					this.catalogFolderSyncOwed = true;
+				}
+				syncCatalogFolderIfOwed();
+				// remove the persistence services of every generation that just fell below the retained history
+				final int obsoleteServiceCount = countObsoletePersistenceServices(
+					ArrayUtils.computeInsertPositionOfLongInOrderedArray(
+						catalogVersion, this.catalogPersistenceServiceVersions)
+				);
+				for (int i = 0; i < obsoleteServiceCount; i++) {
+					removeCatalogPersistenceServiceForVersion(this.catalogPersistenceServiceVersions[0]);
+				}
+			} finally {
+				this.bootstrapWriteLock.unlock();
 			}
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -5214,7 +5496,6 @@ public class DefaultCatalogPersistenceService
 				e
 			);
 		} finally {
-			this.bootstrapWriteLock.unlock();
 			// emit the event
 			event.finish().commit();
 		}
@@ -5376,7 +5657,7 @@ public class DefaultCatalogPersistenceService
 			final PersistentStorageDescriptor flushedDescriptor = storagePartPersistenceService.flush(catalogVersion);
 
 			writeCatalogBootstrap(
-				catalogVersion, this.storagePrefix,
+				catalogVersion,
 				new CatalogBootstrap(
 					catalogVersion,
 					bootstrapUsed.catalogFileIndex(),
@@ -5424,77 +5705,135 @@ public class DefaultCatalogPersistenceService
 
 	/**
 	 * Method stores solely the {@link CatalogBootstrap} record to the catalog bootstrap file. You probably want to use
-	 * more high-level method {@link #recordBootstrap(long, String, int, long, DataStoreMemoryBuffer)} or
+	 * more high-level method {@link #recordBootstrap(long, int, long, DataStoreMemoryBuffer)} or
 	 * {@link #storeHeader(UUID, CatalogState, long, int, TransactionMutation, List, DataStoreMemoryBuffer)} instead.
 	 *
+	 * A record at catalog version zero is not appended: it replaces the whole file, which is how a warming-up catalog
+	 * keeps its bootstrap file at a single record. It is written into a file staged next to the bootstrap file
+	 * ({@link #createBootstrapTempWriteHandle()}), synced, and renamed over the published file in one atomic step.
+	 * The catalog folder is synced right after the rename and before the confirm phase, so that the files the
+	 * previous record named are unlinked only once the record superseding them has reached the device (both syncs
+	 * follow `syncWrites`).
+	 *
+	 * **No runtime failure is thrown once the publication completes.** A failure of the fence, the write or the sync
+	 * of the record propagates unchanged: the record is not durable yet, and the caller must treat the publication as
+	 * failed. So does a version-0 replacement that cannot be renamed into place, which leaves the previously published
+	 * record where it was, and a failure to reopen the write handle after the replacement, although the record is
+	 * then in place. Once the publication completes, the caller's bookkeeping - the version it reports, the checkpoint
+	 * debt it settles - has to follow the record on disk, so the work that remains logs its failure instead of
+	 * throwing it: the folder sync its `UnexpectedIOException`, and the retirement handover in
+	 * {@link #releaseUnpublishedRetirements(long)} and the size guard scheduling any `RuntimeException`. An `Error`
+	 * still propagates.
+	 *
+	 * A folder sync that fails after the rename does not fail this method: the rename has already published the
+	 * record, so throwing would refuse nothing and only make the callers skip their own bookkeeping - in warm-up, a
+	 * flush that throws gets its catalog deactivated. The failure is logged, the sync stays owed
+	 * ({@link #catalogFolderSyncOwed}), and what is withheld is this service's deletion only: this and every later
+	 * confirm phase of this service keep the retirements parked until a retried sync succeeds.
+	 * The success log is emitted after publication and its confirm phase finish.
+	 *
+	 * Once the publication completes, the time travel size guard is scheduled after {@link #bootstrapWriteLock} is
+	 * released: an inline executor runs the guard on the calling thread, and the guard takes
+	 * {@link #historyHorizonLock}, which {@link #advanceHistoryHorizon(long)} holds while it waits for the bootstrap
+	 * lock. A publication that fails before it completes releases no retirement and schedules no guard; the
+	 * retirements stay parked for the next publication that succeeds.
+	 *
 	 * @param catalogVersion  the version of the catalog
-	 * @param storagePrefix  prefix the catalog's files are named with
 	 * @param bootstrapRecord the bootstrap record to store
 	 * @return the stored CatalogBootstrap object
+	 * @throws GenericEvitaInternalError if acquiring the bootstrap write lock is interrupted
 	 */
 	@Nonnull
 	private CatalogBootstrap writeCatalogBootstrap(
 		long catalogVersion,
-		@Nonnull String storagePrefix,
 		@Nonnull CatalogBootstrap bootstrapRecord
 	) {
 		final Kryo kryo = this.walKryoPool.obtain();
 		try {
 			this.bootstrapWriteLock.lockInterruptibly();
-			// THE FENCE. A bootstrap record is a pointer into the data files, and it must never become durable
-			// before the bytes it addresses have. Forcing here rather than at the call sites makes that structural:
-			// every writer of a bootstrap record - trunk round, compaction, go-live, rename, restore - is covered,
-			// including ones added later that would never think to ask.
-			if (this.checkpointCoordinator != null) {
-				this.checkpointCoordinator.forcePendingSyncs();
-			}
-			final BootstrapWriteOnlyFileHandle originalBootstrapHandle = this.bootstrapWriteHandle.get();
-			final BootstrapWriteOnlyFileHandle bootstrapHandle = getOrCreateNewBootstrapTempWriteHandle(
-				catalogVersion, storagePrefix, originalBootstrapHandle
-			);
-
-			// append to the existing file (we will compact it when the WAL files are purged)
-			bootstrapHandle.checkAndExecuteAndSync(
-				"store bootstrap record",
-				() -> {
-				},
-				output -> serializeBootstrapRecord(output, bootstrapRecord).payload(),
-				(output, catalogBootstrap) -> catalogBootstrap
-			);
-
-			// replace the original handle with new one
-			if (bootstrapHandle != originalBootstrapHandle) {
-				originalBootstrapHandle.close();
-				bootstrapHandle.close();
-				// try to atomically rewrite original bootstrap file
-				FileUtils.rewriteTargetFileAtomically(
-					bootstrapHandle.getTargetFile(), originalBootstrapHandle.getTargetFile());
-				// we should be the only writer here, so this should always pass
-				Assert.isPremiseValid(
-					this.bootstrapWriteHandle.compareAndSet(
-						originalBootstrapHandle,
-						createBootstrapWriteOnlyHandle(originalBootstrapHandle)
-					),
-					() -> new GenericEvitaInternalError(
-						"Failed to replace the bootstrap write handle in a critical section!")
+			boolean published = false;
+			try {
+				// THE FENCE. A bootstrap record is a pointer into the data files, and it must never become durable
+				// before the bytes it addresses have. Forcing here rather than at the call sites makes that structural:
+				// every writer of a bootstrap record - trunk round, compaction, go-live, rename, restore - is covered,
+				// including ones added later that would never think to ask.
+				if (this.checkpointCoordinator != null) {
+					this.checkpointCoordinator.forcePendingSyncs();
+				}
+				final BootstrapWriteOnlyFileHandle originalBootstrapHandle = this.bootstrapWriteHandle.get();
+				final BootstrapWriteOnlyFileHandle bootstrapHandle = getOrCreateNewBootstrapTempWriteHandle(
+					catalogVersion, originalBootstrapHandle
 				);
+				final boolean staged = bootstrapHandle != originalBootstrapHandle;
+				try {
+					// append to the existing file (we will compact it when the WAL files are purged)
+					bootstrapHandle.checkAndExecuteAndSync(
+						"store bootstrap record",
+						() -> {
+						},
+						output -> serializeBootstrapRecord(output, bootstrapRecord).payload(),
+						(output, catalogBootstrap) -> catalogBootstrap
+					);
+					if (staged) {
+						originalBootstrapHandle.close();
+						bootstrapHandle.close();
+					}
+				} catch (RuntimeException | Error e) {
+					// only a staged handle is this method's own to close: on the append path the handle is the live
+					// writer, and it stays exactly as it was
+					if (staged) {
+						closeStagedBootstrapHandleQuietly(bootstrapHandle, e);
+					}
+					throw e;
+				}
+
+				// replace the original handle with new one
+				if (staged) {
+					// try to atomically rewrite original bootstrap file
+					FileUtils.rewriteTargetFileAtomically(
+						bootstrapHandle.getTargetFile(), originalBootstrapHandle.getTargetFile()
+					);
+					// we should be the only writer here, so this should always pass
+					Assert.isPremiseValid(
+						this.bootstrapWriteHandle.compareAndSet(
+							originalBootstrapHandle,
+							createBootstrapWriteOnlyHandle(originalBootstrapHandle)
+						),
+						() -> new GenericEvitaInternalError(
+							"Failed to replace the bootstrap write handle in a critical section!")
+					);
+					// the rename is atomic but not yet durable - until the folder is synced, a power loss may bring
+					// the previous file back, and nothing below may unlink what that file still names
+					if (this.bootstrapStorageSettings.syncWrites()) {
+						this.catalogFolderSyncOwed = true;
+					}
+				}
+
+				published = true;
+				// Settled once per publication, and before the size guard is scheduled: a guard that runs at once
+				// sweeps the folder on its own, and it must find a rename that has already been made durable
+				// wherever that was possible. A sync owed by an earlier rewrite is retried here as well - an append
+				// lands in the renamed file, so until that rename is durable this service must not release the
+				// files the previous bootstrap file names
+				final boolean supersededFilesMayGo = trySyncCatalogFolderIfOwed();
+
+				// THE CONFIRM PHASE. The record above is durable, so the pointer chain a reload follows now names the
+				// files this round wrote - and only now may the generation they superseded be unlinked. Deleting any
+				// earlier removes a file the previously published record still reaches, which no bootstrap write is
+				// needed to turn into an unloadable catalog. A rewrite whose folder sync is still owed is the
+				// exception to "durable": the previous file may come back, so the retirements stay parked until the
+				// sync succeeds
+				if (supersededFilesMayGo) {
+					releaseUnpublishedRetirements(bootstrapRecord.catalogVersion());
+				}
+			} finally {
+				this.bootstrapWriteLock.unlock();
+				if (published) {
+					// Publication exposes the retired generation to the guard.
+					// An inline guard acquires the history horizon lock, so schedule only after unlocking.
+					scheduleTimeTravelSizeGuardAfterPublication(bootstrapRecord.catalogVersion());
+				}
 			}
-
-			// A retired generation only becomes history once the record that supersedes it is published, and that
-			// publication may be deferred long after the compaction that scheduled the guard from `retireDataFile`.
-			// Until then the newest published record still pins the retired file, so the guard counts it as active
-			// and sees no new history at all. Scheduling here - at the one point every bootstrap record passes
-			// through, deferred checkpoints included - is what makes the budget observe the generation that
-			// scheduling on retirement alone would skip.
-			scheduleTimeTravelSizeGuard();
-
-			// THE CONFIRM PHASE. The record above is durable, so the pointer chain a reload follows now names the
-			// files this round wrote - and only now may the generation they superseded be unlinked. Deleting any
-			// earlier removes a file the previously published record still reaches, which no bootstrap write is
-			// needed to turn into an unloadable catalog.
-			releaseUnpublishedRetirements(bootstrapRecord.catalogVersion());
-
-			return bootstrapRecord;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			throw new GenericEvitaInternalError(
@@ -5503,9 +5842,34 @@ public class DefaultCatalogPersistenceService
 				e
 			);
 		} finally {
-			this.bootstrapWriteLock.unlock();
 			this.walKryoPool.free(kryo);
-			log.debug("Catalog `{}` stored to `{}`.", storagePrefix, this.catalogStoragePath);
+		}
+		log.debug("Catalog `{}` stored to `{}`.", this.storagePrefix, this.catalogStoragePath);
+		return bootstrapRecord;
+	}
+
+	/**
+	 * Schedules the time travel size guard after a bootstrap record was published, logging a runtime failure of the
+	 * submission instead of throwing it: the record is durable, and a failure escaping the publication would make its
+	 * caller skip the bookkeeping that settles it.
+	 *
+	 * Logging gives up nothing that could still run. {@link Scheduler} refuses a submission only once its executor is
+	 * shut down, and a shut-down executor accepts no new work - so the planned tick a refusal leaves set on the task,
+	 * which keeps later submissions from reaching the scheduler, holds back nothing. A guard that an inline executor
+	 * runs on this thread and that fails has already reset its planned tick in the `finally` of
+	 * `DelayedAsyncTask#runTask`, so the task stays schedulable.
+	 *
+	 * @param publishedCatalogVersion the version of the bootstrap record just published
+	 */
+	private void scheduleTimeTravelSizeGuardAfterPublication(long publishedCatalogVersion) {
+		try {
+			scheduleTimeTravelSizeGuard();
+		} catch (RuntimeException ex) {
+			log.error(
+				"Failed to schedule the time travel size guard of catalog `{}` after publishing version {}; the " +
+					"publication stands.",
+				this.catalogName, publishedCatalogVersion, ex
+			);
 		}
 	}
 
@@ -5519,11 +5883,13 @@ public class DefaultCatalogPersistenceService
 	 * it is driven by {@link io.evitadb.api.requestResponse.schema.mutation.engine.UpgradeCatalogFormatMutation}
 	 * through the engine WAL. This method therefore throws {@link CatalogRequiresUpgradeException} on a v4 catalog
 	 * unless {@code allowInlineV4ToV5Upgrade} explicitly permits the inline upgrade (used only by the mutation
-	 * operator's work phase via {@link #runStorageProtocolUpgrade}). The v5→v6 and v6→v7 migrations run inline
+	 * operator's work phase via {@link #runStorageProtocolUpgrade}). The v5→v6 and v6→v9 migrations run inline
 	 * again.
 	 *
 	 * **Refusals:** a header of any protocol no migration starts from is refused as unknown - without the refusal the
-	 * loop would read the same header again and again.
+	 * loop would read the same header again and again. A header of protocol 7 or 8 - development formats of 2026.3,
+	 * which this version neither reads nor upgrades - is refused before any migration step runs or anything is
+	 * written.
 	 *
 	 * **Ownership:** every storage part service this method opens is its own until it returns one - none of them is in
 	 * the constructor's service map yet, so the constructor's cleanup cannot reach them. A failure of any kind - a
@@ -5539,7 +5905,8 @@ public class DefaultCatalogPersistenceService
 	 *                                      inline; when {@code false} (default for normal loads) it
 	 *                                      throws {@link CatalogRequiresUpgradeException}
 	 * @return the storage part persistence service
-	 * @throws ObsoleteStorageProtocolException if the storage protocol version is not compatible with the current one
+	 * @throws ObsoleteStorageProtocolException if the storage protocol is one no migration starts from, or the
+	 *                                          development protocol 7 or 8
 	 * @throws CatalogRequiresUpgradeException  when the catalog is on v4 and inline v4→v5 is not permitted
 	 */
 	@Nonnull
@@ -5585,7 +5952,8 @@ public class DefaultCatalogPersistenceService
 	 * @param catalogVersion           the version of the catalog
 	 * @param allowInlineV4ToV5Upgrade TRUE to run the v4→v5 WAL rewrite inline
 	 * @return the storage part persistence service of the catalog at the current protocol
-	 * @throws ObsoleteStorageProtocolException if the storage protocol version is not compatible with the current one
+	 * @throws ObsoleteStorageProtocolException if the storage protocol is one no migration starts from, or the
+	 *                                          development protocol 7 or 8
 	 * @throws CatalogRequiresUpgradeException  when the catalog is on v4 and inline v4→v5 is not permitted
 	 */
 	@Nonnull
@@ -5597,6 +5965,14 @@ public class DefaultCatalogPersistenceService
 		CatalogOffsetIndexStoragePartPersistenceService storagePartPersistenceService = openService.get();
 		CatalogHeader<LogFileRecordReference, CollectionFileReference> catalogHeader = storagePartPersistenceService.getCatalogHeader(
 			catalogVersion);
+		if (catalogHeader.storageProtocolVersion() == 7 || catalogHeader.storageProtocolVersion() == 8) {
+			throw new ObsoleteStorageProtocolException(
+				"Catalog `" + catalogHeader.catalogName() + "` carries storage protocol " +
+					catalogHeader.storageProtocolVersion() + ", written by a development build of 2026.3; " +
+					"recreate it. This development format is neither read nor upgraded.",
+				"Catalog `" + catalogHeader.catalogName() + "` uses an unsupported development storage format."
+			);
+		}
 		if (catalogHeader.storageProtocolVersion() == STORAGE_PROTOCOL_VERSION) {
 			return storagePartPersistenceService;
 		} else {
@@ -5669,7 +6045,7 @@ public class DefaultCatalogPersistenceService
 						newCatalogHeader -> updateStorageProtocolInCatalogHeader(newCatalogHeader, currentService, 6)
 					);
 				} else if (catalogStorageProtocolVersion == 6) {
-					Migration_2026_3.upgradeFromStorageProtocolVersion_6_to_7(
+					Migration_2026_3.upgradeFromStorageProtocolVersion_6_to_9(
 						catalogHeader,
 						currentService,
 						this::createEntityCollectionPersistenceService,
@@ -5769,7 +6145,6 @@ public class DefaultCatalogPersistenceService
 		final OffsetIndexDescriptor flushedDescriptor = storagePartPersistenceService.flush(catalogHeader.version());
 		this.bootstrapUsed = writeCatalogBootstrap(
 			catalogHeader.version(),
-			this.storagePrefix,
 			new CatalogBootstrap(
 				catalogHeader.version(),
 				this.bootstrapUsed.catalogFileIndex(),
@@ -5796,7 +6171,9 @@ public class DefaultCatalogPersistenceService
 
 	/**
 	 * Copy all necessary bootstrap records to the target bootstrap file from the input file starting from the given
-	 * timestamp.
+	 * timestamp. The copied records are synced (when `syncWrites` is on) before the method returns, because the
+	 * caller renames the target over the published bootstrap file next - and a rename of an unsynced file can surface
+	 * as an empty bootstrap file after a power loss.
 	 *
 	 * @param sinceCatalogVersion   The catalog version from which the records should be copied (including).
 	 * @param fromFile              The input file containing the bootstrap records.
@@ -5815,7 +6192,7 @@ public class DefaultCatalogPersistenceService
 				fromFile, this.bootstrapStorageSettings, this.bootstrapStorageSettings
 			)
 		) {
-			targetBootstrapHandle.checkAndExecute(
+			targetBootstrapHandle.checkAndExecuteAndSync(
 				"copy bootstrap record",
 				() -> {
 				},
@@ -5834,7 +6211,6 @@ public class DefaultCatalogPersistenceService
 							serializeBootstrapRecord(output, bootstrapRecord);
 						}
 					}
-					return null;
 				}
 			);
 		} catch (Exception e) {
@@ -5847,23 +6223,22 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Retrieves or creates a new write handle for catalog persistence. If the catalog version is 0,
-	 * a new file handle is created and returned. Otherwise, the original bootstrap handle is returned.
+	 * Returns the handle a bootstrap record of the given catalog version is written through. A record at version 0
+	 * replaces the whole file, so it gets a fresh staged file ({@link #createBootstrapTempWriteHandle()}) that is
+	 * renamed over the published one afterwards; any other record is appended through the original handle.
 	 *
 	 * @param catalogVersion          The version of the catalog.
-	 * @param storagePrefix          prefix the catalog's files are named with
 	 * @param originalBootstrapHandle The original bootstrap handle.
 	 * @return The write handle for catalog persistence.
-	 * @throws UnexpectedIOException If an error occurs while creating the temporary bootstrap file.
+	 * @throws UnexpectedIOException If an error occurs while creating the staged bootstrap file.
 	 */
 	@Nonnull
 	private BootstrapWriteOnlyFileHandle getOrCreateNewBootstrapTempWriteHandle(
 		long catalogVersion,
-		@Nonnull String storagePrefix,
 		@Nonnull BootstrapWriteOnlyFileHandle originalBootstrapHandle
 	) {
 		if (catalogVersion == 0) {
-			return createBootstrapTempWriteHandle(storagePrefix);
+			return createBootstrapTempWriteHandle();
 		} else {
 			return originalBootstrapHandle;
 		}
@@ -5889,30 +6264,75 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
-	 * Creates a new temporary file handle for writing bootstrap data.
+	 * Creates the write handle of the file a rewrite of the bootstrap file is staged in: the name of the bootstrap
+	 * file followed by `.tmp`, in the catalog folder.
 	 *
-	 * @param storagePrefix prefix the catalog's files are named with
-	 * @return a WriteOnlyFileHandle object representing the new temporary file
-	 * @throws UnexpectedIOException if an error occurs while creating the temporary file
+	 * The file lives next to the bootstrap file it is going to replace, so that the replacement
+	 * ({@link FileUtils#rewriteTargetFileAtomically(Path, Path)}) is a rename within one directory, which a file system
+	 * performs atomically. Staged anywhere else - in `java.io.tmpdir`, say - it would sit on another file store
+	 * whenever the storage directory is mounted on its own, as in the documented Docker deployment, and no atomic
+	 * replacement would exist: the only move left deletes the published file and copies the new one over it.
+	 *
+	 * A file already under that name is the leftover of a rewrite that died before its rename, and it is deleted
+	 * first: the handle appends, and the new records must start at the beginning of the file. Every rewrite runs
+	 * under {@link #bootstrapWriteLock}, so no other rewrite of this service can be using the name meanwhile.
+	 *
+	 * @return the write handle of the empty staged file
+	 * @throws UnexpectedIOException if a leftover cannot be deleted or the staged file cannot be created
 	 */
 	@Nonnull
-	private BootstrapWriteOnlyFileHandle createBootstrapTempWriteHandle(@Nonnull String storagePrefix) {
+	private BootstrapWriteOnlyFileHandle createBootstrapTempWriteHandle() {
+		final Path stagedFile = this.catalogStoragePath.resolve(getCatalogBootstrapTempFileName(this.storagePrefix));
+		FileUtils.deleteFileIfExists(stagedFile);
+		return new BootstrapWriteOnlyFileHandle(
+			stagedFile,
+			this.bootstrapStorageSettings.outputBufferSize(),
+			this.bootstrapStorageSettings.syncWrites(),
+			this.bootstrapStorageSettings.lockTimeoutSeconds(),
+			this.bootstrapStorageSettings
+		);
+	}
+
+	/**
+	 * Closes the handle of a staged bootstrap rewrite that failed before its rename, keeping the failure that stopped
+	 * it as the one the caller sees.
+	 *
+	 * The staged file has one fixed name, so a handle left open behind a failed rewrite is not harmless: wherever an
+	 * open file cannot be deleted, the delete-first of every later rewrite fails against it until the process ends. A
+	 * failure to close is attached to the original failure as suppressed rather than replacing it.
+	 *
+	 * The handle's close waits for its lock interruptibly, and the failure may itself be an interrupt of the staged
+	 * write, which leaves the thread's interrupt flag set. The flag is therefore cleared for the close and restored
+	 * after it, so that an interrupted rewrite still releases its staged file.
+	 *
+	 * @param stagedHandle the handle of the staged file, closed or not
+	 * @param failure      the failure that stopped the rewrite, rethrown by the caller
+	 */
+	private static void closeStagedBootstrapHandleQuietly(
+		@Nonnull BootstrapWriteOnlyFileHandle stagedHandle,
+		@Nonnull Throwable failure
+	) {
+		final boolean interrupted = Thread.interrupted();
 		try {
-			// create new file and replace the former one with it
-			return new BootstrapWriteOnlyFileHandle(
-				Files.createTempFile(CatalogPersistenceService.getCatalogBootstrapFileName(storagePrefix), ".tmp"),
-				this.bootstrapStorageSettings.outputBufferSize(),
-				this.bootstrapStorageSettings.syncWrites(),
-				this.bootstrapStorageSettings.lockTimeoutSeconds(),
-				this.bootstrapStorageSettings
-			);
-		} catch (IOException e) {
-			throw new UnexpectedIOException(
-				"Failed to create temporary bootstrap file for catalog `" + storagePrefix + "`!",
-				"Failed to create temporary bootstrap file!",
-				e
-			);
+			stagedHandle.close();
+		} catch (RuntimeException | Error closeFailure) {
+			failure.addSuppressed(closeFailure);
+		} finally {
+			if (interrupted) {
+				Thread.currentThread().interrupt();
+			}
 		}
+	}
+
+	/**
+	 * Returns the name of the file a rewrite of the bootstrap file is staged in.
+	 *
+	 * @param storagePrefix prefix the catalog's files are named with
+	 * @return the bootstrap file name followed by `.tmp`
+	 */
+	@Nonnull
+	private static String getCatalogBootstrapTempFileName(@Nonnull String storagePrefix) {
+		return storagePrefix + BOOTSTRAP_TEMP_FILE_SUFFIX;
 	}
 
 	/**
@@ -5990,7 +6410,7 @@ public class DefaultCatalogPersistenceService
 		final List<MaterializedVersionBlock> blocks = new ArrayList<>(catalogVersions.length);
 		for (long catalogVersion : catalogVersions) {
 			final CatalogBootstrap[] catalogBootstraps = localizeCatalogBootstrapPair(
-				this.catalogName,
+				this.storagePrefix,
 				this.catalogStoragePath,
 				this.bootstrapStorageSettings,
 				catalogVersion,
@@ -6064,6 +6484,16 @@ public class DefaultCatalogPersistenceService
 	}
 
 	/**
+	 * Reads the first bootstrap record from this service's resolved storage prefix.
+	 *
+	 * @return the first bootstrap record, or an empty optional when no complete record is available
+	 */
+	@Nonnull
+	private Optional<CatalogBootstrap> readFirstCatalogBootstrap() {
+		return readFirstCatalogBootstrap(this.storagePrefix, this.catalogStoragePath, this.bootstrapStorageSettings);
+	}
+
+	/**
 	 * Returns the bootstrap record and catalog header of the oldest catalog version still retained on disk (the first
 	 * record in the bootstrap file). This is the basis for the WAL-rotation purge driven by
 	 * {@link ObsoleteFileMaintainer}: the catalog data file referenced by this bootstrap is the lowest index that is
@@ -6075,7 +6505,7 @@ public class DefaultCatalogPersistenceService
 	 */
 	@Nullable
 	private DataFilesBulkInfo fetchOldestRetainedDataFilesInfo() {
-		return getFirstCatalogBootstrap(this.catalogName, this.catalogStoragePath, this.bootstrapStorageSettings)
+		return readFirstCatalogBootstrap()
 			.map(it -> new DataFilesBulkInfo(it, fetchCatalogHeader(it)))
 			.orElse(null);
 	}
@@ -6133,7 +6563,7 @@ public class DefaultCatalogPersistenceService
 			}
 		} else {
 			catalogBootstraps = localizeCatalogBootstrapPair(
-				this.catalogName,
+				this.storagePrefix,
 				this.catalogStoragePath,
 				this.bootstrapStorageSettings,
 				moment,
@@ -6157,16 +6587,18 @@ public class DefaultCatalogPersistenceService
 	/**
 	 * A data file retirement waiting for the bootstrap record that supersedes the file.
 	 *
-	 * @param roundVersion catalog version of the round that scheduled the retirement; a published record releases the
-	 *                     retirement once it names this version or a newer one
-	 * @param action       hands the file over to the {@link ObsoleteFileMaintainer}, given the last catalog version
-	 *                     that may still read the file at least; the version must not be lower than that of the
-	 *                     retirement handed over before it
+	 * @param roundVersion         catalog version of the round that scheduled the retirement; a published record
+	 *                             releases the retirement once it names this version or a newer one
 	 * @param lastVersionUsingFile the last catalog version that may still read the file
+	 * @param path                 path of the retired file, reported when its handover fails
+	 * @param action               hands the file over to the {@link ObsoleteFileMaintainer}, given the last catalog
+	 *                             version that may still read the file at least; the version must not be lower than
+	 *                             that of the retirement handed over before it
 	 */
 	private record ParkedRetirement(
 		long roundVersion,
 		long lastVersionUsingFile,
+		@Nonnull Path path,
 		@Nonnull LongConsumer action
 	) {}
 

@@ -150,7 +150,6 @@ import static io.evitadb.api.query.order.OrderDirection.ASC;
 import static io.evitadb.api.query.order.OrderDirection.DESC;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TREES;
-import static io.evitadb.api.query.require.QueryTelemetryContent.PLAN;
 import static io.evitadb.api.requestResponse.schema.OrderBehaviour.NULLS_LAST;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.asciiFolding;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.lowercase;
@@ -2313,7 +2312,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 					rankingContext(evita, session, segmentPage(require(queryTelemetry())), null), "telemetry"
 				);
 				assertRankingInactive(
-					rankingContext(evita, session, segmentPage(require(queryTelemetry(PLAN))), null), "telemetry plan"
+					rankingContext(evita, session, segmentPage(require(queryTelemetry(plan()))), null), "telemetry plan"
 				);
 				assertRankingInactive(
 					rankingContext(evita, session, segmentPage(require(page(1, 5))),
