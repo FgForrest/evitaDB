@@ -46,7 +46,6 @@ import io.evitadb.api.statistics.EntityCollectionStatistics;
 import io.evitadb.api.statistics.IndexBrowseCriteria;
 import io.evitadb.api.statistics.IndexBrowseResult;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics;
-import io.evitadb.api.task.ServerTask;
 import io.evitadb.api.task.Task;
 import io.evitadb.api.task.TaskStatus;
 import io.evitadb.api.task.TaskStatus.TaskSimplifiedState;
@@ -56,8 +55,13 @@ import io.evitadb.core.management.FileManagementService;
 import io.evitadb.dataType.ClassifierType;
 import io.evitadb.dataType.PaginatedList;
 import io.evitadb.exception.UnexpectedIOException;
+import io.evitadb.externalApi.api.system.ProbesProvider;
 import io.evitadb.externalApi.api.system.ProbesProvider.ApiState;
+import io.evitadb.externalApi.api.system.ProbesProvider.CatalogRoutingSettlement;
 import io.evitadb.externalApi.api.system.ProbesProvider.Readiness;
+import io.evitadb.externalApi.api.system.management.RestoreUploadService;
+import io.evitadb.externalApi.api.system.management.RestoreUploadService.RestoreUploadChunk;
+import io.evitadb.externalApi.api.system.management.RestoreUploadService.RestoreUploadResult;
 import io.evitadb.externalApi.configuration.AbstractApiOptions;
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
@@ -66,16 +70,14 @@ import io.evitadb.externalApi.grpc.generated.GrpcTaskStatusesResponse.Builder;
 import io.evitadb.externalApi.grpc.requestResponse.CatalogStatisticsConverter;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 import io.evitadb.externalApi.grpc.utils.GrpcOutboundGate;
-import io.evitadb.externalApi.grpc.utils.GrpcTimeoutUtil;
+import io.evitadb.externalApi.utils.RequestTimeoutUtil;
 import io.evitadb.externalApi.http.ExternalApiProvider;
 import io.evitadb.externalApi.http.ExternalApiServer;
 import io.evitadb.externalApi.trace.ExternalApiTracingContextProvider;
 import io.evitadb.externalApi.utils.ExternalApiTracingContext;
-import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceServiceFactory.FileIdCarrier;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassifierUtils;
 import io.evitadb.utils.ClassifierUtils.Keyword;
-import io.evitadb.utils.UUIDUtil;
 import io.grpc.Metadata;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
@@ -104,7 +106,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.toGrpcOffsetDateTime;
@@ -183,6 +184,10 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 	 * Direct reference to {@link EvitaManagement} instance.
 	 */
 	@Nonnull private final EvitaManagement management;
+	/**
+	 * Shared implementation of the chunked restore upload.
+	 */
+	@Nonnull private final RestoreUploadService restoreUploadService;
 
 	/**
 	 * Deletes temporary file if it exists.
@@ -197,18 +202,6 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 				log.error("Failed to delete temporary " + purpose + " file: {}", backupFilePath, e);
 			}
 		}
-	}
-
-	/**
-	 * Creates a predicate to find a restore task based on a specific file ID.
-	 *
-	 * @param theFileId the UUID of the file to match against the file ID carrier within the server task.
-	 * @return a predicate that evaluates true if the server task's file ID matches the provided file ID.
-	 */
-	@Nonnull
-	private static Predicate<ServerTask<?, ?>> createRestoreTaskFindPredicate(@Nonnull UUID theFileId) {
-		return serverTask -> serverTask.getStatus().settings() instanceof FileIdCarrier fileIdCarrier &&
-			fileIdCarrier.fileId().equals(theFileId);
 	}
 
 	/**
@@ -228,11 +221,12 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 		this.evita = evita;
 		this.externalApiServer = externalApiServer;
 		this.management = evita.management();
+		this.restoreUploadService = new RestoreUploadService(evita);
 		this.context = ExternalApiTracingContextProvider.getContext(Metadata.class, headers);
 	}
 
 	/**
-	 * Retrieves the server status.
+	 * Retrieves server status, including readiness of the startup catalog routes.
 	 *
 	 * @param request          the request for server status
 	 * @param responseObserver the observer for receiving the server status response
@@ -244,9 +238,16 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 				final SystemStatus systemStatus = this.management.getSystemStatus();
 
 				final String[] enabledApiEndpoints = this.externalApiServer.getApiOptions().getEnabledApiEndpoints();
-				final Optional<Readiness> readiness = this.externalApiServer.getProbeProviders().stream()
-					.findFirst()
+				final Optional<ProbesProvider> readinessProbe = this.externalApiServer.getProbeProviders()
+					.stream().findFirst();
+				final Optional<Readiness> readiness = readinessProbe
 					.map(it -> it.getReadiness(this.evita, this.externalApiServer, enabledApiEndpoints));
+				final ReadinessState reportedReadiness = readiness.map(Readiness::state).orElse(ReadinessState.UNKNOWN);
+				final boolean routingSettled = readinessProbe
+					.map(it -> it.getCatalogRoutingSettlement(this.evita, this.externalApiServer).settled())
+					.orElse(true);
+				final ReadinessState readinessState =
+					CatalogRoutingSettlement.resolveReadinessState(reportedReadiness, routingSettled);
 
 				final GrpcEvitaServerStatusResponse.Builder responseBuilder = GrpcEvitaServerStatusResponse
 					.newBuilder()
@@ -260,7 +261,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 					.setCatalogsOk(systemStatus.catalogsActive())
 					.setCatalogsActive(systemStatus.catalogsActive())
 					.setCatalogsInactive(systemStatus.catalogsInactive())
-					.setReadiness(toGrpcReadinessState(readiness.map(Readiness::state).orElse(ReadinessState.UNKNOWN)))
+					.setReadiness(toGrpcReadinessState(readinessState))
 					.setReadOnly(this.evita.getConfiguration().server().readOnly());
 
 				this.externalApiServer.getProbeProviders().stream()
@@ -744,102 +745,34 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 	public void restoreCatalogUnary(GrpcRestoreCatalogUnaryRequest request, StreamObserver<GrpcRestoreCatalogUnaryResponse> responseObserver) {
 		executeWithClientContext(
 			() -> {
-				UUID fileId = request.hasFileId() ? toUuid(request.getFileId()) : null;
-				final long totalSizeInBytes = request.getTotalSizeInBytes();
-
-				try {
-					final Path workDirectory = this.evita.getConfiguration().transaction().transactionWorkDirectory();
-					final String catalogNameToRestore = request.getCatalogName();
-					Assert.isPremiseValid(catalogNameToRestore != null, "Catalog name to restore must be provided.");
-
-					final ServerTask<?, ?> restorationTask;
-					final Path backupFilePath;
-					if (fileId == null) {
-						if (!workDirectory.toFile().exists()) {
-							Assert.isTrue(workDirectory.toFile().mkdirs(), "Failed to create work directory for catalog restore.");
+				final ByteString backupFile = request.getBackupFile();
+				final RestoreUploadResult result = this.restoreUploadService.acceptChunk(
+					request.getCatalogName(),
+					request.getTotalSizeInBytes(),
+					request.hasFileId() ? toUuid(request.getFileId()) : null,
+					request.hasOffset() ? request.getOffset().getValue() : null,
+					new RestoreUploadChunk() {
+						@Override
+						public long length() {
+							return backupFile.size();
 						}
 
-						fileId = UUIDUtil.randomUUID();
-						backupFilePath = this.management.fileManagementService().createTempFile(fileId + ".zip");
-						restorationTask = this.management.createRestorationTask(
-							catalogNameToRestore,
-							fileId,
-							backupFilePath,
-							request.getTotalSizeInBytes(),
-							true
-						);
-						// The archive assembled here has no other owner. `createTempFile` deliberately does
-						// not reserve the file (that is `createManagedTempFile`), nothing sweeps the work
-						// directory, and the restore step - which deletes it once it runs, because
-						// `deleteAfterRestore` is set - only runs for an upload that actually completed. An
-						// upload that stops half way would therefore leave an archive the size of a catalog
-						// behind for the lifetime of the process.
-						//
-						// A chunked upload has no half-close to hang that cleanup on, so the task's future
-						// carries it: it completes on every terminal outcome, including the scheduler's purge
-						// of tasks left waiting for a precondition for longer than ten minutes
-						// (`Scheduler#purgeFinishedAndLongWaitingTasks`). That purge is what catches the cases
-						// no protocol-level signal ever reaches us for - a client that was killed, crashed, or
-						// simply lost the network mid-upload.
-						final Path uploadedFilePath = backupFilePath;
-						restorationTask.getFutureResult().whenComplete(
-							(result, exception) -> {
-								if (exception != null) {
-									deleteFileIfExists(uploadedFilePath, "restore");
-								}
-							}
-						);
-						this.management.registerWaitingTask(restorationTask);
-					} else {
-						backupFilePath = this.management.fileManagementService().getTempFile(fileId + ".zip");
-						restorationTask = this.management.getWaitingTask(createRestoreTaskFindPredicate(fileId))
-							.orElseThrow(() -> new UnexpectedIOException("Task not found for file: " + backupFilePath, "Task not found for file id!"));
+						@Override
+						public void writeTo(@Nonnull OutputStream outputStream) throws IOException {
+							backupFile.writeTo(outputStream);
+						}
 					}
-
-					try (final OutputStream outputStream = Files.newOutputStream(backupFilePath, StandardOpenOption.APPEND)) {
-						final ByteString backupFile = request.getBackupFile();
-						backupFile.writeTo(outputStream);
-					}
-
-					final long actualSize = Files.size(backupFilePath);
-
-					// An over-long upload has to be rejected *before* the client is told the chunk was
-					// accepted. Reporting success first and throwing afterwards left the error being written
-					// into an already-completed observer - so the client saw the upload succeed - while the
-					// archive was deleted underneath a task that stayed registered, making the next chunk fail
-					// on `getTempFile`'s existence check instead of on the size that was actually wrong.
-					//
-					// Cancelling the task is what discards the archive: its completion hook owns that file.
-					if (actualSize > totalSizeInBytes) {
-						this.management.cancelTask(restorationTask.getStatus().taskId());
-						throw new UnexpectedIOException(
-							"Backup file size exceeds the expected size.",
-							"Backup file size exceeds the expected size (expected " + totalSizeInBytes +
-								", actual " + actualSize + " Bytes)."
-						);
-					}
-
-					// we've reached the expected size of the file
-					if (actualSize == totalSizeInBytes) {
-						this.management.submitWaitingTask(createRestoreTaskFindPredicate(fileId));
-					}
-
-					responseObserver.onNext(
-						GrpcRestoreCatalogUnaryResponse.newBuilder()
-							.setTask(toGrpcTaskStatus(restorationTask.getStatus()))
-							.setRead(actualSize)
-							.setFileId(toGrpcUuid(fileId))
-							.build()
-					);
-					responseObserver.onCompleted();
-				} catch (IOException e) {
-					throw new UnexpectedIOException(
-						"Failed to store data to the designated file: " + e.getMessage(),
-						"Failed to store data to the designated file.",
-						e
-					);
-				}
+				);
+				responseObserver.onNext(
+					GrpcRestoreCatalogUnaryResponse.newBuilder()
+						.setTask(toGrpcTaskStatus(result.task()))
+						.setRead(result.read())
+						.setFileId(toGrpcUuid(result.fileId()))
+						.build()
+				);
+				responseObserver.onCompleted();
 			},
+			// deliberately not the request executor: a chunk write must not be interrupted by request cancellation
 			this.evita.getTransactionExecutor(),
 			responseObserver,
 			this.context
@@ -1263,7 +1196,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 		 * The call's configured request timeout, captured once at construction - i.e. before the first
 		 * chunk, and therefore before any re-arm has rewritten the stored budget. Re-reading it from the
 		 * context per chunk instead would compound it; see
-		 * {@link GrpcTimeoutUtil#captureRequestTimeoutMillis(ServiceRequestContext)}.
+		 * {@link RequestTimeoutUtil#captureRequestTimeoutMillis(ServiceRequestContext)}.
 		 */
 		private final long configuredRequestTimeoutMillis;
 		private final AtomicLong bytesRead = new AtomicLong(0);
@@ -1298,7 +1231,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 			this.workDirectory = workDirectory;
 			this.management = management;
 			this.uploadExecutor = uploadExecutor;
-			this.configuredRequestTimeoutMillis = GrpcTimeoutUtil.resolveStreamingBudgetMillis(
+			this.configuredRequestTimeoutMillis = RequestTimeoutUtil.resolveStreamingBudgetMillis(
 				serviceContext, streamingRequestTimeoutInMillis
 			);
 		}
@@ -1312,7 +1245,7 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 					openBackupFileIfNeeded();
 					backupFile.writeTo(this.outputStream);
 					this.bytesRead.addAndGet(backupFile.size());
-					GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(
+					RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(
 						this.serviceContext, this.configuredRequestTimeoutMillis
 					);
 					// Only now may the client send the next chunk - raising demand from inside the

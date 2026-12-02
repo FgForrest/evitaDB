@@ -189,6 +189,53 @@ class ConflictRingBufferTest {
 			);
 			assertEquals(new CatalogVersionIndex(12L, 0), exception.getEffectiveStart());
 		}
+
+		@Test
+		@DisplayName("clearAllUntil releasing the whole wrapped tail keeps the head keys at or above the version")
+		void shouldKeepHeadKeysWhenClearAllUntilReleasesWholeWrappedTail() throws OutsideScopeException {
+			// given a two-slot buffer that wrapped: version 13 overwrote version 11 at the start of the array, so the
+			// tail segment (end of the array) holds version 12 and the head segment (start of the array) version 13
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2
+			);
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			final VersionedConflictKey key13 = key(13L, 0, 130);
+			buffer.offer(key13);
+
+			// when releasing every key below version 13 - the whole tail segment and nothing of the head
+			buffer.clearAllUntil(13L);
+
+			// then the buffer claims to cover version 13 onwards, so it must still hold version 13's key: a scan that
+			// finds nothing inside the covered range is read as "no conflict" and never falls back to the WAL
+			assertEquals(new CatalogVersionIndex(13L, 0), buffer.getEffectiveStart());
+			assertEquals(List.of(key13), collectSince(buffer, 13L));
+		}
+
+		@Test
+		@DisplayName("clearAllUntil above every key empties a wrapped buffer, which then takes new keys again")
+		void shouldClearEverythingWhenClearAllUntilExceedsWrappedBufferKeys() throws OutsideScopeException {
+			// given a two-slot buffer that wrapped all the way round: versions 13 and 14 overwrote versions 11 and 12,
+			// so its keys start at the start of the array and end at the end of it
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2
+			);
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.offer(key(13L, 0, 130));
+			buffer.offer(key(14L, 0, 140));
+
+			// when releasing every key below version 15 - all of them
+			buffer.clearAllUntil(15L);
+
+			// then the buffer covers version 15 onwards and holds nothing - its end moved back to its start, so the
+			// emptied slots are not read as keys - and a key registered afterwards is found again
+			assertEquals(new CatalogVersionIndex(15L, 0), buffer.getEffectiveStart());
+			assertEquals(List.of(), collectSince(buffer, 15L));
+			final VersionedConflictKey key15 = key(15L, 0, 150);
+			buffer.offer(key15);
+			assertEquals(List.of(key15), collectSince(buffer, 15L));
+		}
 	}
 
 	@Nested

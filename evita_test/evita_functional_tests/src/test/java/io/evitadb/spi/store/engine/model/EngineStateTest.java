@@ -298,6 +298,9 @@ class EngineStateTest {
 			assertNull(engineState.boundFolderIdFor("orders"));
 		}
 
+		/**
+		 * Checks that older states can still locate catalogs whose folders were named implicitly.
+		 */
 		@Test
 		@DisplayName("Translates a state that predates the folder map into identity bindings")
 		void shouldSynthesiseIdentityBindingsForLegacyShapedState() {
@@ -319,7 +322,6 @@ class EngineStateTest {
 			assertEquals(3, engineState.catalogFolders().length);
 			// nothing was ever allocated or retired under that layout
 			assertEquals(0, engineState.retiredFolders().length);
-			assertEquals(0, engineState.generationPeaks().length);
 		}
 
 		@Test
@@ -368,6 +370,9 @@ class EngineStateTest {
 			assertSame(removed, EngineState.withoutBinding(removed, "delta"));
 		}
 
+		/**
+		 * Checks that folder arrays are sorted before lookups can search them.
+		 */
 		@Test
 		@DisplayName("Normalizes builder input into the ordering the record requires")
 		void shouldSortFolderArraysSuppliedOutOfOrder() {
@@ -386,22 +391,18 @@ class EngineStateTest {
 						new RetiredFolder("alpha", new CatalogFolderId("alpha_2"))
 					}
 				)
-				.generationPeaks(
-					new CatalogGenerationPeak[]{
-						new CatalogGenerationPeak("zulu", 9),
-						new CatalogGenerationPeak("alpha", 2)
-					}
-				)
 				.build();
 
 			assertEquals("alpha", engineState.catalogFolders()[0].catalogName());
 			// tombstones order by folder token, because one catalog may have several folders awaiting deletion
 			assertEquals("alpha_2", engineState.retiredFolders()[0].folderId().id());
-			assertEquals("alpha", engineState.generationPeaks()[0].catalogName());
 		}
 
+		/**
+		 * Checks that updating other metadata preserves folder ownership and pending deletions.
+		 */
 		@Test
-		@DisplayName("Carries bindings, tombstones and peaks through a builder copy")
+		@DisplayName("Carries bindings and tombstones through a builder copy")
 		void shouldPreserveFolderStateAcrossBuilderCopy() {
 			// a state rewritten for an unrelated reason must not lose its folder mapping - it cannot be
 			// reconstructed from anything else once gone
@@ -415,7 +416,6 @@ class EngineStateTest {
 				.retiredFolders(
 					new RetiredFolder[]{new RetiredFolder("products", new CatalogFolderId("products_6"))}
 				)
-				.generationPeaks(new CatalogGenerationPeak[]{new CatalogGenerationPeak("products", 7)})
 				.build();
 
 			final EngineState<LogFileRecordReference> rewritten = EngineState.builder(originalState)
@@ -424,7 +424,6 @@ class EngineStateTest {
 
 			assertEquals(new CatalogFolderId("products_7"), rewritten.boundFolderIdFor("products"));
 			assertArrayEquals(originalState.retiredFolders(), rewritten.retiredFolders());
-			assertArrayEquals(originalState.generationPeaks(), rewritten.generationPeaks());
 		}
 
 		@Test

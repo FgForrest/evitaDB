@@ -175,6 +175,8 @@ public class DataLocatorResolver {
 					case GENERIC -> Optional.of(new GenericDataLocator(parentDataLocator.entityTypePointer()));
 					case ENTITY -> Optional.of(new EntityDataLocator(parentDataLocator.entityTypePointer()));
 					case SEGMENT -> Optional.of(new SegmentDataLocator(parentDataLocator.entityTypePointer()));
+					case QUERY_TELEMETRY ->
+						Optional.of(new QueryTelemetryDataLocator(parentDataLocator.entityTypePointer()));
 					default ->
 						throw new ExternalApiInternalError("Unsupported domain `" + desiredChildDomainOfParameter + "`.");
 				};

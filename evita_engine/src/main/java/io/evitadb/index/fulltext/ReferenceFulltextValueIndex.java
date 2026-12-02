@@ -322,7 +322,7 @@ public final class ReferenceFulltextValueIndex
 	public List<ValueMatch> lookup(@Nonnull Set<String> analyzedTerms) {
 		final BaseBitmap matching = new BaseBitmap();
 		for (final String term : analyzedTerms) {
-			matching.addAll(this.terms.getRecordsEqualTo(term).getArray());
+			matching.addAll(this.terms.getRecordsEqualTo(term));
 		}
 		final List<ValueMatch> result = new ArrayList<>();
 		for (final int value : matching.getArray()) {

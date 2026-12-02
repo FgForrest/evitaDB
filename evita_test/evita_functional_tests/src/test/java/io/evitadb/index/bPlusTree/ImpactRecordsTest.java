@@ -144,7 +144,7 @@ class ImpactRecordsTest {
 		@Test
 		@DisplayName("a pending delta costs more than the chunks it wraps, and more again while it keeps an undo log")
 		void shouldPricePendingDeltaAndItsUndoLog() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(16, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(16, Integer.class, null);
 			tree.enableImpacts();
 			fillWithEveryTier(tree, true);
 			final Object committedChunks = impactSlot(tree, 3);
@@ -184,11 +184,11 @@ class ImpactRecordsTest {
 		@DisplayName("a leaf's heap size includes its impact column and every slot in it")
 		void shouldPriceImpactColumnIntoLeaf() {
 			final TransactionalBucketBPlusTree<Integer> impactTree =
-				new TransactionalBucketBPlusTree<>(16, Integer.class);
+				new TransactionalBucketBPlusTree<>(16, Integer.class, null);
 			impactTree.enableImpacts();
 			fillWithEveryTier(impactTree, true);
 			final TransactionalBucketBPlusTree<Integer> plainTree =
-				new TransactionalBucketBPlusTree<>(16, Integer.class);
+				new TransactionalBucketBPlusTree<>(16, Integer.class, null);
 			fillWithEveryTier(plainTree, false);
 
 			final List<BPlusLeafTreeNode<Integer>> impactLeaves = impactTree.enumerateLeaves();

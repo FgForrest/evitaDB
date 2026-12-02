@@ -90,14 +90,18 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.io.Serializable;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -151,7 +155,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * Drives the REAL v6→v7 upgrade over a catalog in which evitaDB 2026.2 stored a temporal value outside the window
+ * Drives the REAL v6→v9 upgrade over a catalog in which evitaDB 2026.2 stored a temporal value outside the window
  * this version represents - the epoch milliseconds a `long` holds, roughly ±292 million years around 1970.
  *
  * # Why 2026.2 holds such values
@@ -195,11 +199,12 @@ import static org.junit.jupiter.api.Assertions.fail;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
-@DisplayName("Migration_2026_3 — temporal values outside the supported window that 2026.2 stored (v6→v7)")
+@DisplayName("Migration_2026_3 — temporal values outside the supported window that 2026.2 stored (v6→v9)")
 @Tag(STORAGE)
 @Tag(INDEXING)
 @Tag(ATTRIBUTE)
 @Tag(DATA_TYPE)
+@Isolated("Captures the migration console output")
 @SuppressWarnings("removal") // the migration is @Deprecated(forRemoval); testing it is the point
 class Migration_2026_3_OutOfWindowTemporalKeyTest implements EvitaTestSupport {
 	private static final String CATALOG = "outOfWindowTemporal";
@@ -514,8 +519,30 @@ class Migration_2026_3_OutOfWindowTemporalKeyTest implements EvitaTestSupport {
 			);
 			stamp(configuration, CATALOG, RELEASED_PROTOCOL, RELEASED_PROTOCOL);
 
-			final Evita upgraded = start(configuration);
+			final ByteArrayOutputStream console = new ByteArrayOutputStream();
+			final PrintStream previousOut = System.out;
+			final Evita upgraded;
+			try (final PrintStream output = new PrintStream(console, true, StandardCharsets.UTF_8)) {
+				System.setOut(output);
+				upgraded = start(configuration);
+			} finally {
+				System.setOut(previousOut);
+			}
 			assertUpgraded(upgraded);
+			final String report = console.toString(StandardCharsets.UTF_8).replaceAll("\u001B\\[[;\\d]*m", "");
+			final String prefix = "Entity collection `product`: moved the date-time keys of ";
+			final List<String> clampReports = report.lines().filter(line -> line.startsWith(prefix)).toList();
+			final boolean inWindow = sentinel == Sentinel.IN_WINDOW_OFFSET_DATE_TIME ||
+				sentinel == Sentinel.IN_WINDOW_LOCAL_DATE_TIME;
+			assertEquals(
+				inWindow ? List.of() : List.of(
+					prefix + "1 filter index(es) that 2026.2 stored beyond the supported " +
+						"date-time window to the edge of the window."
+				),
+				clampReports, report
+			);
+			assertTrue(report.contains("Entity collection `product`: canonicalized 1 filter / histogram bucket tree(s)."),
+				report);
 			assertEquals(
 				List.of(SENTINEL_OWNER),
 				productsMatching(upgraded, attributeEquals(ATTRIBUTE_VALID_UNTIL, sentinel.raw()))
@@ -2014,7 +2041,7 @@ class Migration_2026_3_OutOfWindowTemporalKeyTest implements EvitaTestSupport {
 					header.walFileReference(), collectionFileIndex, header.catalogId(), header.catalogName(),
 					header.catalogState(), header.lastEntityCollectionPrimaryKey()
 				);
-				service.recordBootstrap(catalogVersion, CATALOG, catalogFileIndex, null);
+				service.recordBootstrap(catalogVersion, catalogFileIndex, null);
 				return stamped;
 			}
 		);

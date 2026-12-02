@@ -54,7 +54,7 @@ public final class GrpcQueryParamOuterClass {
     java.lang.String[] descriptorData = {
       "\n\024GrpcQueryParam.proto\022%io.evitadb.exter" +
       "nalApi.grpc.generated\032\030GrpcEvitaDataType" +
-      "s.proto\032\017GrpcEnums.proto\"\362\"\n\016GrpcQueryPa" +
+      "s.proto\032\017GrpcEnums.proto\"\217#\n\016GrpcQueryPa" +
       "ram\022\025\n\013stringValue\030\001 \001(\tH\000\022\026\n\014integerVal" +
       "ue\030\002 \001(\005H\000\022\023\n\tlongValue\030\003 \001(\003H\000\022\026\n\014boole" +
       "anValue\030\004 \001(\010H\000\022P\n\017bigDecimalValue\030\005 \001(\013" +
@@ -166,7 +166,8 @@ public final class GrpcQueryParamOuterClass {
       "rpcHistogramBehaviorTypeArrayH\000\022V\n\017scope" +
       "ArrayValue\030z \001(\0132;.io.evitadb.externalAp" +
       "i.grpc.generated.GrpcEntityScopeArrayH\000B" +
-      "\014\n\nqueryParamB\014P\001\252\002\007EvitaDBb\006proto3"
+      "\014\n\nqueryParamJ\004\010\035\020\036R\025queryTelemetryConte" +
+      "ntB\014P\001\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,

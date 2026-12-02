@@ -25,7 +25,6 @@ package io.evitadb.index;
 
 import io.evitadb.core.transaction.memory.WarmUpSavepoint;
 import io.evitadb.index.bool.TransactionalBoolean;
-import io.evitadb.index.list.TransactionalList;
 import io.evitadb.index.map.PersistentTransactionalMap;
 import io.evitadb.index.map.PersistentTransactionalProducerMap;
 import io.evitadb.index.map.TransactionalMap;
@@ -38,27 +37,27 @@ import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.ConcurrentModificationException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.ListIterator;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.TRANSACTION;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Verifies that the collection-backed index structures — {@link TransactionalMap}, {@link PersistentTransactionalMap}
- * and its producer-valued subclass, {@link TransactionalSet} and {@link TransactionalList} — rewind their
+ * and its producer-valued subclass, and {@link TransactionalSet} — rewind their
  * non-transactional (WARM_UP) writes when the {@link WarmUpSavepoint} bracketing them is rolled back, and keep them
  * when it is committed.
  *
@@ -77,7 +76,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  */
 @Tag(ENGINE)
 @Tag(TRANSACTION)
-@DisplayName("Warm-up savepoint rollback of map, set and list structures")
+@DisplayName("Warm-up savepoint rollback of map and set structures")
 class WarmUpSavepointCollectionRollbackTest {
 
 	/**
@@ -105,6 +104,14 @@ class WarmUpSavepointCollectionRollbackTest {
 		final Map<K, V> copy = new HashMap<>(map.size());
 		map.forEach(copy::put);
 		return copy;
+	}
+
+	/**
+	 * Map value with value-based equality, so two instances can be equal yet distinct.
+	 *
+	 * @param value the payload that equality compares
+	 */
+	private record Payload(int value) {
 	}
 
 	@Nested
@@ -143,6 +150,60 @@ class WarmUpSavepointCollectionRollbackTest {
 			savepoint.rollback();
 
 			assertEquals(Map.of("a", 1, "b", 2), contentOf(map), "Rollback must restore a cleared map wholesale.");
+		}
+
+		@Test
+		@DisplayName("Rollback succeeds after the delegate rejected every single-key write")
+		void shouldRollBackWhenDelegateRejectsSlotWrites() {
+			final TransactionalMap<String, Integer> map = new TransactionalMap<>(Map.of("a", 1));
+
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
+			assertThrows(UnsupportedOperationException.class, () -> map.put("a", 2));
+			assertThrows(UnsupportedOperationException.class, () -> map.put("b", 2));
+			assertThrows(UnsupportedOperationException.class, () -> map.remove("a"));
+			assertThrows(UnsupportedOperationException.class, () -> map.putAll(Map.of("b", 2)));
+			final Iterator<String> it = map.keySet().iterator();
+			it.next();
+			assertThrows(UnsupportedOperationException.class, it::remove);
+			assertThrows(
+				UnsupportedOperationException.class, () -> map.entrySet().iterator().next().setValue(3)
+			);
+			assertDoesNotThrow(
+				savepoint::rollback,
+				"Writes the delegate rejected changed nothing, so the rollback has nothing to write back."
+			);
+
+			assertEquals(Map.of("a", 1), contentOf(map), "The rejected writes must leave the map as it was.");
+		}
+
+		@Test
+		@DisplayName("Rollback succeeds after the delegate rejected a clear")
+		void shouldRollBackWhenDelegateRejectsClear() {
+			final TransactionalMap<String, Integer> map = new TransactionalMap<>(Map.of("a", 1, "b", 2));
+
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
+			assertThrows(UnsupportedOperationException.class, map::clear);
+			assertDoesNotThrow(
+				savepoint::rollback, "A clear the delegate rejected changed nothing, so the rollback must not rewrite."
+			);
+
+			assertEquals(Map.of("a", 1, "b", 2), contentOf(map), "The rejected clear must leave the map as it was.");
+		}
+
+		@Test
+		@DisplayName("Rollback puts back the very value instance an equal value overwrote")
+		void shouldRestoreOriginalInstanceAfterEqualOverwrite() {
+			final Payload original = new Payload(1);
+			final TransactionalMap<String, Payload> map = new TransactionalMap<>(new HashMap<>(Map.of("a", original)));
+
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
+			map.put("a", new Payload(1));
+			savepoint.rollback();
+
+			assertSame(
+				original, map.get("a"),
+				"An equal value is still a different instance, so the rollback must restore the original one."
+			);
 		}
 
 		@Test
@@ -451,7 +512,7 @@ class WarmUpSavepointCollectionRollbackTest {
 		@DisplayName("Rollback restores the set through every mutator kind")
 		void shouldRestoreSetAfterMixedMutations() {
 			final TransactionalSet<String> set = new TransactionalSet<>(
-				new HashSet<>(Set.of("a", "b", "c", "d"))
+				new HashSet<>(Set.of("a", "b", "c", "d")), String.class
 			);
 
 			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
@@ -473,7 +534,9 @@ class WarmUpSavepointCollectionRollbackTest {
 		@Test
 		@DisplayName("Rollback restores elements removed through the iterator and removeIf")
 		void shouldRestoreRemovalsThroughIterator() {
-			final TransactionalSet<String> set = new TransactionalSet<>(new HashSet<>(Set.of("a", "b", "c")));
+			final TransactionalSet<String> set = new TransactionalSet<>(
+				new HashSet<>(Set.of("a", "b", "c")), String.class
+			);
 
 			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
 			final Iterator<String> it = set.iterator();
@@ -493,10 +556,60 @@ class WarmUpSavepointCollectionRollbackTest {
 		}
 
 		@Test
+		@DisplayName("Rollback succeeds after the delegate rejected an iterator removal")
+		void shouldRollBackWhenDelegateRejectsIteratorRemoval() {
+			final TransactionalSet<String> set = new TransactionalSet<>(Set.of("a"), String.class);
+
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
+			final Iterator<String> it = set.iterator();
+			it.next();
+			assertThrows(UnsupportedOperationException.class, it::remove, "self-check: the delegate rejects removal");
+			assertDoesNotThrow(
+				savepoint::rollback,
+				"A removal the delegate rejected changed nothing, so the rollback has nothing to write back."
+			);
+
+			assertEquals(Set.of("a"), new HashSet<>(set), "The rejected removal must leave the set as it was.");
+		}
+
+		@Test
+		@DisplayName("Rollback succeeds after the delegate rejected every membership change")
+		void shouldRollBackWhenDelegateRejectsMembershipChanges() {
+			final TransactionalSet<String> set = new TransactionalSet<>(Set.of("a"), String.class);
+
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
+			assertThrows(UnsupportedOperationException.class, () -> set.add("b"));
+			assertThrows(UnsupportedOperationException.class, () -> set.remove("a"));
+			assertThrows(UnsupportedOperationException.class, () -> set.addAll(Set.of("b")));
+			assertThrows(UnsupportedOperationException.class, () -> set.retainAll(Set.of()));
+			assertThrows(UnsupportedOperationException.class, () -> set.removeAll(Set.of("a")));
+			assertDoesNotThrow(
+				savepoint::rollback,
+				"Changes the delegate rejected changed nothing, so the rollback has nothing to write back."
+			);
+
+			assertEquals(Set.of("a"), new HashSet<>(set), "The rejected changes must leave the set as it was.");
+		}
+
+		@Test
+		@DisplayName("Rollback succeeds after the delegate rejected a clear")
+		void shouldRollBackWhenDelegateRejectsClear() {
+			final TransactionalSet<String> set = new TransactionalSet<>(Set.of("a", "b"), String.class);
+
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
+			assertThrows(UnsupportedOperationException.class, set::clear);
+			assertDoesNotThrow(
+				savepoint::rollback, "A clear the delegate rejected changed nothing, so the rollback must not rewrite."
+			);
+
+			assertEquals(Set.of("a", "b"), new HashSet<>(set), "The rejected clear must leave the set as it was.");
+		}
+
+		@Test
 		@DisplayName("Rollback restores a set that was cleared inside the savepoint")
 		void shouldRestoreClearedSet() {
 			final Set<String> delegate = new LinkedHashSet<>(List.of("first", "second", "third"));
-			final TransactionalSet<String> set = new TransactionalSet<>(delegate);
+			final TransactionalSet<String> set = new TransactionalSet<>(delegate, String.class);
 
 			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
 			set.clear();
@@ -512,7 +625,7 @@ class WarmUpSavepointCollectionRollbackTest {
 		@Test
 		@DisplayName("Commit keeps the writes made inside the savepoint")
 		void shouldKeepSetOnCommit() {
-			final TransactionalSet<String> set = new TransactionalSet<>(new HashSet<>(Set.of("a")));
+			final TransactionalSet<String> set = new TransactionalSet<>(new HashSet<>(Set.of("a")), String.class);
 
 			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
 			set.add("b");
@@ -524,167 +637,15 @@ class WarmUpSavepointCollectionRollbackTest {
 	}
 
 	@Nested
-	@DisplayName("TransactionalList")
-	class Lists {
-
-		@Test
-		@DisplayName("Rollback restores the list through every positional mutator")
-		void shouldRestoreListAfterMixedMutations() {
-			final TransactionalList<String> list = new TransactionalList<>(
-				new ArrayList<>(List.of("a", "b", "c"))
-			);
-
-			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
-			list.add("d");
-			list.add(0, "z");
-			list.set(2, "B");
-			list.remove("c");
-			list.removeFirst();
-			list.addAll(List.of("e", "f"));
-			assertEquals(List.of("a", "B", "d", "e", "f"), new ArrayList<>(list), "self-check on in-savepoint state");
-			savepoint.rollback();
-
-			assertEquals(
-				List.of("a", "b", "c"), new ArrayList<>(list),
-				"Reverse replay must un-shift the positional inverses back to the pre-savepoint list."
-			);
-		}
-
-		@Test
-		@DisplayName("Rollback restores the list after bulk removals driven by the iterator")
-		void shouldRestoreBulkRemovals() {
-			final TransactionalList<String> list = new TransactionalList<>(
-				new ArrayList<>(List.of("a", "b", "c", "d", "e"))
-			);
-
-			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
-			list.removeAll(List.of("a", "c"));
-			list.retainAll(List.of("b", "d"));
-			assertEquals(List.of("b", "d"), new ArrayList<>(list), "self-check on the in-savepoint state");
-			savepoint.rollback();
-
-			assertEquals(
-				List.of("a", "b", "c", "d", "e"), new ArrayList<>(list),
-				"removeAll and retainAll run through the iterator, which must journal every removal."
-			);
-		}
-
-		@Test
-		@DisplayName("Rollback restores writes made through the list iterator")
-		void shouldRestoreListIteratorWrites() {
-			final TransactionalList<String> list = new TransactionalList<>(
-				new ArrayList<>(List.of("a", "b", "c"))
-			);
-
-			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
-			final ListIterator<String> it = list.listIterator();
-			it.next();
-			it.set("A");
-			it.add("inserted");
-			it.next();
-			it.remove();
-			assertEquals(List.of("A", "inserted", "c"), new ArrayList<>(list), "self-check on in-savepoint state");
-			savepoint.rollback();
-
-			assertEquals(
-				List.of("a", "b", "c"), new ArrayList<>(list),
-				"set, add and remove on a list iterator all reach the delegate and must be journaled."
-			);
-		}
-
-		@Test
-		@DisplayName("Rollback restores a list rewritten through replaceAll and sort")
-		void shouldRestoreReplaceAllAndSort() {
-			final TransactionalList<String> list = new TransactionalList<>(
-				new ArrayList<>(List.of("c", "a", "b"))
-			);
-
-			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
-			list.replaceAll(String::toUpperCase);
-			list.sort(Comparator.naturalOrder());
-			assertEquals(List.of("A", "B", "C"), new ArrayList<>(list), "self-check on the in-savepoint state");
-			savepoint.rollback();
-
-			assertEquals(
-				List.of("c", "a", "b"), new ArrayList<>(list),
-				"Both defaults write through the list iterator, which is exactly why it is wrapped."
-			);
-		}
-
-		@Test
-		@DisplayName("Rollback restores a list that was cleared inside the savepoint")
-		void shouldRestoreClearedList() {
-			final TransactionalList<String> list = new TransactionalList<>(new ArrayList<>(List.of("a", "b")));
-
-			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
-			list.clear();
-			list.add("c");
-			savepoint.rollback();
-
-			assertEquals(List.of("a", "b"), new ArrayList<>(list), "Rollback must restore a cleared list wholesale.");
-		}
-
-		@Test
-		@DisplayName("Removing an element the list does not hold changes nothing to rewind")
-		void shouldReportMissingElementRemovalFaithfully() {
-			final TransactionalList<String> list = new TransactionalList<>(new ArrayList<>(List.of("a")));
-
-			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
-			assertFalse(list.remove("missing"), "A removal of an absent element must still report false.");
-			savepoint.rollback();
-
-			assertEquals(List.of("a"), new ArrayList<>(list), "Nothing changed, so nothing may be rewound either.");
-		}
-
-		@Test
-		@DisplayName("Commit keeps the writes made inside the savepoint")
-		void shouldKeepListOnCommit() {
-			final TransactionalList<String> list = new TransactionalList<>(new ArrayList<>(List.of("a")));
-
-			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
-			list.add("b");
-			list.remove("a");
-			savepoint.commit();
-
-			assertEquals(List.of("b"), new ArrayList<>(list), "Commit must keep the savepoint's writes.");
-		}
-	}
-
-
-	@Nested
 	@DisplayName("Views taken outside the savepoint that brackets the write")
 	class ViewsCrossingTheBracket {
 
 		@Test
-		@DisplayName("A list iterator created before the savepoint opened still journals its writes")
-		void shouldJournalWritesThroughAnIteratorOlderThanTheSavepoint() {
-			final TransactionalList<String> list = new TransactionalList<>(
-				new ArrayList<>(List.of("a", "b", "c"))
-			);
-
-			// the iterator is taken with no savepoint on the thread - the point of the test is that the decision
-			// whether to journal cannot be made here, because it is not yet knowable
-			final ListIterator<String> it = list.listIterator();
-
-			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
-			it.next();
-			it.set("A");
-			it.next();
-			it.remove();
-			assertEquals(List.of("A", "c"), new ArrayList<>(list), "self-check on the in-savepoint state");
-			savepoint.rollback();
-
-			assertEquals(
-				List.of("a", "b", "c"), new ArrayList<>(list),
-				"An iterator that predates the savepoint writes into the same delegate as one taken inside it, so it " +
-					"has to journal into the same savepoint."
-			);
-		}
-
-		@Test
 		@DisplayName("A set iterator created before the savepoint opened still journals its removals")
 		void shouldJournalRemovalsThroughASetIteratorOlderThanTheSavepoint() {
-			final TransactionalSet<String> set = new TransactionalSet<>(new LinkedHashSet<>(List.of("a", "b", "c")));
+			final TransactionalSet<String> set = new TransactionalSet<>(
+				new LinkedHashSet<>(List.of("a", "b", "c")), String.class
+			);
 
 			final Iterator<String> it = set.iterator();
 
@@ -701,38 +662,26 @@ class WarmUpSavepointCollectionRollbackTest {
 		}
 
 		@Test
-		@DisplayName("A sub-list handed out inside a savepoint refuses writes rather than losing them")
-		void shouldRefuseWritesThroughASubListTakenInsideTheSavepoint() {
-			final TransactionalList<String> list = new TransactionalList<>(
-				new ArrayList<>(List.of("a", "b", "c"))
+		@DisplayName("A stale set iterator's failed removal does not restore an element removed before the savepoint")
+		void shouldNotRestoreElementWhenStaleIteratorRemovalFails() {
+			final TransactionalSet<String> set = new TransactionalSet<>(
+				new LinkedHashSet<>(List.of("a", "b")), String.class
 			);
+
+			final Iterator<String> it = set.iterator();
+			assertEquals("a", it.next(), "self-check on the iteration order");
+			set.remove("a");
 
 			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
-			final List<String> view = list.subList(0, 2);
-			assertEquals(List.of("a", "b"), view, "The view must still read through to the list.");
-			// a sub-list writes straight into the delegate, past every mutator this class journals through, so the
-			// only two honest options are to journal it or to refuse it - and silently losing it is neither
-			assertThrows(UnsupportedOperationException.class, () -> view.set(0, "z"));
-			assertThrows(UnsupportedOperationException.class, () -> view.add("z"));
-			assertThrows(UnsupportedOperationException.class, view::removeFirst);
+			assertThrows(
+				ConcurrentModificationException.class, it::remove,
+				"self-check: the delegate iterator rejects a removal after the set changed under it"
+			);
 			savepoint.rollback();
 
-			assertEquals(List.of("a", "b", "c"), new ArrayList<>(list), "Nothing was written, so nothing is rewound.");
-		}
-
-		@Test
-		@DisplayName("Outside a savepoint a sub-list stays the delegate's own live view")
-		void shouldHandOutALiveSubListOutsideASavepoint() {
-			final TransactionalList<String> list = new TransactionalList<>(
-				new ArrayList<>(List.of("a", "b", "c"))
-			);
-
-			final List<String> view = list.subList(0, 2);
-			view.set(0, "z");
-
 			assertEquals(
-				List.of("z", "b", "c"), new ArrayList<>(list),
-				"With no savepoint to rewind there is nothing to protect, and the live view is the documented result."
+				Set.of("b"), new LinkedHashSet<>(set),
+				"The element was already absent when the savepoint opened, so the rollback must not add it back."
 			);
 		}
 	}

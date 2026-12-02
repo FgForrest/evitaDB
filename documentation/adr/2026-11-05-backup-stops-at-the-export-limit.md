@@ -1,7 +1,7 @@
 ---
 title: An export that cannot fit the export storage stops at the limit and names the setting to raise
 date: 2026-11-05
-updated: 2026-11-05 12:22
+updated: 2026-11-26 15:00
 status: accepted
 kind: fix
 issues: [1881]
@@ -9,7 +9,7 @@ prs: [1885]
 areas: [evita_store/evita_store_server, evita_store/evita_store_key_value, evita_engine/io.evitadb.spi.export, evita_engine/io.evitadb.core.traffic, evita_export, evita_api/exception, evita_external_api/evita_external_api_observability]
 supersedes: []
 superseded-by: []
-relates: [2026-09-12-restore-catalog-to-earlier-version]
+relates: [2026-09-12-restore-catalog-to-earlier-version, 2026-11-26-backup-and-restore-through-rest-and-graphql]
 ---
 
 # An export that cannot fit the export storage stops at the limit and names the setting to raise

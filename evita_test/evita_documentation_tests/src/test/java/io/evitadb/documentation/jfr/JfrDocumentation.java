@@ -48,12 +48,18 @@ import java.io.IOException;
 import java.io.Writer;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -71,7 +77,14 @@ import static java.util.Optional.ofNullable;
 @Tag(ENGINE)
 @Tag(OBSERVABILITY)
 public class JfrDocumentation implements EvitaTestSupport {
-	private static final String PATH_PREFIX = "evita_engine/src/main/java/";
+	/**
+	 * Path suffix shared by every module's production source root, e.g. `evita_engine/src/main/java`.
+	 */
+	private static final Path MAIN_SOURCE_ROOT_SUFFIX = Path.of("src", "main", "java");
+	/**
+	 * Directory names never searched for source roots - build output, VCS metadata and front-end dependencies.
+	 */
+	private static final Set<String> SKIPPED_DIRECTORIES = Set.of("target", ".git", "node_modules");
 	private static final String JFR_REFERENCE_DOCUMENTATION = "documentation/user/en/operate/reference/jfr-events.md";
 	private static final String METRICS_DOCUMENTATION = "documentation/user/en/operate/reference/metrics.md";
 
@@ -89,7 +102,9 @@ public class JfrDocumentation implements EvitaTestSupport {
 	@Disabled
 	private void generateJfrReferenceDocumentation() throws IOException {
 		final ReflectionLookup lookup = ReflectionLookup.NO_CACHE_INSTANCE;
-		final Path jfrReferencePath = getRootDirectory().resolve(JFR_REFERENCE_DOCUMENTATION);
+		final Path rootDirectory = getRootDirectory();
+		final List<Path> sourceRoots = findMainSourceRoots(rootDirectory);
+		final Path jfrReferencePath = rootDirectory.resolve(JFR_REFERENCE_DOCUMENTATION);
 		try (Writer writer = new FileWriter(jfrReferencePath.toFile(), StandardCharsets.UTF_8, false)) {
 			// write header
 			writer.write("### Java Flight Recorder (JFR) Events\n\n");
@@ -125,7 +140,7 @@ public class JfrDocumentation implements EvitaTestSupport {
 								.forEach(
 									event -> {
 										try {
-											writer.write("  <dt><SourceClass>" + PATH_PREFIX + event.getName().replace('.', '/') + ".java</SourceClass> " + lookup.getClassAnnotation(event, Label.class).value() + "</dt>\n");
+											writer.write("  <dt><SourceClass>" + resolveSourcePath(rootDirectory, sourceRoots, event) + "</SourceClass> " + lookup.getClassAnnotation(event, Label.class).value() + "</dt>\n");
 											writer.write("  <dd>" + lookup.getClassAnnotation(event, Description.class).value() + "</dd>\n");
 										} catch (IOException e) {
 											throw new RuntimeException(e);
@@ -138,6 +153,68 @@ public class JfrDocumentation implements EvitaTestSupport {
 					}
 				);
 		}
+	}
+
+	/**
+	 * Lists the production source roots (`<module>/src/main/java`) of every module in the repository. Events are
+	 * declared across several modules - the engine, the external APIs, the traffic recorder - so the module of a class
+	 * cannot be assumed and has to be looked up.
+	 *
+	 * @param rootDirectory root directory of the repository
+	 * @return source roots found anywhere below the root, build output and VCS metadata excluded
+	 * @throws IOException if the directory tree cannot be traversed
+	 */
+	@Nonnull
+	private static List<Path> findMainSourceRoots(@Nonnull Path rootDirectory) throws IOException {
+		final List<Path> sourceRoots = new ArrayList<>(64);
+		Files.walkFileTree(
+			rootDirectory,
+			new SimpleFileVisitor<>() {
+				@Nonnull
+				@Override
+				public FileVisitResult preVisitDirectory(@Nonnull Path dir, @Nonnull BasicFileAttributes attrs) {
+					final Path fileName = dir.getFileName();
+					if (fileName != null && SKIPPED_DIRECTORIES.contains(fileName.toString())) {
+						return FileVisitResult.SKIP_SUBTREE;
+					} else if (dir.endsWith(MAIN_SOURCE_ROOT_SUFFIX)) {
+						sourceRoots.add(dir);
+						return FileVisitResult.SKIP_SUBTREE;
+					} else {
+						return FileVisitResult.CONTINUE;
+					}
+				}
+			}
+		);
+		return sourceRoots;
+	}
+
+	/**
+	 * Resolves the repository-relative path of the source file declaring the given event class, in the form the
+	 * `SourceClass` documentation component links to.
+	 *
+	 * @param rootDirectory root directory of the repository
+	 * @param sourceRoots   production source roots found by {@link #findMainSourceRoots(Path)}
+	 * @param eventClass    the event class to locate
+	 * @return the path of the source file relative to the repository root, with forward slashes
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when no source root, or more than one, declares the class
+	 */
+	@Nonnull
+	private static String resolveSourcePath(
+		@Nonnull Path rootDirectory,
+		@Nonnull List<Path> sourceRoots,
+		@Nonnull Class<?> eventClass
+	) {
+		final String relativeSourceFile = eventClass.getName().replace('.', '/') + ".java";
+		final List<Path> candidates = sourceRoots.stream()
+			.map(sourceRoot -> sourceRoot.resolve(relativeSourceFile))
+			.filter(Files::isRegularFile)
+			.toList();
+		Assert.isPremiseValid(
+			candidates.size() == 1,
+			() -> "Expected exactly one source file for event class `" + eventClass.getName() + "`, but found " +
+				candidates.size() + ": " + candidates
+		);
+		return rootDirectory.relativize(candidates.get(0)).toString().replace('\\', '/');
 	}
 
 	/**

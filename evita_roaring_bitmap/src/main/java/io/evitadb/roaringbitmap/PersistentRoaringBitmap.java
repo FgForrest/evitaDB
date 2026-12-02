@@ -2168,13 +2168,12 @@ public class PersistentRoaringBitmap
 	 */
 	@Override
 	public boolean contains(final int x) {
-		final char hb = Util.highbits(x);
-		int index = this.highLowContainer.getContainerIndex(hb);
+		final RoaringArray hlc = this.highLowContainer;
+		final int index = Util.searchForContains(hlc.keys, hlc.size, Util.highbits(x));
 		if (index < 0) {
 			return false;
 		}
-		final Container c = this.highLowContainer.getContainerAtIndex(index);
-		return c.contains(Util.lowbits(x));
+		return hlc.values[index].contains(Util.lowbits(x));
 	}
 
 	/**

@@ -212,77 +212,45 @@ public class EntityDecorator implements SealedEntity {
 	private List<PriceContract> filteredPrices;
 
 	/**
-	 * Sorts and filters the supplied `references` slice in place using `referenceFilter` and
-	 * `referenceComparator`, operating only within `[start, end)`. Filtering runs first (matching
-	 * elements move to the front of the slice, filtered-out ones are pushed to the tail); sorting
-	 * then walks the `referenceComparator` chain over the surviving prefix, recursing into the
-	 * unsorted tail at each link — see the inline notes for the cumulative-counter invariant.
+	 * Filters the reference rows, then orders the surviving prefix for the owner.
 	 *
-	 * @param entityPrimaryKey    primary key of the source entity owning the references; forwarded
-	 *                            to every {@link ReferenceComparator.EntityPrimaryKeyAwareComparator}
-	 *                            link in the chain so it can scope its lookups
-	 * @param references          array containing the references; the `[start, end)` slice is mutated
-	 *                            in place (filtered + sorted)
-	 * @param referencePredicate  predicate identifying references the caller actually requested
-	 * @param referenceFilter     optional additional filter; {@code null} means "accept everything"
-	 * @param referenceComparator head of the comparator chain; {@code null} skips sorting entirely
-	 * @param start               inclusive lower bound of the slice to process
-	 * @param end                 exclusive upper bound of the slice to process
-	 * @return number of references filtered out of the slice (pushed to the tail of `[start, end)`)
+	 * @param entityPrimaryKey primary key of the owner
+	 * @param ownerScope scope of the owner
+	 * @param references array containing the rows to filter and sort in place
+	 * @param referencePredicate predicate identifying the requested references
+	 * @param referenceFilter additional filter, or `null` to admit all requested references
+	 * @param referenceComparator head of the ordering chain, or `null` to keep the input order
+	 * @param start inclusive lower bound of the window
+	 * @param end exclusive upper bound of the window
+	 * @param originalReferences unfiltered rows of the owner
+	 * @param originalStart inclusive start of this reference name in the unfiltered rows
+	 * @param originalEnd exclusive end of this reference name in the unfiltered rows
+	 * @return the number of rows removed from the window
 	 */
 	protected static int sortAndFilterSubList(
 		int entityPrimaryKey,
+		@Nonnull Scope ownerScope,
 		@Nonnull ReferenceDecorator[] references,
 		@Nonnull ReferenceContractSerializablePredicate referencePredicate,
 		@Nullable BiPredicate<Integer, ReferenceContract> referenceFilter,
 		@Nullable ReferenceComparator referenceComparator,
 		int start,
-		int end
+		int end,
+		@Nonnull ReferenceContract[] originalReferences,
+		int originalStart,
+		int originalEnd
 	) {
-		// when filter is not provided, make it always return true
-		final BiPredicate<Integer, ReferenceContract> theReferenceFilter = referenceFilter == null ?
-			(pk, ref) -> true : referenceFilter;
-		if (referenceComparator == null) {
-			// In‑place filtering when no comparator is provided
-			return filterOutReferences(
-				entityPrimaryKey, references, referencePredicate, theReferenceFilter, start, end
+		final int filteredOut = filterOutReferences(
+			entityPrimaryKey, references, referencePredicate,
+			referenceFilter == null ? (pk, ref) -> true : referenceFilter, start, end
+		);
+		if (referenceComparator != null && start < end - filteredOut) {
+			ReferenceComparator.sort(
+				referenceComparator, entityPrimaryKey, ownerScope, references, start, end - filteredOut,
+				Arrays.asList(originalReferences).subList(originalStart, originalEnd)
 			);
-		} else {
-			final int filteredOutCount = filterOutReferences(
-				entityPrimaryKey, references, referencePredicate,
-				theReferenceFilter,
-				start, end
-			);
-			final int sortEnd = end - filteredOutCount;
-			// Walk the comparator chain; at each link sort the still-unsorted window and recurse on
-			// whatever the comparator could not rank. Two invariants drive the math (and mirror
-			// `BitmapSlicer#sortReferencesByComparatorChain` so pre-fetch and post-fetch agree):
-			//   1. `setEntityPrimaryKey` must fire on EVERY EPK-aware link, not just the head — the
-			//      EPK-aware link can sit anywhere in the chain (e.g. a `ReferencePredecessorComparator`
-			//      behind a plain attribute comparator) and a missing scope yields NPE or a wrong sort.
-			//   2. `getNonSortedReferenceCount()` is a cumulative cross-entity accumulator on some
-			//      concrete comparators (notably `EntityNestedQueryComparator`) — it never resets
-			//      between source-entity passes. Snapshot before/after each `Arrays.sort` and clamp
-			//      the per-pass delta to `[0, sortEnd - start]` so a stale or oversized cumulative
-			//      reading cannot drive `start` past `sortEnd` and trip the next sort with a
-			//      backwards range.
-			while (referenceComparator != null && start < sortEnd) {
-				if (referenceComparator instanceof ReferenceComparator.EntityPrimaryKeyAwareComparator epkAware) {
-					epkAware.setEntityPrimaryKey(entityPrimaryKey);
-				}
-				final int nonSortedBefore = referenceComparator.getNonSortedReferenceCount();
-				Arrays.sort(references, start, sortEnd, referenceComparator);
-				final int nonSortedAfter = referenceComparator.getNonSortedReferenceCount();
-				final int delta = Math.max(0, Math.min(nonSortedAfter - nonSortedBefore, sortEnd - start));
-				if (delta == 0) {
-					break;
-				}
-				start = Math.max(sortEnd - delta, start);
-				referenceComparator = referenceComparator.getNextComparator();
-			}
-
-			return filteredOutCount;
 		}
+		return filteredOut;
 	}
 
 	/**
@@ -384,7 +352,7 @@ public class EntityDecorator implements SealedEntity {
 			new HierarchySerializablePredicate(evitaRequest),
 			new AttributeValueSerializablePredicate(evitaRequest),
 			new AssociatedDataValueSerializablePredicate(evitaRequest),
-			new ReferenceContractSerializablePredicate(evitaRequest),
+			new ReferenceContractSerializablePredicate(evitaRequest, entitySchema),
 			new PriceContractSerializablePredicate(evitaRequest, (Boolean) null),
 			evitaRequest.getAlignedNow()
 		);
@@ -487,6 +455,7 @@ public class EntityDecorator implements SealedEntity {
 	 * @param parentEntity     object of the parentEntity
 	 * @param referenceFetcher fetcher that can be used for fetching, filtering and ordering referenced
 	 *                         entities / groups
+	 * @param evitaRequest     request defining the reference views
 	 */
 	public EntityDecorator(
 		@Nonnull EntityDecorator entity,
@@ -504,7 +473,7 @@ public class EntityDecorator implements SealedEntity {
 			entity.associatedDataPredicate,
 			referenceFetcher == ReferenceFetcher.NO_IMPLEMENTATION ?
 				entity.referencePredicate :
-				entity.referencePredicate.createRicherCopyWith(referenceFetcher.getEnvelopingEntityRequest()),
+				entity.createReferencePredicateRicherCopyWith(referenceFetcher.getEnvelopingEntityRequest()),
 			entity.pricePredicate,
 			entity.alignedNow,
 			referenceFetcher,
@@ -588,6 +557,8 @@ public class EntityDecorator implements SealedEntity {
 	 * @param referenceFetcher   The fetcher utility responsible for retrieving additional data for references or their related entities.
 	 * @param inputReferences      Collection of all references of the entity to be processed.
 	 * @param outputReferences   An array of reference decorators to be filled with processed references; outputs filtered and sorted references.
+	 * @param evitaRequest       The request the entity is decorated for, or `null`; this implementation ignores it, a
+	 *                           server-side override builds the predicates of the named reference sets from it.
 	 * @return The count of references filtered out during the operation.
 	 */
 	protected int fillFilteredSortedAndFetchedReferences(
@@ -615,8 +586,9 @@ public class EntityDecorator implements SealedEntity {
 		final Integer boxedEntityPrimaryKey = entityPrimaryKey;
 		// `inputReferences` is grouped by reference name, so a run of one name is a contiguous window - `runStart`
 		// marks where the current run begins in the output and `writeIndex` the next free slot. Both count only the
-		// references that were kept, so the input index and the output index part ways at the first discard
+		// references that were kept. `inputRunStart` marks the start of the unfiltered run.
 		int runStart = 0;
+		int inputRunStart = 0;
 		int writeIndex = 0;
 		for (int i = 0; i < inputReferences.length; i++) {
 			final ReferenceContract referenceContract = inputReferences[i];
@@ -626,10 +598,11 @@ public class EntityDecorator implements SealedEntity {
 					writeIndex -= closeReferenceNameRun(
 						entityPrimaryKey, referencePredicate, referenceFetcher, referenceSchema,
 						entityGroupFetcher, entityFilter, fetchedReferenceComparator,
-						outputReferences, runStart, writeIndex
+						outputReferences, runStart, writeIndex, inputReferences, inputRunStart, i
 					);
 				}
 				runStart = writeIndex;
+				inputRunStart = i;
 				referenceSchema = entitySchema
 					.getReference(thisReferenceName)
 				    .orElseThrow(() -> new GenericEvitaInternalError("Sanity check!"));
@@ -675,7 +648,7 @@ public class EntityDecorator implements SealedEntity {
 			writeIndex -= closeReferenceNameRun(
 				entityPrimaryKey, referencePredicate, referenceFetcher, referenceSchema,
 				entityGroupFetcher, entityFilter, fetchedReferenceComparator,
-				outputReferences, runStart, writeIndex
+				outputReferences, runStart, writeIndex, inputReferences, inputRunStart, inputReferences.length
 			);
 		}
 		// the caller reads this back as `outputReferences.length - filteredOutReferences`, so it is counted off the
@@ -722,6 +695,9 @@ public class EntityDecorator implements SealedEntity {
 	 * @param outputReferences    the reference array being built
 	 * @param from                index of the first reference of this reference name
 	 * @param toExclusive         index just past the last reference of this reference name
+	 * @param inputReferences     all undecorated reference rows of the entity
+	 * @param inputStart          first original row of this reference name
+	 * @param inputEnd            exclusive end of the original rows of this reference name
 	 * @return the number of references the filtering pass removed from the window
 	 */
 	private int closeReferenceNameRun(
@@ -734,15 +710,19 @@ public class EntityDecorator implements SealedEntity {
 		@Nullable ReferenceComparator referenceComparator,
 		@Nonnull ReferenceDecorator[] outputReferences,
 		int from,
-		int toExclusive
+		int toExclusive,
+		@Nonnull ReferenceContract[] inputReferences,
+		int inputStart,
+		int inputEnd
 	) {
 		final int removedHere = sortAndFilterSubList(
 			entityPrimaryKey,
+			this.getScope(),
 			outputReferences,
 			referencePredicate,
 			entityFilter,
 			referenceComparator,
-			from, toExclusive
+			from, toExclusive, inputReferences, inputStart, inputEnd
 		);
 		noteUnexposedGroups(
 			referenceFetcher, referenceSchema, entityGroupFetcher,
@@ -1082,13 +1062,31 @@ public class EntityDecorator implements SealedEntity {
 	}
 
 	/**
-	 * Returns {@link ReferenceContractSerializablePredicate} that is enriched enough to satisfy passed `evitaRequest`.
+	 * Returns a reference predicate that covers the existing and requested data.
+	 *
+	 * @param evitaRequest the new fetch requirements
+	 * @return enriched reference predicate
 	 */
 	@Nonnull
 	public ReferenceContractSerializablePredicate createReferencePredicateRicherCopyWith(
 		@Nonnull EvitaRequest evitaRequest
 	) {
-		return this.referencePredicate.createRicherCopyWith(evitaRequest);
+		return this.referencePredicate.createRicherCopyWith(this.entitySchema, evitaRequest);
+	}
+
+	/**
+	 * Returns a reference predicate using the decode narrowing resolved by the collection for the fetch.
+	 *
+	 * @param evitaRequest the new fetch requirements
+	 * @param requestNarrowing decode narrowing resolved for the new fetch requirements
+	 * @return enriched reference predicate
+	 */
+	@Nonnull
+	public ReferenceContractSerializablePredicate createReferencePredicateRicherCopyWith(
+		@Nonnull EvitaRequest evitaRequest,
+		@Nonnull Map<String, int[]> requestNarrowing
+	) {
+		return this.referencePredicate.createRicherCopyWith(evitaRequest, requestNarrowing);
 	}
 
 	/**

@@ -305,7 +305,7 @@ We apply the same rendering logic to the response and the result is as follows:
 
 <NoteTitle toggles="true">
 
-##### Why are the colors *Red*, *Gold* and *Pink* rendered as disabled?
+##### Why are colors such as *Red*, *Gold* and *Pink* rendered as disabled?
 </NoteTitle>
 
 The demo dataset references these values under two different parameter groups named *Color*, and a facet selected

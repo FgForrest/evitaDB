@@ -26,24 +26,32 @@ package io.evitadb.api.query.require;
 import io.evitadb.api.query.Constraint;
 import io.evitadb.api.query.ConstraintVisitor;
 import io.evitadb.api.query.QueryConstraints;
+import io.evitadb.api.query.Query;
+import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.Tag;
 
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.collection;
+import static io.evitadb.api.query.QueryConstraints.page;
+import static io.evitadb.api.query.QueryConstraints.plan;
 import static io.evitadb.api.query.QueryConstraints.queryTelemetry;
-import static org.junit.jupiter.api.Assertions.*;
+import static io.evitadb.api.query.QueryConstraints.require;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.REQUIRE;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Tests for {@link QueryTelemetry} verifying construction, applicability,
- * clone operations, visitor acceptance, and equality contract.
+ * Tests for {@link QueryTelemetry} verifying construction, the children that ask for additional parts of the
+ * profile, applicability, clone operations, visitor acceptance, and equality contract.
  *
  * @author Jan Novotny (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
@@ -62,44 +70,77 @@ class QueryTelemetryTest {
 			final QueryTelemetry telemetry = queryTelemetry();
 
 			assertNotNull(telemetry);
-			// the default level is stored rather than left absent, so no call site has to distinguish
-			// "unspecified" from "the default" - it is implicit in the string form only
-			assertEquals(1, telemetry.getArguments().length);
-			assertEquals(QueryTelemetryContent.TIMINGS, telemetry.getContent());
+			assertEquals(0, telemetry.getArguments().length);
+			assertEquals(0, telemetry.getChildren().length);
+			assertEquals(0, telemetry.getRequirements().length);
 			assertFalse(telemetry.isPlanRequested());
 		}
 
 		@Test
-		@DisplayName("should treat a null level as the default")
-		void shouldTreatNullLevelAsDefault() {
-			assertEquals(queryTelemetry(), queryTelemetry(null));
+		@DisplayName("should treat a missing child array as no children")
+		void shouldTreatMissingChildArrayAsNoChildren() {
+			assertEquals(queryTelemetry(), queryTelemetry((QueryTelemetryRequireConstraint[]) null));
+			assertEquals(queryTelemetry(), new QueryTelemetry((QueryTelemetryRequireConstraint[]) null));
 		}
 
 		@Test
 		@DisplayName("should create instance asking for the formula plan")
 		void shouldCreateInstanceAskingForTheFormulaPlan() {
-			final QueryTelemetry telemetry = queryTelemetry(QueryTelemetryContent.PLAN);
+			final QueryTelemetry telemetry = queryTelemetry(plan());
 
-			assertEquals(QueryTelemetryContent.PLAN, telemetry.getContent());
+			assertArrayEquals(new RequireConstraint[]{plan()}, telemetry.getChildren());
+			assertArrayEquals(new QueryTelemetryRequireConstraint[]{plan()}, telemetry.getRequirements());
 			assertTrue(telemetry.isPlanRequested());
 		}
-	}
-
-	@Nested
-	@DisplayName("Implicit arguments")
-	class ImplicitArgumentTest {
 
 		@Test
-		@DisplayName("should treat the default level as implicit and any other as explicit")
-		void shouldTreatDefaultLevelAsImplicit() {
-			final QueryTelemetry defaultLevel = queryTelemetry();
-			assertTrue(defaultLevel.isArgumentImplicit(QueryTelemetryContent.TIMINGS));
-			assertFalse(defaultLevel.isArgumentImplicit(QueryTelemetryContent.PLAN));
-			assertEquals(0, defaultLevel.getArgumentsExcludingDefaults().length);
+		@DisplayName("should leave null children out")
+		void shouldLeaveNullChildrenOut() {
+			assertEquals(queryTelemetry(plan()), queryTelemetry(null, plan(), null));
+			assertEquals(queryTelemetry(), queryTelemetry((QueryTelemetryRequireConstraint) null));
+		}
 
-			final QueryTelemetry planLevel = queryTelemetry(QueryTelemetryContent.PLAN);
-			assertEquals(1, planLevel.getArgumentsExcludingDefaults().length);
-			assertEquals(QueryTelemetryContent.PLAN, planLevel.getArgumentsExcludingDefaults()[0]);
+		@Test
+		@DisplayName("should refuse a part of the profile asked for twice")
+		void shouldRefuseAPartAskedForTwice() {
+			final EvitaInvalidUsageException exception = assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> queryTelemetry(plan(), plan())
+			);
+			assertTrue(exception.getMessage().contains("`plan`"), exception.getMessage());
+		}
+
+		@Test
+		@DisplayName("should refuse two implementations of one part of the profile")
+		void shouldRefuseTwoImplementationsOfOnePart() {
+			// a part is identified by its name, which is also its key in the external APIs and its EvitaQL form -
+			// a second class answering to the same name would print a query the parser refuses
+			final QueryTelemetryPlan subclassedPlan = new QueryTelemetryPlan() {
+			};
+			assertThrows(EvitaInvalidUsageException.class, () -> queryTelemetry(plan(), subclassedPlan));
+		}
+
+		@Test
+		@DisplayName("should refuse a child that is not a part of the profile")
+		void shouldRefuseAChildThatIsNotAPartOfTheProfile() {
+			// the typed constructor makes this impossible, but a generic rewrite of the tree passes plain requirements
+			assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> queryTelemetry().getCopyWithNewChildren(
+					new RequireConstraint[]{page(1, 20)}, new Constraint<?>[0]
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("should refuse a part of the profile asked for twice when rewritten generically")
+		void shouldRefuseAPartAskedForTwiceWhenRewrittenGenerically() {
+			assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> queryTelemetry().getCopyWithNewChildren(
+					new RequireConstraint[]{plan(), plan()}, new Constraint<?>[0]
+				)
+			);
 		}
 	}
 
@@ -111,6 +152,26 @@ class QueryTelemetryTest {
 		@DisplayName("should always be applicable")
 		void shouldAlwaysBeApplicable() {
 			assertTrue(queryTelemetry().isApplicable());
+			assertTrue(queryTelemetry(plan()).isApplicable());
+		}
+
+		@Test
+		@DisplayName("should keep a bare queryTelemetry when the query is normalized")
+		void shouldKeepABareQueryTelemetryWhenTheQueryIsNormalized() {
+			// a container without children is normally dropped by the normalization - this one is a complete request
+			final Query normalized = query(collection("product"), require(queryTelemetry())).normalizeQuery();
+
+			assertEquals(queryTelemetry(), QueryUtils.findRequire(normalized, QueryTelemetry.class));
+		}
+
+		@Test
+		@DisplayName("should keep the requested parts when the query is normalized")
+		void shouldKeepTheRequestedPartsWhenTheQueryIsNormalized() {
+			final Query normalized = query(collection("product"), require(queryTelemetry(plan()))).normalizeQuery();
+
+			final QueryTelemetry telemetry = QueryUtils.findRequire(normalized, QueryTelemetry.class);
+			assertEquals(queryTelemetry(plan()), telemetry);
+			assertTrue(telemetry.isPlanRequested());
 		}
 	}
 
@@ -145,27 +206,27 @@ class QueryTelemetryTest {
 	class CloneTest {
 
 		@Test
-		@DisplayName("should clone with new arguments")
-		void shouldCloneWithNewArguments() {
-			final QueryTelemetry original = queryTelemetry();
-			final RequireConstraint cloned = original.cloneWithArguments(
-				new Serializable[]{QueryTelemetryContent.PLAN}
-			);
+		@DisplayName("should keep the children when cloned with new arguments")
+		void shouldKeepTheChildrenWhenClonedWithNewArguments() {
+			final RequireConstraint cloned = queryTelemetry(plan()).cloneWithArguments(new Serializable[0]);
 
-			assertInstanceOf(QueryTelemetry.class, cloned);
+			assertEquals(queryTelemetry(plan()), cloned);
 			assertTrue(((QueryTelemetry) cloned).isPlanRequested());
 		}
 
 		@Test
-		@DisplayName("should clone an empty argument array back to the default level")
-		void shouldCloneEmptyArgumentsToDefaultLevel() {
-			// a generic rewriting visitor hands over whatever it computed, and the default form serializes to no
-			// arguments at all - so an empty array has to come back as the default rather than as a constraint
-			// with nothing to report
-			final RequireConstraint cloned = queryTelemetry().cloneWithArguments(new Serializable[0]);
+		@DisplayName("should copy with new children")
+		void shouldCopyWithNewChildren() {
+			final RequireConstraint withPlan = queryTelemetry().getCopyWithNewChildren(
+				new RequireConstraint[]{plan()}, new Constraint<?>[0]
+			);
+			assertEquals(queryTelemetry(plan()), withPlan);
 
-			assertEquals(queryTelemetry(), cloned);
-			assertEquals(QueryTelemetryContent.TIMINGS, ((QueryTelemetry) cloned).getContent());
+			final RequireConstraint withoutPlan = queryTelemetry(plan()).getCopyWithNewChildren(
+				new RequireConstraint[0], new Constraint<?>[0]
+			);
+			assertEquals(queryTelemetry(), withoutPlan);
+			assertFalse(((QueryTelemetry) withoutPlan).isPlanRequested());
 		}
 	}
 
@@ -177,6 +238,7 @@ class QueryTelemetryTest {
 		@DisplayName("should produce expected toString")
 		void shouldProduceExpectedToString() {
 			assertEquals("queryTelemetry()", queryTelemetry().toString());
+			assertEquals("queryTelemetry(plan())", queryTelemetry(plan()).toString());
 		}
 	}
 
@@ -190,6 +252,9 @@ class QueryTelemetryTest {
 			assertNotSame(queryTelemetry(), queryTelemetry());
 			assertEquals(queryTelemetry(), queryTelemetry());
 			assertEquals(queryTelemetry().hashCode(), queryTelemetry().hashCode());
+			assertEquals(queryTelemetry(plan()), queryTelemetry(plan()));
+			assertEquals(queryTelemetry(plan()).hashCode(), queryTelemetry(plan()).hashCode());
+			assertNotEquals(queryTelemetry(), queryTelemetry(plan()));
 		}
 	}
 }

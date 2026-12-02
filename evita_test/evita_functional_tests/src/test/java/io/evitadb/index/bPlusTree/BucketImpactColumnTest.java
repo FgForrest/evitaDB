@@ -117,7 +117,7 @@ class BucketImpactColumnTest {
 	 */
 	@Nonnull
 	private static TransactionalBucketBPlusTree<Integer> emptyImpactTree(int blockSize) {
-		final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(blockSize, Integer.class);
+		final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(blockSize, Integer.class, null);
 		tree.enableImpacts();
 		return tree;
 	}
@@ -931,7 +931,7 @@ class BucketImpactColumnTest {
 		@Test
 		@DisplayName("a populated tree refuses to switch impacts on")
 		void shouldRefuseEnablingImpactsOnPopulatedTree() {
-			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(5, Integer.class);
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(5, Integer.class, null);
 			tree.addRecord(1, 10);
 			assertThrows(GenericEvitaInternalError.class, tree::enableImpacts);
 			// the refused switch leaves the tree plain: it keeps the plain insert API and refuses an impact
@@ -957,7 +957,7 @@ class BucketImpactColumnTest {
 			assertThrows(GenericEvitaInternalError.class, () -> impactTree.addRecord(1, 10));
 			assertThrows(GenericEvitaInternalError.class, () -> impactTree.addRecord(1, 10, 11));
 			final TransactionalBucketBPlusTree<Integer> plainTree =
-				new TransactionalBucketBPlusTree<>(5, Integer.class);
+				new TransactionalBucketBPlusTree<>(5, Integer.class, null);
 			assertThrows(GenericEvitaInternalError.class, () -> plainTree.addRecord(1, 10, (byte) 3));
 		}
 
@@ -979,7 +979,7 @@ class BucketImpactColumnTest {
 		@DisplayName("a cursor over a tree without impacts refuses to read them")
 		void shouldRefuseCursorImpactsOnPlainTree() {
 			final TransactionalBucketBPlusTree<Integer> plainTree =
-				new TransactionalBucketBPlusTree<>(5, Integer.class);
+				new TransactionalBucketBPlusTree<>(5, Integer.class, null);
 			plainTree.addRecord(1, 10);
 			final BucketCursor<Integer> cursor = plainTree.cursor();
 			assertTrue(cursor.next());

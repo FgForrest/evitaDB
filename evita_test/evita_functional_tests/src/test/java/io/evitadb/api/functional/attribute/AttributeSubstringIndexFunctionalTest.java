@@ -29,7 +29,6 @@ import io.evitadb.api.configuration.ServerOptions;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.query.require.DebugMode;
-import io.evitadb.api.query.require.QueryTelemetryContent;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
@@ -66,6 +65,7 @@ import static io.evitadb.api.query.QueryConstraints.entityLocaleEquals;
 import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.page;
+import static io.evitadb.api.query.QueryConstraints.plan;
 import static io.evitadb.api.query.QueryConstraints.queryTelemetry;
 import static io.evitadb.api.query.QueryConstraints.referenceHaving;
 import static io.evitadb.api.query.QueryConstraints.require;
@@ -581,7 +581,7 @@ public class AttributeSubstringIndexFunctionalTest implements EvitaTestSupport {
 				require(
 					page(1, Integer.MAX_VALUE),
 					debug(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS),
-					queryTelemetry(QueryTelemetryContent.PLAN)
+					queryTelemetry(plan())
 				)
 			),
 			EntityReference.class

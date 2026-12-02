@@ -134,7 +134,7 @@ defaultAccompanyingPriceLists(
     </dd>
 </dl>
 
-The <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/DefaultAccompanyingPrice.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/DefaultAccompanyingPrice.cs</SourceClass></LS> requirement
+The <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/DefaultAccompanyingPriceLists.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/DefaultAccompanyingPrice.cs</SourceClass></LS> requirement
 defines prioritized list of price list names that will be used for all [`accompanyingPriceContent`](fetching.md#accompanying-price-content)
 requirements that don't specify their own price list sequence. This is useful when you want to specify a default rule
 at the top level of your query, so that you don't have to repeat the same price list sequence in every 

@@ -26,6 +26,7 @@ package io.evitadb.core.query.filter.translator.fulltext;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.query.QueryConstraints;
 import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.EntityHaving;
 import io.evitadb.api.query.filter.FilterBy;
@@ -84,7 +85,6 @@ import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TREES;
-import static io.evitadb.api.query.require.QueryTelemetryContent.PLAN;
 import static io.evitadb.core.query.QueryPlanningTestSupport.*;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
 import static io.evitadb.dataType.Scope.ARCHIVED;
@@ -784,7 +784,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	@DisplayName("Leaves enumeration unallocated with no demand, including both telemetry modes")
 	void shouldDoNoWorkWhenQueryAsksForNothing(@Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
-			final RequireConstraint[] telemetry = {null, queryTelemetry(), queryTelemetry(PLAN)};
+			final RequireConstraint[] telemetry = {null, queryTelemetry(), queryTelemetry(QueryConstraints.plan())};
 			for (final RequireConstraint require : telemetry) {
 				final Query query = query(collection(OWNER),
 					filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("amber ")),

@@ -45,6 +45,7 @@ import io.evitadb.index.range.RangeIndex;
 import io.evitadb.index.range.RangePoint;
 import io.evitadb.index.range.TransactionalRangePoint;
 import io.evitadb.spi.store.catalog.header.model.CatalogHeader;
+import io.evitadb.spi.store.catalog.persistence.PersistenceService;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AbstractLeafPagePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexStoragePart;
@@ -93,7 +94,7 @@ import static io.evitadb.test.TestTags.HISTOGRAM;
 import static io.evitadb.test.TestTags.STORAGE;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Real legacy root versions must convert ranges once before protocol 7 loads or demotes their entity indexes. */
+/** Real legacy root versions must convert ranges once before the current protocol loads or demotes their entity indexes. */
 @DisplayName("Legacy range companions migrate before production loading")
 @Tag(STORAGE)
 @Tag(ATTRIBUTE)
@@ -167,7 +168,10 @@ class Migration_2026_3_RangeThresholdTest implements EvitaTestSupport {
 			this.evita = new Evita(configuration());
 			this.evita.waitUntilFullyInitialized();
 		}
-		assertEquals(7, lastBootstrap(configuration(), TEST_CATALOG).storageProtocolVersion());
+		assertEquals(
+			PersistenceService.STORAGE_PROTOCOL_VERSION,
+			lastBootstrap(configuration(), TEST_CATALOG).storageProtocolVersion()
+		);
 	}
 
 	/** A converted range tree spanning multiple new leaves must retain probes on its first and last pages. */
@@ -255,7 +259,10 @@ class Migration_2026_3_RangeThresholdTest implements EvitaTestSupport {
 		writeLegacyState(key, indexPk, false, true, false, false, false);
 		openMigrated();
 		assertDemotedPartition(key, indexPk);
-		assertEquals(7, lastBootstrap(configuration(), TEST_CATALOG).storageProtocolVersion());
+		assertEquals(
+			PersistenceService.STORAGE_PROTOCOL_VERSION,
+			lastBootstrap(configuration(), TEST_CATALOG).storageProtocolVersion()
+		);
 		this.evita.close();
 		this.evita = new Evita(configuration());
 		this.evita.waitUntilFullyInitialized();
@@ -341,7 +348,7 @@ class Migration_2026_3_RangeThresholdTest implements EvitaTestSupport {
 				6, version, service.getCatalogStoragePath(), header.walFileReference(), references,
 				header.catalogId(), header.catalogName(), header.catalogState(), header.lastEntityCollectionPrimaryKey()
 			);
-			service.recordBootstrap(version, TEST_CATALOG, catalogFile, null);
+			service.recordBootstrap(version, catalogFile, null);
 			return null;
 		});
 	}

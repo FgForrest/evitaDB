@@ -8,7 +8,7 @@
             "primaryKey" : 106106,
             "attributes" : {
               "code" : "alcatel-3-1",
-              "published" : "2026-07-27T10:33:03.083+02:00",
+              "published" : "2026-11-30T15:18:25.635+01:00",
               "orderedQuantity" : "0.00000"
             },
             "stocks" : [
@@ -29,7 +29,7 @@
             "primaryKey" : 113762,
             "attributes" : {
               "code" : "logitech-mx-keys",
-              "published" : "2026-07-27T10:32:51.792+02:00",
+              "published" : "2026-11-30T15:18:09.75+01:00",
               "orderedQuantity" : "0.00000"
             },
             "stocks" : [
@@ -50,7 +50,7 @@
             "primaryKey" : 113725,
             "attributes" : {
               "code" : "immax-neo-lite-smart-christmas-led-tree",
-              "published" : "2026-07-27T10:32:51.691+02:00",
+              "published" : "2026-11-30T15:18:09.603+01:00",
               "orderedQuantity" : "0.00000"
             },
             "stocks" : [
@@ -71,7 +71,7 @@
             "primaryKey" : 113660,
             "attributes" : {
               "code" : "genius-sp-hf2800bt",
-              "published" : "2026-07-27T10:32:51.438+02:00",
+              "published" : "2026-11-30T15:18:09.16+01:00",
               "orderedQuantity" : "0.00000"
             },
             "stocks" : [
@@ -92,7 +92,7 @@
             "primaryKey" : 113302,
             "attributes" : {
               "code" : "24v5c",
-              "published" : "2026-07-27T10:32:47.389+02:00",
+              "published" : "2026-11-30T15:18:03.805+01:00",
               "orderedQuantity" : "0.00000"
             },
             "stocks" : [
@@ -113,7 +113,7 @@
             "primaryKey" : 113110,
             "attributes" : {
               "code" : "logitech-mx-anywhere-3",
-              "published" : "2026-07-27T10:32:46.52+02:00",
+              "published" : "2026-11-30T15:18:02.531+01:00",
               "orderedQuantity" : "0.00000"
             },
             "stocks" : [
@@ -134,7 +134,7 @@
             "primaryKey" : 108599,
             "attributes" : {
               "code" : "fitbit-luxe",
-              "published" : "2026-07-27T10:32:25.962+02:00",
+              "published" : "2026-11-30T15:17:38.514+01:00",
               "orderedQuantity" : "0.00000"
             },
             "stocks" : [
@@ -155,7 +155,7 @@
             "primaryKey" : 107130,
             "attributes" : {
               "code" : "oppo-a16e",
-              "published" : "2026-07-27T10:32:17.89+02:00",
+              "published" : "2026-11-30T15:17:29.39+01:00",
               "orderedQuantity" : "0.00000"
             },
             "stocks" : [
@@ -176,7 +176,7 @@
             "primaryKey" : 106105,
             "attributes" : {
               "code" : "alcatel-3",
-              "published" : "2026-07-27T10:32:12.472+02:00",
+              "published" : "2026-11-30T15:17:23.195+01:00",
               "orderedQuantity" : "0.00000"
             },
             "stocks" : [
@@ -197,7 +197,7 @@
             "primaryKey" : 105148,
             "attributes" : {
               "code" : "amazon-kindle-paperwhite-signature-edition",
-              "published" : "2026-07-27T10:32:10.392+02:00",
+              "published" : "2026-11-30T15:17:20.726+01:00",
               "orderedQuantity" : "0.00000"
             },
             "stocks" : [

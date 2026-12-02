@@ -59,7 +59,6 @@ import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TREES;
-import static io.evitadb.api.query.require.QueryTelemetryContent.PLAN;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.*;
 import static io.evitadb.core.query.QueryPlanningTestSupport.*;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
@@ -260,7 +259,7 @@ class TextMatchingTelemetryFunctionalTest {
 		@DisplayName("Leaves the record absent when its output is not requested")
 		void shouldBuildNoRecordWhenQueryDoesNotAskForTextMatching(@Nonnull Evita evita) {
 			evita.queryCatalog(CATALOG, session -> {
-				final RequireConstraint[] modes = {null, queryTelemetry(), queryTelemetry(PLAN)};
+				final RequireConstraint[] modes = {null, queryTelemetry(), queryTelemetry(plan())};
 				for (final RequireConstraint mode : modes) {
 					final Query query = query(collection(OWNER),
 						filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("amber ")),
@@ -325,7 +324,7 @@ class TextMatchingTelemetryFunctionalTest {
 				);
 				for (final Query shape : queries) {
 					final Query query = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
-						require(queryTelemetry(PLAN)));
+						require(queryTelemetry(plan())));
 					final EvitaResponse<?> baseline = QueryPlanner.planQuery(context(
 						evita, CATALOG, session, query, null
 					)).execute();
@@ -371,7 +370,7 @@ class TextMatchingTelemetryFunctionalTest {
 		void shouldPrintMetricsPlanAndRecordWhenTelemetryIsPrinted(@Nonnull Evita evita) {
 			evita.queryCatalog(CATALOG, session -> {
 				final Query query = query(collection(OWNER), search(textMatches("amber ")).getFilterBy(),
-					require(queryTelemetry(PLAN)));
+					require(queryTelemetry(plan())));
 				final QueryTelemetry root = recorded(evita, session, query).getExtraResult(QueryTelemetry.class);
 				final FormulaPlan plan = root.getPlan();
 				assertNotNull(plan);

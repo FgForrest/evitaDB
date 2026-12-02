@@ -27,6 +27,8 @@ import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
+import io.evitadb.index.bitmap.SingleRecordBitmap;
+import io.evitadb.index.bitmap.SortedArrayBitmap;
 import io.evitadb.roaringbitmap.PeekableIntRankIterator;
 import io.evitadb.utils.Assert;
 
@@ -34,6 +36,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import javax.annotation.concurrent.ThreadSafe;
 import java.util.Arrays;
+import java.util.PrimitiveIterator.OfInt;
 
 /**
  * Phase 1 of fulltext ranking: scores every candidate entity against the query's tokens in one pass over the
@@ -998,7 +1001,7 @@ public final class FulltextPhaseOneScorer {
 	 * container by container, in its unsigned record order (never {@link Bitmap#getArray()}, which moves negative ids
 	 * first and would misalign the impacts) - into one decode buffer that grows to the longest list decoded and is
 	 * reused for every shorter one, and handed out as a single batch; the small tiers of a bucket (a single record, a
-	 * sorted array of a few records) are read by position through one reusable buffer.
+	 * sorted array of a few records) write directly into one reusable buffer in unsigned order.
 	 *
 	 * The copy is measured, not assumed: feeding a roaring list through its batch iterator instead - no copy, one
 	 * small buffer - was 5-7 % slower on posting-dense queries of a production CMS catalog and faster on none. The
@@ -1019,26 +1022,19 @@ public final class FulltextPhaseOneScorer {
 		private int[] batches = this.buffer;
 		/**
 		 * The buffer roaring lists are decoded into, as long as the longest one decoded so far; the current list
-		 * occupies its prefix of {@link #decodedLength} postings, and what lies past it is left over from longer lists.
+		 * occupies its prefix of {@link #wholeBatchLength} postings, and what lies past it is left over from longer lists.
 		 */
 		private int[] decoded = new int[0];
 		/**
-		 * How many postings of {@link #decoded} the current roaring list fills, `-1` when the current list is a small
-		 * tier or the feed points at no list.
+		 * Number of postings already loaded into the buffer for a roaring or single-record list.
+		 * A value of `-1` means batches are filled on demand or the feed has been released.
 		 */
-		private int decodedLength = -1;
-		/**
-		 * Whether the decoded current list has been handed out as its single batch already.
-		 */
-		private boolean decodedServed;
-		/**
-		 * The current posting list when it is a small tier, read by position; `null` for a roaring list.
-		 */
-		@Nullable private Bitmap positionalPostings;
-		/**
-		 * Position of the next posting to read from {@link #positionalPostings}.
-		 */
+		private int wholeBatchLength = -1;
+		/** The current unsigned array and the position of its next batch. */
+		@Nullable private SortedArrayBitmap arrayPostings;
 		private int nextPosition;
+		/** Fallback for bitmap implementations outside the bucket tiers. */
+		@Nullable private OfInt otherPostings;
 
 		/** Creates a reusable posting feed for one scoring thread. */
 		private PostingFeed() { }
@@ -1051,20 +1047,25 @@ public final class FulltextPhaseOneScorer {
 		 */
 		@Nonnull
 		PostingFeed reset(@Nonnull Bitmap postings) {
+			this.wholeBatchLength = -1;
+			this.batches = this.buffer;
+			this.arrayPostings = null;
+			this.otherPostings = null;
 			if (postings instanceof final RoaringBitmapBackedBitmap roaringBacked) {
 				final int postingCount = postings.size();
 				if (this.decoded.length < postingCount) {
 					this.decoded = new int[postingCount];
 				}
-				this.decodedLength = roaringBacked.getRoaringBitmap().decodeInto(this.decoded);
+				this.wholeBatchLength = roaringBacked.getRoaringBitmap().decodeInto(this.decoded);
 				this.batches = this.decoded;
-				this.decodedServed = false;
-				this.positionalPostings = null;
-			} else {
-				this.decodedLength = -1;
-				this.batches = this.buffer;
-				this.positionalPostings = postings;
+			} else if (postings instanceof final SingleRecordBitmap single) {
+				this.buffer[0] = single.getRecordId();
+				this.wholeBatchLength = 1;
+			} else if (postings instanceof final SortedArrayBitmap array) {
+				this.arrayPostings = array;
 				this.nextPosition = 0;
+			} else {
+				this.otherPostings = postings.iterator();
 			}
 			return this;
 		}
@@ -1075,8 +1076,9 @@ public final class FulltextPhaseOneScorer {
 		 * {@link #reset(Bitmap)} the feed points at no list.
 		 */
 		void release() {
-			this.positionalPostings = null;
-			this.decodedLength = -1;
+			this.arrayPostings = null;
+			this.otherPostings = null;
+			this.wholeBatchLength = -1;
 			this.batches = this.buffer;
 		}
 
@@ -1097,24 +1099,25 @@ public final class FulltextPhaseOneScorer {
 		 * @return how many postings the batch holds, `0` once the posting list is exhausted
 		 */
 		int next() {
-			final int decodedLength = this.decodedLength;
-			if (decodedLength >= 0) {
-				if (this.decodedServed) {
-					return 0;
-				}
-				this.decodedServed = true;
-				return decodedLength;
+			final int wholeBatchLength = this.wholeBatchLength;
+			if (wholeBatchLength >= 0) {
+				this.wholeBatchLength = 0;
+				return wholeBatchLength;
 			}
-			final Bitmap postings = this.positionalPostings;
+			final SortedArrayBitmap array = this.arrayPostings;
+			if (array != null) {
+				final int batchLength = array.copyRecordsTo(this.nextPosition, this.buffer);
+				this.nextPosition += batchLength;
+				return batchLength;
+			}
+			final OfInt postings = this.otherPostings;
 			if (postings == null) {
 				throw new GenericEvitaInternalError("The posting feed was read before it was reset!");
 			}
-			final int end = Math.min(postings.size(), this.nextPosition + this.buffer.length);
-			final int batchLength = end - this.nextPosition;
-			for (int i = 0; i < batchLength; i++) {
-				this.buffer[i] = postings.get(this.nextPosition + i);
+			int batchLength = 0;
+			while (batchLength < this.buffer.length && postings.hasNext()) {
+				this.buffer[batchLength++] = postings.nextInt();
 			}
-			this.nextPosition = end;
 			return batchLength;
 		}
 

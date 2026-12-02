@@ -25,7 +25,6 @@ package io.evitadb.externalApi.graphql.api.catalog.dataApi.resolver.constraint;
 
 import graphql.schema.SelectedField;
 import io.evitadb.api.query.RequireConstraint;
-import io.evitadb.api.query.require.QueryTelemetryContent;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ExtraResultsDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.QueryTelemetryNodeDescriptor;
 import io.evitadb.externalApi.graphql.api.resolver.SelectionSetAggregator;
@@ -37,6 +36,7 @@ import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Optional;
 
+import static io.evitadb.api.query.QueryConstraints.plan;
 import static io.evitadb.api.query.QueryConstraints.queryTelemetry;
 
 /**
@@ -73,7 +73,7 @@ public class QueryTelemetryResolver {
 		final boolean planRequested = queryTelemetryFields.stream()
 			.anyMatch(it -> it.getSelectionSet().contains(QueryTelemetryNodeDescriptor.PLAN.name()));
 		return Optional.of(
-			planRequested ? queryTelemetry(QueryTelemetryContent.PLAN) : queryTelemetry()
+			planRequested ? queryTelemetry(plan()) : queryTelemetry()
 		);
 	}
 }
