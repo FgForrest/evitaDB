@@ -863,8 +863,8 @@ public class EvitaDataTypes {
 	/**
 	 * Checks whether the specified type is directly supported by evitaDB, including array types.
 	 * For array types, extracts the component type and checks if it is supported. For non-array
-	 * types, delegates to {@link #isSupportedType(Class)}. This method is commonly used to
-	 * validate attribute value types that may be single-valued or multi-valued (arrays).
+	 * types, delegates to {@link #isSupportedType(Class)}. Attribute declarations are checked by
+	 * {@link #isSupportedAttributeType(Class)} instead, which also refuses {@link Expression}.
 	 *
 	 * This method does NOT check for `@SupportedEnum` or `@SupportedClass` annotations. Use
 	 * {@link #isSupportedTypeOrItsArrayOrEnum(Class)} to include enum support.
@@ -881,6 +881,20 @@ public class EvitaDataTypes {
 			typeToCheck = (Class<? extends Serializable>) type;
 		}
 		return EvitaDataTypes.isSupportedType(typeToCheck);
+	}
+
+	/**
+	 * Checks whether a type or its array component can be declared in an attribute schema. The check is
+	 * {@link #isSupportedTypeOrItsArray(Class)} without {@link Expression}: an expression is a value of the query
+	 * language, which is why {@link #isSupportedType(Class)} accepts it, but it is not an attribute type. Like
+	 * `isSupportedTypeOrItsArray`, it does not accept `@SupportedEnum` enums.
+	 *
+	 * @param type the proposed attribute type
+	 * @return whether the type can be declared as an attribute
+	 */
+	public static boolean isSupportedAttributeType(@Nonnull Class<?> type) {
+		final Class<?> itemType = type.isArray() ? type.getComponentType() : type;
+		return itemType != Expression.class && isSupportedType(itemType);
 	}
 
 	/**

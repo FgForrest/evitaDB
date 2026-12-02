@@ -35,6 +35,7 @@ import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.exception.SchemaAlteringException;
 import io.evitadb.api.exception.SchemaNotFoundException;
+import io.evitadb.api.exception.SortableAttributeCompoundSchemaException;
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
@@ -81,8 +82,8 @@ import io.evitadb.api.requestResponse.schema.mutation.EntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.ReferenceSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.UseGlobalAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
-import io.evitadb.api.requestResponse.schema.mutation.entity.SetEntitySchemaWithHierarchyMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReflectedReferenceAttributeInheritanceSchemaMutation;
 import io.evitadb.api.statistics.*;
@@ -1093,6 +1094,16 @@ public final class EntityCollection implements
 		applyMutationInternal(session, entityMutation, createLocalMutationExecutorCollector());
 	}
 
+	/**
+	 * Applies the full entity mutation before validating and exchanging its schema.
+	 * Initializes hierarchy roots when the finished schema enables hierarchy on a non-hierarchical collection.
+	 *
+	 * @param sessionId the originating session, or null during replay
+	 * @param catalogSchema the catalog schema at this mutation's position in the batch
+	 * @param schemaMutation the child mutations to apply in order
+	 * @return the resulting entity schema
+	 * @throws SchemaAlteringException when the schema update is refused
+	 */
 	@Nonnull
 	@Override
 	public SealedEntitySchema updateSchema(
@@ -1107,13 +1118,6 @@ public final class EntityCollection implements
 			final Set<String> updatedReferenceSchemas = CollectionUtils.createHashSet(originalSchema.getReferences().size());
 			for (EntitySchemaMutation theMutation : schemaMutation) {
 				updatedSchema = (EntitySchema) theMutation.mutate(catalogSchema, updatedSchema);
-				/* TOBEDONE #409 JNO - this should be diverted to separate class and handle all necessary DDL operations */
-				if (theMutation instanceof SetEntitySchemaWithHierarchyMutation setHierarchy) {
-					if (!originalSchema.isWithHierarchy() && setHierarchy.isWithHierarchy()) {
-						getGlobalIndexIfExists()
-							.ifPresent(it -> it.initRootNodes(it.getAllPrimaryKeys()));
-					}
-				}
 				if (theMutation instanceof ReferenceSchemaMutation referenceSchemaMutation) {
 					updatedReferenceSchemas.add(referenceSchemaMutation.getName());
 				}
@@ -1122,12 +1126,21 @@ public final class EntityCollection implements
 			Assert.isPremiseValid(updatedSchema != null, "Entity collection cannot be dropped by updating schema!");
 			Assert.isPremiseValid(updatedSchema instanceof EntitySchema, "Mutation is expected to produce EntitySchema instance!");
 
+			// checked before refreshing reflected references, which can exchange the schemas of other collections, so
+			// that a refused update has not changed any other collection's schema yet
+			SortableAttributeCompoundSchemaValidator.checkChangedCompounds(
+				originalSchema, updatedSchema, schemaMutation
+			);
 			updatedSchema = refreshReflectedSchemas(originalSchema, updatedSchema, updatedReferenceSchemas);
 
 			verifyNoAcceleratorAddedToNonEmptyCollection(originalSchema, updatedSchema);
 			warnAboutReferenceIndexesMissingStoredEntities(originalSchema, updatedSchema);
 			warnAboutRenamedAttributesOfStoredEntities(originalSchema, updatedSchema, schemaMutation);
 
+			/* TOBEDONE #409 JNO - this should be diverted to separate class and handle all necessary DDL operations */
+			if (!originalSchema.isWithHierarchy() && updatedSchema.isWithHierarchy()) {
+				getGlobalIndexIfExists().ifPresent(it -> it.initRootNodes(it.getAllPrimaryKeys()));
+			}
 			if (updatedSchema.version() > originalSchema.version()) {
 				exchangeSchema(originalSchema, updatedSchema);
 			}
@@ -2830,9 +2843,8 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Dry-runs the given mutations against this collection's current schema and raises two refusals **without
-	 * exchanging anything**: the accelerator-on-populated-collection refusal and the reflected reference inheritance
-	 * refusal.
+	 * Dry-runs the given mutations against this collection's current schema to catch accelerator, reflected
+	 * reference inheritance and compound element refusals before any collection exchanges its schema.
 	 *
 	 * The first is raised here because a catalog-level change to a global attribute fans out into one
 	 * {@link io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation} per consuming
@@ -2858,20 +2870,23 @@ public final class EntityCollection implements
 	 * - The other refusals the mutations raise themselves - wrong data type, accelerator on a reference attribute -
 	 *   depend only on the attribute, which a cascade sends identically to every consuming collection. They therefore
 	 *   fire on the *first* collection visited, before anything has been exchanged, and need no preflight to be atomic.
-	 * - Among the rules a cascade can trigger, the non-empty-collection refusal is the one whose verdict differs
-	 *   *per collection*, which is exactly what lets it accept collection A and then refuse collection B, so all
-	 *   affected collections must be checked.
 	 *
-	 * @param catalogSchema             the catalog schema the mutations are applied against
-	 * @param entityTypesChangedEarlier entity types that mutations preceding these in the same batch create, remove,
-	 *                                  rename or modify
-	 * @param schemaMutation            the mutations that are about to be applied
+	 * Compound validation runs after the accelerator check. It uses the dry run for compounds whose inputs are
+	 * current and follows names through the same renames as the ordered pass. The ordered pass handles compounds
+	 * that depend on earlier changes to this entity, a reflected source, or a global attribute.
+	 *
+	 * @param catalogSchema                  the catalog schema the mutations are applied against
+	 * @param entityTypesChangedEarlier      entity types earlier mutations create, remove, rename or modify
+	 * @param globalAttributesChangedEarlier global attribute names earlier mutations change
+	 * @param schemaMutation                 the mutations that are about to be applied
 	 * @throws InvalidSchemaMutationException when an accelerator would be added to this non-empty collection or
 	 *                                       inheritance would replace a reflected reference's local declaration
+	 * @throws SortableAttributeCompoundSchemaException when an affected compound has an unsupported element type
 	 */
 	public void verifySchemaMutationsApplicable(
 		@Nonnull CatalogSchemaContract catalogSchema,
 		@Nonnull Set<String> entityTypesChangedEarlier,
+		@Nonnull Set<String> globalAttributesChangedEarlier,
 		@Nonnull LocalEntitySchemaMutation... schemaMutation
 	) {
 		final EntitySchema originalSchema = getInternalSchema();
@@ -2901,6 +2916,49 @@ public final class EntityCollection implements
 			}
 		}
 		verifyNoAcceleratorAddedToNonEmptyCollection(originalSchema, updatedSchema);
+		if (!entityTypesChangedEarlier.contains(getEntityType())) {
+			SortableAttributeCompoundSchemaValidator.checkChangedCompounds(
+				originalSchema, updatedSchema,
+				getStaleAttributeNames(originalSchema, globalAttributesChangedEarlier, schemaMutation),
+				entityTypesChangedEarlier,
+				schemaMutation
+			);
+		}
+	}
+
+	/**
+	 * Identifies attributes affected by a global mutation earlier in the catalog batch.
+	 *
+	 * @param schema the collection schema before the batch
+	 * @param globalAttributesChangedEarlier global attribute names changed earlier in the batch
+	 * @param mutations the child mutations being preflighted
+	 * @return names of stale attributes, including attachment and rename destinations
+	 */
+	@Nonnull
+	private static Set<String> getStaleAttributeNames(
+		@Nonnull EntitySchema schema,
+		@Nonnull Set<String> globalAttributesChangedEarlier,
+		@Nonnull LocalEntitySchemaMutation[] mutations
+	) {
+		if (globalAttributesChangedEarlier.isEmpty()) {
+			return Set.of();
+		}
+		final Set<String> staleAttributes = CollectionUtils.createHashSet(globalAttributesChangedEarlier.size());
+		for (final String name : globalAttributesChangedEarlier) {
+			if (schema.getAttributes().get(name) instanceof GlobalAttributeSchemaContract) {
+				staleAttributes.add(name);
+			}
+		}
+		for (final LocalEntitySchemaMutation mutation : mutations) {
+			if (mutation instanceof UseGlobalAttributeSchemaMutation attach &&
+				globalAttributesChangedEarlier.contains(attach.getName())) {
+				staleAttributes.add(attach.getName());
+			} else if (mutation instanceof ModifyAttributeSchemaNameMutation rename &&
+				staleAttributes.contains(rename.getName())) {
+				staleAttributes.add(rename.getNewName());
+			}
+		}
+		return staleAttributes;
 	}
 
 	/**
