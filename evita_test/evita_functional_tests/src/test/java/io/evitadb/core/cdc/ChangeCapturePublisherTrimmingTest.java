@@ -39,6 +39,7 @@ import io.evitadb.api.requestResponse.cdc.SystemCaptureArea;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.executor.ImmediateExecutorService;
 import io.evitadb.core.metric.event.system.RingBufferStatisticsEvent;
 import io.evitadb.dataType.ContainerType;
 import io.evitadb.test.Entities;
@@ -55,9 +56,12 @@ import javax.annotation.Nonnull;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
@@ -75,10 +79,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * Each shared publisher counts its subscribers per version and trims the ring buffer up to the lowest version any of
  * them still needs. Trimming too much sends a subscriber to the write-ahead log for captures the ring buffer could have
- * served - nothing is lost, the log holds them too, but every such fill reads the disk. Every test below runs a real
- * engine through the public registration API and tells the two sources apart either by the ring buffer statistics an
- * operator sees or by identity: the ring buffer hands every subscriber the very capture instance it holds, while a
- * read of the log builds new ones.
+ * served - nothing is lost, the log holds them too, but every such fill reads the disk. Most tests below run a real
+ * engine through the public registration API; the cleaner tests that need a capture offered before its version is
+ * published drive a standalone observer instead. The tests tell the two sources apart either by the ring buffer
+ * statistics an operator sees or by identity: the ring buffer hands every subscriber the very capture instance it
+ * holds, while a read of the log builds new ones.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -124,8 +129,7 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 	 */
 	private Evita evita;
 	/**
-	 * Name of the catalog the catalog tests write to - unique, because the flight recorder also captures the ring
-	 * buffers of the engines other test classes run in this JVM at the same time, and their catalogs are named alike.
+	 * Base name of the catalogs this test creates.
 	 */
 	private String catalogName;
 	/**
@@ -200,6 +204,18 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 		return false;
 	}
 
+	/**
+	 * Creates an empty transaction mutation of the passed version. Offered to a change observer of its own, it puts
+	 * into the ring buffer a capture that stays unpublished until the observer is told its version is visible.
+	 *
+	 * @param version the version the transaction opens
+	 * @return the transaction mutation
+	 */
+	@Nonnull
+	private static TransactionMutation transactionAt(long version) {
+		return new TransactionMutation(UUID.randomUUID(), version, 0, 0, OffsetDateTime.now());
+	}
+
 	@BeforeEach
 	void setUp() throws IOException {
 		this.paths = createTestPaths(ChangeCapturePublisherTrimmingTest.class.getSimpleName());
@@ -251,7 +267,9 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 		final List<ChangeCatalogCapture> secondCaptures = secondSubscriber.getItems();
 		assertEquals(firstCaptures.size(), secondCaptures.size());
 		final int delivered = firstCaptures.size() + secondCaptures.size();
-		final long copied = itemsCopiedBy(firstPublisher.getSharedPublisher());
+		final long copied = ringBufferStatistic(
+			firstPublisher.getSharedPublisher()::emitObservabilityEvents, "itemsCopied"
+		);
 		assertEquals(
 			delivered, copied,
 			"Every capture the two subscribers received was in the ring buffer when they asked for it, so the ring " +
@@ -289,6 +307,235 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 	@DisplayName("should keep serving a parked subscriber from the ring buffer when a fill trims up to its version")
 	void shouldServeParkedSubscriberFromTheRingBufferWhenAnotherFillTrimsUpToItsVersion() throws Exception {
 		assertParkedSubscriberServedFromTheRingBuffer(true);
+	}
+
+	/**
+	 * Verifies that cleaning the catalog publisher releases the captures that only a departed subscriber needed.
+	 *
+	 * @throws Exception if committing, awaiting delivery, or reading ring buffer statistics fails
+	 */
+	@Test
+	@DisplayName("should release unneeded catalog captures when the subscriber holding them back leaves")
+	void shouldReleaseCapturesNoSubscriberNeedsWhenTheSubscriberHoldingThemBackLeaves() throws Exception {
+		startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+		commitProduct(1);
+
+		final AwaitableCaptureSubscriber<ChangeCatalogCapture> head = AwaitableCaptureSubscriber.unbounded();
+		final AwaitableCaptureSubscriber<ChangeCatalogCapture> parked = new AwaitableCaptureSubscriber<>(1L);
+		try (
+			final ChangeCatalogCapturePublisher headPublisher = registerProducts();
+			final ChangeCatalogCapturePublisher parkedPublisher = registerProducts()
+		) {
+			headPublisher.subscribe(head);
+			parkedPublisher.subscribe(parked);
+			final ChangeCatalogCaptureSharedPublisher sharedPublisher = headPublisher.getSharedPublisher();
+			assertSame(sharedPublisher, parkedPublisher.getSharedPublisher());
+
+			final List<Long> versions = commitProducts(2, 6);
+			assertTrue(
+				head.awaitUntil(items -> versionsOf(items).equals(versions), AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+				"The head subscriber did not receive all committed catalog versions."
+			);
+			assertTrue(
+				parked.awaitUntil(items -> items.size() == 1, AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+				"The parked catalog subscriber did not receive its first capture."
+			);
+			assertTrue(ringBufferStatistic(sharedPublisher::emitObservabilityEvents, "itemsPresent") > 0);
+
+			parkedPublisher.close();
+			changeObserver().cleanInactivePublishers();
+			assertEquals(
+				0, ringBufferStatistic(sharedPublisher::emitObservabilityEvents, "itemsPresent"),
+				"The catalog cleaner retained captures after the only subscriber that needed them left."
+			);
+		}
+	}
+
+	/**
+	 * Verifies that cleaning the system publisher releases the captures that only a departed subscriber needed.
+	 *
+	 * @throws Exception if committing, awaiting delivery, or reading ring buffer statistics fails
+	 */
+	@Test
+	@DisplayName("should release unneeded system captures when the subscriber holding them back leaves")
+	void shouldReleaseSystemCapturesNoSubscriberNeedsWhenTheSubscriberHoldingThemBackLeaves() throws Exception {
+		startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+		final SystemChangeObserver observer = this.evita.getChangeObserver();
+		final ChangeSystemCaptureRequest request = new ChangeSystemCaptureRequest(
+			this.evita.getEngineState().version() + 1, 0, null, ChangeCaptureContent.BODY
+		);
+		final AwaitableCaptureSubscriber<ChangeSystemCapture> head = AwaitableCaptureSubscriber.unbounded();
+		final AwaitableCaptureSubscriber<ChangeSystemCapture> parked = new AwaitableCaptureSubscriber<>(1L);
+		try (
+			final ChangeCapturePublisher<ChangeSystemCapture> headPublisher =
+				this.evita.registerSystemChangeCapture(request);
+			final ChangeCapturePublisher<ChangeSystemCapture> parkedPublisher =
+				this.evita.registerSystemChangeCapture(request)
+		) {
+			headPublisher.subscribe(head);
+			parkedPublisher.subscribe(parked);
+			for (int i = 0; i < 5; i++) {
+				this.evita.defineCatalog(this.catalogName + "_" + i);
+				final long version = this.evita.getEngineState().version();
+				assertTrue(
+					head.awaitUntil(
+						items -> endsWithWholeVersion(items, version), AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS
+					),
+					"The head subscriber did not receive the whole engine version " + version + "."
+				);
+			}
+			assertTrue(
+				parked.awaitUntil(items -> items.size() == 1, AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+				"The parked system subscriber did not receive its first capture."
+			);
+			assertTrue(ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsPresent") > 0);
+
+			parkedPublisher.close();
+			observer.cleanSubscribers();
+			assertEquals(
+				0, ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsPresent"),
+				"The system cleaner retained captures after the only subscriber that needed them left."
+			);
+		}
+	}
+
+	/**
+	 * Verifies that cleaning the system publisher after the last subscriber leaves releases only visible captures.
+	 *
+	 * @throws Exception if starting the engine or reading ring buffer statistics fails
+	 */
+	@Test
+	@DisplayName("should release visible system captures when the last subscriber leaves")
+	void shouldReleaseVisibleSystemCapturesWhenTheLastSubscriberLeaves() throws Exception {
+		startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+		final long firstVersion = this.evita.getEngineState().version() + 1;
+		final ChangeSystemCaptureRequest request = new ChangeSystemCaptureRequest(
+			firstVersion, 0, null, ChangeCaptureContent.BODY
+		);
+		final AwaitableCaptureSubscriber<ChangeSystemCapture> head = AwaitableCaptureSubscriber.unbounded();
+		try (
+			final ImmediateExecutorService executor = new ImmediateExecutorService();
+			final SystemChangeObserver observer = newSystemObserver(executor);
+			final ChangeCapturePublisher<ChangeSystemCapture> headPublisher = observer.registerObserver(request);
+			final ChangeCapturePublisher<ChangeSystemCapture> parkedPublisher = observer.registerObserver(request)
+		) {
+			headPublisher.subscribe(head);
+			parkedPublisher.subscribe(new AwaitableCaptureSubscriber<>(0L));
+			for (long version = firstVersion; version < firstVersion + 3; version++) {
+				observer.processMutation(transactionAt(version));
+				observer.notifyVersionPresentInLiveView(version);
+			}
+			assertEquals(
+				List.of(firstVersion, firstVersion + 1, firstVersion + 2),
+				head.getItems().stream().map(ChangeSystemCapture::version).toList()
+			);
+			observer.processMutation(transactionAt(firstVersion + 3));
+
+			headPublisher.close();
+			assertEquals(
+				3, ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsAvailable"),
+				"The parked subscriber should keep all three visible captures."
+			);
+			parkedPublisher.close();
+			observer.cleanSubscribers();
+			assertEquals(
+				0, ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsAvailable"),
+				"The system cleaner retained visible captures after the last subscriber left."
+			);
+			assertEquals(
+				1, ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsPresent"),
+				"The system cleaner should keep the unpublished capture after the last subscriber leaves."
+			);
+		}
+	}
+
+	/**
+	 * Verifies that a system subscription starting far ahead cannot cause an in-progress publication to be discarded.
+	 *
+	 * @throws Exception if reading ring buffer statistics fails
+	 */
+	@Test
+	@DisplayName("should retain unpublished system captures when the only subscriber starts in the future")
+	void shouldRetainUnpublishedSystemCapturesWhenTheOnlySubscriberStartsInTheFuture() throws Exception {
+		startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+		final long visibleVersion = this.evita.getEngineState().version() + 1;
+		try (
+			final ImmediateExecutorService executor = new ImmediateExecutorService();
+			final SystemChangeObserver observer = newSystemObserver(executor);
+			final ChangeCapturePublisher<ChangeSystemCapture> future = observer.registerObserver(
+				new ChangeSystemCaptureRequest(visibleVersion + 10, 0, null, ChangeCaptureContent.BODY)
+			)
+		) {
+			future.subscribe(new AwaitableCaptureSubscriber<>(0L));
+			observer.processMutation(transactionAt(visibleVersion));
+			observer.notifyVersionPresentInLiveView(visibleVersion);
+			observer.processMutation(transactionAt(visibleVersion + 1));
+
+			observer.cleanSubscribers();
+			assertEquals(
+				1, ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsPresent"),
+				"The system cleaner should discard the visible capture and keep the unpublished one."
+			);
+			assertEquals(
+				0, ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsAvailable"),
+				"The capture retained by the system cleaner should still be unpublished."
+			);
+		}
+	}
+
+	/**
+	 * Verifies that a catalog subscription starting far ahead cannot cause an in-progress publication to be
+	 * discarded. The observer is the test's own and only the test feeds it, so nothing but the cleaner run the test
+	 * triggers trims its ring buffer.
+	 *
+	 * @throws Exception if reading ring buffer statistics fails
+	 */
+	@Test
+	@DisplayName("should retain unpublished catalog captures when the only subscriber starts in the future")
+	void shouldRetainUnpublishedCatalogCapturesWhenTheOnlySubscriberStartsInTheFuture() throws Exception {
+		startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+		final long visibleVersion = liveCatalog().getVersion() + 1;
+		try (
+			final ImmediateExecutorService executor = new ImmediateExecutorService();
+			final CatalogChangeObserver observer = new CatalogChangeObserver(
+				ChangeDataCaptureOptions.builder().build(), executor, this.evita.getServiceExecutor(), liveCatalog()
+			);
+			// no criteria, so that the capture of the transaction mutation itself enters the ring buffer
+			final ChangeCatalogCapturePublisher future = assertInstanceOf(
+				ChangeCatalogCapturePublisher.class,
+				observer.registerObserver(
+					ChangeCatalogCaptureRequest.builder()
+						.sinceVersion(visibleVersion + 10)
+						.content(ChangeCaptureContent.BODY)
+						.build()
+				)
+			)
+		) {
+			future.subscribe(new AwaitableCaptureSubscriber<>(0L));
+			final ChangeCatalogCaptureSharedPublisher sharedPublisher = future.getSharedPublisher();
+			observer.processMutation(transactionAt(visibleVersion));
+			assertEquals(visibleVersion, commitProduct(1));
+			observer.notifyCatalogPresentInLiveView(liveCatalog());
+			observer.processMutation(transactionAt(visibleVersion + 1));
+			assertEquals(
+				2, ringBufferStatistic(sharedPublisher::emitObservabilityEvents, "itemsPresent"),
+				"Both the visible and the unpublished capture should be in the ring buffer before the cleaner runs."
+			);
+			assertEquals(
+				1, ringBufferStatistic(sharedPublisher::emitObservabilityEvents, "itemsAvailable"),
+				"Only the capture of the announced version should be visible before the cleaner runs."
+			);
+
+			observer.cleanInactivePublishers();
+			assertEquals(
+				1, ringBufferStatistic(sharedPublisher::emitObservabilityEvents, "itemsPresent"),
+				"The catalog cleaner should discard the visible capture and keep the unpublished one."
+			);
+			assertEquals(
+				0, ringBufferStatistic(sharedPublisher::emitObservabilityEvents, "itemsAvailable"),
+				"The capture retained by the catalog cleaner should still be unpublished."
+			);
+		}
 	}
 
 	/**
@@ -572,40 +819,52 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Reads the number of captures the ring buffer of the passed publisher has copied to subscribers since it was
-	 * created, as the ring buffer statistics event reports it to an operator.
+	 * Creates a system change observer apart from the engine's own, with the default change capture options. The
+	 * engine never feeds it, so a test offers it mutations and announces their visibility itself, and the passed
+	 * executor completes every delivery before the call that triggered it returns.
 	 *
-	 * Starting and stopping a recording also runs the engines' periodic statistics hooks, which emit the same event for
-	 * every ring buffer of every engine in this JVM - other test classes run at the same time. The events are
-	 * therefore told apart by the catalog name, which is unique to this test, and every event of this ring buffer
-	 * must report the same number, because nothing writes to the catalog while the recording runs.
-	 *
-	 * @param publisher the shared publisher whose ring buffer to inspect
-	 * @return the number of captures the ring buffer has copied
-	 * @throws IOException if the recording cannot be written or read back
+	 * @param executor the executor that runs deliveries on the calling thread
+	 * @return the observer, closed by the caller
 	 */
-	private long itemsCopiedBy(@Nonnull ChangeCatalogCaptureSharedPublisher publisher) throws IOException {
+	@Nonnull
+	private SystemChangeObserver newSystemObserver(@Nonnull ImmediateExecutorService executor) {
+		return new SystemChangeObserver(
+			this.evita, ChangeDataCaptureOptions.builder().build(), executor, this.evita.getServiceExecutor()
+		);
+	}
+
+	/**
+	 * Reads a CDC ring buffer statistic emitted on a dedicated thread. This excludes periodic statistics, including
+	 * those JFR emits on the test thread at recording start and stop.
+	 *
+	 * @param emitStatistics action that emits the target buffer's statistics
+	 * @param statistic      numeric field of the statistics event to read
+	 * @return the reported value
+	 * @throws IOException          if the recording cannot be written or read back
+	 * @throws InterruptedException if waiting for the emission is interrupted
+	 * @throws ExecutionException   if emitting the statistic fails
+	 */
+	private long ringBufferStatistic(@Nonnull Runnable emitStatistics, @Nonnull String statistic)
+		throws IOException, InterruptedException, ExecutionException {
 		final Path recordingFile = this.paths.work().resolve("ring-buffer-" + (++this.recordingCount) + ".jfr");
+		final FutureTask<Void> emission = new FutureTask<>(emitStatistics, null);
+		final long emitterThreadId;
 		try (final Recording recording = new Recording()) {
 			recording.enable(RingBufferStatisticsEvent.class).withoutStackTrace();
 			recording.start();
-			publisher.emitObservabilityEvents();
+			emitterThreadId = Thread.ofPlatform().start(emission).threadId();
+			emission.get();
 			recording.stop();
 			recording.dump(recordingFile);
 		}
-		final List<Long> itemsCopied = RecordingFile.readAllEvents(recordingFile).stream()
+		final List<Number> values = RecordingFile.readAllEvents(recordingFile).stream()
 			.filter(event -> event.getEventType().getName().endsWith(".RingBufferStatistics"))
-			.filter(event -> this.catalogName.equals(event.getString("catalogName")))
 			.filter(event -> "ChangeCapture".equals(event.getString("ringBufferType")))
-			.map(event -> event.getLong("itemsCopied"))
-			.distinct()
+			.filter(event -> event.getThread().getJavaThreadId() == emitterThreadId)
+			.<Number>map(event -> event.getValue(statistic))
 			.toList();
-		assertEquals(
-			1, itemsCopied.size(),
-			"Expected the ring buffer statistics of the test catalog's shared publisher to report one number, " +
-				"but they reported " + itemsCopied + "."
-		);
-		return itemsCopied.getFirst();
+		assertEquals(1, values.size(), "Expected one ring buffer statistic for " + statistic + ", got " + values + ".");
+		return values.getFirst().longValue();
 	}
 
 }
