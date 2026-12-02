@@ -30,6 +30,7 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
 import io.evitadb.core.query.sort.Sorter;
+import io.evitadb.core.query.sort.fulltext.RelevanceTextSorter;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
@@ -124,6 +125,14 @@ public class SegmentSorter implements Sorter {
 		}
 		// if there are no records to sort
 		if (keysToSort.isEmpty()) {
+			// an execution capturing relevance ranking learns that the segment's orderings got no candidate
+			if (queryContext.getRankingCollector() != null) {
+				for (final Sorter embeddedSorter : this.embeddedSorters) {
+					if (embeddedSorter instanceof RelevanceTextSorter relevanceSorter) {
+						relevanceSorter.captureEmptySegment(sortingContext);
+					}
+				}
+			}
 			// continue with the next sorter
 			return sortingContext;
 		} else {

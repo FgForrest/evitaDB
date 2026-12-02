@@ -26,8 +26,10 @@ package io.evitadb.core.query.filter.translator.fulltext;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.TextMatches;
+import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence.Role;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence.RouteHop;
+import io.evitadb.core.query.sort.fulltext.OrderingOccurrences;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -42,6 +44,7 @@ import static io.evitadb.core.query.filter.ReferenceTextPlaceKind.DIRECT_REFEREN
 import static io.evitadb.core.query.filter.ReferenceTextPlaceKind.NESTED_REFERENCE_TEXT;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence.Role.NEGATED;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence.Role.SUMMARY_SOURCE;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence.Role.SEGMENT_PREDICATE;
 import static io.evitadb.dataType.Scope.LIVE;
 import static io.evitadb.test.TestTags.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -53,6 +56,44 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(FILTER)
 @Tag(FULLTEXT)
 class TextMatchesOccurrenceEnumerationTest {
+
+	/** Reuses the main walk's exclusion and route rules while appending predicate ids across containers. */
+	@Test
+	@Tag(ORDER)
+	@Tag(REFERENCE)
+	@DisplayName("Appends predicate text across segment containers with relative paths and negation")
+	void shouldAppendPredicateIdsWhenTextAppearsAcrossSegmentContainers() {
+		final List<TextMatchesOccurrence> main = TextMatchesOccurrence.enumerate(
+			filterBy(textMatches("amber"), not(textMatches("green")))
+		);
+		final OrderBy ordering = orderBy(inScope(LIVE, segments(
+			segment(entityHaving(or(userFilter(or(textMatches("excluded"), entityPrimaryKeyInSet(1))),
+				not(referenceHaving("labels", entityHaving(textMatches("blue")))))),
+				orderBy(relevanceText())),
+			segment(orderBy(relevanceText()))
+		)), segments(segment(entityHaving(referenceHaving("labels", not(not(textMatches("silver"))))),
+			orderBy(relevanceText())), segment(orderBy(relevanceText()))));
+
+		final OrderingOccurrences found = OrderingOccurrences.enumerateOrderings(ordering, main.size());
+		final SegmentPredicateOccurrences first = found.getSegmentPredicateOccurrences(0);
+		assertArrayEquals(new int[]{0, 0, 0}, first.positions());
+		assertEquals(1, first.occurrences().size());
+		final TextMatchesOccurrence blue = first.occurrences().getFirst();
+		assertPosition(blue, 2, 0, 1, 0, 0, 0);
+		assertTrue(blue.negated());
+		assertEquals(SEGMENT_PREDICATE, blue.role());
+		assertEquals(List.of(new RouteHop("labels", NESTED_REFERENCE_TEXT, REFERENCED_ENTITY_TYPE)), blue.route());
+
+		assertTrue(found.getSegmentPredicateOccurrences(1).occurrences().isEmpty());
+		final SegmentPredicateOccurrences second = found.getSegmentPredicateOccurrences(2);
+		assertEquals(2, second.segment());
+		assertArrayEquals(new int[]{1, 0}, second.positions());
+		final TextMatchesOccurrence silver = second.occurrences().getFirst();
+		assertPosition(silver, 3, 0, 0, 0, 0);
+		assertFalse(silver.negated());
+		assertEquals(SEGMENT_PREDICATE, silver.role());
+		assertEquals(List.of(new RouteHop("labels", DIRECT_REFERENCE_TEXT, null)), silver.route());
+	}
 
 	/** Walks one branch fully before visiting its following siblings. */
 	@Test

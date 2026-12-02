@@ -46,11 +46,15 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.prefetch.PrefetchOrder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaPlanVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.response.TransactionalDataRelatedStructure;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.Sorter.SortingContext;
+import io.evitadb.core.query.sort.fulltext.OrderingOccurrence;
+import io.evitadb.core.query.sort.fulltext.RankingCollector;
 import io.evitadb.dataType.DataChunk;
 import io.evitadb.dataType.PaginatedList;
 import io.evitadb.dataType.StripList;
@@ -145,6 +149,8 @@ public class QueryPlan {
 	private final Collection<ExtraResultProducer> extraResultProducers;
 	/** Fulltext occurrences collected by the candidate that produced this plan. */
 	@Nonnull private final TextMatchesOccurrences textMatchesOccurrences;
+	/** Relevance orderings of the plan in query document order. */
+	@Nonnull private final List<OrderingOccurrence> orderingOccurrences;
 
 	/**
 	 * Contains the total count of entities found when the query plan was executed - i.e. the size of the filtering
@@ -226,6 +232,16 @@ public class QueryPlan {
 	}
 
 	/**
+	 * Returns the plan's relevance orderings and their scorer slots.
+	 *
+	 * @return immutable list in query id order, empty when absent or capture is inactive
+	 */
+	@Nonnull
+	public List<OrderingOccurrence> getOrderingOccurrences() {
+		return this.orderingOccurrences;
+	}
+
+	/**
 	 * Retrieves the source query associated with the current query context.
 	 *
 	 * @return the source {@link Query} used for the current Evita request
@@ -275,6 +291,11 @@ public class QueryPlan {
 				frozenRandom
 			)
 		) {
+			final TextMatchesOccurrenceDemand demand = this.queryContext.getTextMatchesOccurrenceDemand();
+			if (demand != TextMatchesOccurrenceDemand.NONE && demand.contains(Output.RANKING) &&
+				!executionContext.isDryRun()) {
+				executionContext.setRankingCollector(new RankingCollector(getOrderingOccurrences()));
+			}
 			// de-duplicate storage record reads for the whole execution - the catalog version is pinned here, so
 			// a record read twice under the same key is guaranteed to be the same record
 			executionContext.openStorageAccessScope();

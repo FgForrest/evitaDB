@@ -37,6 +37,7 @@ import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.Sorter;
+import io.evitadb.core.query.sort.fulltext.OrderingOccurrenceRegistry;
 import io.evitadb.index.Index;
 import io.evitadb.index.IndexActivity;
 import io.evitadb.index.usage.SchemaCapabilityUsage;
@@ -88,6 +89,8 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 */
 	@Nullable
 	@Getter private Collection<Sorter> sorters;
+	/** Relevance metadata recorded alongside the sorters, or null when inactive. */
+	@Nullable private OrderingOccurrenceRegistry orderingOccurrenceRegistry;
 	/**
 	 * The `slicer` variable represents an instance of the Slicer interface used to determine the offset and limit
 	 * for paginating query results. By default, it is set to the `DefaultSlicer` instance. The slicer can be customized
@@ -135,7 +138,8 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 			List.of(NoSorter.INSTANCE),
 			DefaultSlicer.INSTANCE,
 			Collections.emptyList(),
-			occurrences
+			occurrences,
+			List.of()
 		);
 	}
 
@@ -179,9 +183,13 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 * Method accepts a sorters that should be used for sorting the filtered results.
 	 *
 	 * @param sorters the list of sorters that defines the sorting logic to be applied to the query results
+	 * @param orderingOccurrenceRegistry candidate ranking metadata, null when inactive
 	 */
-	public void setSorters(@Nonnull List<Sorter> sorters) {
+	public void setSorters(
+		@Nonnull List<Sorter> sorters, @Nullable OrderingOccurrenceRegistry orderingOccurrenceRegistry
+	) {
 		this.sorters = sorters;
+		this.orderingOccurrenceRegistry = orderingOccurrenceRegistry;
 	}
 
 	/**
@@ -267,6 +275,7 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 		this.prefetchFormulaVisitor.addRequirement(
 			this.queryContext.getRequirementsToPrefetch()
 		);
+		final TextMatchesOccurrences occurrences = this.filterByVisitor.getTextMatchesOccurrences();
 		return new QueryPlan(
 			this.queryContext,
 			this.targetIndexes.getIndexDescription(),
@@ -275,7 +284,9 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 			this.sorters == null || this.sorters.isEmpty() ? List.of(NoSorter.INSTANCE) : this.sorters,
 			this.slicer,
 			this.extraResultProducers,
-			this.filterByVisitor.getTextMatchesOccurrences()
+			occurrences,
+			this.orderingOccurrenceRegistry == null ? List.of() :
+				this.orderingOccurrenceRegistry.freeze(this.filterFormula, occurrences)
 		);
 	}
 }

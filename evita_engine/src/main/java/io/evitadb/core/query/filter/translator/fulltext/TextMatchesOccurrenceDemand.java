@@ -89,6 +89,8 @@ public final class TextMatchesOccurrenceDemand {
 	/** Data the engine can collect for a request. */
 	public enum Output {
 		/** Query occurrences and the formulas prepared in each candidate. */
-		OCCURRENCE_FORMULAS
+		OCCURRENCE_FORMULAS,
+		/** Executed plan orderings, the occurrences feeding their slots, and each execution's ranking capture. */
+		RANKING
 	}
 }

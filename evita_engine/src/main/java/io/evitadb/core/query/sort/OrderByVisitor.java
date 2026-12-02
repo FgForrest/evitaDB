@@ -47,6 +47,7 @@ import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter.MergeM
 import io.evitadb.core.query.sort.attribute.translator.AttributeNaturalTranslator;
 import io.evitadb.core.query.sort.attribute.translator.AttributeSetExactTranslator;
 import io.evitadb.core.query.sort.attribute.translator.AttributeSetInFilterTranslator;
+import io.evitadb.core.query.sort.fulltext.OrderingOccurrenceRegistry;
 import io.evitadb.core.query.sort.fulltext.translator.PlaceWeightTranslator;
 import io.evitadb.core.query.sort.fulltext.translator.RelevanceTextTranslator;
 import io.evitadb.core.query.sort.price.translator.PriceDiscountTranslator;
@@ -144,6 +145,8 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 * Filter by visitor used for creating filtering formula.
 	 */
 	private final FilterByVisitor filterByVisitor;
+	/** Candidate-local ranking registration, set by the root planner when requested. */
+	@Nullable private OrderingOccurrenceRegistry orderingOccurrenceRegistry;
 	/**
 	 * Contains filtering formula tree that was used to produce results so that computed sub-results can be used for
 	 * sorting.
@@ -288,16 +291,27 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 		);
 	}
 
+	/**
+	 * Creates the ordering visitor for a query plan candidate.
+	 *
+	 * @param queryContext context owning the query and its indexes
+	 * @param targetIndexes index candidates available to the ordering
+	 * @param filterByVisitor candidate's translated filter and additional score sources
+	 * @param filteringFormula candidate's optimized filter
+	 * @param orderingOccurrenceRegistry optional relevance registration for the candidate
+	 */
 	public OrderByVisitor(
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<? extends TargetIndexes<?>> targetIndexes,
 		@Nonnull FilterByVisitor filterByVisitor,
-		@Nonnull Formula filteringFormula
+		@Nonnull Formula filteringFormula,
+		@Nullable OrderingOccurrenceRegistry orderingOccurrenceRegistry
 	) {
 		this(
 			queryContext, targetIndexes, filterByVisitor, filteringFormula,
 			new AttributeSchemaAccessor(queryContext)
 		);
+		this.orderingOccurrenceRegistry = orderingOccurrenceRegistry;
 	}
 
 	public OrderByVisitor(
@@ -335,6 +349,16 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 				null
 			)
 		);
+	}
+
+	/**
+	 * Returns the registry available to relevance and segment translators.
+	 *
+	 * @return the current candidate's registry, null when inactive
+	 */
+	@Nullable
+	public OrderingOccurrenceRegistry getOrderingOccurrenceRegistry() {
+		return this.orderingOccurrenceRegistry;
 	}
 
 	/**

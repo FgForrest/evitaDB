@@ -83,8 +83,21 @@ public record TextMatchesOccurrence(
 			return List.of();
 		}
 		final List<TextMatchesOccurrence> occurrences = new ArrayList<>();
-		appendOccurrences(filterBy, new int[0], false, List.of(), occurrences);
+		appendOccurrences(filterBy, new int[0], false, List.of(), occurrences, 0, Role.SUMMARY_SOURCE);
 		return List.copyOf(occurrences);
+	}
+
+	/**
+	 * Appends the text of one segment predicate after the main filter's id range and preceding segments.
+	 *
+	 * @param predicate synthetic filter used to translate the predicate
+	 * @param mainFilterCount number of occurrences in the main filter
+	 * @param occurrences destination containing text from earlier segment predicates
+	 */
+	public static void appendSegmentPredicateOccurrences(
+		@Nonnull FilterBy predicate, int mainFilterCount, @Nonnull List<TextMatchesOccurrence> occurrences
+	) {
+		appendOccurrences(predicate, new int[0], false, List.of(), occurrences, mainFilterCount, Role.SEGMENT_PREDICATE);
 	}
 
 	/**
@@ -106,18 +119,23 @@ public record TextMatchesOccurrence(
 	 * @param positions child slots from the filter root
 	 * @param negated parity of the ancestors
 	 * @param route hops inherited from the ancestors
-	 * @param occurrences destination whose size supplies the next id
+	 * @param occurrences destination whose size supplies the offset from the id base
+	 * @param idBase first id in the destination
+	 * @param role role for positive main-filter text or all segment predicate text
 	 */
 	private static void appendOccurrences(
 		@Nonnull FilterConstraint constraint,
 		@Nonnull int[] positions,
 		boolean negated,
 		@Nonnull List<RouteHop> route,
-		@Nonnull List<TextMatchesOccurrence> occurrences
+		@Nonnull List<TextMatchesOccurrence> occurrences,
+		int idBase,
+		@Nonnull Role role
 	) {
 		if (constraint instanceof TextMatches textMatches) {
 			occurrences.add(new TextMatchesOccurrence(
-				occurrences.size(), textMatches, positions, negated, negated ? Role.NEGATED : Role.SUMMARY_SOURCE, route
+				idBase + occurrences.size(), textMatches, positions, negated,
+				negated && role == Role.SUMMARY_SOURCE ? Role.NEGATED : role, route
 			));
 		} else if (constraint instanceof ConstraintContainer<?> container && !excludesSubtree(constraint)) {
 			final List<RouteHop> childRoute = routeForChildren(constraint, route);
@@ -126,7 +144,7 @@ public record TextMatchesOccurrence(
 			final FilterConstraint[] children = (FilterConstraint[]) container.getChildren();
 			for (int i = 0; i < children.length; i++) {
 				childPositions[positions.length] = i;
-				appendOccurrences(children[i], childPositions, childNegated, childRoute, occurrences);
+				appendOccurrences(children[i], childPositions, childNegated, childRoute, occurrences, idBase, role);
 			}
 		}
 	}
@@ -254,12 +272,14 @@ public record TextMatchesOccurrence(
 			Arrays.equals(this.positions, 0, path.length, path, 0, path.length);
 	}
 
-	/** Role assigned by the query's negation structure. */
+	/** Role assigned by the query section and negation structure. */
 	public enum Role {
 		/** Enclosed by an even number of `not` containers, none included; can supply a match summary. */
 		SUMMARY_SOURCE,
 		/** Enclosed by an odd number of `not` containers; cannot supply a match summary. */
-		NEGATED
+		NEGATED,
+		/** Text of a segment predicate supplies scores for its orderings and cannot supply a match summary. */
+		SEGMENT_PREDICATE
 	}
 
 	/**

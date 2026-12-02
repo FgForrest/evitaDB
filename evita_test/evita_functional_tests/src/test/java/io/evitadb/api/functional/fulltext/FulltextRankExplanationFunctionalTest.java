@@ -24,6 +24,8 @@
 package io.evitadb.api.functional.fulltext;
 
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.functional.fulltext.RankingProbe.RecordingRelevanceSorter;
+import io.evitadb.api.functional.fulltext.RankingProbe.SortInvocation;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.requestResponse.EvitaRequest;
@@ -31,8 +33,6 @@ import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
-import io.evitadb.api.requestResponse.schema.Cardinality;
-import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.core.Evita;
 import io.evitadb.core.cache.NoCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
@@ -41,7 +41,6 @@ import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula;
-import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreCombiner;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.CollapsedScores;
@@ -51,12 +50,7 @@ import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.MappedRef
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.MaskedReferenceScores;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.PlaceWeight;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.WeightOrigin;
-import io.evitadb.core.query.sort.ScopedSorter;
-import io.evitadb.core.query.sort.Sorter;
-import io.evitadb.core.query.sort.fulltext.RelevanceTextSorter;
-import io.evitadb.core.query.sort.segment.sorter.SegmentSorter;
 import io.evitadb.dataType.Scope;
-import io.evitadb.index.EntityIndex;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
@@ -78,21 +72,22 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.IntConsumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
+import static io.evitadb.api.functional.fulltext.FulltextRankingFixtures.LIVE_KEYS;
+import static io.evitadb.api.functional.fulltext.RankingProbe.readField;
+import static io.evitadb.api.functional.fulltext.RankingProbe.substitute;
+import static io.evitadb.api.functional.fulltext.RankingProbe.writeField;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestTags.ENGINE;
@@ -110,7 +105,6 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("Relevance explanations at the executed sorter")
 class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	private static final String DATASET = "fulltextRanking";
-	private static final int[] LIVE_KEYS = {1, 2, 3, 4, 5, 6, 7};
 	private static final int[] ALL_KEYS = {1, 2, 3, 4, 5, 6, 7, 8};
 
 	/**
@@ -120,42 +114,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	 */
 	@DataSet(DATASET)
 	void createDataSet(@Nonnull Evita evita) {
-		evita.updateCatalog(TEST_CATALOG, session -> {
-			session.getCatalogSchema().openForWrite()
-				.withFulltextLanguage("en", language -> language.wordNumberSplit()).updateVia(session);
-			session.defineEntitySchema("SplitText").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-				.withAttribute("text", String.class, attribute -> attribute.localized().searchable())
-				.updateVia(session);
-			session.upsertEntity(session.createNewEntity("SplitText", 1)
-				.setAttribute("text", Locale.ENGLISH, "amber1234"));
-			session.upsertEntity(session.createNewEntity("SplitText", 2)
-				.setAttribute("text", Locale.ENGLISH, "amber 1234"));
-			session.upsertEntity(session.createNewEntity("SplitText", 3)
-				.setAttribute("text", Locale.ENGLISH, "plain"));
-			FulltextRankingFixtures.definePlaceWeights(session, new String[]{"Base"}, LIVE_KEYS);
-			FulltextRankingFixtures.definePlaceIdentity(session);
-			session.upsertEntity(session.getEntity("Base", 4, entityFetchAll().getRequirements()).orElseThrow().openForWrite()
-				.setReference("r", 104, row -> row.setAttribute("text", Locale.ENGLISH, "quartz cobalt")));
-			session.upsertEntity(session.createNewEntity("Base", 8).setScope(Scope.ARCHIVED)
-				.setAttribute("text", Locale.ENGLISH, "quartz"));
-			session.getEntitySchemaOrThrow("Base").openForWrite()
-				.withReferenceToEntity("grouped", "BaseBlock", Cardinality.ZERO_OR_MORE,
-					ref -> ref.indexedForFiltering()
-						.indexedWithComponents(ReferenceIndexedComponents.REFERENCED_ENTITY,
-							ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY)
-						.withGroupTypeRelatedToEntity("BaseBlock"))
-				.updateVia(session);
-			session.upsertEntity(session.getEntity("Base", 1, entityFetchAll().getRequirements()).orElseThrow().openForWrite()
-				.setAssociatedData("text", Locale.ENGLISH, "quartz")
-				.setReference("grouped", 106, row -> row.setGroup("BaseBlock", 104)));
-			session.upsertEntity(session.createNewEntity("PlaceTarget", 5).setScope(Scope.ARCHIVED)
-				.setAttribute("text", Locale.ENGLISH, new String[]{"violetberry violetberry violetberry"}));
-			session.upsertEntity(session.createNewEntity("PlaceOwner", 4)
-				.setAttribute("text", Locale.ENGLISH, new String[]{"unrelated"})
-				.setReference("blocks", 1).setReference("blocks", 5));
-			session.upsertEntity(session.createNewEntity("PlaceOwner", 5).setScope(Scope.ARCHIVED)
-				.setAttribute("text", Locale.ENGLISH, new String[]{"unrelated"}));
-		});
+		FulltextRankingFixtures.defineRankingExplanation(evita, TEST_CATALOG);
 	}
 
 	/**
@@ -542,14 +501,14 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 		final List<VerifiedInvocation> verified = new ArrayList<>();
 		evita.queryCatalog(TEST_CATALOG, session -> {
 			final QueryPlan plan = QueryPlanner.planQuery(context(evita, session, query));
-			writeField(QueryPlan.class, plan, "sorters", substitute(plan.getSorters(), invocations));
+			writeField(QueryPlan.class, plan, "sorters", substitute(plan.getSorters(), invocations, false));
 			final EvitaResponse<EntityReference> response = plan.execute();
 			if (preference != null) {
 				preference.assertTaken(response);
 			}
 			assertFalse(invocations.isEmpty(), "The plan must execute a relevance sorter");
 			for (final SortInvocation invocation : invocations) {
-				verified.add(invocation.verify(response, included));
+				verified.add(verifyInvocation(invocation, response, included));
 			}
 		});
 		return verified;
@@ -580,94 +539,6 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Replaces relevance sorters in an ordered chain, descending through wrappers.
-	 *
-	 * @param sorters the chain of sorters to instrument
-	 * @param invocations destination for invocations in execution order
-	 * @return the chain with relevance sorters instrumented
-	 */
-	@Nonnull
-	private static List<Sorter> substitute(
-		@Nonnull Collection<Sorter> sorters, @Nonnull List<SortInvocation> invocations
-	) {
-		return sorters.stream().map(sorter -> substitute(sorter, invocations)).toList();
-	}
-
-	/**
-	 * Retains the production segment and scope wrappers around the instrumented sorter.
-	 *
-	 * @param sorter the sorter to instrument
-	 * @param invocations destination for invocations in execution order
-	 * @return the original sorter or its relevance probe
-	 */
-	@Nonnull
-	private static Sorter substitute(@Nonnull Sorter sorter, @Nonnull List<SortInvocation> invocations) {
-		if (sorter instanceof RelevanceTextSorter relevance) {
-			return new RecordingRelevanceSorter(relevance, invocations);
-		}
-		if (sorter instanceof SegmentSorter segment) {
-			final List<Sorter> embedded = readField(SegmentSorter.class, segment, "embeddedSorters");
-			writeField(SegmentSorter.class, segment, "embeddedSorters", substitute(embedded, invocations));
-		} else if (sorter instanceof ScopedSorter scoped) {
-			final Sorter delegate = readField(ScopedSorter.class, scoped, "delegate");
-			writeField(ScopedSorter.class, scoped, "delegate", substitute(delegate, invocations));
-		}
-		return sorter;
-	}
-
-	/**
-	 * Looks up a field of a known planner or sorter class.
-	 *
-	 * @param type the class declaring the field
-	 * @param name the field name
-	 * @return the accessible field
-	 * @throws ReflectiveOperationException when the field is unavailable
-	 */
-	@Nonnull
-	private static Field field(@Nonnull Class<?> type, @Nonnull String name) throws ReflectiveOperationException {
-		final Field field = type.getDeclaredField(name);
-		field.setAccessible(true);
-		return field;
-	}
-
-	/**
-	 * Reads fields using the declaring type so subclasses do not change lookup behavior.
-	 *
-	 * @param type the class declaring the field
-	 * @param owner the field receiver
-	 * @param name the field name
-	 * @param <T> the expected field type
-	 * @return the field value
-	 */
-	@Nullable
-	@SuppressWarnings("unchecked")
-	private static <T> T readField(@Nonnull Class<?> type, @Nonnull Object owner, @Nonnull String name) {
-		try {
-			return (T) field(type, name).get(owner);
-		} catch (ReflectiveOperationException ex) {
-			throw new AssertionError(ex);
-		}
-	}
-
-	/**
-	 * Replaces a test plan's sorter chain or a wrapper's nested sorter.
-	 *
-	 * @param type the class declaring the field
-	 * @param owner the field receiver
-	 * @param name the field name
-	 * @param value replacement for the existing value
-	 */
-	private static void writeField(
-		@Nonnull Class<?> type, @Nonnull Object owner, @Nonnull String name, @Nonnull Object value
-	) {
-		try {
-			field(type, name).set(owner, value);
-		} catch (ReflectiveOperationException ex) {
-			throw new AssertionError(ex);
-		}
-	}
-
-	/**
 	 * Checks that a retained place reports the exact override consumed for this ordering.
 	 *
 	 * @param weights the reported places
@@ -681,148 +552,58 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 		assertEquals(WeightOrigin.QUERY, described.origin());
 	}
 
-	/** Captures the keys and slice used by the unmodified relevance sorting implementation. */
-	private static final class RecordingRelevanceSorter extends RelevanceTextSorter {
-		/** Actual slots of the executed ordering. */
-		@Nonnull private final FulltextScoreAccessor[] accessors;
-		/** Scope indexes used by the ordering, or null for an unrestricted invocation. */
-		@Nullable private final EntityIndex[] scopeIndexes;
-		/** Coefficient and schema defaults used by the ordering. */
-		@Nonnull private final FulltextScoringPolicy policy;
-		/** Actual override map of the ordering. */
-		@Nonnull private final Map<Place, Float> weights;
-		/** Invocations in the order they executed. */
-		@Nonnull private final List<SortInvocation> invocations;
-
-		/**
-		 * Copies the planned sorter's inputs and shares a record of invocation order.
-		 *
-		 * @param original the planned relevance sorter
-		 * @param invocations destination for invocations in execution order
-		 */
-		private RecordingRelevanceSorter(
-			@Nonnull RelevanceTextSorter original, @Nonnull List<SortInvocation> invocations
-		) {
-			this(readField(RelevanceTextSorter.class, original, "accessors"),
-				readField(RelevanceTextSorter.class, original, "scopeIndexes"),
-				readField(RelevanceTextSorter.class, original, "scoringPolicy"),
-				readField(RelevanceTextSorter.class, original, "weights"), invocations);
-		}
-
-		/**
-		 * Initializes both the normal sorter and its test probe with the ordering's configuration.
-		 *
-		 * @param accessors the planned scoring slots
-		 * @param scopeIndexes indexes of the ranked scopes, or null for all scopes
-		 * @param policy the planned scoring policy
-		 * @param weights the ordering overrides
-		 * @param invocations destination for invocations in execution order
-		 */
-		private RecordingRelevanceSorter(
-			@Nonnull FulltextScoreAccessor[] accessors, @Nullable EntityIndex[] scopeIndexes,
-			@Nonnull FulltextScoringPolicy policy, @Nonnull Map<Place, Float> weights,
-			@Nonnull List<SortInvocation> invocations
-		) {
-			super(accessors, scopeIndexes, policy, weights);
-			this.accessors = accessors;
-			this.scopeIndexes = scopeIndexes;
-			this.policy = policy;
-			this.weights = weights;
-			this.invocations = invocations;
-		}
-
-		/**
-		 * Captures input after any outer wrapper and applies the relevance sorter's own scope restriction.
-		 *
-		 * @param context the invocation context
-		 * @param result the array receiving the ranked slice
-		 * @param skippedRecordsConsumer callback for skipped keys, if present
-		 * @return the context after ranking
-		 */
-		@Nonnull
-		@Override
-		public SortingContext sortAndSlice(
-			@Nonnull SortingContext context, @Nonnull int[] result, @Nullable IntConsumer skippedRecordsConsumer
-		) {
-			final int[] input = Arrays.stream(context.nonSortedKeys().getArray()).filter(this::inScope).toArray();
-			final SortingContext after = super.sortAndSlice(context, result, skippedRecordsConsumer);
-			if (input.length > 0 && context.recomputedEndIndex() > 0) {
-				this.invocations.add(new SortInvocation(this, input, context.recomputedStartIndex(),
-					context.recomputedEndIndex(), context.peak(), Arrays.copyOfRange(result, context.peak(), after.peak())));
-			}
-			return after;
-		}
-
-		/**
-		 * Tests membership in the union of the planned ordering's scope indexes.
-		 *
-		 * @param key the candidate key
-		 * @return whether this ordering admits the key
-		 */
-		private boolean inScope(int key) {
-			return this.scopeIndexes == null ||
-				Arrays.stream(this.scopeIndexes).anyMatch(index -> index.getAllPrimaryKeys().contains(key));
-		}
+	/**
+	 * Returns an explanation including the requested keys and two additional off-page candidates.
+	 *
+	 * @param invocation the recorded relevance invocation
+	 * @param included additional keys to explain
+	 * @return the explanation for the selected subset
+	 */
+	@Nonnull
+	private static CombinedScores explainInvocation(@Nonnull SortInvocation invocation, @Nonnull int... included) {
+		final int[] written = invocation.written();
+		final int[] offPage = Arrays.stream(invocation.input())
+			.filter(key -> Arrays.stream(written).noneMatch(writtenKey -> key == writtenKey))
+			.limit(2).toArray();
+		assertEquals(2, offPage.length, "Each invocation needs at least two off-page inputs");
+		final int[] keys = IntStream.concat(Arrays.stream(included),
+			IntStream.concat(Arrays.stream(written), Arrays.stream(offPage))).sorted().distinct().toArray();
+		final RecordingRelevanceSorter probe = invocation.probe();
+		return FulltextScoreCombiner.explain(keys, probe.accessors(), probe.policy(), probe.weights());
 	}
 
 	/**
-	 * Retains the independent oracle inputs and output slice of one relevance invocation.
+	 * Compares subset scores and the written page slice with a fresh scoring run over the recorded input.
 	 *
-	 * @param probe the executed sorter with the planned scoring inputs
-	 * @param input sorted keys after the scope restriction
-	 * @param start start of the requested slice within the ranked keys
-	 * @param end end of the requested slice within the ranked keys
-	 * @param offset index where this invocation starts writing its slice
-	 * @param written keys this invocation placed
+	 * @param invocation the recorded relevance invocation
+	 * @param response the response written by the probed query
+	 * @param included additional keys to verify
+	 * @return the evidence after verification
 	 */
-	private record SortInvocation(
-		@Nonnull RecordingRelevanceSorter probe, @Nonnull int[] input, int start, int end, int offset,
-		@Nonnull int[] written
+	@Nonnull
+	private static VerifiedInvocation verifyInvocation(
+		@Nonnull SortInvocation invocation, @Nonnull EvitaResponse<EntityReference> response,
+		@Nonnull int... included
 	) {
-		/**
-		 * Returns an explanation including the requested keys and two additional off-page candidates.
-		 *
-		 * @param included additional keys to explain
-		 * @return the explanation for the selected subset
-		 */
-		@Nonnull
-		private CombinedScores explain(@Nonnull int... included) {
-			final int[] offPage = Arrays.stream(this.input)
-				.filter(key -> Arrays.stream(this.written).noneMatch(writtenKey -> key == writtenKey))
-				.limit(2).toArray();
-			assertEquals(2, offPage.length, "Each invocation needs at least two off-page inputs");
-			final int[] keys = IntStream.concat(Arrays.stream(included),
-				IntStream.concat(Arrays.stream(this.written), Arrays.stream(offPage))).sorted().distinct().toArray();
-			return FulltextScoreCombiner.explain(keys, this.probe.accessors, this.probe.policy, this.probe.weights);
+		final RecordingRelevanceSorter probe = invocation.probe();
+		final int[] input = invocation.input();
+		final int[] written = invocation.written();
+		final Result oracle = FulltextScoreCombiner.combine(input, probe.accessors(), probe.policy(), probe.weights());
+		final int[] top = FulltextPhaseOneScorer.selectTopN(
+			input, oracle.composites(), invocation.end(), oracle.postingsWalked()).primaryKeys();
+		assertArrayEquals(Arrays.copyOfRange(top, Math.min(invocation.start(), top.length), top.length), written);
+		assertArrayEquals(written, response.getRecordData().stream().skip(invocation.offset()).limit(written.length)
+			.mapToInt(EntityReference::getPrimaryKey).toArray());
+		final CombinedScores explanation = explainInvocation(invocation, included);
+		assertSubset(explanation, oracle);
+		assertInternallyConsistent(explanation, probe.policy());
+		for (int i = 0; i < probe.accessors().length; i++) {
+			final FulltextScoreExplanation slot = explanation.slots().get(i);
+			assertSame(explanation.keys(), slot.keys());
+			assertSubset(slot, probe.accessors()[i].getFulltextScores(input, probe.weights()));
+			assertFormulaBreakdowns(slot, input, probe.weights());
 		}
-
-		/**
-		 * Compares subset scores and the written page slice with a fresh scoring run over the recorded input.
-		 *
-		 * @param response the response written by the probed query
-		 * @param included additional keys to verify
-		 * @return the evidence after verification
-		 */
-		@Nonnull
-		private VerifiedInvocation verify(@Nonnull EvitaResponse<EntityReference> response, @Nonnull int... included) {
-			final Result oracle = FulltextScoreCombiner.combine(
-				this.input, this.probe.accessors, this.probe.policy, this.probe.weights);
-			final int[] top = FulltextPhaseOneScorer.selectTopN(
-				this.input, oracle.composites(), this.end, oracle.postingsWalked()).primaryKeys();
-			assertArrayEquals(Arrays.copyOfRange(top, Math.min(this.start, top.length), top.length), this.written);
-			assertArrayEquals(this.written, response.getRecordData().stream().skip(this.offset).limit(this.written.length)
-				.mapToInt(EntityReference::getPrimaryKey).toArray());
-			final CombinedScores explanation = explain(included);
-			assertSubset(explanation, oracle);
-			assertInternallyConsistent(explanation, this.probe.policy);
-			for (int i = 0; i < this.probe.accessors.length; i++) {
-				final FulltextScoreExplanation slot = explanation.slots().get(i);
-				assertSame(explanation.keys(), slot.keys());
-				assertSubset(slot, this.probe.accessors[i].getFulltextScores(this.input, this.probe.weights));
-				assertFormulaBreakdowns(slot, this.input, this.probe.weights);
-			}
-			return new VerifiedInvocation(this.input, this.written, this.probe.weights, explanation);
-		}
+		return new VerifiedInvocation(input, written, probe.weights(), explanation);
 	}
 
 	/**

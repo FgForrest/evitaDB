@@ -35,6 +35,7 @@ import io.evitadb.index.fulltext.FulltextPhaseOneScorer;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
+import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
@@ -75,9 +76,19 @@ import java.util.function.IntConsumer;
  * on unsorted. An entity lives in exactly one scope, so the restriction is the union of the primary keys of the global
  * indexes of those scopes.
  *
+ * ## Ranking capture
+ *
+ * A sorter planned with a non-negative ordering id hands the outcome of each invocation to the execution's
+ * {@link RankingCollector}, when the execution has one, without changing the keys, their order or their scores. The
+ * ordinary construction passes -1 and does no capture work.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 public class RelevanceTextSorter implements Sorter {
+	/** Shared selection when scope restriction leaves no candidate. */
+	private static final Result EMPTY_SELECTION =
+		new Result(ArrayUtils.EMPTY_INT_ARRAY, ArrayUtils.EMPTY_LONG_ARRAY, 0, 0);
+
 	/**
 	 * The accessors providing fulltext scores, never empty. Copies of one search were already collapsed by their
 	 * structural source identity or reference place key, so each entry is a distinct source.
@@ -92,6 +103,8 @@ public class RelevanceTextSorter implements Sorter {
 
 	/** Immutable overrides of this relevance ordering only. */
 	@Nonnull private final Map<FulltextScoringPolicy.Place, Float> weights;
+	/** Query ordering id, or -1 when ranking capture is disabled. */
+	private final int orderingId;
 
 	/**
 	 * Creates the sorter.
@@ -102,17 +115,19 @@ public class RelevanceTextSorter implements Sorter {
 	 *                     scope
 	 * @param scoringPolicy schema coefficient and shared impact tables
 	 * @param weights independently validated overrides of this relevance ordering
+	 * @param orderingId query ordering id, or -1 when ranking capture is disabled
 	 */
 	public RelevanceTextSorter(
 		@Nonnull FulltextScoreAccessor[] accessors, @Nullable EntityIndex[] scopeIndexes,
 		@Nonnull FulltextScoringPolicy scoringPolicy,
-		@Nonnull Map<FulltextScoringPolicy.Place, Float> weights
+		@Nonnull Map<FulltextScoringPolicy.Place, Float> weights, int orderingId
 	) {
 		Assert.isPremiseValid(accessors.length > 0, "The relevance sorter needs at least one score accessor!");
 		this.accessors = accessors;
 		this.scopeIndexes = scopeIndexes;
 		this.scoringPolicy = scoringPolicy;
 		this.weights = Map.copyOf(weights);
+		this.orderingId = orderingId;
 	}
 
 	@Nonnull
@@ -126,14 +141,16 @@ public class RelevanceTextSorter implements Sorter {
 		final int recomputedStartIndex = sortingContext.recomputedStartIndex();
 		final int recomputedEndIndex = sortingContext.recomputedEndIndex();
 		if (nonSortedKeys.isEmpty() || recomputedEndIndex <= 0) {
-			// the page has been filled by the sorters before this one - hand everything on untouched
+			if (this.orderingId >= 0) {
+				captureRanking(sortingContext, recomputedEndIndex, null, EMPTY_SELECTION, 0, 0);
+			}
 			return sortingContext.createResultContext(nonSortedKeys, 0, 0);
 		}
 
 		final Bitmap rankable = restrictToScopes(nonSortedKeys);
-		final Ranking ranking = rankable.isEmpty() ?
-			Ranking.EMPTY : rank(rankable.getArray(), recomputedEndIndex);
-		final int[] ranked = ranking.primaryKeys();
+		final Result selected = rankable.isEmpty() ?
+			EMPTY_SELECTION : rank(rankable.getArray(), recomputedEndIndex);
+		final int[] ranked = selected.primaryKeys();
 
 		// the ranking stops at the end of the page, so everything before the page start is skipped and the rest written
 		final int skippedRecords = Math.min(recomputedStartIndex, ranked.length);
@@ -146,19 +163,108 @@ public class RelevanceTextSorter implements Sorter {
 		System.arraycopy(ranked, skippedRecords, result, sortingContext.peak(), writtenRecords);
 
 		final Bitmap remainder;
-		if (!ranking.complete()) {
+		if (selected.matchedDocuments() != ranked.length) {
 			// more entities matched than the page reaches - the page is full and nothing follows it
 			remainder = EmptyBitmap.INSTANCE;
 		} else if (ranked.length == 0) {
 			remainder = nonSortedKeys;
 		} else {
+			if (this.orderingId >= 0) {
+				return finishCapturedRanking(
+					sortingContext, recomputedEndIndex, rankable, selected, skippedRecords, writtenRecords
+				);
+			}
 			final PersistentRoaringBitmap rankedBitmap = PersistentRoaringBitmap.bitmapOfUnordered(ranked);
 			final PersistentRoaringBitmap unranked = PersistentRoaringBitmap.andNot(
 				RoaringBitmapBackedBitmap.getRoaringBitmap(nonSortedKeys), rankedBitmap
 			);
-			remainder = unranked.isEmpty() ? EmptyBitmap.INSTANCE : new BaseBitmap(unranked);
+			return sortingContext.createResultContext(
+				unranked.isEmpty() ? EmptyBitmap.INSTANCE : new BaseBitmap(unranked), writtenRecords, skippedRecords
+			);
+		}
+		if (this.orderingId >= 0) {
+			captureRanking(sortingContext, recomputedEndIndex, rankable, selected, skippedRecords, writtenRecords);
 		}
 		return sortingContext.createResultContext(remainder, writtenRecords, skippedRecords);
+	}
+
+	/**
+	 * Reports to the execution's ranking capture that this ordering was reached without a candidate: its segment's
+	 * predicate selected none of the keys the chain handed to the segment, so the segment does not invoke its
+	 * sorters. Without the report the ordering would look as if the chain had never reached it. Nothing is sorted,
+	 * skipped or written, and an execution without capture does nothing at all.
+	 *
+	 * @param sortingContext state the segment received from the chain
+	 */
+	public void captureEmptySegment(@Nonnull SortingContext sortingContext) {
+		if (this.orderingId >= 0) {
+			captureRanking(sortingContext, sortingContext.recomputedEndIndex(), null, EMPTY_SELECTION, 0, 0);
+		}
+	}
+
+	/**
+	 * Completes an invocation whose selected prefix contains all scored keys.
+	 * The unordered bitmap builder sorts its input in place. Use the non-mutating builder so the collector can
+	 * keep the scorer's arrays by reference with their rank order and alignment intact.
+	 *
+	 * @param context state received from the chain
+	 * @param windowEnd end of the ranking window relative to this invocation's input
+	 * @param rankable candidates in the ordering's scopes
+	 * @param selected non-empty selection of every scored candidate
+	 * @param localSkipped length of the skipped prefix of the selection
+	 * @param written number of selected keys written to the page
+	 * @return sorting state carrying the unscored keys to the next sorter
+	 */
+	@Nonnull
+	private SortingContext finishCapturedRanking(
+		@Nonnull SortingContext context, int windowEnd, @Nonnull Bitmap rankable, @Nonnull Result selected,
+		int localSkipped, int written
+	) {
+		final PersistentRoaringBitmap unranked = PersistentRoaringBitmap.andNot(
+			RoaringBitmapBackedBitmap.getRoaringBitmap(context.nonSortedKeys()),
+			PersistentRoaringBitmap.bitmapOf(selected.primaryKeys())
+		);
+		captureRanking(context, windowEnd, rankable, selected, localSkipped, written);
+		return context.createResultContext(
+			unranked.isEmpty() ? EmptyBitmap.INSTANCE : new BaseBitmap(unranked), written, localSkipped
+		);
+	}
+
+	/**
+	 * Hands the scorer's selected prefix and the incoming counters to the current execution, when it records ranking.
+	 *
+	 * @param context state received from the chain before any local skip or write
+	 * @param windowEnd end of the ranking window relative to this invocation's input
+	 * @param rankable input after scope restriction, null when the sorter returned before narrowing it
+	 * @param selected scorer's best-first prefix, or the shared empty selection when scoring did not run
+	 * @param localSkipped number of selected keys before the page start
+	 * @param written number of selected keys written to the page
+	 */
+	private void captureRanking(
+		@Nonnull SortingContext context, int windowEnd, @Nullable Bitmap rankable, @Nonnull Result selected,
+		int localSkipped, int written
+	) {
+		final RankingCollector collector = context.queryContext().getRankingCollector();
+		if (collector == null) {
+			return;
+		}
+		final OrderingStatus status;
+		if (windowEnd <= 0) {
+			status = OrderingStatus.NO_WINDOW;
+		} else if (rankable == null) {
+			status = OrderingStatus.NO_CANDIDATES;
+		} else if (selected == EMPTY_SELECTION) {
+			status = OrderingStatus.NOTHING_IN_SCOPE;
+		} else if (selected.matchedDocuments() == 0) {
+			status = OrderingStatus.NONE_MATCHED;
+		} else {
+			status = OrderingStatus.RANKED;
+		}
+		collector.record(new OrderingInvocation(
+			this.orderingId, status, context.peak(), context.skipped(),
+			status == OrderingStatus.RANKED ? rankable.size() : 0, selected.matchedDocuments(),
+			selected.primaryKeys(), selected.composites(), localSkipped, written
+		));
 	}
 
 	/**
@@ -191,28 +297,11 @@ public class RelevanceTextSorter implements Sorter {
 	 * @return the ranking
 	 */
 	@Nonnull
-	private Ranking rank(@Nonnull int[] candidates, int topN) {
+	private Result rank(@Nonnull int[] candidates, int topN) {
 		final Result combined = FulltextScoreCombiner.combine(
 			candidates, this.accessors, this.scoringPolicy, this.weights
 		);
-		final Result selected = FulltextPhaseOneScorer.selectTopN(
-			candidates, combined.composites(), topN, combined.postingsWalked()
-		);
-		return new Ranking(selected.primaryKeys(), selected.matchedDocuments() == selected.primaryKeys().length);
-	}
-
-	/**
-	 * The outcome of ranking the candidates.
-	 *
-	 * @param primaryKeys the ranked entities, best first, at most the requested number
-	 * @param complete    true when `primaryKeys` holds every candidate any accessor matched, false when more matched
-	 *                    than were requested
-	 */
-	private record Ranking(@Nonnull int[] primaryKeys, boolean complete) {
-		/**
-		 * The ranking of no candidate.
-		 */
-		static final Ranking EMPTY = new Ranking(new int[0], true);
+		return FulltextPhaseOneScorer.selectTopN(candidates, combined.composites(), topN, combined.postingsWalked());
 	}
 
 }

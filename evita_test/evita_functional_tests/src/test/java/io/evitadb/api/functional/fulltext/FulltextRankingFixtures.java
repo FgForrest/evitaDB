@@ -26,18 +26,69 @@ package io.evitadb.api.functional.fulltext;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
+import io.evitadb.core.Evita;
 import io.evitadb.dataType.Scope;
 
 import javax.annotation.Nonnull;
 import java.util.Locale;
 
+import static io.evitadb.api.query.QueryConstraints.entityFetchAll;
 import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSITION;
 import static java.math.BigDecimal.valueOf;
 
 /** Shared fulltext datasets for place weights, composition and ranking parity. */
 final class FulltextRankingFixtures {
+	/** Primary keys of the live `Base` entities the ranking explanation data defines; shared, so never modified. */
+	static final int[] LIVE_KEYS = {1, 2, 3, 4, 5, 6, 7};
+
 	/** Fixture definitions are used through their static entry points. */
 	private FulltextRankingFixtures() {
+	}
+
+	/**
+	 * Defines the scoped, reference and split-text data shared by ranking and explanation tests.
+	 *
+	 * @param evita engine holding the dataset
+	 * @param catalog name of the test catalog to populate
+	 */
+	static void defineRankingExplanation(@Nonnull Evita evita, @Nonnull String catalog) {
+		evita.updateCatalog(catalog, session -> {
+			session.getCatalogSchema().openForWrite()
+				.withFulltextLanguage("en", language -> language.wordNumberSplit()).updateVia(session);
+			session.defineEntitySchema("SplitText").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("text", String.class, attribute -> attribute.localized().searchable())
+				.updateVia(session);
+			session.upsertEntity(session.createNewEntity("SplitText", 1)
+				.setAttribute("text", Locale.ENGLISH, "amber1234"));
+			session.upsertEntity(session.createNewEntity("SplitText", 2)
+				.setAttribute("text", Locale.ENGLISH, "amber 1234"));
+			session.upsertEntity(session.createNewEntity("SplitText", 3)
+				.setAttribute("text", Locale.ENGLISH, "plain"));
+			definePlaceWeights(session, new String[]{"Base"}, LIVE_KEYS);
+			definePlaceIdentity(session);
+			session.upsertEntity(session.getEntity("Base", 4, entityFetchAll().getRequirements()).orElseThrow().openForWrite()
+				.setReference("r", 104, row -> row.setAttribute("text", Locale.ENGLISH, "quartz cobalt")));
+			session.upsertEntity(session.createNewEntity("Base", 8).setScope(Scope.ARCHIVED)
+				.setAttribute("text", Locale.ENGLISH, "quartz"));
+			session.getEntitySchemaOrThrow("Base").openForWrite()
+				.withReferenceToEntity("grouped", "BaseBlock", Cardinality.ZERO_OR_MORE,
+					ref -> ref.indexedForFiltering()
+						.indexedWithComponents(ReferenceIndexedComponents.REFERENCED_ENTITY,
+							ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY)
+						.withGroupTypeRelatedToEntity("BaseBlock"))
+				.updateVia(session);
+			session.upsertEntity(session.getEntity("Base", 1, entityFetchAll().getRequirements()).orElseThrow().openForWrite()
+				.setAssociatedData("text", Locale.ENGLISH, "quartz")
+				.setReference("grouped", 106, row -> row.setGroup("BaseBlock", 104)));
+			session.upsertEntity(session.createNewEntity("PlaceTarget", 5).setScope(Scope.ARCHIVED)
+				.setAttribute("text", Locale.ENGLISH, new String[]{"violetberry violetberry violetberry"}));
+			session.upsertEntity(session.createNewEntity("PlaceOwner", 4)
+				.setAttribute("text", Locale.ENGLISH, new String[]{"unrelated"})
+				.setReference("blocks", 1).setReference("blocks", 5));
+			session.upsertEntity(session.createNewEntity("PlaceOwner", 5).setScope(Scope.ARCHIVED)
+				.setAttribute("text", Locale.ENGLISH, new String[]{"unrelated"}));
+		});
 	}
 
 	/**

@@ -59,6 +59,7 @@ import io.evitadb.core.query.extraResult.CacheableEvitaResponseExtraResultComput
 import io.evitadb.core.query.extraResult.EvitaResponseExtraResultComputer;
 import io.evitadb.core.query.fetch.ReferencedEntityFetcher;
 import io.evitadb.core.query.response.ServerEntityDecorator;
+import io.evitadb.core.query.sort.fulltext.RankingCollector;
 import io.evitadb.dataType.array.CompositeIntArray;
 import io.evitadb.function.TriFunction;
 import io.evitadb.index.attribute.EntityReferenceWithLocale;
@@ -160,6 +161,30 @@ public class QueryExecutionContext implements Closeable {
 	 */
 	private int ioFetchCountAtScopeOpen;
 	private int ioFetchedBytesAtScopeOpen;
+
+	/** Relevance ranking capture owned by this execution, null when inactive. */
+	@Nullable private RankingCollector rankingCollector;
+
+	/**
+	 * Enables relevance capture before sorting a real query execution.
+	 *
+	 * @param rankingCollector new collector initialized with this plan's ordering metadata
+	 */
+	public void setRankingCollector(@Nonnull RankingCollector rankingCollector) {
+		Assert.isPremiseValid(this.rankingCollector == null && !isDryRun(),
+			"Ranking capture can only be installed once in a real execution!");
+		this.rankingCollector = rankingCollector;
+	}
+
+	/**
+	 * Returns the relevance ranking collector available to the sorter.
+	 *
+	 * @return collector for this execution, null when inactive
+	 */
+	@Nullable
+	public RankingCollector getRankingCollector() {
+		return this.rankingCollector;
+	}
 
 	/**
 	 * Returns true if the context is inside {@link QueryPlanner#verifyConsistentResultsInAllPlans(QueryPlanningContext, List, List, QueryPlanBuilder)}  method.
