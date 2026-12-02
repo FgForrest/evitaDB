@@ -32,6 +32,27 @@ queryTelemetry(
 </dl>
 
 </LS>
+<LS to="g">
+
+The telemetry is requested by selecting the `queryTelemetry` field in the extra results of a query. The field takes
+an optional argument:
+
+<dl>
+	<dt>parts</dt>
+	<dd>
+		Optional additional parts of the profile, as an object keyed by the name of the part. Without the argument —
+		or with an empty object — the profile carries the phase timings and the root metrics. `parts: { plan: true }`
+		additionally returns the formula plan the query engine built — see the formula plan below. The object has the
+		same shape as the value of `queryTelemetry` in the other APIs, so later parts that take parameters will appear
+		in it as well.
+	</dd>
+</dl>
+
+The argument, not the selection set, decides what the engine computes: selecting the `plan` field without asking
+for it in `parts` returns `null` on every step. The field can be selected several times under different aliases, but
+all of its occurrences in a query must ask for the same parts — a query computes a single profile.
+
+</LS>
 
 The <LS to="j,e,r"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetry.java</SourceClass> requirement</LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/QueryTelemetry.cs</SourceClass> requirement</LS>
@@ -165,6 +186,8 @@ ever expect to profile — and would silently truncate anything deeper. A flat l
 already the shape a flame chart consumes. The `hierarchy` extra result makes the same trade for the same reason.
 
 Reconstruct the tree by walking the list and attaching each step to the closest preceding step with a lower `level`.
+The formula plan of a step is flattened the same way: it is a list of plan nodes in pre-order, and the parent of a
+node is the closest preceding node with a lower `level`.
 
 Note also that the nanosecond durations arrive as **strings**, not numbers: `Long` is a custom scalar in this API so
 that values beyond JavaScript's safe integer range survive intact.
@@ -198,7 +221,7 @@ exactly as it always did. An empty object `{}` is the same as `true`.
 
 The timings say *where* the query spent itself; the plan says *what it was doing*. Ask for it with the `plan` part
 of the profile — <LS to="j,e">`queryTelemetry(plan())`</LS><LS to="r">`"queryTelemetry": { "plan": true }`</LS>
-<LS to="g">selecting the `plan` field, which is how this API opts in</LS> — and the steps that own a formula
+<LS to="g">`queryTelemetry(parts: { plan: true })`</LS> — and the steps that own a formula
 additionally carry the structure of that formula:
 
 - every **index-selection alternative** carries the candidate the planner costed, *including the ones that lost*
@@ -218,6 +241,17 @@ Each node of the plan reports:
 | `estimatedCost` | What the planner expected this part to cost |
 | `actualCost` | What it really cost, or **absent** if it never ran |
 | `resultCount` | How many records it produced, or **absent** if it never ran |
+
+<LS to="g">
+
+GraphQL returns the plan flattened, just like the steps, so each node additionally reports:
+
+| Property | Meaning |
+|---|---|
+| `level` | Depth of the node in the plan, the root always being `1` |
+| `childrenCount` | Number of direct children of the node, so a leaf is recognizable without looking ahead in the list |
+
+</LS>
 
 <Note type="info">
 
@@ -248,6 +282,43 @@ skip — telemetry would stop observing the query and start changing it.
 Note also that asking for the plan **changes the profile's own numbers**, because the rendering happens inside the
 query being measured. A run made with the plan is not directly comparable with one made without it; re-running the
 query to get the deeper view is the expected workflow.
+
+</Note>
+
+The following query asks for the plan of a simple filter over a few primary keys and a single attribute, so that the
+whole plan fits on a screen:
+
+<SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
+
+[Example query to compute query telemetry with the formula plan](/documentation/user/en/query/requirements/examples/telemetry/queryTelemetryPlan.evitaql)
+</SourceCodeTabs>
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Result query telemetry with the formula plan
+
+</NoteTitle>
+
+The result contains query telemetry with the formula plan on the root step and on the index-selection alternative,
+and some products (which we omitted here for brevity):
+
+<LS to="e,j">
+
+<MDInclude sourceVariable="extraResults.QueryTelemetry">[Result query telemetry with the formula plan](/documentation/user/en/query/requirements/examples/telemetry/queryTelemetryPlanResult.evitaql.json.md)</MDInclude>
+
+</LS>
+<LS to="g">
+
+<MDInclude sourceVariable="data.queryProduct.extraResults.queryTelemetry">[Result query telemetry with the formula plan](/documentation/user/en/query/requirements/examples/telemetry/queryTelemetryPlanResult.graphql.json.md)</MDInclude>
+
+</LS>
+<LS to="r">
+
+<MDInclude sourceVariable="extraResults.queryTelemetry">[Result query telemetry with the formula plan](/documentation/user/en/query/requirements/examples/telemetry/queryTelemetryPlanResult.rest.json.md)</MDInclude>
+
+</LS>
 
 </Note>
 

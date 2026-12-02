@@ -1,12 +1,12 @@
 ---
 title: Ask for the parts of a query profile with child constraints of queryTelemetry, not with an enumerated level
 date: 2026-12-01
-updated: 2026-12-01 16:15
+updated: 2026-12-02 16:45
 status: accepted
 kind: feature
 issues: [2135]
 prs: [2136]
-areas: [evita_query/api/query/require, evita_query/api/query/descriptor, evita_store/evita_store_server/store/query, evita_external_api/evita_external_api_core, evita_external_api/evita_external_api_rest, evita_external_api/evita_external_api_grpc]
+areas: [evita_query/api/query/require, evita_query/api/query/descriptor, evita_store/evita_store_server/store/query, evita_external_api/evita_external_api_core, evita_external_api/evita_external_api_rest, evita_external_api/evita_external_api_grpc, evita_external_api/evita_external_api_graphql]
 supersedes: [2026-08-04-query-telemetry-actionable-profile]
 superseded-by: []
 relates: []
@@ -17,8 +17,10 @@ relates: []
 `queryTelemetry` asks for its optional parts with child constraints instead of a level argument. A bare
 `queryTelemetry()` still means phase timings and root metrics. `queryTelemetry(plan())` adds the formula plan, which
 `queryTelemetry(PLAN)` used to ask for. The `QueryTelemetryContent` enum (`TIMINGS`, `PLAN`) was removed from every
-surface before its first release: the Java API, EvitaQL, Kryo, gRPC, REST and GraphQL. The change landed before
-2026.3 shipped, because the released 2026.2 constraint took no argument, so only the unreleased level had to go.
+surface before its first release: the Java API, EvitaQL, Kryo, gRPC, REST and GraphQL. GraphQL then moved from
+deriving the parts from the selection set to a `parts` argument typed from the same constraint domain, so every API
+asks for a part the same way. The change landed before 2026.3 shipped, because the released 2026.2 constraint took no
+argument, so only the unreleased level had to go.
 
 ## Why
 
@@ -85,9 +87,12 @@ does.
 | Decision | Why | Rejected alternative, and why it lost |
 |---|---|---|
 | The parts live in a new `ConstraintDomain.QUERY_TELEMETRY` | The external API schema builders offer every `GENERIC` require constraint directly in the top-level `require` container. A `GENERIC` `plan` would be offered there, where it means nothing. | `GENERIC`, the smallest change, would leak `plan` into the top-level `require` schema. `SEGMENT`, the domain `page`'s `spacing` reuses, would hide `plan` correctly but means result segmentation, so it would mislead every reader of the descriptor. Revisit only if domains stop gating which constraints the schemas offer. |
-| A part asked for twice (two children with one name) is refused (`EvitaInvalidUsageException`), in Java and in EvitaQL | The REST object is keyed by the part's name, so it cannot express a repeat (GraphQL derives the parts from the selection set and cannot repeat one either). A part with parameters (`expandedTerms(20)` next to `expandedTerms(30)`) would leave it undecided which occurrence wins. | Folding identical repeats the way `entityFetch` does. That is harmless for a part without parameters, but the rule would change meaning as soon as one part takes one, so the strict rule comes first. |
+| A part asked for twice (two children with one name) is refused (`EvitaInvalidUsageException`), in Java and in EvitaQL | The REST object and the GraphQL `parts` input object are keyed by the part's name, so neither can express a repeat. A part with parameters (`expandedTerms(20)` next to `expandedTerms(30)`) would leave it undecided which occurrence wins. | Folding identical repeats the way `entityFetch` does. That is harmless for a part without parameters, but the rule would change meaning as soon as one part takes one, so the strict rule comes first. |
 | No `timings()` child | Timings come with every profile; they are what a bare `queryTelemetry()` asks for. | An explicit `timings()` child. It can be added later as a no-op without breaking anyone, if being explicit turns out to matter. |
 | REST: an object, or the boolean form `true`/`false` | `"queryTelemetry": true` is the released form and must keep resolving. The request deserializer follows the OpenAPI schema, so the schema has to offer the boolean. `false` meant "no telemetry" for the released constraint, so it still leaves the constraint out instead of turning into "telemetry, no parts". | An object only, which would make every released REST client's `true` an HTTP 400. A boolean form for every container, which would change the schema of `entityFetch` and many others for no gain. The rule is keyed on the container's child parameter being `@Nullable` (`ConstraintProcessingUtils#isContainerWithOptionalChildren`), and today that holds for `queryTelemetry` alone. |
+| GraphQL: one `parts` argument on the `queryTelemetry` field, typed by the constraint schema builder from the `QUERY_TELEMETRY` domain (`queryTelemetry(parts: { plan: true })`) | It is the `stopAt` / `filterBy` / `orderBy` pattern: one argument typed by `build(locator, QueryTelemetry.class)` and resolved by the generic `RequireConstraintResolver` - the path REST takes - so a new part, including one with parameters, needs no GraphQL code. | A separate field argument per part (`queryTelemetry(plan: true)`): `buildContainer` returns a type reference, so the built input object would have to be taken back out of the shared context and unpacked, and the part names would share one namespace with any future plain argument of the field. No other field works this way. The name `require` was rejected as well, because it reads like a second top-level `require`. |
+| GraphQL: the plan is requested through the argument only; selecting `plan` without it returns `null` | Every other API asks for a part with the constraint, and a selection set cannot carry a part's parameters. The selection-driven opt-in was never released (`QueryTelemetryNodeDescriptor` is not in `v2026.2.22`), so dropping it breaks no client. | Keeping the selection set as a second way to ask for the plan. It would leave GraphQL with two sources of truth that can disagree, and it cannot be extended to parametrized parts, so it would only work for the one part that exists today. |
+| GraphQL: several occurrences of the field (aliases, fragments) must ask for the same parts, otherwise `GraphQLInvalidResponseUsageException` | A query carries one `queryTelemetry` constraint and computes one profile. This is the rule the other parametrized extra results already apply (`PriceHistogramResolver`). Occurrences with identical arguments are accepted. | Merging the parts of all occurrences. Harmless while parts are flags, but a parametrized part (`expandedTerms(20)` next to `expandedTerms(30)`) has no sensible merge, so the rule would change meaning with the first such part. REST cannot express this case at all, because it has a single `require` object. |
 | Kryo keeps `QueryTelemetry` at its registration id; `plan` is appended at the tail | Removing the enum's registration shifts no other id, because it was the last entry of its block. Appending `plan` keeps every other id stable. | Moving `QueryTelemetry` to a new id, which could restore reading of 2026.2 recordings (see follow-ups). Not done here: it would turn a deliberate, documented format break into a compatibility mechanism, and that decision belongs with the planned general compatibility mechanism for query constraints. |
 
 ## Key technical details
@@ -103,7 +108,8 @@ does.
   - a grammar rule and a visitor method;
   - a Kryo serializer registered at the tail of `QuerySerializationKryoConfigurer`.
 
-  The container, its serializer, the domain locator (`QueryTelemetryDataLocator`) and the REST/OpenAPI wiring stay as
+  The container, its serializer, the domain locator (`QueryTelemetryDataLocator`), the REST/OpenAPI wiring and the
+  GraphQL `parts` argument (`FullResponseObjectBuilder#buildQueryTelemetryField`, `QueryTelemetryResolver`) stay as
   they are.
 - The REST boolean form has three parts that must agree:
   - `OpenApiConstraintSchemaBuilder#buildConstraintValue` publishes `anyOf: [container, boolean]` (`OpenApiAnyOf`);
@@ -130,6 +136,9 @@ The classes that pin the decision:
 - `QueryConverterTest`: the plan travels in the query text; a payload in reserved field 29 is refused.
 - `RequireConstraintResolverTest` (REST), `RequireConstraintToJsonConverterTest`, `DataLocatorResolverTest`: the
   boolean and object forms, `false` leaving the constraint out, and the query-telemetry domain locator.
+- `CatalogGraphQLQueryEntityQueryFunctionalTest`: `parts: { plan: true }` returns the plan; no argument, `{}` and
+  `{ plan: false }` return `null` on every step even with `plan` selected; aliased fields with identical arguments are
+  accepted and with different arguments refused.
 - `CatalogRestQueryEntityQueryFunctionalTest`: `true`, `{}`, `{"plan": true}` and `false` over HTTP, HTTP 400 for
   `"PLAN"`, `"TIMINGS"`, `"true"` and `1`, and the served OpenAPI document offering `anyOf` with the container and
   `boolean`.
@@ -137,7 +146,8 @@ The classes that pin the decision:
 ## Consequences & open follow-ups
 
 - **evitaLab** injects `queryTelemetry(PLAN)` into EvitaQL and `"queryTelemetry": "PLAN"` into REST, both of which
-  are now refused. It has to inject `queryTelemetry(plan())` and `"queryTelemetry": {"plan": true}`. The lab bundled
+  are now refused. It has to inject `queryTelemetry(plan())` and `"queryTelemetry": {"plan": true}`. If its GraphQL
+  console relies on selecting `plan` to get the plan, it has to send `queryTelemetry(parts: { plan: true })` too. The lab bundled
   in `evita_external_api_lab` keeps the old injection until a lab release that carries the change is bundled.
 - **Traffic recordings with the bare 2026.2 `queryTelemetry()` stay unreadable**, as the superseded record documents.
   The container now writes a child count, and a 2026.2 recording carries zero bytes for the constraint. A cheap
@@ -152,8 +162,10 @@ The classes that pin the decision:
 - **A malformed object form gets a vaguer REST error.** When neither alternative of the `anyOf` matches, the
   deserializer reports that no alternative matched instead of naming the bad property inside the object.
 - **The C# driver** lives in another repository and still needs the child constraint.
-- **The `.json.md` result samples** of the telemetry documentation are generated against the demo server and refresh
-  with the release, as before.
+- **The documentation examples run ahead of the demo server.** The `queryTelemetryPlan` example and all `*Result*`
+  samples were generated against a local server built from this change, the same way earlier pre-release telemetry
+  examples were committed. The demo-server run of `telemetry.md` cannot pass until 2026.3 is deployed there. The
+  `*Result*` naming keeps the documentation test from comparing the samples, because the timings differ on every call.
 - **The superseded record is marked superseded as a whole**, because the index has no "superseded in part" status.
   Only its level row, its REST require-shape item and its serializer notes were reversed. Its other decisions still
   stand: the profile metrics, the plan renderer that never computes, and the flattened GraphQL profile.
@@ -166,3 +178,5 @@ The classes that pin the decision:
 ## Timeline
 
 - **2026-12-01** — decided before the 2026.3 release; implemented on branch `2135-query-telemetry-child-constraints`.
+- **2026-12-02** — GraphQL moved onto the `parts` argument, and the user documentation gained GraphQL syntax and a plan
+  example in every language; implemented on branch `2135-query-telemetry-graphql-parts`.

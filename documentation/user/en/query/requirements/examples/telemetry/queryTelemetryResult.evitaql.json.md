@@ -1,68 +1,71 @@
 ```json
 {
-  "operation": "OVERALL",
-  "spentTime": 16600528,
-  "start": 182789468201165,
-  "steps": [
+  "operation" : "OVERALL",
+  "spentTime" : 1998041,
+  "startedAt" : "2026-12-02T15:33:50.793712223Z",
+  "steps" : [
     {
-      "operation": "PLANNING",
-      "spentTime": 5364071,
-      "start": 182789468283318,
-      "steps": [
+      "operation" : "PLANNING",
+      "spentTime" : 547375,
+      "start" : 34333,
+      "steps" : [
         {
-          "operation": "PLANNING_INDEX_USAGE",
-          "spentTime": 122980,
-          "start": 182789468289249
+          "operation" : "PLANNING_INDEX_USAGE",
+          "spentTime" : 45584,
+          "start" : 44416
         },
         {
-          "arguments": [
-            "Selected index: Index type: GLOBAL, estimated costs 585"
+          "arguments" : [
+            "Selected index: Index type: Live index: GLOBAL, estimated costs 585"
           ],
-          "operation": "PLANNING_FILTER",
-          "spentTime": 4078102,
-          "start": 182789468487099,
-          "steps": [
+          "operation" : "PLANNING_FILTER",
+          "spentTime" : 386875,
+          "start" : 92708,
+          "steps" : [
             {
-              "arguments": [
-                "Index type: GLOBAL, estimated costs 585"
+              "arguments" : [
+                "Index type: Live index: GLOBAL, estimated costs 585"
               ],
-              "operation": "PLANNING_FILTER_ALTERNATIVE",
-              "spentTime": 4022569,
-              "start": 182789468497849
+              "operation" : "PLANNING_FILTER_ALTERNATIVE",
+              "spentTime" : 380458,
+              "start" : 94625
             }
           ]
         },
         {
-          "operation": "PLANNING_SORT",
-          "spentTime": 886673,
-          "start": 182789472570591
+          "operation" : "PLANNING_SORT",
+          "spentTime" : 56292,
+          "start" : 482958
         },
         {
-          "operation": "PLANNING_EXTRA_RESULT_FABRICATION",
-          "spentTime": 155420,
-          "start": 182789473465750
+          "operation" : "PLANNING_EXTRA_RESULT_FABRICATION",
+          "spentTime" : 16667,
+          "start" : 544583
         }
       ]
     },
     {
-      "operation": "EXECUTION",
-      "spentTime": 11145588,
-      "start": 182789473655695,
-      "steps": [
+      "operation" : "EXECUTION",
+      "spentTime" : 1405333,
+      "start" : 592500,
+      "steps" : [
         {
-          "operation": "EXECUTION_FILTER",
-          "spentTime": 224608,
-          "start": 182789473704034
+          "operation" : "EXECUTION_FILTER",
+          "spentTime" : 39583,
+          "start" : 593500
         },
         {
-          "operation": "EXECUTION_SORT_AND_SLICE",
-          "spentTime": 778762,
-          "start": 182789473928893
+          "arguments" : [
+            "sortResolution=TREE_SPARSE_PROBEx1"
+          ],
+          "operation" : "EXECUTION_SORT_AND_SLICE",
+          "spentTime" : 110625,
+          "start" : 633541
         },
         {
-          "operation": "FETCHING",
-          "spentTime": 10044736,
-          "start": 182789474755324
+          "operation" : "FETCHING",
+          "spentTime" : 1234958,
+          "start" : 751708
         }
       ]
     }
