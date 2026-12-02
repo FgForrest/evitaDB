@@ -31,7 +31,9 @@ import io.evitadb.api.query.Query;
 import io.evitadb.api.query.filter.EntityHaving;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.TextMatches;
+import io.evitadb.api.query.order.AttributeNatural;
 import io.evitadb.api.query.order.OrderBy;
+import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.order.RelevanceText;
 import io.evitadb.api.query.order.Segment;
 import io.evitadb.api.query.order.Segments;
@@ -42,9 +44,14 @@ import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
+import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
+import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
+import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.sortableAttributeCompound.*;
 import io.evitadb.core.Evita;
 import io.evitadb.core.cache.NoCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
@@ -76,6 +83,7 @@ import io.evitadb.core.query.indexSelection.IndexSelectionVisitor;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.ScopedSorter;
+import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedRecordsProvider;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.Sorter.SortingContext;
 import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter;
@@ -90,11 +98,15 @@ import io.evitadb.core.query.sort.fulltext.SegmentInvocation;
 import io.evitadb.core.query.sort.fulltext.SegmentOccurrence;
 import io.evitadb.core.query.sort.fulltext.SorterOrigin;
 import io.evitadb.core.query.sort.generic.PrefetchedRecordsSorter;
+import io.evitadb.core.query.sort.reference.sorter.PickFirstReferenceSorter;
 import io.evitadb.core.query.sort.segment.sorter.SegmentSorter;
+import io.evitadb.dataType.Scope;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.EntityIndexKey;
 import io.evitadb.index.IndexActivity;
 import io.evitadb.index.ReducedEntityIndex;
+import io.evitadb.index.attribute.SortIndex;
+import io.evitadb.index.attribute.SortIndex.ComparableArray;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
@@ -102,6 +114,7 @@ import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
+import io.evitadb.utils.PlanPreference;
 import io.evitadb.utils.RandomUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -111,16 +124,21 @@ import org.junit.jupiter.api.extension.ExtendWith;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.Serializable;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.RecordComponent;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Currency;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.IntStream;
 
 import static io.evitadb.api.functional.fulltext.RankingProbe.readField;
@@ -133,6 +151,9 @@ import static io.evitadb.api.query.order.OrderDirection.DESC;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TREES;
 import static io.evitadb.api.query.require.QueryTelemetryContent.PLAN;
+import static io.evitadb.api.requestResponse.schema.OrderBehaviour.NULLS_LAST;
+import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.asciiFolding;
+import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.lowercase;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence.Role.NEGATED;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence.Role.SEGMENT_PREDICATE;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
@@ -141,6 +162,8 @@ import static io.evitadb.core.query.sort.fulltext.OrderingStatus.*;
 import static io.evitadb.dataType.Scope.ARCHIVED;
 import static io.evitadb.dataType.Scope.LIVE;
 import static io.evitadb.test.TestTags.*;
+import static io.evitadb.utils.PlanPreference.INDEX_SCAN;
+import static io.evitadb.utils.PlanPreference.PREFETCH;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Exercises ordering occurrence planning and ranked page capture through the production query planner and sorters. */
@@ -236,7 +259,426 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 			}
 			session.upsertEntity(session.createNewEntity("SegmentedText", 7).setScope(ARCHIVED)
 				.setAttribute("text", Locale.ENGLISH, "quartz").setAttribute("code", "G"));
+			session.defineEntitySchema("IndexedSortText").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("text", String.class, attr -> attr.localized().searchableInScope(LIVE, ARCHIVED))
+				.withAttribute("code", String.class, attr -> attr.filterableInScope(LIVE, ARCHIVED)
+					.sortableInScope(LIVE, ARCHIVED))
+				.withAttribute("label", String.class, attr -> attr.localized().sortable())
+				.withAttribute("folded", String.class, attr -> attr.sortable().normalized(lowercase(), asciiFolding()))
+				.withAttribute("released", OffsetDateTime.class, attr -> attr.sortable())
+				.withAttribute("byteRank", Byte.class, attr -> attr.sortable())
+				.withAttribute("shortRank", Short.class, attr -> attr.sortable())
+				.withAttribute("integerRank", Integer.class, attr -> attr.sortable())
+				.withAttribute("longRank", Long.class, attr -> attr.sortable())
+				.withAttribute("booleanRank", Boolean.class, attr -> attr.sortable())
+				.withAttribute("characterRank", Character.class, attr -> attr.sortable())
+				.withAttribute("dateRank", LocalDate.class, attr -> attr.sortable())
+				.withAttribute("uuidRank", UUID.class, attr -> attr.sortable())
+				.withAttribute("decimalRank", BigDecimal.class, attr -> attr.sortable().indexDecimalPlaces(2))
+				.withAttribute("currencyRank", Currency.class, attr -> attr.sortable())
+				.withAttribute("rankKey", String.class)
+				.withSortableAttributeCompound("codeAndReleased", new AttributeElement[]{
+					new AttributeElement("code", ASC, NULLS_LAST),
+					new AttributeElement("released", ASC, NULLS_LAST)
+				})
+				.withReferenceToEntity("indexedSortTextTag", "LinkedTarget", Cardinality.ZERO_OR_ONE,
+					ref -> ref.indexedForFilteringAndPartitioning()
+						.withAttribute("code", String.class, attr -> attr.sortable()))
+				.updateVia(session);
+			session.updateEntitySchema(new ModifyEntitySchemaMutation(
+				"IndexedSortText",
+				new CreateSortableAttributeCompoundSchemaMutation(
+					"rankKey", null, null, new Scope[]{LIVE},
+					new AttributeElement("code", ASC, NULLS_LAST),
+					new AttributeElement("released", ASC, NULLS_LAST)
+				)
+			));
+			final String[] codes = {"C", "A", "F", "E", "B", "D"};
+			final String[] currencies = {"CHF", "CZK", "EUR", "GBP", "PLN", "USD"};
+			for (int pk = 1; pk <= codes.length; pk++) {
+				final int key = pk;
+				// every typed rank orders the entities as `code` does
+				final int rank = codes[pk - 1].charAt(0) - 'A';
+				session.upsertEntity(session.createNewEntity("IndexedSortText", pk).setScope(pk <= 4 ? LIVE : ARCHIVED)
+					.setAttribute("text", Locale.ENGLISH, "quartz ".repeat(7 - pk) + "plain ".repeat(pk - 1))
+					.setAttribute("code", codes[pk - 1])
+					.setAttribute("label", Locale.ENGLISH, "Étiquette " + pk)
+					.setAttribute("folded", "ÁlBuM " + pk)
+					.setAttribute("released", OffsetDateTime.parse("2026-01-01T10:00:00+02:00").plusDays(pk))
+					.setAttribute("byteRank", (byte) rank)
+					.setAttribute("shortRank", (short) (rank * 100))
+					.setAttribute("integerRank", rank * 10_000)
+					.setAttribute("longRank", rank * 10_000_000_000L)
+					.setAttribute("booleanRank", rank % 2 == 0)
+					.setAttribute("characterRank", (char) ('a' + rank))
+					.setAttribute("dateRank", LocalDate.of(2026, 1, 1).plusDays(rank))
+					.setAttribute("uuidRank", new UUID(rank, rank))
+					.setAttribute("decimalRank", BigDecimal.valueOf(rank, 2))
+					.setAttribute("currencyRank", Currency.getInstance(currencies[rank]))
+					.setAttribute("rankKey", "Rank " + pk)
+					.setReference("indexedSortTextTag", 1, row -> row.setAttribute("code", "Ref " + key)));
+			}
 		});
+	}
+
+	/** Checks stored sort keys against the placing sorter and the index of the entity's scope. */
+	@Nested
+	@DisplayName("Compared attribute values on ranked pages")
+	class ComparedAttributeValues {
+
+		/** A later segment exposes only the sort keys of the page range it placed. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Reports descending index keys for the range placed by an attribute segment")
+		void shouldReportComparedValuesWhenAttributeSegmentPlacesEntities(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = attributeValueQuery(INDEX_SCAN, orderBy(segments(
+					segment(orderBy(relevanceText()), limit(2)), segment(orderBy(attributeNatural("code", DESC)))
+				)), LIVE);
+				assertRankingDemandParity(evita, session, query);
+				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
+				final QueryPlan plan = QueryPlanner.planQuery(context);
+				final List<PagePlacement> placements = placementCollector(plan).getPlacements();
+				assertEquals(2, placements.size());
+				assertEquals(1, placements.getLast().segment());
+				assertEquals(2, placements.getLast().from());
+				assertEquals(4, placements.getLast().to());
+				assertArrayEquals(new Serializable[2], placements.getFirst().sorter().findAttributeValues(
+					Arrays.copyOfRange(plan.getPrimaryKeys(), 0, 2), context.getSchema()
+				));
+				assertArrayEquals(new Serializable[]{"F", "E"}, assertAttributeSortKeys(
+					context, plan, placements.getLast(), "code", null
+				));
+			});
+		}
+
+		/**
+		 * Both scope indexes contribute to one merged placement. Keys requested in page order already reach each
+		 * provider in its own order, so the reversed page also checks keys that arrive against it.
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Reads the two scope providers for a merged attribute order in both directions")
+		void shouldReadEachEntityScopeProviderWhenBothScopesAreSorted(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				for (final OrderDirection direction : OrderDirection.values()) {
+					final Query query = attributeValueQuery(INDEX_SCAN, orderBy(attributeNatural("code", direction)),
+						LIVE, ARCHIVED);
+					assertRankingDemandParity(evita, session, query);
+					final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
+					final QueryPlan plan = QueryPlanner.planQuery(context);
+					final PagePlacement placement = placementCollector(plan).getPlacements().getFirst();
+					assertArrayEquals(
+						direction == ASC ? new int[]{2, 5, 1, 6, 4, 3} : new int[]{3, 4, 6, 1, 5, 2},
+						plan.getPrimaryKeys()
+					);
+					assertEquals(0, placement.from());
+					assertEquals(6, placement.to());
+					final SortedRecordsProvider[] providers = readField(
+						PreSortedRecordsSorter.class, placement.sorter().sorter(), "memoizedSortedRecordsProviders"
+					);
+					assertEquals(2, providers.length);
+					final Serializable[] values = assertAttributeSortKeys(context, plan, placement, "code", null);
+					final int[] reversedKeys = new int[values.length];
+					final Serializable[] reversedValues = new Serializable[values.length];
+					for (int i = 0; i < values.length; i++) {
+						reversedKeys[i] = plan.getPrimaryKeys()[values.length - 1 - i];
+						reversedValues[i] = values[values.length - 1 - i];
+					}
+					assertArrayEquals(reversedValues,
+						placement.sorter().findAttributeValues(reversedKeys, context.getSchema()));
+				}
+			});
+		}
+
+		/** Localized strings are read through the English sort index. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Reports the English sort keys for a localized attribute")
+		void shouldReportLocalizedSortKeyWhenAttributeIsLocalized(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = attributeValueQuery(INDEX_SCAN, orderBy(attributeNatural("label")), LIVE);
+				assertRankingDemandParity(evita, session, query);
+				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
+				final QueryPlan plan = QueryPlanner.planQuery(context);
+				final PagePlacement placement = placementCollector(plan).getPlacements().getFirst();
+				assertEquals(4, placement.to() - placement.from());
+				assertAttributeSortKeys(context, plan, placement, "label", Locale.ENGLISH);
+			});
+		}
+
+		/** The declared normalizer changes the stored key for every fixture string. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Reports declared normalization output for mixed-case accented strings")
+		void shouldReportNormalizedSortKeyRatherThanEntityValue(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = attributeValueQuery(INDEX_SCAN, orderBy(attributeNatural("folded")), LIVE);
+				assertRankingDemandParity(evita, session, query);
+				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
+				final QueryPlan plan = QueryPlanner.planQuery(context);
+				final PagePlacement placement = placementCollector(plan).getPlacements().getFirst();
+				assertEquals(4, placement.to() - placement.from());
+				final Serializable[] values = assertAttributeSortKeys(context, plan, placement, "folded", null);
+				for (int i = 0; i < values.length; i++) {
+					final int key = plan.getPrimaryKeys()[placement.from() + i];
+					final Serializable entityValue = session
+						.getEntity("IndexedSortText", key, attributeContent("folded"))
+						.orElseThrow().getAttribute("folded");
+					assertNotEquals(entityValue, values[i]);
+				}
+			});
+		}
+
+		/** The stored key of every accepted non-String type is the entity's own value. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Reports the entity values for every accepted non-String attribute type")
+		void shouldReportStoredKeyWhenAttributeHasAnAcceptedPlainType(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Map<String, Class<?>> accepted = Map.of(
+					"byteRank", Byte.class, "shortRank", Short.class, "integerRank", Integer.class,
+					"longRank", Long.class, "booleanRank", Boolean.class, "characterRank", Character.class,
+					"dateRank", LocalDate.class, "uuidRank", UUID.class
+				);
+				for (final Map.Entry<String, Class<?>> attribute : accepted.entrySet()) {
+					final String name = attribute.getKey();
+					final Query query = attributeValueQuery(INDEX_SCAN, orderBy(attributeNatural(name)), LIVE);
+					assertRankingDemandParity(evita, session, query);
+					final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
+					assertEquals(attribute.getValue(),
+						context.getSchema().getAttribute(name).orElseThrow().getPlainType());
+					final QueryPlan plan = QueryPlanner.planQuery(context);
+					final PagePlacement placement = placementCollector(plan).getPlacements().getFirst();
+					assertEquals(4, placement.to() - placement.from(), name);
+					final Serializable[] values = assertAttributeSortKeys(context, plan, placement, name, null);
+					for (int i = 0; i < values.length; i++) {
+						final int key = plan.getPrimaryKeys()[placement.from() + i];
+						final Serializable entityValue = session
+							.getEntity("IndexedSortText", key, attributeContent(name))
+							.orElseThrow().getAttribute(name);
+						assertEquals(entityValue, values[i], name + " of entity " + key);
+					}
+				}
+			});
+		}
+
+		/**
+		 * Scaled decimals, normalized temporal types, wrapped currencies and compounds yield empty value slots despite
+		 * placing entities.
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Omits values from scaled, normalized and wrapped attribute types and from sortable compounds")
+		void shouldReportNoValueWhenDeclaredTypeIsOutsideTheContract(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				for (final String name : List.of("decimalRank", "released", "currencyRank", "codeAndReleased")) {
+					final Query query = attributeValueQuery(INDEX_SCAN, orderBy(attributeNatural(name)), LIVE);
+					assertRankingDemandParity(evita, session, query);
+					final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
+					final QueryPlan plan = QueryPlanner.planQuery(context);
+					final List<PagePlacement> placements = placementCollector(plan).getPlacements();
+					assertEquals(1, placements.size());
+					final SorterOrigin origin = placements.getFirst().sorter();
+					assertEquals(attributeNatural(name), origin.origin());
+					final PreSortedRecordsSorter sorter =
+						assertInstanceOf(PreSortedRecordsSorter.class, origin.sorter());
+					assertEquals(4, plan.getPrimaryKeys().length);
+					// the resolved sorter holds a raw key for every entity, which the value contract withholds
+					assertTrue(Arrays.stream(sorter.findSortValues(plan.getPrimaryKeys())).allMatch(Objects::nonNull),
+						name);
+					assertArrayEquals(new Serializable[4],
+						origin.findAttributeValues(plan.getPrimaryKeys(), context.getSchema()), name);
+				}
+			});
+		}
+
+		/** Only the natural order of an attribute the entity schema declares is reported. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Omits values for another origin or an undeclared attribute on a resolved index sorter")
+		void shouldReportNoValueWhenOriginIsNotADeclaredAttributeOrder(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = attributeValueQuery(INDEX_SCAN, orderBy(attributeNatural("code")), LIVE);
+				assertRankingDemandParity(evita, session, query);
+				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
+				final QueryPlan plan = QueryPlanner.planQuery(context);
+				final SorterOrigin origin = placementCollector(plan).getPlacements().getFirst().sorter();
+				final int[] pageKeys = plan.getPrimaryKeys();
+				final EntitySchemaContract schema = context.getSchema();
+				assertTrue(Arrays.stream(origin.findAttributeValues(pageKeys, schema)).allMatch(Objects::nonNull));
+				assertFalse(schema.getAttribute("missing").isPresent());
+				for (final OrderConstraint other : List.of(entityPrimaryKeyNatural(ASC), attributeNatural("missing"))) {
+					assertArrayEquals(new Serializable[pageKeys.length],
+						new SorterOrigin(origin.sorter(), other, null, null).findAttributeValues(pageKeys, schema),
+						other::toString);
+				}
+			});
+		}
+
+		/** A compound installed by a schema mutation takes precedence over a same-named attribute. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Omits values when a sortable compound takes precedence over a same-named String attribute")
+		void shouldReportNoValueWhenCompoundSharesAnAttributeName(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = attributeValueQuery(INDEX_SCAN, orderBy(attributeNatural("rankKey")), LIVE);
+				assertRankingDemandParity(evita, session, query);
+				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
+				final EntitySchemaContract schema = context.getSchema();
+				assertEquals(String.class, schema.getAttribute("rankKey").orElseThrow().getPlainType());
+				final SortableAttributeCompoundSchemaContract compound =
+					schema.getSortableAttributeCompound("rankKey").orElseThrow();
+				final QueryPlan plan = QueryPlanner.planQuery(context);
+				final List<PagePlacement> placements = placementCollector(plan).getPlacements();
+				assertEquals(1, placements.size());
+				final PagePlacement placement = placements.getFirst();
+				assertEquals(attributeNatural("rankKey"), placement.sorter().origin());
+				assertInstanceOf(PreSortedRecordsSorter.class, placement.sorter().sorter());
+				assertEquals(0, placement.from());
+				assertEquals(4, placement.to());
+				final int[] pageKeys = plan.getPrimaryKeys();
+				assertArrayEquals(new int[]{2, 1, 4, 3}, pageKeys);
+				final SortIndex index = context.getGlobalEntityIndexIfExists(LIVE).orElseThrow()
+					.getSortIndex(schema, null, compound, null);
+				assertNotNull(index);
+				for (final int key : pageKeys) {
+					assertInstanceOf(ComparableArray.class, index.getValueOfRecord(key).orElseThrow());
+				}
+				assertArrayEquals(new Serializable[4], placement.sorter().findAttributeValues(pageKeys, schema));
+			});
+		}
+
+		/** A reference attribute can have the same name as an entity attribute. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Omits inline reference attribute values even when the entity declares the same attribute name")
+		void shouldReportNoValueWhenAttributeOrderSitsUnderReference(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = attributeValueQuery(INDEX_SCAN,
+					orderBy(referenceProperty("indexedSortTextTag", attributeNatural("code"))), LIVE);
+				assertRankingDemandParity(evita, session, query);
+				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
+				final QueryPlan plan = QueryPlanner.planQuery(context);
+				final List<PagePlacement> placements = placementCollector(plan).getPlacements();
+				assertEquals(1, placements.size());
+				final SorterOrigin origin = placements.getFirst().sorter();
+				assertEquals(attributeNatural("code"), origin.origin());
+				assertEquals("indexedSortTextTag", origin.referenceName());
+				assertInstanceOf(PickFirstReferenceSorter.class, origin.sorter());
+				assertArrayEquals(new int[]{1, 2, 3, 4}, plan.getPrimaryKeys());
+				assertTrue(context.getSchema().getAttribute("code").isPresent());
+				assertArrayEquals(new Serializable[4],
+					origin.findAttributeValues(plan.getPrimaryKeys(), context.getSchema()));
+			});
+		}
+
+		/** On the prefetched route only the body sorter places keys and its index twin remains unresolved. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Omits values on the prefetched route and leaves the index twin unresolved")
+		void shouldReportNoValueOnThePrefetchRoute(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = attributeValueQuery(PREFETCH, orderBy(attributeNatural("code")), LIVE);
+				assertRankingDemandParity(evita, session, query);
+				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
+				final QueryPlan plan = QueryPlanner.planQuery(context);
+				final List<QueryExecutionContext> observed = new ArrayList<>();
+				observeSegmentExecution(plan, observed);
+				plan.execute();
+				assertNotNull(observed.getFirst().getPrefetchedEntities());
+				final List<PagePlacement> placements = observed.getFirst().getRankingCollector().getPlacements();
+				assertEquals(1, placements.size());
+				final SorterOrigin origin = placements.getFirst().sorter();
+				assertInstanceOf(PrefetchedRecordsSorter.class, origin.sorter());
+				final int[] pageKeys = plan.getPrimaryKeys();
+				assertArrayEquals(new int[]{2, 1, 4, 3}, pageKeys);
+				assertArrayEquals(new Serializable[4], origin.findAttributeValues(pageKeys, context.getSchema()));
+				final PreSortedRecordsSorter indexTwin = assertInstanceOf(
+					PreSortedRecordsSorter.class, plan.getSorterOrigins().get(1).sorter()
+				);
+				assertArrayEquals(new Serializable[4], indexTwin.findSortValues(pageKeys));
+				assertNull(readField(PreSortedRecordsSorter.class, indexTwin, "memoizedSortedRecordsProviders"));
+			});
+		}
+
+		/** Reading the shared cursors leaves the same plan reusable. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Preserves page keys and stored values when the same plan executes again")
+		void shouldSortAlikeAfterValuesAreRead(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = attributeValueQuery(INDEX_SCAN, orderBy(attributeNatural("code", ASC)),
+					LIVE, ARCHIVED);
+				assertRankingDemandParity(evita, session, query);
+				final QueryPlanningContext context = rankingContext(evita, session, query, ACTIVE);
+				final QueryPlan plan = QueryPlanner.planQuery(context);
+				final List<QueryExecutionContext> observed = new ArrayList<>();
+				observeSegmentExecution(plan, observed);
+				plan.execute();
+				final int[] firstPage = plan.getPrimaryKeys().clone();
+				final PagePlacement firstPlacement = observed.getFirst().getRankingCollector()
+					.getPlacements().getFirst();
+				final Serializable[] firstValues = assertAttributeSortKeys(context, plan, firstPlacement, "code", null);
+				plan.execute();
+				assertEquals(2, observed.size());
+				assertArrayEquals(firstPage, plan.getPrimaryKeys());
+				final PagePlacement secondPlacement = observed.getLast().getRankingCollector()
+					.getPlacements().getFirst();
+				assertArrayEquals(firstValues, assertAttributeSortKeys(context, plan, secondPlacement, "code", null));
+			});
+		}
+	}
+
+	/**
+	 * Builds a query over the shared values fixture with an explicit execution route.
+	 *
+	 * @param preference index or prefetch route
+	 * @param ordering ordering under test
+	 * @param scopes scopes included in the query
+	 * @return the query over matching text and the requested scopes
+	 */
+	@Nonnull
+	private static Query attributeValueQuery(
+		@Nonnull PlanPreference preference, @Nonnull OrderBy ordering, @Nonnull Scope... scopes
+	) {
+		return query(collection("IndexedSortText"),
+			filterBy(preference.filter(new int[]{1, 2, 3, 4}, scope(scopes), entityLocaleEquals(Locale.ENGLISH),
+				textMatches("quartz "))),
+			ordering, require(preference.debug()));
+	}
+
+	/**
+	 * Compares the reported keys with the global sort indexes in the fixture entities' scopes.
+	 *
+	 * @param context planning context holding the schema and scope indexes
+	 * @param plan executed plan holding the page keys
+	 * @param placement range placed by the attribute order
+	 * @param name attribute being sorted
+	 * @param locale locale of the sort index, or null for a global attribute
+	 * @return reported keys in placement order
+	 */
+	@Nonnull
+	private static Serializable[] assertAttributeSortKeys(
+		@Nonnull QueryPlanningContext context, @Nonnull QueryPlan plan, @Nonnull PagePlacement placement,
+		@Nonnull String name, @Nullable Locale locale
+	) {
+		final SorterOrigin origin = placement.sorter();
+		assertEquals(name, assertInstanceOf(AttributeNatural.class, origin.origin()).getAttributeName());
+		assertInstanceOf(PreSortedRecordsSorter.class, origin.sorter());
+		final EntitySchemaContract schema = context.getSchema();
+		final AttributeSchemaContract attribute = schema.getAttribute(name).orElseThrow();
+		final int[] keys = Arrays.copyOfRange(plan.getPrimaryKeys(), placement.from(), placement.to());
+		final Serializable[] values = origin.findAttributeValues(keys, schema);
+		assertEquals(keys.length, values.length);
+		for (int i = 0; i < keys.length; i++) {
+			final int key = keys[i];
+			final SortIndex index = context.getGlobalEntityIndexIfExists(key <= 4 ? LIVE : ARCHIVED)
+				.orElseThrow().getSortIndex(null, attribute, locale);
+			assertNotNull(index);
+			assertEquals(index.getValueOfRecord(key).orElseThrow(), values[i], "Sort key for entity " + key);
+		}
+		return values;
 	}
 
 	/** Verifies positional sorter origins and the page ranges produced by real executions. */

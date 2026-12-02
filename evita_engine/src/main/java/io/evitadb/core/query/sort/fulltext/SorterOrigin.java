@@ -24,10 +24,18 @@
 package io.evitadb.core.query.sort.fulltext;
 
 import io.evitadb.api.query.OrderConstraint;
+import io.evitadb.api.query.order.AttributeNatural;
+import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
+import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.core.query.sort.Sorter;
+import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.Serializable;
+import java.time.LocalDate;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * Origin of one sorter at its position in the plan's sorter list. Readers identifying the data being ordered
@@ -41,4 +49,49 @@ import javax.annotation.Nullable;
  */
 public record SorterOrigin(
 	@Nonnull Sorter sorter, @Nullable OrderConstraint origin, @Nullable String referenceName, @Nullable Integer ordering
-) { }
+) {
+	/**
+	 * Plain attribute types whose stored sort keys can be reported directly.
+	 */
+	private static final Set<Class<?>> REPORTABLE_ATTRIBUTE_TYPES = Set.of(
+		String.class, Byte.class, Short.class, Integer.class, Long.class, Boolean.class, Character.class,
+		LocalDate.class, UUID.class
+	);
+
+	/**
+	 * Reads comparison keys for a page placement made by an index-backed natural order on an entity attribute.
+	 * Strings are reported as stored, in NFD form or as the output of the declared normalization.
+	 *
+	 * Keys come from the providers the sorter resolved in its last execution, through forward seekers it shares with
+	 * sorting, so call this after the query executed and never while it sorts. A sorter that has not resolved its
+	 * providers reports every entry as `null`.
+	 *
+	 * Prefetched orders read entity bodies. Inline reference orders sort reference attributes, which can share a
+	 * name with an entity attribute. Both are excluded, as are all constraints other than natural attribute order.
+	 *
+	 * Conversion of other key types is deferred. `BigDecimal` and `BigDecimalNumberRange` keys are scaled.
+	 * `OffsetDateTime`, `LocalDateTime` and `LocalTime` keys are normalized. `Locale` and `Currency` keys are wrapped.
+	 * Predecessors use chain order. Compounds take precedence over same-named attributes and use
+	 * `ComparableArray` keys that have no portable form yet.
+	 *
+	 * @param placedKeys page keys in this sorter's placement range
+	 * @param entitySchema schema of the ordered entities
+	 * @return stored keys aligned with `placedKeys`, with null entries where no value is reportable
+	 */
+	@Nonnull
+	public Serializable[] findAttributeValues(@Nonnull int[] placedKeys, @Nonnull EntitySchemaContract entitySchema) {
+		if (!(this.origin instanceof AttributeNatural attribute) || this.referenceName != null ||
+			!(this.sorter instanceof PreSortedRecordsSorter indexSorter)) {
+			return new Serializable[placedKeys.length];
+		}
+		final String attributeName = attribute.getAttributeName();
+		if (entitySchema.getSortableAttributeCompound(attributeName).isPresent()) {
+			return new Serializable[placedKeys.length];
+		}
+		final AttributeSchemaContract attributeSchema = entitySchema.getAttribute(attributeName).orElse(null);
+		if (attributeSchema == null || !REPORTABLE_ATTRIBUTE_TYPES.contains(attributeSchema.getPlainType())) {
+			return new Serializable[placedKeys.length];
+		}
+		return indexSorter.findSortValues(placedKeys);
+	}
+}
