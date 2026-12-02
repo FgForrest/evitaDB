@@ -649,9 +649,6 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 						new ModifyReferenceSortableAttributeCompoundSchemaMutation(
 							reflected,
 							new ModifySortableAttributeCompoundSchemaNameMutation(COMPOUND_CODE_ORDER, newName)
-						),
-						new ModifyReferenceSortableAttributeCompoundSchemaMutation(
-							reflected, new RemoveSortableAttributeCompoundSchemaMutation(COMPOUND_CODE_ORDER)
 						)
 					));
 				})
@@ -772,6 +769,33 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		}
 
 		/**
+		 * Verifies that a new compound at a freed name must have comparable elements.
+		 *
+		 * @throws AssertionError when the recreated compound is accepted or the stored schema changes
+		 */
+		@Test
+		@DisplayName("Recreating a legacy compound after renaming it requires comparable elements")
+		void shouldRefuseRecreatingLegacyCompoundWhenRenameFreesItsName() {
+			loadLegacyCompounds();
+			final SealedEntitySchema before = readProductSchema();
+			final String newName = "renamedOrder";
+
+			final SortableAttributeCompoundSchemaException exception = assertThrows(
+				SortableAttributeCompoundSchemaException.class,
+				() -> SortableCompoundWithNonComparableElementTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+					session.updateEntitySchema(new ModifyEntitySchemaMutation(
+						Entities.PRODUCT,
+						new ModifySortableAttributeCompoundSchemaNameMutation(COMPOUND_CODE_ORDER, newName),
+						createCompoundMutation()
+					));
+				})
+			);
+			assertTrue(exception.getMessage().contains("`" + COMPOUND_CODE_ORDER + "`"), exception::getMessage);
+			assertTrue(exception.getMessage().contains(Predecessor.class.getSimpleName()), exception::getMessage);
+			assertEquals(before, readProductSchema());
+		}
+
+		/**
 		 * Renames a stored legacy entity compound twice within one update.
 		 *
 		 * @throws AssertionError when the chained rename is refused or the final compound's elements change
@@ -846,9 +870,6 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 							new ModifySortableAttributeCompoundSchemaNameMutation(COMPOUND_CODE_ORDER, newCompoundName)
 						),
 						new ModifyReferenceSchemaNameMutation(Entities.BRAND, newReferenceName),
-						new ModifyReferenceSortableAttributeCompoundSchemaMutation(
-							newReferenceName, new RemoveSortableAttributeCompoundSchemaMutation(COMPOUND_CODE_ORDER)
-						),
 						new ModifyReferenceAttributeSchemaMutation(
 							newReferenceName,
 							new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Predecessor.class, 0)
