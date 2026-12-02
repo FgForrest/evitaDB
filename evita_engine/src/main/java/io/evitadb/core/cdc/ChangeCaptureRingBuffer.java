@@ -89,7 +89,10 @@ class ChangeCaptureRingBuffer<T extends ChangeCapture> extends RingBuffer<T, Wal
 	}
 
 	/**
-	 * Returns the effective start catalog version of the buffer.
+	 * Returns the catalog version of the buffer's effective start - the lower bound of its coverage, which can precede
+	 * the oldest retained capture and is exclusive once {@link #clearAll()} discarded the capture at it. The version
+	 * alone does not tell whether a pointer within it is covered; {@link #copyTo(Comparable, java.util.Queue)} checks
+	 * the exact position.
 	 *
 	 * @return the effective start catalog version
 	 */
@@ -109,7 +112,8 @@ class ChangeCaptureRingBuffer<T extends ChangeCapture> extends RingBuffer<T, Wal
 	}
 
 	/**
-	 * Returns the effective start index of the buffer.
+	 * Returns the index of the buffer's effective start within {@link #getEffectiveStartCatalogVersion()}; the capture
+	 * at this position is not covered once a full clear discarded it.
 	 *
 	 * @return the effective start index
 	 */
@@ -118,7 +122,8 @@ class ChangeCaptureRingBuffer<T extends ChangeCapture> extends RingBuffer<T, Wal
 	}
 
 	/**
-	 * Sets the effective start position of the buffer to the specified catalog version and index.
+	 * Sets the effective end of the buffer to the last capture of the specified catalog version, so every capture
+	 * of that version is visible to readers.
 	 *
 	 * @param catalogVersion the catalog version to set as the effective end
 	 */
