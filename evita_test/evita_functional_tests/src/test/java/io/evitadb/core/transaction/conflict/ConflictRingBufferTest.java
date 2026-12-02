@@ -38,14 +38,17 @@ import javax.annotation.Nonnull;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Queue;
 import java.util.UUID;
 
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.OBSERVABILITY;
 import static io.evitadb.test.TestTags.TRANSACTION;
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -182,6 +185,203 @@ class ConflictRingBufferTest {
 			assertEquals(List.of(key11, key12), collectSince(buffer, 11L));
 		}
 
+		/**
+		 * Verifies that a trim to a version without keys keeps that version scannable.
+		 */
+		@Test
+		@DisplayName("clearAllUntil to a version without keys keeps that version in scope when later keys remain")
+		void shouldKeepReleasedVersionInScopeWhenClearAllUntilStopsAtLaterKey() {
+			// given the keys of versions 11 and 13 - version 12 committed without registering any conflict key
+			final ConflictRingBuffer buffer = newSpaciousBuffer();
+			buffer.offer(key(11L, 0, 110));
+			final VersionedConflictKey key13 = key(13L, 0, 130);
+			buffer.offer(key13);
+
+			// when releasing every key below version 12
+			buffer.clearAllUntil(12L);
+
+			// then the buffer still answers for version 12 onwards: it held every key registered from version 11 on
+			// and released only those below 12, so nothing of version 12 can be missing - a scan from there needs
+			// no fallback to the write-ahead log
+			assertEquals(new CatalogVersionIndex(12L, 0), buffer.getEffectiveStart());
+			assertEquals(List.of(key13), assertDoesNotThrow(() -> collectSince(buffer, 12L)));
+		}
+
+		/**
+		 * Verifies that a full clear leaves dropped keys outside the buffer's scope, even after a later offer.
+		 */
+		@Test
+		@DisplayName("clearAll puts discarded versions outside the buffer's scope")
+		void shouldKeepDroppedVersionsOutsideScopeAfterClearAll() {
+			final ConflictRingBuffer buffer = newSpaciousBuffer();
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.clearAll();
+
+			assertAll(
+				() -> assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 11L), "After clearing"),
+				() -> assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 12L), "At the last key"),
+				() -> {
+					buffer.offer(key(20L, 0, 200));
+					assertThrows(
+						OutsideScopeException.class, () -> collectSince(buffer, 11L), "After offering again"
+					);
+					assertThrows(
+						OutsideScopeException.class, () -> collectSince(buffer, 12L),
+						"At the last key after offering again"
+					);
+				}
+			);
+		}
+
+		/**
+		 * Verifies that rolling back the version a full clear discarded makes that version scannable again.
+		 */
+		@Test
+		@DisplayName("clearAllAfter below the cutoff of clearAll lets the rolled back version be offered again")
+		void shouldServeRetriedVersionWhenRollbackReachesClearAllCutoff() {
+			final ConflictRingBuffer buffer = newSpaciousBuffer();
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.offer(key(12L, 1, 121));
+			// the ring is emptied while version 12 is still being incorporated, then version 12 is rolled back
+			buffer.clearAll();
+			buffer.clearAllAfter(12L);
+
+			// when version 12 is retried
+			final VersionedConflictKey retried0 = key(12L, 0, 120);
+			final VersionedConflictKey retried1 = key(12L, 1, 121);
+			buffer.offer(retried0);
+			buffer.offer(retried1);
+
+			// then the retried version is served from the buffer, while the discarded version 11 still falls back
+			assertEquals(new CatalogVersionIndex(12L, 0), buffer.getEffectiveStart());
+			assertEquals(List.of(retried0, retried1), assertDoesNotThrow(() -> collectSince(buffer, 12L)));
+			assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 11L));
+		}
+
+		/**
+		 * Verifies that a full clear with nothing left to discard keeps the start a trim set, inclusive.
+		 */
+		@Test
+		@DisplayName("clearAll of a buffer a trim emptied keeps the trimmed version in scope")
+		void shouldKeepTrimmedVersionInScopeWhenClearAllFindsBufferEmpty() {
+			// given the keys of versions 11 and 12, both released below version 30 - the buffer is empty and covers
+			// version 30 onwards
+			final ConflictRingBuffer buffer = newSpaciousBuffer();
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.clearAllUntil(30L);
+
+			// when clearing everything - nothing is left to discard
+			buffer.clearAll();
+
+			// then the start stays at version 30 and still covers it, so a key registered under it is served
+			assertEquals(new CatalogVersionIndex(30L, 0), buffer.getEffectiveStart());
+			final VersionedConflictKey key30 = key(30L, 0, 300);
+			buffer.offer(key30);
+			assertEquals(List.of(key30), assertDoesNotThrow(() -> collectSince(buffer, 30L)));
+		}
+
+		/**
+		 * Verifies that a release past the start a full clear left covers the released version again.
+		 */
+		@Test
+		@DisplayName("clearAllUntil above the cutoff of clearAll covers the released version again")
+		void shouldServeReleasedVersionWhenClearAllUntilAdvancesPastClearAllCutoff() {
+			// given a buffer cleared after versions 11 and 12, which then took the keys of versions 20 and 21
+			final ConflictRingBuffer buffer = newSpaciousBuffer();
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.clearAll();
+			final VersionedConflictKey key20 = key(20L, 0, 200);
+			final VersionedConflictKey key21 = key(21L, 0, 210);
+			buffer.offer(key20);
+			buffer.offer(key21);
+
+			// when releasing every key below version 15
+			buffer.clearAllUntil(15L);
+
+			// then version 15 is covered - the buffer holds every key registered after the discarded version 12 -
+			// while version 12 stays outside the scope
+			assertEquals(new CatalogVersionIndex(15L, 0), buffer.getEffectiveStart());
+			assertEquals(List.of(key20, key21), assertDoesNotThrow(() -> collectSince(buffer, 15L)));
+			assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 12L));
+		}
+
+		/**
+		 * Verifies that an eviction after a full clear covers the version of the oldest retained key.
+		 */
+		@Test
+		@DisplayName("eviction after clearAll covers the version of the oldest retained key")
+		void shouldServeOldestRetainedVersionWhenEvictionFollowsClearAll() {
+			// given a two-slot buffer cleared after versions 11 and 12
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2
+			);
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.clearAll();
+
+			// when versions 20 to 22 overflow it, evicting version 20
+			buffer.offer(key(20L, 0, 200));
+			final VersionedConflictKey key21 = key(21L, 0, 210);
+			final VersionedConflictKey key22 = key(22L, 0, 220);
+			buffer.offer(key21);
+			buffer.offer(key22);
+
+			// then the start is the oldest retained key, which the buffer still holds, so a scan from it is served
+			assertEquals(new CatalogVersionIndex(21L, 0), buffer.getEffectiveStart());
+			assertEquals(List.of(key21, key22), assertDoesNotThrow(() -> collectSince(buffer, 21L)));
+		}
+
+		/**
+		 * Verifies that a rollback above the newest key a full clear discarded leaves that key outside the scope.
+		 */
+		@Test
+		@DisplayName("clearAllAfter above the cutoff of clearAll keeps the discarded version outside the scope")
+		void shouldKeepDiscardedVersionOutsideScopeWhenRollbackStaysAboveClearAllCutoff() {
+			// given a buffer cleared after versions 11 and 12
+			final ConflictRingBuffer buffer = newSpaciousBuffer();
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.clearAll();
+
+			// when rolling back version 13 - nothing the clear discarded belongs to it
+			buffer.clearAllAfter(13L);
+
+			// then the start stays at the discarded version 12, which still has to be read from another source
+			assertEquals(new CatalogVersionIndex(12L, 0), buffer.getEffectiveStart());
+			assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 12L));
+		}
+
+		/**
+		 * Verifies that a full clear finds the newest key of a wrapped buffer whose whole head a rollback removed.
+		 */
+		@Test
+		@DisplayName("clearAll after a rollback emptied the wrapped head puts the newest key outside the scope")
+		void shouldPutNewestTailKeyOutsideScopeWhenClearAllFollowsRollbackOfWrappedHead() {
+			// given a three-slot buffer that wrapped - version 14 overwrote version 11 at the start of the array - and
+			// then rolled back version 14, the whole head, so versions 12 and 13 remain at the end of the array alone
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 3
+			);
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.offer(key(13L, 0, 130));
+			buffer.offer(key(14L, 0, 140));
+			buffer.clearAllAfter(14L);
+
+			// when clearing everything
+			buffer.clearAll();
+
+			// then the start is the newest discarded key - version 13 in the last slot of the array - which is outside
+			// the scope, while the version after it is covered
+			assertEquals(new CatalogVersionIndex(13L, 0), buffer.getEffectiveStart());
+			assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 13L));
+			assertEquals(List.of(), assertDoesNotThrow(() -> collectSince(buffer, 14L)));
+		}
+
 		@Test
 		@DisplayName("clearAllUntil with a lower version never moves the start boundary back over released keys")
 		void shouldKeepStartBoundaryWhenEmptiedBufferIsClearedUntilLowerVersion() {
@@ -203,6 +403,36 @@ class ConflictRingBufferTest {
 				() -> buffer.forEachSince(11L, ignored -> { })
 			);
 			assertEquals(new CatalogVersionIndex(12L, 0), exception.getEffectiveStart());
+		}
+
+		/**
+		 * Verifies that a release below the start keeps the start also when retained keys sit below it.
+		 */
+		@Test
+		@DisplayName("clearAllUntil with a lower version keeps the start boundary when retried keys sit below it")
+		void shouldKeepStartBoundaryWhenClearAllUntilLowerVersionFindsKeysBelowIt() throws OutsideScopeException {
+			// given a two-slot buffer whose eviction moved the start to the second key of version 15, and which then
+			// rolled version 15 back and took its retried keys - the first of them below the start
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2
+			);
+			buffer.offer(key(15L, 0, 150));
+			buffer.offer(key(15L, 1, 151));
+			buffer.offer(key(15L, 2, 152));
+			buffer.clearAllAfter(15L);
+			buffer.offer(key(15L, 0, 150));
+			final VersionedConflictKey retried1 = key(15L, 1, 151);
+			buffer.offer(retried1);
+			assertEquals(new CatalogVersionIndex(15L, 1), buffer.getEffectiveStart());
+
+			// when a later release reports a lower version
+			buffer.clearAllUntil(14L);
+
+			// then the start does not move back to the oldest retained key, and the key at the start is still served
+			assertEquals(new CatalogVersionIndex(15L, 1), buffer.getEffectiveStart());
+			final Queue<VersionedConflictKey> copied = new ArrayDeque<>();
+			buffer.copyTo(new CatalogVersionIndex(15L, 1), copied);
+			assertEquals(List.of(retried1), List.copyOf(copied));
 		}
 
 		@Test

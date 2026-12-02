@@ -269,9 +269,41 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 		}
 	}
 
+	/**
+	 * Verifies that the parked subscriber can read from the ring after the lagging subscriber leaves.
+	 *
+	 * @throws Exception if the catalog setup, commits, or subscriber waits fail
+	 */
 	@Test
 	@DisplayName("should keep serving a parked subscriber from the ring buffer when the subscriber behind it leaves")
 	void shouldServeParkedSubscriberFromTheRingBufferWhenTheSubscriberBehindItLeaves() throws Exception {
+		assertParkedSubscriberServedFromTheRingBuffer(false);
+	}
+
+	/**
+	 * Verifies that the parked subscriber can read from the ring after another fill trims to its version.
+	 *
+	 * @throws Exception if the catalog setup, commits, or subscriber waits fail
+	 */
+	@Test
+	@DisplayName("should keep serving a parked subscriber from the ring buffer when a fill trims up to its version")
+	void shouldServeParkedSubscriberFromTheRingBufferWhenAnotherFillTrimsUpToItsVersion() throws Exception {
+		assertParkedSubscriberServedFromTheRingBuffer(true);
+	}
+
+	/**
+	 * Parks a subscriber between a lagging one and one at the head of the stream, lets the lagging one leave, and
+	 * checks that the capture published while the parked subscriber was not asking is served to it from the ring
+	 * buffer.
+	 *
+	 * The parked subscriber has examined every version up to the one before the owed capture, so the version it is
+	 * counted at is the owed capture's - whose first capture is not at index 0, because the transaction mutation there
+	 * does not match the criteria.
+	 *
+	 * @param wakeHeadSubscriber whether the observer's cleaner runs after the lagging subscriber left
+	 * @throws Exception if the catalog setup, commits, or subscriber waits fail
+	 */
+	private void assertParkedSubscriberServedFromTheRingBuffer(boolean wakeHeadSubscriber) throws Exception {
 		startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
 		commitProduct(1);
 
@@ -314,10 +346,13 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 			"The subscriber at the head of the stream did not receive version " + owedVersion + "."
 		);
 
-		// the departure is the only thing that happens before the parked subscriber asks again - its version is now
-		// the oldest one counted, and the capture it is owed does not sit at index 0 of that version, because the
-		// transaction mutation there does not match the criteria
 		laggingPublisher.close();
+		if (wakeHeadSubscriber) {
+			// the observer's periodic cleaner - in production it runs every minute - wakes the subscriber at the head,
+			// and its fill, which finds nothing new, trims the ring buffer up to the oldest version still counted:
+			// the parked subscriber's
+			changeObserver().cleanInactivePublishers();
+		}
 
 		parkedSubscriber.request(1L);
 		assertTrue(
@@ -336,6 +371,18 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 			"The capture of version " + owedVersion + " was still in the ring buffer when the parked subscriber " +
 				"asked for it, but it was read from the write-ahead log - the ring buffer was trimmed past the " +
 				"position the parked subscriber continues from."
+		);
+	}
+
+	/**
+	 * Returns the change observer of the live catalog, which runs the periodic cleanup of its shared publishers.
+	 *
+	 * @return the change observer
+	 */
+	@Nonnull
+	private CatalogChangeObserver changeObserver() {
+		return assertInstanceOf(
+			CatalogChangeObserver.class, liveCatalog().getTransactionManager().getChangeObserver()
 		);
 	}
 
