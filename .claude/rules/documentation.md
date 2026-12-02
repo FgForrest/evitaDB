@@ -22,6 +22,13 @@ needs.
 - **A bug fix usually changes no documentation.** The documentation already describes the correct behaviour.
   Describe the current state only, never how it behaved before the fix.
 
+The note blocks follow the same line:
+
+- `<Note type="info">` carries important side information or education - background that helps the reader
+  understand the feature, not a list of its guards.
+- `<Note type="warning">` describes a caveat or an expected, common pitfall the developer or user should be aware
+  of. A rare corner case or a refusal the API reports itself is not a warning.
+
 This applies to what you write; it is not a mandate to rewrite existing pages.
 
 ## English is the only hand-written source
