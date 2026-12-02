@@ -21,10 +21,9 @@ message GrpcReadyResponse {
 message GrpcEvitaSessionRequest {
   // The name of the catalog for which the session is to be created.
   string catalogName = 1;
-  // Commit behaviour applied when the session is closed implicitly via `close()`. If absent, or if the catalog is
-  // warming up (a warming-up catalog completes all commit phases at once), the server uses its default
-  // (`WAIT_FOR_CHANGES_VISIBLE`) and echoes it. Otherwise an explicit value, including `WAIT_FOR_CONFLICT_RESOLUTION`,
-  // is honoured. Closing the session explicitly with a specific behaviour overrides this setting for that call.
+  // Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+  // `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+  // Closing the session explicitly with a specific behaviour overrides this setting for that call.
   optional GrpcCommitBehavior commitBehavior = 2;
   // For testing purposes. Flag indicating that all changes by the session should be rollbacked after the session is closed.
   bool dryRun = 3;
@@ -36,8 +35,10 @@ message GrpcEvitaSessionResponse {
   string sessionId = 1;
   // Type of the created session - read-only vs. read-write. See `GrpcSessionType`.
   GrpcSessionType sessionType = 2;
-  // Effective commit behaviour of the created session, applied when the session is closed implicitly via
-  // `close()`. See `GrpcCommitBehavior` for the available durability/performance trade-offs.
+  // Commit behaviour the client should use when it closes the session implicitly via `close()`. It is the applied
+  // behaviour, except for a session of a warming-up catalog, which is always answered with `WAIT_FOR_CHANGES_VISIBLE`
+  // so that released clients adopting it can finish their close after go-live. See `GrpcCommitBehavior` for the
+  // available durability/performance trade-offs.
   GrpcCommitBehavior commitBehaviour = 3;
   // State of the catalog after the session was created.
   GrpcCatalogState catalogState = 4;
