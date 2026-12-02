@@ -87,6 +87,9 @@ import io.evitadb.core.query.extraResult.CacheableEvitaResponseExtraResultComput
 import io.evitadb.core.query.extraResult.EvitaResponseExtraResultComputer;
 import io.evitadb.core.query.extraResult.translator.reference.producer.FilteringFormulaPredicate;
 import io.evitadb.core.query.filter.SplitTargetPartitions;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.filter.translator.reference.HavingTranslatorHelper;
 import io.evitadb.core.query.policy.BitmapFavouringNoCachePolicy;
 import io.evitadb.core.query.policy.DefaultPolicy;
@@ -433,11 +436,18 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	/** Independently validated immutable overrides, keyed by each relevance ordering's structural value. */
 	@Nullable private Map<RelevanceText, Map<FulltextScoringPolicy.Place, Float>> fulltextWeights;
 
+	/** Occurrence data to collect; null only on a root given no explicit demand, until the demand is first read. */
+	@Nullable private TextMatchesOccurrenceDemand textMatchesOccurrenceDemand;
+	/** Lazily shared enumeration for the candidates of an opted-in root query. */
+	@Nullable private List<TextMatchesOccurrence> textMatchesOccurrenceEnumeration;
+
 	/**
 	 * Creates the context of a **top level** query - the one that produces the response handed back to the client.
 	 * This is the only constructor that fabricates the {@link FinishedEvent}, so exactly one metric event is
 	 * emitted per client query regardless of how many nested queries it spawns.
 	 *
+	 * @param <S> key type of the available indexes
+	 * @param <T> type of the available indexes
 	 * @param catalog          the catalog the query is executed against
 	 * @param entityCollection collection targeted by the query, NULL for catalog-wide queries
 	 * @param evitaSession     the enveloping session, must be an {@link EvitaSession} instance
@@ -458,6 +468,37 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nonnull Map<Integer, T> indexesByPk,
 		@Nonnull CacheSupervisor cacheSupervisor
 	) {
+		this(catalog, entityCollection, evitaSession, evitaRequest, telemetry, indexes, indexesByPk, cacheSupervisor,
+			null);
+	}
+
+	/**
+	 * Creates a top-level context with an explicit occurrence demand or deferred request resolution.
+	 *
+	 * @param <S> key type of the available indexes
+	 * @param <T> type of the available indexes
+	 * @param catalog          the catalog the query is executed against
+	 * @param entityCollection collection targeted by the query, NULL for catalog-wide queries
+	 * @param evitaSession     the enveloping session, must be an {@link EvitaSession} instance
+	 * @param evitaRequest     the request describing the query
+	 * @param telemetry        pre-created root telemetry node, NULL when the query did not request telemetry -
+	 *                         passing NULL turns the whole telemetry collection into a no-op
+	 * @param indexes          indexes available for the query, keyed by their {@link IndexKey}
+	 * @param indexesByPk      the very same indexes keyed by their primary key
+	 * @param cacheSupervisor  supervisor deciding which formulas get their results memoized in the shared cache
+	 * @param demand           occurrence data to collect, null to resolve it lazily from the request
+	 */
+	public <S extends IndexKey, T extends Index<S>> QueryPlanningContext(
+		@Nonnull Catalog catalog,
+		@Nullable EntityCollection entityCollection,
+		@Nonnull EvitaSessionContract evitaSession,
+		@Nonnull EvitaRequest evitaRequest,
+		@Nullable QueryTelemetry telemetry,
+		@Nonnull Map<S, T> indexes,
+		@Nonnull Map<Integer, T> indexesByPk,
+		@Nonnull CacheSupervisor cacheSupervisor,
+		@Nullable TextMatchesOccurrenceDemand demand
+	) {
 		this(
 			null, catalog, entityCollection,
 			evitaSession, evitaRequest,
@@ -468,7 +509,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 				entityCollection == null ? null : entityCollection.getEntityType(),
 				evitaRequest.getLabels()
 			),
-			true
+			true, demand
 		);
 		Assert.isPremiseValid(evitaSession instanceof EvitaSession, "The session must be an instance of EvitaSession!");
 	}
@@ -481,6 +522,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * Passing NULL as `parentQueryContext` produces a top level context **without** the metric event, which is
 	 * what internal, non-client-facing evaluations want.
 	 *
+	 * @param <S> key type of the available indexes
+	 * @param <T> type of the available indexes
 	 * @param parentQueryContext context of the enclosing query, NULL for a standalone internal evaluation
 	 * @param catalog            the catalog the query is executed against
 	 * @param entityCollection   collection targeted by the query, NULL for catalog-wide queries
@@ -506,7 +549,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		this(
 			parentQueryContext, catalog, entityCollection,
 			evitaSession, evitaRequest, telemetry, indexes, indexesByPk,
-			cacheSupervisor, null, true
+			cacheSupervisor, null, true, TextMatchesOccurrenceDemand.NONE
 		);
 		// guard only when session is expected — nested contexts during session-less evaluation
 		// (WAL replay) inherit the null session from the parent and should not assert
@@ -551,7 +594,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	) {
 		this(
 			null, catalog, entityCollection, evitaSession, evitaRequest, null, indexes, indexesByPk, cacheSupervisor,
-			null, false
+			null, false, TextMatchesOccurrenceDemand.NONE
 		);
 	}
 
@@ -566,6 +609,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *   constructors assert against that, but the assertion can only run *after* this constructor completed
 	 *   (Java requires the `this(...)` call to come first), so this method must cope with the value on its own.
 	 *
+	 * @param <S> key type of the available indexes
+	 * @param <T> type of the available indexes
 	 * @param parentQueryContext context of the enclosing query, NULL for a top level one
 	 * @param catalog            the catalog the query is executed against
 	 * @param entityCollection   collection targeted by the query, NULL for catalog-wide queries
@@ -580,6 +625,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param recordingRequestedCapabilities false for the context of an internal evaluation a write makes, which
 	 *                           records no schema capability request - ignored for a nested context, which inherits
 	 *                           the value of its parent, see {@link #recordingRequestedCapabilities}
+	 * @param demand occurrence data to collect, null for deferred resolution on an event-creating root
 	 */
 	private <S extends IndexKey, T extends Index<S>> QueryPlanningContext(
 		@Nullable QueryPlanningContext parentQueryContext,
@@ -592,7 +638,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nonnull Map<Integer, T> indexesByPk,
 		@Nonnull CacheSupervisor cacheSupervisor,
 		@Nullable FinishedEvent event,
-		boolean recordingRequestedCapabilities
+		boolean recordingRequestedCapabilities,
+		@Nullable TextMatchesOccurrenceDemand demand
 	) {
 		this.parentContext = parentQueryContext;
 		this.catalog = catalog;
@@ -626,6 +673,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		this.indexesByPk = (Map<Integer, Index<?>>) indexesByPk;
 		this.cacheSupervisor = cacheSupervisor;
 		this.queryFinishedEvent = event;
+		this.textMatchesOccurrenceDemand = demand;
 		this.internalExecutionContext = createExecutionContext();
 	}
 
@@ -939,7 +987,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	/**
 	 * Hands over what this context requested that the **logical query** it belongs to has not counted yet, and records
 	 * it as counted - the drain a built plan counts its requests by ({@link QueryPlanBuilder#build()},
-	 * {@link QueryPlanBuilder#empty(QueryPlanningContext)}).
+	 * {@link QueryPlanBuilder#empty(QueryPlanningContext, TextMatchesOccurrences)}).
 	 *
 	 * A logical query builds several plans: its own, one for every nested query its filter plans over data, and those
 	 * its fetch plans for the filters of the fetched references. Each of them asks the schema for what its constraints
@@ -1735,6 +1783,67 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 			rootStep = this.telemetryStack.pop();
 			rootStep.finish();
 		} while (!this.telemetryStack.isEmpty());
+	}
+
+	/** Signatures that stay on the planning context when another engine class delegates to it. */
+	public interface OccurrencePlanningMethods {
+
+		/**
+		 * Returns the request's occurrence collection demand.
+		 *
+		 * @return resolved demand
+		 */
+		@Nonnull
+		TextMatchesOccurrenceDemand getTextMatchesOccurrenceDemand();
+
+		/**
+		 * Returns the main filter's occurrences in document order.
+		 *
+		 * @return immutable enumeration
+		 */
+		@Nonnull
+		List<TextMatchesOccurrence> getTextMatchesOccurrenceEnumeration();
+	}
+
+	/**
+	 * Returns the occurrence demand for this planning context.
+	 *
+	 * @return the demand passed to the constructor, or the one resolved from the request when none was passed;
+	 *         nested and internal contexts always carry {@link TextMatchesOccurrenceDemand#NONE}
+	 */
+	@Nonnull
+	public TextMatchesOccurrenceDemand getTextMatchesOccurrenceDemand() {
+		if (this.textMatchesOccurrenceDemand == null) {
+			this.textMatchesOccurrenceDemand = resolveTextMatchesOccurrenceDemand();
+		}
+		return this.textMatchesOccurrenceDemand;
+	}
+
+	/**
+	 * Lazily shares the normalized main filter's occurrence ids between plan candidates.
+	 *
+	 * @return occurrences in id order, or an empty list when collection is disabled
+	 */
+	@Nonnull
+	public List<TextMatchesOccurrence> getTextMatchesOccurrenceEnumeration() {
+		if (getTextMatchesOccurrenceDemand().isEmpty()) {
+			return List.of();
+		}
+		if (this.textMatchesOccurrenceEnumeration == null) {
+			this.textMatchesOccurrenceEnumeration = TextMatchesOccurrence.enumerate(getFilterBy());
+		}
+		return this.textMatchesOccurrenceEnumeration;
+	}
+
+	/**
+	 * Decides which occurrence outputs a root collects when its constructor received no explicit demand. No query
+	 * constraint requests occurrence data, so the request never asks for any output.
+	 *
+	 * @return always {@link TextMatchesOccurrenceDemand#NONE}
+	 */
+	@Nonnull
+	private TextMatchesOccurrenceDemand resolveTextMatchesOccurrenceDemand() {
+		return TextMatchesOccurrenceDemand.NONE;
 	}
 
 	/**

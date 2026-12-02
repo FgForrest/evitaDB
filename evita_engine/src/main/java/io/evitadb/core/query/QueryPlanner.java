@@ -54,6 +54,11 @@ import io.evitadb.core.query.extraResult.ExtraResultPlanningVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FormulaOptimizer;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceBinder;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.indexSelection.IndexSelectionResult;
 import io.evitadb.core.query.indexSelection.IndexSelectionVisitor;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
@@ -149,6 +154,13 @@ public class QueryPlanner {
 	 * A query the index selection proves to match nothing is answered by an empty plan, but its phases 1, 2 and 4
 	 * are still planned over empty indexes and thrown away - see {@link #planOverEmptyIndexes}.
 	 *
+	 * With no output requested, occurrence collection performs no per-request allocation, enumeration, binding or
+	 * retention of query-specific occurrence data. A constant number of null checks, field loads and the existing
+	 * constructor delegation are allowed. The two shared marker stores are constant-time.
+	 * A {@link QueryPlanningContext} created without an explicit demand resolves it to
+	 * {@link TextMatchesOccurrenceDemand#NONE}.
+	 * Each {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either construction path.
+	 *
 	 * @param context planning context of the query, also the collector of the planning telemetry
 	 * @return plan ready to be executed, possibly an empty one when the filter cannot match anything
 	 */
@@ -173,18 +185,25 @@ public class QueryPlanner {
 
 			// determine the indexes that should be used for filtering
 			final IndexSelectionResult<?> indexSelectionResult = selectIndexes(context);
+			final TextMatchesOccurrenceDemand demand = context.getTextMatchesOccurrenceDemand();
+			final List<TextMatchesOccurrence> occurrences =
+				demand != TextMatchesOccurrenceDemand.NONE && demand.contains(Output.OCCURRENCE_FORMULAS) ?
+					context.getTextMatchesOccurrenceEnumeration() : null;
 
 			// if we found empty target index, we may quickly return empty result - one key condition is not fulfilled
 			// - but only after the query was checked exactly as it is where the entities exist
 			if (indexSelectionResult.isEmpty()) {
 				planOverEmptyIndexes(context, true);
-				return QueryPlanBuilder.empty(context);
+				return QueryPlanBuilder.empty(
+					context, occurrences == null ? TextMatchesOccurrences.EMPTY :
+						TextMatchesOccurrences.forEmptyIndexSelection(occurrences)
+				);
 			}
 
 			// create filtering formula and pick the formula with the least estimated costs
 			// this should be pretty fast - no computation is done yet
 			final List<QueryPlanBuilder> queryPlanBuilders = createFilterFormula(
-				context, indexSelectionResult.targetIndexes()
+				context, indexSelectionResult.targetIndexes(), context.getFilterBy(), occurrences
 			);
 
 			// verify there is at least one plan
@@ -260,7 +279,7 @@ public class QueryPlanner {
 			// - but only after the query was checked exactly as it is where the entities exist
 			if (indexSelectionResult.isEmpty()) {
 				planOverEmptyIndexes(context, false);
-				return QueryPlanBuilder.empty(context);
+				return QueryPlanBuilder.empty(context, TextMatchesOccurrences.EMPTY);
 			}
 
 			// create filtering formula and pick the formula with the least estimated costs
@@ -326,8 +345,8 @@ public class QueryPlanner {
 	 * not checked - there is no schema to check it against.
 	 *
 	 * The plan is thrown away, but the schema capabilities its translation requested stay accumulated in the context,
-	 * and {@link QueryPlanBuilder#empty(QueryPlanningContext)} counts them: a valid query that matches nothing asks the
-	 * schema for the same flags as one that matches something.
+	 * and {@link QueryPlanBuilder#empty(QueryPlanningContext, TextMatchesOccurrences)} counts them. A valid query that
+	 * matches nothing asks the schema for the same flags as one that matches something.
 	 *
 	 * @param context          planning context of the query
 	 * @param withExtraResults true when the extra results of the query are planned as well - false for a nested query,
@@ -402,6 +421,7 @@ public class QueryPlanner {
 	 * really happens, only the execution tree is constructed. For each {@link IndexSelectionResult#targetIndexes()}
 	 * one formula is created. From all of those formulas only single one is selected, the one with least estimated cost.
 	 *
+	 * @param <T> index type of the candidate sets
 	 * @param queryContext  planning context of the query
 	 * @param targetIndexes candidate index sets to build a formula for
 	 * @return plan builders ordered cheapest first - a single element unless a debug mode asked for all of them
@@ -411,7 +431,7 @@ public class QueryPlanner {
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<TargetIndexes<T>> targetIndexes
 	) {
-		return createFilterFormula(queryContext, targetIndexes, queryContext.getFilterBy());
+		return createFilterFormula(queryContext, targetIndexes, queryContext.getFilterBy(), null);
 	}
 
 	/**
@@ -430,16 +450,19 @@ public class QueryPlanner {
 	 * Candidates that are not eligible for a separate query plan produce no builder at all - they are only
 	 * recorded in telemetry, so that a reader can see the index was considered and why it lost.
 	 *
+	 * @param <T> index type of the candidate sets
 	 * @param queryContext  planning context of the query
 	 * @param targetIndexes candidate index sets to build a formula for
 	 * @param filterBy      filter to translate into a formula tree, NULL when the query has none
+	 * @param occurrences main filter enumeration when tracking is active, null for an inactive visitor
 	 * @return plan builders ordered cheapest first - a single element unless a debug mode asked for all of them
 	 */
 	@Nonnull
 	private static <T extends Index<?>> List<QueryPlanBuilder> createFilterFormula(
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<TargetIndexes<T>> targetIndexes,
-		@Nullable FilterBy filterBy
+		@Nullable FilterBy filterBy,
+		@Nullable List<TextMatchesOccurrence> occurrences
 	) {
 		final LinkedList<QueryPlanBuilder> result = new LinkedList<>();
 		queryContext.pushStep(QueryPhase.PLANNING_FILTER);
@@ -450,7 +473,8 @@ public class QueryPlanner {
 					Formula adeptFormula = null;
 					try {
 						final FilterByVisitor filterByVisitor = new FilterByVisitor(
-							queryContext, targetIndexes, targetIndex
+							queryContext, targetIndexes, targetIndex,
+							occurrences == null ? null : new TextMatchesOccurrenceBinder(filterBy, occurrences)
 						);
 
 						final PrefetchFormulaVisitor prefetchFormulaVisitor = new PrefetchFormulaVisitor(queryContext, targetIndex);
@@ -552,7 +576,7 @@ public class QueryPlanner {
 			}
 			//noinspection rawtypes,unchecked
 			final List<QueryPlanBuilder> builders = createFilterFormula(
-				queryContext, (List) indexSelectionResult.targetIndexes(), filterBy
+				queryContext, (List) indexSelectionResult.targetIndexes(), filterBy, null
 			);
 			if (builders.isEmpty()) {
 				return EmptyFormula.INSTANCE;

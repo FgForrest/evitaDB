@@ -131,7 +131,7 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	/**
 	 * Reference to the query context that allows to access entity bodies, indexes, original request and much more.
 	 */
-	@Getter @Delegate(excludes = LocaleProvider.class)
+	@Getter @Delegate(excludes = {LocaleProvider.class, QueryPlanningContext.OccurrencePlanningMethods.class})
 	private final QueryPlanningContext queryContext;
 	/**
 	 * Collection contains all alternative {@link TargetIndexes} sets that might already contain precalculated information

@@ -139,7 +139,8 @@ public class ReferenceOrderByVisitor implements ConstraintVisitor, FetchRequirem
 	/**
 	 * Reference to the query context that allows to access entity bodies, indexes, original request and much more.
 	 */
-	@Delegate private final QueryPlanningContext queryContext;
+	@Delegate(excludes = QueryPlanningContext.OccurrencePlanningMethods.class)
+	private final QueryPlanningContext queryContext;
 	/**
 	 * Reference to the collector of requirements for entity (pre)fetch phase.
 	 */
