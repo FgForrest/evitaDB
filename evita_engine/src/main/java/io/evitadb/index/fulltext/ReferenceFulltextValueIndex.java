@@ -28,6 +28,7 @@ import io.evitadb.core.transaction.memory.Snapshotable;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
 import io.evitadb.core.transaction.memory.TransactionalObjectVersion;
+import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.IndexHeapSize;
 import io.evitadb.index.bPlusTree.OverflowRecords;
@@ -101,7 +102,7 @@ public final class ReferenceFulltextValueIndex
 	@Nonnull final TransactionalBucketBPlusTree<Long> subsetForms;
 	/** EXCEPT or HOLDERS owners according to subsetForms. */
 	@Nonnull final TransactionalBucketBPlusTree<Long> ownerSubsets;
-	/** Enrolled owners grouped into bounded 65,536-PK blocks. */
+	/** Enrolled owners grouped by the unsigned high 16 bits of their primary keys. */
 	@Nonnull final TransactionalBucketBPlusTree<Integer> enrolledOwners;
 	/** Mints the stable value ids; its high-water is persisted as {@link ValueManifest#nextValueId()}. */
 	@Nonnull final ValueIdAllocator allocator;
@@ -255,18 +256,29 @@ public final class ReferenceFulltextValueIndex
 	}
 
 	/**
+	 * Returns the owner's Roaring container key. The block keys are non-negative, so the tree's natural
+	 * integer order follows the unsigned order of owner primary keys.
+	 *
+	 * @param ownerPK owner primary key
+	 * @return the unsigned high 16 bits, from 0 to 65,535
+	 */
+	private static int ownerBlock(int ownerPK) {
+		return ownerPK >>> 16;
+	}
+
+	/**
 	 * Tests enrollment independently of analyzed length, including owners with no values or only stop words.
 	 * @param ownerPK owner to test
 	 * @return whether this generation already contains the owner's complete rows
 	 */
 	public boolean isEnrolled(int ownerPK) {
-		return this.enrolledOwners.getRecordsEqualTo(ownerPK >>> 16).contains(ownerPK);
+		return this.enrolledOwners.getRecordsEqualTo(ownerBlock(ownerPK)).contains(ownerPK);
 	}
 
 	/**
 	 * Reconciles one owner's complete pre/post image. Fresh generations ignore the pre-image. Membership is set
 	 * from final per-target multiplicities after the whole batch, so a later holder cannot remain in EXCEPT.
-	 * @param ownerPK positive owner primary key
+	 * @param ownerPK nonzero owner primary key
 	 * @param before live rows immediately before this mutation
 	 * @param after live rows immediately after this mutation
 	 * @param enroll whether to retain enrollment, false on scope leave/entity removal
@@ -277,7 +289,8 @@ public final class ReferenceFulltextValueIndex
 		int ownerPK, @Nonnull Collection<RowValues> before, @Nonnull Collection<RowValues> after,
 		boolean enroll, @Nonnull CompiledFulltextAnalyzer analyzer
 	) {
-		Assert.isPremiseValid(ownerPK > 0, "Reference fulltext owners must have positive primary keys!");
+		Assert.isPremiseValid(ownerPK != EvitaDataTypes.RESERVED_PRIMARY_KEY,
+			"Reference fulltext owners must have nonzero primary keys!");
 		final boolean enrolled = isEnrolled(ownerPK);
 		if (!enrolled && !enroll) {
 			return false;
@@ -306,9 +319,9 @@ public final class ReferenceFulltextValueIndex
 			}
 		}
 		if (enroll && !enrolled) {
-			this.enrolledOwners.addRecord(ownerPK >>> 16, ownerPK);
+			this.enrolledOwners.addRecord(ownerBlock(ownerPK), ownerPK);
 		} else if (!enroll && enrolled) {
-			this.enrolledOwners.removeRecord(ownerPK >>> 16, ownerPK);
+			this.enrolledOwners.removeRecord(ownerBlock(ownerPK), ownerPK);
 		}
 		return true;
 	}
@@ -344,9 +357,12 @@ public final class ReferenceFulltextValueIndex
 	public Bitmap getEnrolledOwners(@Nonnull Bitmap partitionOwners) {
 		final PersistentRoaringBitmap partition = RoaringBitmapBackedBitmap.getRoaringBitmap(partitionOwners);
 		final PersistentRoaringBitmap result = new PersistentRoaringBitmap();
-		if (!partitionOwners.isEmpty()) {
-			final int lastBlock = partitionOwners.getLast() >>> 16;
-			final BucketCursor<Integer> blocks = this.enrolledOwners.cursor(partitionOwners.getFirst() >>> 16);
+		if (!partition.isEmpty()) {
+			// The blocks ascend in unsigned owner order, so a negative owner's block lies past every non-negative one's
+			// and the scan is bounded by the blocks of the unsigned first and last owner. Those come from the roaring
+			// form: the input's own first and last may follow a signed order, which would invert the range.
+			final int lastBlock = ownerBlock(partition.last());
+			final BucketCursor<Integer> blocks = this.enrolledOwners.cursor(ownerBlock(partition.first()));
 			while (blocks.next() && blocks.value() <= lastBlock) {
 				result.or(PersistentRoaringBitmap.and(
 					partition, RoaringBitmapBackedBitmap.getRoaringBitmap(blocks.records())));
@@ -750,10 +766,17 @@ public final class ReferenceFulltextValueIndex
 					payloads[slot] = page.scalars()[slot];
 				} else {
 					final Bitmap records = page.records()[slot];
-					// value ids and owners are positive, reference targets may be zero or negative
-					Assert.isPremiseValid(!records.isEmpty() &&
-							(kind == ChildKind.VALUE_TARGETS || records.getFirst() > 0),
-						"Reference dictionary buckets must contain positive ids!");
+					Assert.isPremiseValid(!records.isEmpty(), "Reference dictionary buckets must not be empty!");
+					switch (kind) {
+						case OWNER_SETS, ENROLLED_OWNER_BLOCKS -> Assert.isPremiseValid(
+							!records.contains(EvitaDataTypes.RESERVED_PRIMARY_KEY),
+							"Reference dictionary owner keys must be nonzero!"
+						);
+						case TERM_VALUE_IDS, TARGET_VALUES -> Assert.isPremiseValid(
+							records.getFirst() > 0, "Reference dictionary value ids must be positive!"
+						);
+						default -> { /* VALUE_TARGETS can contain any int. */ }
+					}
 					if (records.size() == 1) {
 						payloads[slot] = records.getFirst();
 					} else {
@@ -790,7 +813,7 @@ public final class ReferenceFulltextValueIndex
 		final BucketCursor<Integer> enrollment = this.enrolledOwners.cursor();
 		while (enrollment.next()) {
 			for (final int owner : enrollment.records().getArray()) {
-				Assert.isPremiseValid((owner >>> 16) == enrollment.value(), "Invalid reference enrollment block!");
+				Assert.isPremiseValid(ownerBlock(owner) == enrollment.value(), "Invalid reference enrollment block!");
 			}
 		}
 		final BucketCursor<Integer> forward = this.valueTargets.cursor();

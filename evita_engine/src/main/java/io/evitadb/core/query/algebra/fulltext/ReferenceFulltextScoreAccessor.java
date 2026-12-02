@@ -63,7 +63,7 @@ public final class ReferenceFulltextScoreAccessor implements FulltextScoreAccess
 
 	/**
 	 * Accumulates one virtual owner's positive match without a temporary bitmap.
-	 * @param owner positive matched owner
+	 * @param owner owner matched by a positive occurrence
 	 */
 	public void include(int owner) {
 		this.matches.add(owner);

@@ -99,6 +99,46 @@ class ReferenceOwnerFulltextScoreAccessorTest {
 			"Repeated scope/query accessors of the same reference type must also collapse");
 	}
 
+	/** Checks target scoring and projection using independent owner-to-target membership. */
+	@Test
+	@DisplayName("Projects mixed-sign target scores to mixed-sign owners like a per-owner lookup")
+	void shouldScoreMixedSignOwnersLikeNaiveLookup() {
+		final Map<Integer, Integer> targetImpacts = Map.of(Integer.MIN_VALUE, 200, -1, 80, 0, 50, 7, 100);
+		final FulltextFormula targets = new FulltextFormula(new FulltextFormula.ExpandedTerm[][]{{
+			new FulltextFormula.ExpandedTerm(0, "green", new BaseBitmap(Integer.MIN_VALUE, -1, 0, 7),
+				ImpactView.of(new byte[]{50, 100, (byte) 200, 80}), 0, FulltextTermExactness.EXACT, 0, 1.0f)
+		}}, null, defaultScoringPolicy(), Map.of(), null);
+		final ReferenceOwnerFulltextScoreAccessor accessor = ReferenceOwnerFulltextScoreAccessor.create(
+			targets, target -> switch (target) {
+				case Integer.MIN_VALUE -> new BaseBitmap(-9, 3);
+				case -1 -> new BaseBitmap(Integer.MIN_VALUE, 3);
+				case 0 -> new BaseBitmap(-9, 2);
+				case 7 -> new BaseBitmap(Integer.MIN_VALUE, 2);
+				default -> EmptyBitmap.INSTANCE;
+			}, () -> defaultScoringPolicy()
+		);
+		assertNotNull(accessor);
+		final int[] owners = {Integer.MIN_VALUE, -9, -1, 2, 3, Integer.MAX_VALUE};
+		final int[][] ownedTargets = {{-1, 7}, {Integer.MIN_VALUE, 0}, {}, {0, 7}, {Integer.MIN_VALUE, -1}, {}};
+		final long[] expected = new long[owners.length];
+		final long exactWordQuality = (1L << 56) | (255L << 48) | (255L << 40);
+		for (int i = 0; i < owners.length; i++) {
+			int maxImpact = 0;
+			for (final int target : ownedTargets[i]) {
+				maxImpact = Math.max(maxImpact, targetImpacts.get(target));
+			}
+			if (maxImpact > 0) {
+				// Impact contributes eight fixed-point units, then the reference weight halves the strength.
+				expected[i] = exactWordQuality | ((long) (maxImpact * 4) << FulltextScoringPolicy.STRENGTH_SHIFT);
+			}
+		}
+
+		final Result result = accessor.getFulltextScores(owners, Map.of());
+		assertArrayEquals(owners, result.primaryKeys());
+		assertArrayEquals(expected, result.composites());
+		assertEquals(4, result.matchedDocuments());
+	}
+
 	@Nested
 	@DisplayName("Creation")
 	class Creation {
