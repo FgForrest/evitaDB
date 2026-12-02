@@ -138,11 +138,15 @@ public class SegmentsTranslator implements OrderingConstraintTranslator<Segments
 				final OptionalInt limit = segment.getLimit();
 				// segment sorter will delegate sorting to internal sorter, but will limit the number of sorted records
 				// and also exclude records that were already sorted by previous segments
-				return new SegmentSorter(
+				final SegmentSorter sorter = new SegmentSorter(
 					embeddedSorters,
 					filteringFormula.orElse(null),
 					limit.orElse(Integer.MAX_VALUE)
 				);
+				if (bindTextOccurrences) {
+					Objects.requireNonNull(registry).bindSegmentSorter(sorter);
+				}
+				return sorter;
 			});
 	}
 
@@ -195,7 +199,10 @@ public class SegmentsTranslator implements OrderingConstraintTranslator<Segments
 	) {
 		registry.openSegment(segment, filteringFormula);
 		try {
-			return visitor.collectSegmentSorters(filteringFormula, translate);
+			return visitor.collectSegmentSorters(filteringFormula, () -> {
+				registry.trackSorterDeque(visitor.getProcessingScope().sorters());
+				translate.run();
+			});
 		} finally {
 			registry.closeSegment();
 		}

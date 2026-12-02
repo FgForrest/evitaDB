@@ -130,6 +130,15 @@ public class RelevanceTextSorter implements Sorter {
 		this.orderingId = orderingId;
 	}
 
+	/**
+	 * Returns this sorter's captured query ordering id.
+	 *
+	 * @return the ordering id, or -1 when capture is disabled
+	 */
+	int getOrderingId() {
+		return this.orderingId;
+	}
+
 	@Nonnull
 	@Override
 	public SortingContext sortAndSlice(

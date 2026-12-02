@@ -38,6 +38,7 @@ import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.fulltext.OrderingOccurrenceRegistry;
+import io.evitadb.core.query.sort.fulltext.RankingPlanData;
 import io.evitadb.index.Index;
 import io.evitadb.index.IndexActivity;
 import io.evitadb.index.usage.SchemaCapabilityUsage;
@@ -139,7 +140,7 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 			DefaultSlicer.INSTANCE,
 			Collections.emptyList(),
 			occurrences,
-			List.of()
+			RankingPlanData.EMPTY
 		);
 	}
 
@@ -276,17 +277,19 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 			this.queryContext.getRequirementsToPrefetch()
 		);
 		final TextMatchesOccurrences occurrences = this.filterByVisitor.getTextMatchesOccurrences();
+		final Collection<Sorter> plannedSorters =
+			this.sorters == null || this.sorters.isEmpty() ? List.of(NoSorter.INSTANCE) : this.sorters;
 		return new QueryPlan(
 			this.queryContext,
 			this.targetIndexes.getIndexDescription(),
 			this.filterFormula,
 			this.prefetchFormulaVisitor.createPrefetcherIfNeededOrWorthwhile().orElse(null),
-			this.sorters == null || this.sorters.isEmpty() ? List.of(NoSorter.INSTANCE) : this.sorters,
+			plannedSorters,
 			this.slicer,
 			this.extraResultProducers,
 			occurrences,
-			this.orderingOccurrenceRegistry == null ? List.of() :
-				this.orderingOccurrenceRegistry.freeze(this.filterFormula, occurrences)
+			this.orderingOccurrenceRegistry == null ? RankingPlanData.EMPTY :
+				this.orderingOccurrenceRegistry.freeze(this.filterFormula, occurrences, plannedSorters)
 		);
 	}
 }

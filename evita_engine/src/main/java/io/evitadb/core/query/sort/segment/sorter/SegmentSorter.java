@@ -30,7 +30,10 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
 import io.evitadb.core.query.sort.Sorter;
+import io.evitadb.core.query.sort.fulltext.RankingCollector;
 import io.evitadb.core.query.sort.fulltext.RelevanceTextSorter;
+import io.evitadb.core.query.sort.fulltext.SegmentInvocation;
+import io.evitadb.core.query.sort.fulltext.SorterInvocation;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
@@ -40,6 +43,7 @@ import io.evitadb.roaringbitmap.RoaringBitmapWriter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.IntConsumer;
 
@@ -102,11 +106,16 @@ public class SegmentSorter implements Sorter {
 		@Nonnull int[] result,
 		@Nullable IntConsumer skippedRecordsConsumer
 	) {
+		final QueryExecutionContext queryContext = sortingContext.queryContext();
+		final RankingCollector collector = queryContext.getRankingCollector();
+		final int ordinal = collector == null ? -1 : collector.segmentOf(this);
 		if (this.embeddedSorters.isEmpty()) {
 			// the segment ordering can sort no record at all, so the segment is empty
+			if (ordinal >= 0) {
+				recordSegmentResult(collector, ordinal, sortingContext, sortingContext, true, List.of());
+			}
 			return sortingContext;
 		}
-		final QueryExecutionContext queryContext = sortingContext.queryContext();
 		final Bitmap nonSortedKeys = sortingContext.nonSortedKeys();
 		final ConstantFormula nonSortedKeysFormula = new ConstantFormula(nonSortedKeys);
 		final Bitmap keysToSort;
@@ -126,12 +135,15 @@ public class SegmentSorter implements Sorter {
 		// if there are no records to sort
 		if (keysToSort.isEmpty()) {
 			// an execution capturing relevance ranking learns that the segment's orderings got no candidate
-			if (queryContext.getRankingCollector() != null) {
+			if (collector != null) {
 				for (final Sorter embeddedSorter : this.embeddedSorters) {
 					if (embeddedSorter instanceof RelevanceTextSorter relevanceSorter) {
 						relevanceSorter.captureEmptySegment(sortingContext);
 					}
 				}
+			}
+			if (ordinal >= 0) {
+				recordSegmentResult(collector, ordinal, sortingContext, sortingContext, true, List.of());
 			}
 			// continue with the next sorter
 			return sortingContext;
@@ -151,6 +163,10 @@ public class SegmentSorter implements Sorter {
 				sortingContext.skipped(),
 				sortingContext.referenceKey()
 			);
+			if (ordinal >= 0) {
+				return sortAndSliceRecorded(sortingContext, result, skippedRecordsConsumer, collector, ordinal,
+					physicalLimit, nonSortedKeysFormula, drainedRecordPks, subResult);
+			}
 			for (Sorter embeddedSorter : this.embeddedSorters) {
 				subResult = embeddedSorter.sortAndSlice(
 					subResult,
@@ -200,6 +216,86 @@ public class SegmentSorter implements Sorter {
 				);
 			}
 		}
+	}
+
+	/**
+	 * Runs the embedded sorters and captures their deltas before reporting the segment's take.
+	 *
+	 * @param context context received by the segment
+	 * @param result page array receiving the sorted keys
+	 * @param skippedConsumer downstream consumer of skipped keys, null when absent
+	 * @param collector ranking capture of the current execution
+	 * @param ordinal ordinal of this segment in the plan
+	 * @param physicalLimit maximum possible take after applying the predicate
+	 * @param nonSortedKeysFormula original input used to compute remaining candidates
+	 * @param drainedKeys destination for skipped keys, later used to remove placed keys from the input
+	 * @param initial first embedded sorter's context with the segment's bounded window
+	 * @return context carrying the records left for the next sorter
+	 */
+	@Nonnull
+	private SortingContext sortAndSliceRecorded(
+		@Nonnull SortingContext context, @Nonnull int[] result, @Nullable IntConsumer skippedConsumer,
+		@Nonnull RankingCollector collector, int ordinal, int physicalLimit, @Nonnull ConstantFormula nonSortedKeysFormula,
+		@Nonnull RoaringBitmapWriter<PersistentRoaringBitmap> drainedKeys, @Nonnull SortingContext initial
+	) {
+		final List<SorterInvocation> invocations = new ArrayList<>(this.embeddedSorters.size());
+		SortingContext current = initial;
+		int index = 0;
+		for (final Sorter sorter : this.embeddedSorters) {
+			final SortingContext after = sorter.sortAndSlice(current, result, skippedConsumer == null ?
+				drainedKeys::add :
+				pk -> {
+					skippedConsumer.accept(pk);
+					drainedKeys.add(pk);
+				}
+			);
+			invocations.add(SorterInvocation.between(index++, current, after));
+			current = after;
+			if (current.peak() == result.length) {
+				break;
+			}
+		}
+
+		final int written = current.peak() - context.peak();
+		final SortingContext afterSegment;
+		final boolean complete;
+		if (current.peak() == result.length) {
+			final int skipped = current.skipped() - context.skipped();
+			afterSegment = context.createResultContext(EmptyBitmap.INSTANCE, written, skipped);
+			complete = written + skipped == physicalLimit;
+		} else {
+			for (int i = context.peak(); i < current.peak(); i++) {
+				drainedKeys.add(result[i]);
+			}
+			final PersistentRoaringBitmap drainedIds = drainedKeys.get();
+			final int skipped = drainedIds.getCardinality() - written;
+			final Bitmap nextInput = drainedIds.isEmpty() ? context.nonSortedKeys() :
+				FormulaFactory.not(new ConstantFormula(new BaseBitmap(drainedIds)), nonSortedKeysFormula).compute();
+			afterSegment = context.createResultContext(
+				nextInput.isEmpty() ? EmptyBitmap.INSTANCE : nextInput, written, skipped
+			);
+			complete = true;
+		}
+		recordSegmentResult(collector, ordinal, context, afterSegment, complete, List.copyOf(invocations));
+		return afterSegment;
+	}
+
+	/**
+	 * Records exactly the counts reported back to the enclosing sorter list.
+	 *
+	 * @param collector ranking capture of the current execution
+	 * @param ordinal ordinal of this segment in the plan
+	 * @param before context received by the segment
+	 * @param after context returned by the segment
+	 * @param complete whether the segment's take is final
+	 * @param invocations read-only list of invoked embedded sorters
+	 */
+	private static void recordSegmentResult(
+		@Nonnull RankingCollector collector, int ordinal, @Nonnull SortingContext before, @Nonnull SortingContext after,
+		boolean complete, @Nonnull List<SorterInvocation> invocations
+	) {
+		collector.record(new SegmentInvocation(ordinal, before.peak(), before.skipped(),
+			after.peak() - before.peak(), after.skipped() - before.skipped(), complete, invocations));
 	}
 
 }

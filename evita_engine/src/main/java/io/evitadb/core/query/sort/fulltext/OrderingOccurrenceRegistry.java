@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.sort.fulltext;
 
+import io.evitadb.api.query.OrderConstraint;
 import io.evitadb.api.query.order.RelevanceText;
 import io.evitadb.api.query.order.Segment;
 import io.evitadb.core.query.algebra.Formula;
@@ -37,6 +38,8 @@ import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScorerBinding;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScoringOccurrence;
+import io.evitadb.core.query.sort.NoSorter;
+import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.fulltext.OrderingOccurrences.OrderingPosition;
 import io.evitadb.core.query.sort.fulltext.OrderingOccurrences.SegmentPosition;
 import io.evitadb.dataType.Scope;
@@ -50,6 +53,8 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collection;
+import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -68,8 +73,16 @@ public final class OrderingOccurrenceRegistry {
 	private int nextSegment;
 	/** Ordinal of the current segment, null outside its ordering. */
 	@Nullable private Integer activeSegment;
+	/** Origins appended positionally to each tracked deque, keyed by deque identity. */
+	@Nonnull private final Map<Deque<Sorter>, List<SorterOrigin>> trackedDeques = new IdentityHashMap<>();
+	/** The isolated sorter deque of each numbered segment, in ordinal order. */
+	@Nonnull private final List<Deque<Sorter>> segmentDeques;
+	/** The sorter of each numbered segment, in ordinal order. */
+	@Nonnull private final List<Sorter> segmentSorters;
+	/** Root deque of the candidate's visitor. */
+	@Nullable private Deque<Sorter> rootDeque;
 	/** Frozen candidate metadata, reused by subsequent builds. */
-	@Nullable private List<OrderingOccurrence> frozen;
+	@Nullable private RankingPlanData frozen;
 
 	/**
 	 * Starts tracking an eligible candidate.
@@ -80,6 +93,61 @@ public final class OrderingOccurrenceRegistry {
 		this.enumeration = enumeration;
 		this.orderings = new ArrayList<>(enumeration.orderings.size());
 		this.scoredPredicates = new ScoredFilterFormula[enumeration.segments.size()];
+		this.segmentDeques = new ArrayList<>(enumeration.segments.size());
+		this.segmentSorters = new ArrayList<>(enumeration.segments.size());
+	}
+
+	/**
+	 * Tracks the empty root deque or the isolated deque of the segment currently being translated.
+	 *
+	 * @param deque the current processing scope's empty sorter deque
+	 */
+	public void trackSorterDeque(@Nonnull Deque<Sorter> deque) {
+		Assert.isPremiseValid(deque.isEmpty() && !this.trackedDeques.containsKey(deque),
+			"A sorter deque must be tracked once before adding sorters!");
+		if (this.activeSegment == null) {
+			Assert.isPremiseValid(this.rootDeque == null, "The root sorter deque is already tracked!");
+			this.rootDeque = deque;
+		} else {
+			Assert.isPremiseValid(this.activeSegment == this.segmentDeques.size(),
+				"Segment sorter deques must be tracked in ordinal order!");
+			this.segmentDeques.add(deque);
+		}
+		this.trackedDeques.put(deque, new ArrayList<>());
+	}
+
+	/**
+	 * Associates the latest append to a tracked deque with the constraint that produced it.
+	 *
+	 * @param deque queue receiving the sorter, possibly an untracked isolated reference ordering
+	 * @param sorter element just appended, including any scope wrapper
+	 * @param origin constraint whose translator returned the sorter
+	 * @param referenceName reference of the inline pick-first ordering that emitted the sorter, null when no such
+	 * marker applies - including the sorter a reference traversal ordering emits
+	 */
+	public void recordSorterOrigin(
+		@Nonnull Deque<Sorter> deque, @Nonnull Sorter sorter, @Nonnull OrderConstraint origin,
+		@Nullable String referenceName
+	) {
+		final List<SorterOrigin> origins = this.trackedDeques.get(deque);
+		if (origins != null) {
+			origins.add(new SorterOrigin(sorter, origin, referenceName, null));
+			Assert.isPremiseValid(origins.size() == deque.size(), "Every sorter needs an origin at its position!");
+		}
+	}
+
+	/**
+	 * Associates the newly created sorter with the numbered segment whose ordering just finished.
+	 *
+	 * @param sorter sorter of the most recently closed segment
+	 */
+	public void bindSegmentSorter(@Nonnull Sorter sorter) {
+		Assert.isPremiseValid(
+			this.activeSegment == null && this.segmentDeques.size() == this.nextSegment &&
+				this.segmentSorters.size() == this.nextSegment - 1,
+			"Every numbered segment must bind one sorter in ordinal order!"
+		);
+		this.segmentSorters.add(sorter);
 	}
 
 	/**
@@ -158,11 +226,12 @@ public final class OrderingOccurrenceRegistry {
 	 *
 	 * @param mainFilter optimized main filter supplying the actual formula-tree scorers
 	 * @param mainBindings immutable main-filter bindings of this candidate
-	 * @return immutable list in ordering id order
+	 * @param sorters final top-level sorters, after the planner's default sorter selection
+	 * @return immutable ranking metadata of this candidate
 	 */
 	@Nonnull
-	public List<OrderingOccurrence> freeze(
-		@Nonnull Formula mainFilter, @Nonnull TextMatchesOccurrences mainBindings
+	public RankingPlanData freeze(
+		@Nonnull Formula mainFilter, @Nonnull TextMatchesOccurrences mainBindings, @Nonnull Collection<Sorter> sorters
 	) {
 		if (this.frozen == null) {
 			Assert.isPremiseValid(
@@ -200,9 +269,76 @@ public final class OrderingOccurrenceRegistry {
 				}
 				resolved.add(ordering);
 			}
-			this.frozen = List.copyOf(resolved);
+			this.frozen = new RankingPlanData(
+				List.copyOf(resolved), freezeSorterOrigins(sorters), freezeSegmentOccurrences()
+			);
 		}
 		return this.frozen;
+	}
+
+	/**
+	 * Aligns the recorded origins with the final list and adds the implicit fallback.
+	 *
+	 * @param sorters final top-level sorters in execution order
+	 * @return shared read-only list of top-level origins with the fallback last
+	 */
+	@Nonnull
+	private List<SorterOrigin> freezeSorterOrigins(@Nonnull Collection<Sorter> sorters) {
+		final List<SorterOrigin> recorded = this.trackedDeques.get(this.rootDeque);
+		Assert.isPremiseValid(recorded != null && recorded.size() <= sorters.size(),
+			"The planned top-level sorter list must contain every recorded position!");
+		final List<SorterOrigin> origins = new ArrayList<>(sorters.size() + 1);
+		for (final Sorter sorter : sorters) {
+			final int index = origins.size();
+			origins.add(originFor(sorter, index < recorded.size() ? recorded.get(index) : null));
+		}
+		origins.add(originFor(NoSorter.INSTANCE, null));
+		return List.copyOf(origins);
+	}
+
+	/**
+	 * Publishes each numbered segment together with the origins of its embedded sorters.
+	 *
+	 * @return shared read-only list of segments in ordinal order
+	 */
+	@Nonnull
+	private List<SegmentOccurrence> freezeSegmentOccurrences() {
+		Assert.isPremiseValid(this.segmentSorters.size() == this.nextSegment &&
+			this.segmentDeques.size() == this.nextSegment, "Every numbered segment must have been translated!");
+		final List<SegmentOccurrence> segments = new ArrayList<>(this.nextSegment);
+		for (int ordinal = 0; ordinal < this.nextSegment; ordinal++) {
+			final Deque<Sorter> deque = this.segmentDeques.get(ordinal);
+			final List<SorterOrigin> recorded = this.trackedDeques.get(deque);
+			Assert.isPremiseValid(recorded.size() == deque.size(), "Every embedded sorter needs an origin!");
+			final List<SorterOrigin> origins = new ArrayList<>(recorded.size());
+			for (final Sorter sorter : deque) {
+				origins.add(originFor(sorter, recorded.get(origins.size())));
+			}
+			final SegmentPosition position = this.enumeration.segments.get(ordinal);
+			segments.add(new SegmentOccurrence(ordinal, position.predicate().positions(), position.constraint(),
+				this.segmentSorters.get(ordinal), List.copyOf(origins)));
+		}
+		return List.copyOf(segments);
+	}
+
+	/**
+	 * Resolves the relevance id and the final sorter instance at a recorded position.
+	 *
+	 * @param sorter final sorter at this position
+	 * @param recorded original association, null for default order
+	 * @return origin referencing the final planned sorter
+	 */
+	@Nonnull
+	private static SorterOrigin originFor(@Nonnull Sorter sorter, @Nullable SorterOrigin recorded) {
+		if (recorded == null) {
+			return new SorterOrigin(sorter, null, null, null);
+		}
+		final int ordering = sorter instanceof RelevanceTextSorter relevance ? relevance.getOrderingId() : -1;
+		if (recorded.sorter() == sorter && ordering < 0) {
+			return recorded;
+		}
+		final Integer relevanceId = ordering < 0 ? null : ordering;
+		return new SorterOrigin(sorter, recorded.origin(), recorded.referenceName(), relevanceId);
 	}
 
 	/**
