@@ -188,7 +188,7 @@ public class QueryPlanner {
 			// determine the indexes that should be used for filtering
 			final IndexSelectionResult<?> indexSelectionResult = selectIndexes(context);
 			final TextMatchesOccurrenceDemand demand = context.getTextMatchesOccurrenceDemand();
-			final boolean rankingRequested = demand != TextMatchesOccurrenceDemand.NONE && demand.contains(Output.RANKING);
+			final boolean rankingRequested = demand != TextMatchesOccurrenceDemand.NONE && demand.capturesRanking();
 			final List<TextMatchesOccurrence> occurrences =
 				demand != TextMatchesOccurrenceDemand.NONE &&
 					(rankingRequested || demand.contains(Output.OCCURRENCE_FORMULAS)) ?

@@ -87,6 +87,8 @@ import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedRecordsProv
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.Sorter.SortingContext;
 import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter;
+import io.evitadb.core.query.sort.fulltext.NamedKeyRanking;
+import io.evitadb.core.query.sort.fulltext.NamedKeySegmentOutcome;
 import io.evitadb.core.query.sort.fulltext.OrderingInvocation;
 import io.evitadb.core.query.sort.fulltext.OrderingOccurrence;
 import io.evitadb.core.query.sort.fulltext.OrderingOccurrences;
@@ -101,6 +103,7 @@ import io.evitadb.core.query.sort.generic.PrefetchedRecordsSorter;
 import io.evitadb.core.query.sort.reference.sorter.PickFirstReferenceSorter;
 import io.evitadb.core.query.sort.segment.sorter.SegmentSorter;
 import io.evitadb.dataType.Scope;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.EntityIndexKey;
 import io.evitadb.index.IndexActivity;
@@ -155,6 +158,7 @@ import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.ascii
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.lowercase;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence.Role.NEGATED;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence.Role.SEGMENT_PREDICATE;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.EXPLAINED_ENTITIES;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.RANKING;
 import static io.evitadb.core.query.sort.fulltext.OrderingStatus.*;
@@ -217,6 +221,13 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				.setAttribute("name", Locale.ENGLISH, "plain"));
 			session.upsertEntity(session.createNewEntity("WideKeys", 65_537)
 				.setAttribute("name", Locale.ENGLISH, "quartz cobalt"));
+			session.defineEntitySchema("SignedTieText").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("text", String.class, attr -> attr.localized().searchable())
+				.updateVia(session);
+			for (final int pk : new int[]{-2, 2, 5}) {
+				session.upsertEntity(session.createNewEntity("SignedTieText", pk)
+					.setAttribute("text", Locale.ENGLISH, "quartz"));
+			}
 			session.defineEntitySchema("ScopedReferenceText").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
 				.withAttribute("name", String.class, attr -> attr.localized())
 				.withReferenceTo("r", "Tag", Cardinality.ZERO_OR_MORE,
@@ -1209,6 +1220,603 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		final RankingCollector collector = observed.getFirst().getRankingCollector();
 		assertNotNull(collector);
 		return collector;
+	}
+
+	/** Verifies named-key evidence, segment outcomes and response parity through real query plans. */
+	@Nested
+	@DisplayName("Named primary keys in relevance orderings and segments")
+	class NamedKeyCapture {
+		/** A complete candidate vector yields ranks on either side of the captured prefix. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Ranks named keys on and off the page when one ordering ranks")
+		void shouldRankNamedKeysOnAndOffThePageWhenOneOrderingRanks(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = query(collection("SegmentedText"), segmentedTextFilter(), orderBy(relevanceText()),
+					require(page(1, 3)));
+				final QueryPlan plan = namedKeyPlan(evita, session, query, 2, 5);
+				final List<SortInvocation> observed = new ArrayList<>();
+				probeRankingPlan(plan, observed);
+				final RankingCollector collector = placementCollector(plan);
+				assertArrayEquals(new int[]{1, 2, 3}, plan.getPrimaryKeys());
+				for (final int key : new int[]{2, 5}) {
+					final NamedKeyRanking ranking = collector.getNamedKeyRankings(key).getFirst();
+					assertNamedKeyRank(observed.getFirst(), ranking, key);
+					assertEquals(RANKED, ranking.status());
+					assertTrue(ranking.inInput());
+					assertTrue(ranking.candidate());
+					assertEquals(3, ranking.lastWrittenRank());
+					assertEquals(3, ranking.invocation().keys()[ranking.lastWrittenRank() - 1]);
+					assertEquals(key == 2 ? Integer.valueOf(2) : null, ranking.position());
+				}
+			});
+		}
+
+		/** A skipped relevance key has a global position even though it was absent from the returned page. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Keeps positions of skipped keys on a later page")
+		void shouldKeepPositionsOfSkippedKeysWhenPageIsNotFirst(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = query(collection("SegmentedText"), segmentedTextFilter(), orderBy(relevanceText()),
+					require(page(2, 2)));
+				final QueryPlan plan = namedKeyPlan(evita, session, query, 1, 4, 6);
+				final List<SortInvocation> observed = new ArrayList<>();
+				probeRankingPlan(plan, observed);
+				final RankingCollector collector = placementCollector(plan);
+				assertArrayEquals(new int[]{3, 4}, plan.getPrimaryKeys());
+				final NamedKeyRanking skipped = collector.getNamedKeyRankings(1).getFirst();
+				final NamedKeyRanking written = collector.getNamedKeyRankings(4).getFirst();
+				final NamedKeyRanking beyond = collector.getNamedKeyRankings(6).getFirst();
+				assertNamedKeyRank(observed.getFirst(), skipped, 1);
+				assertNamedKeyRank(observed.getFirst(), written, 4);
+				assertNamedKeyRank(observed.getFirst(), beyond, 6);
+				assertEquals(2, skipped.invocation().localSkipped());
+				assertEquals(1, skipped.position());
+				assertEquals(4, written.position());
+				assertNull(beyond.position());
+			});
+		}
+
+		/** Equal composites order signed keys the same way in the prefix and in the off-page ranking. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Breaks equal scores by ascending signed primary key")
+		void shouldBreakTiesByAscendingSignedPrimaryKey(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final int[] keys = {-2, 2, 5};
+				final FilterBy filter = segmentedTextFilter();
+				final OrderBy order = orderBy(relevanceText());
+				final Query query = query(collection("SignedTieText"), filter, order, require(page(1, 1)));
+				final QueryPlan plan = namedKeyPlan(evita, session, query, keys);
+				final List<SortInvocation> observed = new ArrayList<>();
+				probeRankingPlan(plan, observed);
+				final RankingCollector collector = placementCollector(plan);
+				final NamedKeyRanking winner = collector.getNamedKeyRankings(-2).getFirst();
+				for (int i = 0; i < keys.length; i++) {
+					final NamedKeyRanking ranking = collector.getNamedKeyRankings(keys[i]).getFirst();
+					assertNamedKeyRank(observed.getFirst(), ranking, i + 1);
+					assertEquals(winner.composite(), ranking.composite());
+					assertEquals(i == 0 ? Integer.valueOf(1) : null, ranking.position());
+				}
+				assertArrayEquals(new int[]{-2}, plan.getPrimaryKeys());
+				final QueryPlan all = namedKeyPlan(evita, session,
+					query(collection("SignedTieText"), filter, order, require(page(1, 3))), keys);
+				all.execute();
+				assertArrayEquals(keys, all.getPrimaryKeys());
+			});
+		}
+
+		/** A zero score can reach a fallback only when the relevance sorter hands its remainder on. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Distinguishes zero handed on from zero cut by the page")
+		void shouldTellZeroHandedOnFromZeroCutByThePage(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				for (final int pageSize : new int[]{3, 1}) {
+					final Query query = query(collection("WideKeys"), filterBy(entityLocaleEquals(Locale.ENGLISH),
+						or(textMatches("quartz cobalt "), entityPrimaryKeyInSet(1, 3))),
+						orderBy(relevanceText()), require(page(1, pageSize)));
+					final QueryPlan plan = namedKeyPlan(evita, session, query, 3);
+					final NamedKeyRanking ranking = placementCollector(plan).getNamedKeyRankings(3).getFirst();
+					assertTrue(ranking.candidate());
+					assertEquals(0L, ranking.composite());
+					assertNull(ranking.localRank());
+					assertEquals(2, ranking.invocation().matched());
+					assertEquals(pageSize > 1, ranking.handedOn());
+					assertArrayEquals(pageSize > 1 ? new int[]{65_537, 1, 3} : new int[]{65_537},
+						plan.getPrimaryKeys());
+				}
+			});
+		}
+
+		/** Scope restriction affects candidacy after the sorter receives its input. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Shows an out-of-scope key as input only")
+		void shouldReportKeyOutsideTheOrderingScopeAsInputOnly(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = query(collection("Scopes"),
+					filterBy(scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")),
+					orderBy(inScope(LIVE, relevanceText())));
+				final NamedKeyRanking ranking = placementCollector(namedKeyPlan(evita, session, query, 3))
+					.getNamedKeyRankings(3).getFirst();
+				assertTrue(ranking.inInput());
+				assertFalse(ranking.candidate());
+				assertNull(ranking.localRank());
+				assertTrue(ranking.handedOn());
+			});
+		}
+
+		/** An archived key cannot reach sorting in the live result. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Reports a key outside the result as never seen by sorting")
+		void shouldReportKeyOutsideTheResultAsNeverSeen(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = segmentedTextQuery(require(page(1, 10)));
+				final RankingCollector collector = placementCollector(namedKeyPlan(evita, session, query, 7));
+				final List<NamedKeyRanking> rankings = collector.getNamedKeyRankings(7);
+				assertEquals(1, rankings.size());
+				assertFalse(rankings.getFirst().inInput());
+				assertNull(rankings.getFirst().takenBy());
+				assertEquals(List.of(
+					new NamedKeySegmentOutcome(7, 0, false, null, false, true, null),
+					new NamedKeySegmentOutcome(7, 1, false, null, false, false, null)
+				), collector.getNamedKeySegmentOutcomes(7));
+			});
+		}
+
+		/**
+		 * A full page leaves later orderings and segments unvisited, and a ranking without an invocation still answers
+		 * every derived accessor.
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Keeps the statuses of planned orderings behind a full page")
+		void shouldReportOrderingsTheChainNeverReached(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final RankingCollector collector = placementCollector(
+					namedKeyPlan(evita, session, segmentPage(require(page(1, 1))), 2, 4)
+				);
+				for (final int key : new int[]{2, 4}) {
+					final List<NamedKeyRanking> rankings = collector.getNamedKeyRankings(key);
+					assertEquals(List.of(NO_TEXT_SOURCE, RANKED, NOT_REACHED),
+						rankings.stream().map(NamedKeyRanking::status).toList());
+					assertNull(rankings.getLast().invocation());
+					assertFalse(rankings.getLast().inInput());
+					assertNull(rankings.getLast().localRank());
+					for (final NamedKeyRanking withoutInvocation : List.of(rankings.getFirst(), rankings.getLast())) {
+						assertNull(withoutInvocation.invocation());
+						assertNull(withoutInvocation.position());
+						assertFalse(withoutInvocation.handedOn());
+						assertNull(withoutInvocation.lastWrittenRank());
+					}
+					assertEquals(List.of(0),
+						collector.getNamedKeySegmentOutcomes(key).stream().map(NamedKeySegmentOutcome::segment)
+							.toList());
+				}
+			});
+		}
+
+		/** Both enabled demand forms capture identical rows, prefixes and placing constraints. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Captures the same ranks, segment outcomes and placements with explained entities alone")
+		void shouldCaptureNamedKeysWithoutTheRankingOutput(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = segmentedTextQuery(require(page(1, 10)));
+				final int[] keys = {1, 4};
+				final List<TextMatchesOccurrenceDemand> demands = namedKeySortDemands(keys);
+				final RankingCollector named = placementCollector(namedKeyPlan(evita, session, query, keys));
+				final RankingCollector both = placementCollector(QueryPlanner.planQuery(
+					rankingContext(evita, session, query, demands.getLast())
+				));
+				assertFalse(demands.getFirst().contains(RANKING));
+				for (final int key : keys) {
+					assertSameNamedKeyEvidence(
+						both.getNamedKeyRankings(key).getFirst(), named.getNamedKeyRankings(key).getFirst()
+					);
+					assertEquals(both.getNamedKeySegmentOutcomes(key), named.getNamedKeySegmentOutcomes(key));
+				}
+				final List<PagePlacement> placements = named.getPlacements();
+				assertEquals(2, placements.size());
+				assertSamePlacements(both.getPlacements(), placements);
+			});
+		}
+
+		/** A ranking-only execution never allocates per-key data. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Leaves named-key storage unallocated for ranking-only capture")
+		void shouldDoNoNamedKeyWorkWhenOnlyRankingIsRequested(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = segmentedTextQuery(require(page(1, 10)));
+				for (final TextMatchesOccurrenceDemand demand : namedKeySortDemands(1)) {
+					assertDemandParity(evita, session, query, demand);
+				}
+				final RankingCollector collector = placementCollector(rankingPlan(evita, session, query));
+				assertFalse(collector.hasNamedKeys());
+				assertNull(readField(RankingCollector.class, collector, "namedKeyCapture"));
+				assertThrows(GenericEvitaInternalError.class, () -> collector.getNamedKeyRankings(1));
+			});
+		}
+
+		/** Debug verification shares the plan across dry and real executions with fresh evidence for each real run. */
+		@Test
+		@Tag(REFERENCE)
+		@UseDataSet(DATASET)
+		@DisplayName("Records named keys only in real executions after alternative verification")
+		void shouldRecordNamedKeysOnlyInRealExecutionWhenAlternativesAreVerified(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = query(collection("LinkedOwner"), filterBy(entityLocaleEquals(Locale.ENGLISH),
+					textMatches("amber "), referenceHaving("linked", entityPrimaryKeyInSet(1)),
+					entityPrimaryKeyBetween(1, 2)), orderBy(segments(
+						segment(entityHaving(entityPrimaryKeyInSet(999)), orderBy(entityPrimaryKeyNatural(ASC))),
+						segment(orderBy(relevanceText()))
+					)),
+					require(page(1, 1), debug(VERIFY_ALTERNATIVE_INDEX_RESULTS, VERIFY_POSSIBLE_CACHING_TREES)));
+				final TextMatchesOccurrenceDemand demand = namedKeySortDemands(1, 2).getFirst();
+				final QueryPlan plan = namedKeyPlan(evita, session, query, 1, 2);
+				final QueryPlanningContext context = rankingContext(evita, session, query, demand);
+				final IndexSelectionVisitor selection = new IndexSelectionVisitor(context);
+				selection.visit(query.getFilterBy());
+				assertEquals(2, selection.getTargetIndexes().stream()
+					.filter(TargetIndexes::isEligibleForSeparateQueryPlan).count());
+
+				final List<QueryExecutionContext> observed = new ArrayList<>();
+				observeSegmentExecution(plan, observed);
+				plan.execute(RandomUtils.getFrozenRandom());
+				assertEquals(1, observed.size());
+				final QueryExecutionContext dryRun = observed.removeFirst();
+				assertTrue(dryRun.isDryRun());
+				assertNull(dryRun.getRankingCollector());
+				plan.execute();
+				plan.execute();
+				assertEquals(2, observed.size());
+				assertNotSame(observed.getFirst().getRankingCollector(), observed.getLast().getRankingCollector());
+				for (final QueryExecutionContext execution : observed) {
+					final RankingCollector collector = execution.getRankingCollector();
+					assertEquals(1, collector.getInvocations().size());
+					for (final int key : new int[]{1, 2}) {
+						final List<NamedKeyRanking> rankings = collector.getNamedKeyRankings(key);
+						assertEquals(1, rankings.size());
+						assertSame(collector.getInvocations().getFirst(), rankings.getFirst().invocation());
+						assertEquals(List.of(0, 1),
+							collector.getNamedKeySegmentOutcomes(key).stream().map(NamedKeySegmentOutcome::segment)
+								.toList());
+						assertEquals(key == 1, rankings.getFirst().inInput());
+					}
+				}
+			});
+		}
+
+		/** A skipped take counts and the later ordering ranks the other candidates afresh. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Names the segment that skipped a key before a later relevance ordering")
+		void shouldNameTheSegmentThatTookTheKeyBeforeTheOrdering(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = query(collection("SegmentedText"), segmentedTextFilter(), orderBy(segments(
+					segment(entityHaving(attributeGreaterThan("score", 10)), orderBy(attributeNatural("score", DESC)),
+						limit(1)),
+					segment(orderBy(relevanceText()))
+				)), require(strip(1, 3)));
+				final QueryPlan plan = namedKeyPlan(evita, session, query, 1, 3, 4, 6);
+				final List<SortInvocation> observed = new ArrayList<>();
+				probeRankingPlan(plan, observed);
+				final RankingCollector collector = placementCollector(plan);
+				assertArrayEquals(new int[]{1, 2, 3}, plan.getPrimaryKeys());
+				assertEquals(1, collector.getSegmentInvocation(0).skipped());
+				assertEquals(new NamedKeySegmentOutcome(4, 0, true, true, true, true, true),
+					collector.getNamedKeySegmentOutcomes(4).getFirst());
+				final NamedKeyRanking skipped = collector.getNamedKeyRankings(4).getFirst();
+				assertFalse(skipped.inInput());
+				assertEquals(0, skipped.takenBy());
+				assertNull(skipped.position());
+
+				assertEquals(new NamedKeySegmentOutcome(3, 0, true, true, false, true, null),
+					collector.getNamedKeySegmentOutcomes(3).getFirst());
+				final NamedKeyRanking third = collector.getNamedKeyRankings(3).getFirst();
+				assertNamedKeyRank(observed.getFirst(), third, 3);
+				assertEquals(4, third.position());
+
+				assertEquals(new NamedKeySegmentOutcome(1, 0, true, false, false, true, null),
+					collector.getNamedKeySegmentOutcomes(1).getFirst());
+				final NamedKeyRanking first = collector.getNamedKeyRankings(1).getFirst();
+				assertNamedKeyRank(observed.getFirst(), first, 1);
+				assertEquals(2, first.position());
+
+				assertEquals(List.of(
+					new NamedKeySegmentOutcome(6, 0, true, false, false, true, null),
+					new NamedKeySegmentOutcome(6, 1, true, true, false, false, true)
+				), collector.getNamedKeySegmentOutcomes(6));
+				final NamedKeyRanking beyond = collector.getNamedKeyRankings(6).getFirst();
+				assertNamedKeyRank(observed.getFirst(), beyond, 5);
+				assertNull(beyond.position());
+			});
+		}
+
+		/** Segment attribution also reaches a following relevance ordering outside of any segment. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Names each earlier taking segment from a top-level relevance ordering")
+		void shouldNameTheSegmentWhenATopLevelOrderingFollowsIt(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = query(collection("SegmentedText"), segmentedTextFilter(), orderBy(segments(
+					segment(entityHaving(attributeGreaterThan("score", 10)), orderBy(attributeNatural("score", DESC))),
+					segment(entityHaving(entityPrimaryKeyInSet(2)), orderBy(entityPrimaryKeyNatural(ASC)))
+				), relevanceText()));
+				final RankingCollector collector = placementCollector(namedKeyPlan(evita, session, query, 1, 2, 3, 4));
+				for (final int key : new int[]{2, 3, 4}) {
+					final NamedKeyRanking ranking = collector.getNamedKeyRankings(key).getFirst();
+					assertNull(ranking.segment());
+					assertFalse(ranking.inInput());
+					assertEquals(key == 2 ? 1 : 0, ranking.takenBy());
+				}
+				final NamedKeyRanking first = collector.getNamedKeyRankings(1).getFirst();
+				assertEquals(RANKED, first.status());
+				assertTrue(first.candidate());
+				assertNull(first.takenBy());
+			});
+		}
+
+		/**
+		 * A negative key is found in the written page range when the segment fills the page and among the drained keys
+		 * when it skips the key and leaves the page open; either way the predicate and the later ordering see it.
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Records the take of a negative key whether the segment fills the page or leaves it open")
+		void shouldRecordTheTakeOfANegativeKeyWhenThePageFillsOrStaysOpen(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				for (final int pageNumber : new int[]{1, 2}) {
+					final Query query = query(collection("SignedTieText"), segmentedTextFilter(), orderBy(segments(
+						segment(entityHaving(entityPrimaryKeyInSet(-2, 2)), orderBy(relevanceText()), limit(1)),
+						segment(orderBy(relevanceText()))
+					)), require(page(pageNumber, 1)));
+					final QueryPlan plan = namedKeyPlan(evita, session, query, -2, 5);
+					final RankingCollector collector = placementCollector(plan);
+					assertArrayEquals(new int[]{pageNumber == 1 ? -2 : 2}, plan.getPrimaryKeys());
+					assertEquals(new NamedKeySegmentOutcome(-2, 0, true, true, true, true, true),
+						collector.getNamedKeySegmentOutcomes(-2).getFirst());
+					assertEquals(new NamedKeySegmentOutcome(5, 0, true, false, false, true, null),
+						collector.getNamedKeySegmentOutcomes(5).getFirst());
+					final NamedKeyRanking later = collector.getNamedKeyRankings(-2).getLast();
+					assertEquals(pageNumber == 1 ? NOT_REACHED : RANKED, later.status());
+					assertFalse(later.inInput());
+					assertEquals(0, later.takenBy());
+				}
+			});
+		}
+
+		/** Pick-first reference segments run inline without a numbered segment identity. */
+		@Test
+		@Tag(REFERENCE)
+		@UseDataSet(DATASET)
+		@DisplayName("Records no segment outcome or attribution for a pick-first inline segment")
+		void shouldRecordNoOutcomeWhenAnInlineSegmentTakesTheKey(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = query(collection("Base"), segmentedTextFilter(), orderBy(referenceProperty("r",
+					segments(segment(orderBy(entityPrimaryKeyNatural(ASC)), limit(1)),
+						segment(orderBy(entityPrimaryKeyNatural(ASC))))), relevanceText()));
+				final QueryPlan plan = namedKeyPlan(evita, session, query, 1, 3);
+				final RankingCollector collector = placementCollector(plan);
+				assertTrue(plan.getSegmentOccurrences().isEmpty());
+				for (final int key : new int[]{1, 3}) {
+					assertTrue(collector.getNamedKeySegmentOutcomes(key).isEmpty());
+					assertNull(collector.getNamedKeyRankings(key).getFirst().takenBy());
+				}
+				final NamedKeyRanking ranking = collector.getNamedKeyRankings(3).getFirst();
+				assertNotNull(ranking.invocation());
+				assertFalse(ranking.inInput());
+				assertTrue(collector.getPlacements().stream().filter(it -> "r".equals(it.sorter().referenceName()))
+					.anyMatch(it -> IntStream.range(it.from(), it.to()).anyMatch(i -> plan.getPrimaryKeys()[i] == 3)));
+			});
+		}
+
+		/** An earlier non-segment sorter can consume a key without giving it segment attribution. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Leaves segment attribution empty after an earlier top-level attribute skip")
+		void shouldLeaveTakenByEmptyWhenAnEarlierTopLevelSorterConsumedTheKey(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = query(collection("SegmentedText"), segmentedTextFilter(),
+					orderBy(attributeNatural("score", DESC), relevanceText()), require(strip(1, 3)));
+				final QueryPlan plan = namedKeyPlan(evita, session, query, 4);
+				final RankingCollector collector = placementCollector(plan);
+				assertArrayEquals(new int[]{3, 2, 1}, plan.getPrimaryKeys());
+				final NamedKeyRanking ranking = collector.getNamedKeyRankings(4).getFirst();
+				assertFalse(ranking.inInput());
+				assertNull(ranking.takenBy());
+				assertNull(ranking.position());
+				assertTrue(collector.getNamedKeySegmentOutcomes(4).isEmpty());
+			});
+		}
+
+		/** An open page and spare capacity establish that the segment could not place a filter-passing key. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Proves a key is unsortable when the segment ends below its limit")
+		void shouldProveNotSortableWhenTheSegmentEndsBelowItsLimit(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final RankingCollector collector = placementCollector(
+					namedKeyPlan(evita, session, namedKeyAttributeSegmentQuery(5), 1)
+				);
+				assertEquals(new NamedKeySegmentOutcome(1, 0, true, true, false, false, false),
+					collector.getNamedKeySegmentOutcomes(1).getFirst());
+			});
+		}
+
+		/** A full attribute limit leaves identical evidence for a sortable and an unsortable key beyond it. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Leaves sortability unknown beyond a filled attribute limit")
+		void shouldLeaveSortabilityOpenWhenTheLimitFillsAnAttributeSegment(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final RankingCollector collector = placementCollector(
+					namedKeyPlan(evita, session, namedKeyAttributeSegmentQuery(2), 1, 2)
+				);
+				for (final int key : new int[]{1, 2}) {
+					assertEquals(new NamedKeySegmentOutcome(key, 0, true, true, false, true, null),
+						collector.getNamedKeySegmentOutcomes(key).getFirst());
+				}
+			});
+		}
+
+		/** Relevance supplies evidence of sortability beyond the prefix that fills the limit. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Establishes sortability from a relevance score beyond a full segment limit")
+		void shouldEstablishSortabilityFromRelevanceWhenTheLimitFills(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = segmentedTextQuery(require(page(1, 10)));
+				final RankingCollector collector = placementCollector(namedKeyPlan(evita, session, query, 4));
+				assertEquals(new NamedKeySegmentOutcome(4, 0, true, true, false, true, true),
+					collector.getNamedKeySegmentOutcomes(4).getFirst());
+			});
+		}
+
+		/** Relevance can establish a rank and sortability even with the segment unfinished. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Leaves the segment take open when the page ends inside its limit")
+		void shouldLeaveOutcomeOpenWhenThePageEndsInsideTheSegment(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = segmentedTextQuery(require(page(1, 1)));
+				final QueryPlan plan = namedKeyPlan(evita, session, query, 2);
+				final List<SortInvocation> observed = new ArrayList<>();
+				probeRankingPlan(plan, observed);
+				final RankingCollector collector = placementCollector(plan);
+				assertEquals(List.of(new NamedKeySegmentOutcome(2, 0, true, true, false, false, true)),
+					collector.getNamedKeySegmentOutcomes(2));
+				final NamedKeyRanking ranking = collector.getNamedKeyRankings(2).getFirst();
+				assertNamedKeyRank(observed.getFirst(), ranking, 2);
+				assertNull(ranking.position());
+			});
+		}
+
+		/** An evaluated empty predicate differs from a predicate skipped because the segment has no sorters. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Records the empty-predicate and no-sorter segment exits")
+		void shouldRecordBothEmptySegmentExits(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Segment next = segment(orderBy(entityPrimaryKeyNatural(ASC)));
+				final Query empty = query(collection("SegmentedText"), segmentedTextFilter(), orderBy(segments(
+					segment(entityHaving(entityPrimaryKeyInSet(999)), orderBy(relevanceText())), next
+				)));
+				final RankingCollector collector = placementCollector(namedKeyPlan(evita, session, empty, 1));
+				assertEquals(new NamedKeySegmentOutcome(1, 0, true, false, false, false, null),
+					collector.getNamedKeySegmentOutcomes(1).getFirst());
+				final NamedKeyRanking ranking = collector.getNamedKeyRankings(1).getFirst();
+				assertEquals(NO_CANDIDATES, ranking.status());
+				assertFalse(ranking.inInput());
+
+				for (final boolean hasPredicate : new boolean[]{true, false}) {
+					final Segment first = hasPredicate ?
+						segment(entityHaving(attributeGreaterThan("score", 10)), orderBy(relevanceText())) :
+						segment(orderBy(relevanceText()));
+					final Query noText = query(collection("SegmentedText"), orderBy(segments(first, next)));
+					final RankingCollector noSorter = placementCollector(namedKeyPlan(evita, session, noText, 1));
+					assertEquals(new NamedKeySegmentOutcome(1, 0, true, hasPredicate ? null : Boolean.TRUE,
+						false, false, false), noSorter.getNamedKeySegmentOutcomes(1).getFirst());
+					assertEquals(NO_TEXT_SOURCE, noSorter.getNamedKeyRankings(1).getFirst().status());
+				}
+			});
+		}
+	}
+
+	/** Supplies both named-key demand forms, with and without the ranking output. */
+	@Nonnull
+	private static List<TextMatchesOccurrenceDemand> namedKeySortDemands(@Nonnull int... keys) {
+		return List.of(
+			TextMatchesOccurrenceDemand.of(EXPLAINED_ENTITIES).withExplainedPrimaryKeys(keys),
+			TextMatchesOccurrenceDemand.of(RANKING, EXPLAINED_ENTITIES).withExplainedPrimaryKeys(keys)
+		);
+	}
+
+	/** Checks both demand forms against the ordinary query and plans the named-key-only execution for inspection. */
+	@Nonnull
+	private static QueryPlan namedKeyPlan(
+		@Nonnull Evita evita, @Nonnull EvitaSessionContract session, @Nonnull Query query, @Nonnull int... keys
+	) {
+		final List<TextMatchesOccurrenceDemand> demands = namedKeySortDemands(keys);
+		for (final TextMatchesOccurrenceDemand demand : demands) {
+			assertDemandParity(evita, session, query, demand);
+		}
+		return QueryPlanner.planQuery(rankingContext(evita, session, query, demands.getFirst()));
+	}
+
+	/** Constructs the query that leaves some keys with and without attribute sort data beyond the first segment. */
+	@Nonnull
+	private static Query namedKeyAttributeSegmentQuery(int segmentLimit) {
+		return query(collection("SegmentedText"), segmentedTextFilter(), orderBy(segments(
+			segment(orderBy(attributeNatural("score", DESC)), limit(segmentLimit)),
+			segment(orderBy(relevanceText()))
+		)), require(page(1, 10)));
+	}
+
+	/** Sorts the complete independently scored vector and compares the stated rank and captured score. */
+	private static void assertNamedKeyRank(
+		@Nonnull SortInvocation invocation, @Nonnull NamedKeyRanking ranking, int expectedRank
+	) {
+		final int[] keys = invocation.input();
+		final long[] composites = scoreProbe(invocation);
+		final List<Integer> sorted = IntStream.range(0, keys.length)
+			.filter(index -> composites[index] != 0L)
+			.boxed()
+			.sorted((first, second) -> {
+				final int byScore = Long.compareUnsigned(composites[second], composites[first]);
+				return byScore == 0 ? Integer.compare(keys[first], keys[second]) : byScore;
+			})
+			.map(index -> keys[index])
+			.toList();
+		assertEquals(expectedRank, sorted.indexOf(ranking.primaryKey()) + 1);
+		assertEquals(expectedRank, ranking.localRank());
+		assertEquals(composites[Arrays.binarySearch(keys, ranking.primaryKey())], ranking.composite());
+	}
+
+	/**
+	 * Compares one key's rankings from two executions. Their invocations hold equal key and composite arrays that are
+	 * distinct instances, which record equality would tell apart, so the arrays are compared by content.
+	 *
+	 * @param expected ranking captured with the ranking output requested as well
+	 * @param actual ranking captured with explained entities alone
+	 */
+	private static void assertSameNamedKeyEvidence(@Nonnull NamedKeyRanking expected, @Nonnull NamedKeyRanking actual) {
+		final OrderingInvocation a = actual.invocation();
+		final OrderingInvocation b = expected.invocation();
+		assertEquals(b, new OrderingInvocation(a.ordering(), a.status(), a.incomingPeak(),
+			a.incomingSkipped(), a.rankable(), a.matched(), b.keys(), b.composites(),
+			a.localSkipped(), a.written()));
+		assertArrayEquals(b.keys(), a.keys());
+		assertArrayEquals(b.composites(), a.composites());
+		assertEquals(expected, new NamedKeyRanking(actual.primaryKey(), actual.ordering(), actual.segment(),
+			actual.status(), b, actual.inInput(), actual.candidate(), actual.composite(),
+			actual.localRank(), actual.takenBy()));
+	}
+
+	/**
+	 * Compares the page placements of two separately planned executions. Their sorters are distinct instances of the
+	 * same classes, which record equality would tell apart, so each sorter is compared by class.
+	 *
+	 * @param expected placements captured with the ranking output requested as well
+	 * @param actual placements captured with explained entities alone
+	 */
+	private static void assertSamePlacements(
+		@Nonnull List<PagePlacement> expected, @Nonnull List<PagePlacement> actual
+	) {
+		assertEquals(expected.size(), actual.size());
+		for (int i = 0; i < expected.size(); i++) {
+			final PagePlacement a = actual.get(i);
+			final PagePlacement b = expected.get(i);
+			assertEquals(b.sorter().sorter().getClass(), a.sorter().sorter().getClass());
+			assertEquals(b.sorter(), new SorterOrigin(b.sorter().sorter(), a.sorter().origin(),
+				a.sorter().referenceName(), a.sorter().ordering()));
+			assertEquals(b, new PagePlacement(a.from(), a.to(), a.segment(), b.sorter(),
+				a.firstPosition(), a.firstRank(), a.firstSegmentPosition()));
+		}
 	}
 
 	/** Exercises query identifiers and scorer slot inputs. */
@@ -2395,8 +3003,16 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 	private static void assertRankingDemandParity(
 		@Nonnull Evita evita, @Nonnull EvitaSessionContract session, @Nonnull Query query
 	) {
+		assertDemandParity(evita, session, query, ACTIVE);
+	}
+
+	/** Compares membership, page results and the executed sorter inputs against a query without any demand. */
+	private static void assertDemandParity(
+		@Nonnull Evita evita, @Nonnull EvitaSessionContract session, @Nonnull Query query,
+		@Nonnull TextMatchesOccurrenceDemand demand
+	) {
 		final QueryPlan ordinary = QueryPlanner.planQuery(rankingContext(evita, session, query, null));
-		final QueryPlan ranked = rankingPlan(evita, session, query);
+		final QueryPlan ranked = QueryPlanner.planQuery(rankingContext(evita, session, query, demand));
 		final List<SortInvocation> ordinarySorts = new ArrayList<>();
 		final List<SortInvocation> rankedSorts = new ArrayList<>();
 		probeRankingPlan(ordinary, ordinarySorts);

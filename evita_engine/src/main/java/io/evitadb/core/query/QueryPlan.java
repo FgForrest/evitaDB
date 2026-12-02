@@ -47,7 +47,6 @@ import io.evitadb.core.query.algebra.prefetch.PrefetchOrder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaPlanVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
-import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.response.TransactionalDataRelatedStructure;
 import io.evitadb.core.query.sort.NoSorter;
@@ -350,10 +349,11 @@ public class QueryPlan {
 			)
 		) {
 			final TextMatchesOccurrenceDemand demand = this.queryContext.getTextMatchesOccurrenceDemand();
-			if (demand != TextMatchesOccurrenceDemand.NONE && demand.contains(Output.RANKING) &&
+			if (demand != TextMatchesOccurrenceDemand.NONE && demand.capturesRanking() &&
 				!executionContext.isDryRun()) {
 				executionContext.setRankingCollector(new RankingCollector(
-					getOrderingOccurrences(), getSorterOrigins(), getSegmentOccurrences()
+					getOrderingOccurrences(), getSorterOrigins(), getSegmentOccurrences(),
+					demand.getExplainedPrimaryKeys()
 				));
 			}
 			// de-duplicate storage record reads for the whole execution - the catalog version is pinned here, so

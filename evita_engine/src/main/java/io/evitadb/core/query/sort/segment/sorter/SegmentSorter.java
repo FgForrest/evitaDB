@@ -40,6 +40,7 @@ import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
+import io.evitadb.utils.ArrayUtils;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -113,6 +114,13 @@ public class SegmentSorter implements Sorter {
 			// the segment ordering can sort no record at all, so the segment is empty
 			if (ordinal >= 0) {
 				recordSegmentResult(collector, ordinal, sortingContext, sortingContext, true, List.of());
+				if (collector.hasNamedKeys()) {
+					final Bitmap input = sortingContext.nonSortedKeys();
+					collector.recordNamedKeySegmentOutcome(
+						ordinal, input, this.filter == null ? input : null, null, ArrayUtils.EMPTY_INT_ARRAY, 0, 0,
+						true, false, false
+					);
+				}
 			}
 			return sortingContext;
 		}
@@ -144,6 +152,12 @@ public class SegmentSorter implements Sorter {
 			}
 			if (ordinal >= 0) {
 				recordSegmentResult(collector, ordinal, sortingContext, sortingContext, true, List.of());
+				if (collector.hasNamedKeys()) {
+					collector.recordNamedKeySegmentOutcome(
+						ordinal, nonSortedKeys, keysToSort, null, ArrayUtils.EMPTY_INT_ARRAY, 0, 0,
+						false, false, false
+					);
+				}
 			}
 			// continue with the next sorter
 			return sortingContext;
@@ -263,6 +277,12 @@ public class SegmentSorter implements Sorter {
 			final int skipped = current.skipped() - context.skipped();
 			afterSegment = context.createResultContext(EmptyBitmap.INSTANCE, written, skipped);
 			complete = written + skipped == physicalLimit;
+			if (collector.hasNamedKeys()) {
+				collector.recordNamedKeySegmentOutcome(
+					ordinal, context.nonSortedKeys(), initial.nonSortedKeys(), drainedKeys.get(),
+					result, context.peak(), current.peak(), false, false, written + skipped == this.limit
+				);
+			}
 		} else {
 			for (int i = context.peak(); i < current.peak(); i++) {
 				drainedKeys.add(result[i]);
@@ -275,6 +295,12 @@ public class SegmentSorter implements Sorter {
 				nextInput.isEmpty() ? EmptyBitmap.INSTANCE : nextInput, written, skipped
 			);
 			complete = true;
+			if (collector.hasNamedKeys()) {
+				collector.recordNamedKeySegmentOutcome(
+					ordinal, context.nonSortedKeys(), initial.nonSortedKeys(), drainedIds, ArrayUtils.EMPTY_INT_ARRAY,
+					0, 0, false, written + skipped < physicalLimit, written + skipped == this.limit
+				);
+			}
 		}
 		recordSegmentResult(collector, ordinal, context, afterSegment, complete, List.copyOf(invocations));
 		return afterSegment;

@@ -28,6 +28,8 @@ import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.primaryKey.sorter.ReversedPrimaryKeySorter;
 import io.evitadb.core.query.sort.segment.sorter.SegmentSorter;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.index.bitmap.BaseBitmap;
+import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 import io.evitadb.utils.ArrayUtils;
@@ -36,6 +38,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Map;
 
@@ -45,11 +48,13 @@ import static io.evitadb.api.query.QueryConstraints.orderBy;
 import static io.evitadb.api.query.QueryConstraints.segment;
 import static io.evitadb.api.query.order.OrderDirection.ASC;
 import static io.evitadb.api.query.order.OrderDirection.DESC;
+import static io.evitadb.core.query.sort.fulltext.OrderingStatus.*;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.ORDER;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -75,13 +80,141 @@ class RankingCollectorTest {
 	 */
 	@Nonnull
 	private static OrderingOccurrence ordering(int id, int slots) {
+		return ordering(id, slots, null);
+	}
+
+	/** Creates a planned ordering with an optional enclosing segment. */
+	@Nonnull
+	private static OrderingOccurrence ordering(int id, int slots, @Nullable Integer segment) {
 		final FulltextScoreAccessor[] accessors = new FulltextScoreAccessor[slots];
 		for (int i = 0; i < slots; i++) {
 			accessors[i] = UnusedScoreSource.INSTANCE;
 		}
 		return new OrderingOccurrence(
-			id, new int[]{id}, null, null, Map.of(), null, accessors, new Object[slots], new int[slots][]
+			id, new int[]{id}, segment, null, Map.of(), null, accessors, new Object[slots], new int[slots][]
 		);
+	}
+
+	/** Reads planned and invoked orderings in id order across signed keys. */
+	@Test
+	@DisplayName("Assembles one immutable ranking per planned ordering")
+	void shouldAssembleOneRankingPerPlannedOrderingWhenKeysAreNamed() {
+		final RankingCollector collector = new RankingCollector(
+			List.of(ordering(0, 0), ordering(1, 1), ordering(2, 1)), List.of(), List.of(), new int[]{-1, 0}
+		);
+		final OrderingInvocation invoked = new OrderingInvocation(
+			2, RANKED, 0, 0, 2, 1, new int[]{-1}, new long[]{9}, 0, 1
+		);
+		collector.recordNamedKeyScores(2, new int[]{-1, 0}, new long[]{9, 0});
+		collector.recordNamedKeyInput(2, new BaseBitmap(-1, 0));
+		collector.record(invoked);
+
+		final List<NamedKeyRanking> rankings = collector.getNamedKeyRankings(-1);
+		assertEquals(List.of(
+			new NamedKeyRanking(-1, 0, null, NO_TEXT_SOURCE, null, false, false, 0, null, null),
+			new NamedKeyRanking(-1, 1, null, NOT_REACHED, null, false, false, 0, null, null),
+			new NamedKeyRanking(-1, 2, null, RANKED, invoked, true, true, 9, 1, null)
+		), rankings);
+		assertEquals(
+			new NamedKeyRanking(0, 2, null, RANKED, invoked, true, true, 0, null, null),
+			collector.getNamedKeyRankings(0).getLast()
+		);
+		assertThrows(UnsupportedOperationException.class, rankings::clear);
+		assertThrows(GenericEvitaInternalError.class, () -> collector.recordNamedKeyInput(2, EmptyBitmap.INSTANCE));
+	}
+
+	/** Freezes capture time for invocations and resolves unreached orderings after sorting. */
+	@Test
+	@DisplayName("Fixes segment attribution before invocation and excludes an unreached ordering's own segment")
+	void shouldFixTakenByOnlyFromSegmentsRecordedBeforeTheOrdering() {
+		final SegmentOccurrence occurrence = collectorSegmentOccurrence(List.of());
+		final RankingCollector collector = new RankingCollector(
+			List.of(ordering(0, 1, 0), ordering(1, 1, 0), ordering(2, 1, 1), ordering(3, 1, 1), ordering(4, 0)),
+			List.of(), List.of(occurrence), new int[]{5}
+		);
+		final BaseBitmap input = new BaseBitmap(5);
+		collector.recordNamedKeyInput(0, input);
+		collector.record(invocation(0, NO_WINDOW));
+		collector.recordNamedKeySegmentOutcome(0, input, input, null, new int[]{5}, 0, 1, false, false, false);
+		collector.recordNamedKeyInput(2, EmptyBitmap.INSTANCE);
+		collector.record(invocation(2, NO_CANDIDATES));
+
+		final List<NamedKeyRanking> rankings = collector.getNamedKeyRankings(5);
+		assertNull(rankings.get(0).takenBy());
+		assertNull(rankings.get(1).takenBy());
+		assertEquals(0, rankings.get(2).takenBy());
+		assertEquals(0, rankings.get(3).takenBy());
+		assertNull(rankings.get(4).takenBy());
+		final List<NamedKeySegmentOutcome> outcomes = collector.getNamedKeySegmentOutcomes(5);
+		assertEquals(List.of(new NamedKeySegmentOutcome(5, 0, true, true, true, false, true)), outcomes);
+		assertThrows(UnsupportedOperationException.class, outcomes::clear);
+	}
+
+	/** A captured prefix includes skips and writes, while an off-window rank has no global position. */
+	@Test
+	@DisplayName("Derives the global position only for a key inside the captured prefix")
+	void shouldDerivePositionOnlyInsideTheCapturedPrefix() {
+		final OrderingInvocation invocation = new OrderingInvocation(
+			0, RANKED, 0, 4, 3, 3, new int[]{1, 2}, new long[]{3, 2}, 1, 1
+		);
+		final NamedKeyRanking skipped = new NamedKeyRanking(1, 0, null, RANKED, invocation, true, true, 3, 1, null);
+		final NamedKeyRanking written = new NamedKeyRanking(2, 0, null, RANKED, invocation, true, true, 2, 2, null);
+		final NamedKeyRanking beyond = new NamedKeyRanking(3, 0, null, RANKED, invocation, true, true, 1, 3, null);
+		assertEquals(5, skipped.position());
+		assertEquals(6, written.position());
+		assertNull(beyond.position());
+		assertEquals(2, beyond.lastWrittenRank());
+		final OrderingInvocation skipsOnly = new OrderingInvocation(
+			0, RANKED, 0, 4, 1, 1, new int[]{1}, new long[]{3}, 1, 0
+		);
+		assertNull(new NamedKeyRanking(1, 0, null, RANKED, skipsOnly, true, true, 3, 1, null).lastWrittenRank());
+	}
+
+	/** The actual remainder depends on the input and on whether the selected prefix kept every scored key. */
+	@Test
+	@DisplayName("Derives hand-off from the ordering status and the captured window")
+	void shouldDeriveHandedOnFromStatusAndWindow() {
+		for (final OrderingStatus status : List.of(NO_WINDOW, NOTHING_IN_SCOPE, NONE_MATCHED)) {
+			final OrderingInvocation empty = invocation(0, status);
+			assertTrue(new NamedKeyRanking(2, 0, null, status, empty, true, false, 0, null, null).handedOn());
+			assertFalse(new NamedKeyRanking(2, 0, null, status, empty, false, false, 0, null, null).handedOn());
+		}
+		final OrderingInvocation complete = new OrderingInvocation(
+			0, RANKED, 0, 0, 3, 1, new int[]{1}, new long[]{2}, 0, 1
+		);
+		final OrderingInvocation partial = new OrderingInvocation(
+			0, RANKED, 0, 0, 3, 2, new int[]{1}, new long[]{2}, 0, 1
+		);
+		assertTrue(new NamedKeyRanking(2, 0, null, RANKED, complete, true, true, 0, null, null).handedOn());
+		assertFalse(new NamedKeyRanking(1, 0, null, RANKED, complete, true, true, 2, 1, null).handedOn());
+		assertFalse(new NamedKeyRanking(2, 0, null, RANKED, partial, true, true, 0, null, null).handedOn());
+	}
+
+	/** Both readers require a key explicitly named in the input. */
+	@Test
+	@DisplayName("Rejects requests for rankings and segment outcomes of unnamed keys")
+	void shouldThrowExceptionWhenPrimaryKeyWasNotNamed() {
+		final RankingCollector collector = new RankingCollector(List.of(), List.of(), List.of(), new int[]{0});
+		assertThrows(GenericEvitaInternalError.class, () -> collector.getNamedKeyRankings(-1));
+		assertThrows(GenericEvitaInternalError.class, () -> collector.getNamedKeySegmentOutcomes(1));
+	}
+
+	/** Two numbered segments cannot both report a take of the same key. */
+	@Test
+	@DisplayName("Rejects the same named key being taken by two numbered segments")
+	void shouldThrowExceptionWhenTwoSegmentsTakeTheSameKey() {
+		final SegmentOccurrence first = collectorSegmentOccurrence(List.of());
+		final SegmentOccurrence second = new SegmentOccurrence(
+			1, new int[]{0, 1}, first.segment(), new SegmentSorter(List.of(), null, 3), List.of()
+		);
+		final RankingCollector collector = new RankingCollector(
+			List.of(), List.of(), List.of(first, second), new int[]{5}
+		);
+		final BaseBitmap input = new BaseBitmap(5);
+		final int[] page = {5};
+		collector.recordNamedKeySegmentOutcome(0, input, input, null, page, 0, 1, false, false, false);
+		assertThrows(GenericEvitaInternalError.class,
+			() -> collector.recordNamedKeySegmentOutcome(1, input, input, null, page, 0, 1, false, false, false));
 	}
 
 	/**
@@ -103,7 +236,7 @@ class RankingCollectorTest {
 	@DisplayName("Starts an ordering without a text source as sourceless and every other one as not reached")
 	void shouldInitializeStatusesWhenCreatedFromPlannedOrderings() {
 		final RankingCollector collector = new RankingCollector(
-			List.of(ordering(0, 0), ordering(1, 2)), List.of(), List.of()
+			List.of(ordering(0, 0), ordering(1, 2)), List.of(), List.of(), ArrayUtils.EMPTY_INT_ARRAY
 		);
 
 		assertEquals(OrderingStatus.NO_TEXT_SOURCE, collector.getStatus(0));
@@ -116,7 +249,7 @@ class RankingCollectorTest {
 	@DisplayName("Stores the outcome and the invocation of an ordering that ran")
 	void shouldStoreStatusAndInvocationWhenOrderingIsRecorded() {
 		final RankingCollector collector = new RankingCollector(
-			List.of(ordering(0, 1), ordering(1, 1)), List.of(), List.of()
+			List.of(ordering(0, 1), ordering(1, 1)), List.of(), List.of(), ArrayUtils.EMPTY_INT_ARRAY
 		);
 		final OrderingInvocation invocation = invocation(1, OrderingStatus.NO_CANDIDATES);
 
@@ -132,7 +265,9 @@ class RankingCollectorTest {
 	@Test
 	@DisplayName("Rejects a second invocation of the same ordering in one execution")
 	void shouldThrowExceptionWhenOrderingIsRecordedTwice() {
-		final RankingCollector collector = new RankingCollector(List.of(ordering(0, 1)), List.of(), List.of());
+		final RankingCollector collector = new RankingCollector(
+			List.of(ordering(0, 1)), List.of(), List.of(), ArrayUtils.EMPTY_INT_ARRAY
+		);
 		collector.record(invocation(0, OrderingStatus.NONE_MATCHED));
 
 		final GenericEvitaInternalError error = assertThrows(
@@ -147,7 +282,9 @@ class RankingCollectorTest {
 	@Test
 	@DisplayName("Rejects an invocation of an ordering without a text source or outside the plan")
 	void shouldThrowExceptionWhenOrderingCannotHaveRun() {
-		final RankingCollector collector = new RankingCollector(List.of(ordering(0, 0)), List.of(), List.of());
+		final RankingCollector collector = new RankingCollector(
+			List.of(ordering(0, 0)), List.of(), List.of(), ArrayUtils.EMPTY_INT_ARRAY
+		);
 
 		assertThrows(
 			GenericEvitaInternalError.class, () -> collector.record(invocation(0, OrderingStatus.NONE_MATCHED))
@@ -165,7 +302,9 @@ class RankingCollectorTest {
 	@Test
 	@DisplayName("Rejects an invocation reporting a planned-only status")
 	void shouldThrowExceptionWhenInvocationCarriesPlannedOnlyStatus() {
-		final RankingCollector collector = new RankingCollector(List.of(ordering(0, 1)), List.of(), List.of());
+		final RankingCollector collector = new RankingCollector(
+			List.of(ordering(0, 1)), List.of(), List.of(), ArrayUtils.EMPTY_INT_ARRAY
+		);
 
 		final GenericEvitaInternalError notReached = assertThrows(
 			GenericEvitaInternalError.class, () -> collector.record(invocation(0, OrderingStatus.NOT_REACHED))
@@ -183,7 +322,7 @@ class RankingCollectorTest {
 	@DisplayName("Returns a detached immutable copy of the invocations recorded so far")
 	void shouldDetachInvocationsWhenTheyAreRead() {
 		final RankingCollector collector = new RankingCollector(
-			List.of(ordering(0, 1), ordering(1, 1)), List.of(), List.of()
+			List.of(ordering(0, 1), ordering(1, 1)), List.of(), List.of(), ArrayUtils.EMPTY_INT_ARRAY
 		);
 		collector.record(invocation(0, OrderingStatus.NO_WINDOW));
 
@@ -216,7 +355,7 @@ class RankingCollectorTest {
 		final SorterOrigin defaultOrder = new SorterOrigin(NoSorter.INSTANCE, null, null, null);
 		final RankingCollector collector = new RankingCollector(List.of(), List.of(
 			new SorterOrigin(occurrence.sorter(), null, null, null), defaultOrder
-		), List.of(occurrence));
+		), List.of(occurrence), ArrayUtils.EMPTY_INT_ARRAY);
 		collector.setRankingPageLength(4);
 		collector.record(new SegmentInvocation(0, 0, 0, 2, 1, true, List.of(
 			new SorterInvocation(0, 0, 0, 1, 1),
@@ -237,7 +376,7 @@ class RankingCollectorTest {
 	@DisplayName("Rejects recording a segment for the second time in one execution")
 	void shouldThrowExceptionWhenSegmentIsRecordedTwice() {
 		final RankingCollector collector = new RankingCollector(
-			List.of(), List.of(), List.of(collectorSegmentOccurrence(List.of()))
+			List.of(), List.of(), List.of(collectorSegmentOccurrence(List.of())), ArrayUtils.EMPTY_INT_ARRAY
 		);
 		final SegmentInvocation segment = new SegmentInvocation(0, 0, 0, 0, 0, true, List.of());
 		collector.record(segment);
@@ -251,7 +390,9 @@ class RankingCollectorTest {
 	@DisplayName("Finds numbered segments by identity and returns minus one for others")
 	void shouldReturnMinusOneWhenSegmentSorterIsNotNumbered() {
 		final SegmentOccurrence occurrence = collectorSegmentOccurrence(List.of());
-		final RankingCollector collector = new RankingCollector(List.of(), List.of(), List.of(occurrence));
+		final RankingCollector collector = new RankingCollector(
+			List.of(), List.of(), List.of(occurrence), ArrayUtils.EMPTY_INT_ARRAY
+		);
 
 		assertEquals(0, collector.segmentOf(occurrence.sorter()));
 		assertEquals(-1, collector.segmentOf(collectorSegmentOccurrence(List.of()).sorter()));
@@ -262,7 +403,7 @@ class RankingCollectorTest {
 	@DisplayName("Leaves a planned segment absent when execution reaches no sorter")
 	void shouldReturnNoSegmentInvocationWhenSegmentWasNotReached() {
 		final RankingCollector collector = new RankingCollector(
-			List.of(), List.of(), List.of(collectorSegmentOccurrence(List.of()))
+			List.of(), List.of(), List.of(collectorSegmentOccurrence(List.of())), ArrayUtils.EMPTY_INT_ARRAY
 		);
 
 		assertNull(collector.getSegmentInvocation(0));
@@ -274,24 +415,32 @@ class RankingCollectorTest {
 	@DisplayName("Rejects incomplete coverage, gaps and positions outside the planned list")
 	void shouldThrowExceptionWhenPlacementsDoNotCoverThePage() {
 		final SorterOrigin defaultOrder = new SorterOrigin(NoSorter.INSTANCE, null, null, null);
-		final RankingCollector incomplete = new RankingCollector(List.of(), List.of(defaultOrder), List.of());
+		final RankingCollector incomplete = new RankingCollector(
+			List.of(), List.of(defaultOrder), List.of(), ArrayUtils.EMPTY_INT_ARRAY
+		);
 		incomplete.setRankingPageLength(2);
 		incomplete.record(new SorterInvocation(0, 0, 0, 1, 0));
 		assertThrows(GenericEvitaInternalError.class, incomplete::getPlacements);
 
-		final RankingCollector gap = new RankingCollector(List.of(), List.of(defaultOrder), List.of());
+		final RankingCollector gap = new RankingCollector(
+			List.of(), List.of(defaultOrder), List.of(), ArrayUtils.EMPTY_INT_ARRAY
+		);
 		gap.setRankingPageLength(2);
 		gap.record(new SorterInvocation(0, 1, 0, 1, 0));
 		assertThrows(GenericEvitaInternalError.class, gap::getPlacements);
 
-		final RankingCollector outside = new RankingCollector(List.of(), List.of(defaultOrder), List.of());
+		final RankingCollector outside = new RankingCollector(
+			List.of(), List.of(defaultOrder), List.of(), ArrayUtils.EMPTY_INT_ARRAY
+		);
 		outside.setRankingPageLength(1);
 		outside.record(new SorterInvocation(1, 0, 0, 1, 0));
 		assertThrows(GenericEvitaInternalError.class, outside::getPlacements);
 
 		final SegmentOccurrence occurrence = collectorSegmentOccurrence(List.of(defaultOrder));
 		final SorterOrigin segmentOrigin = new SorterOrigin(occurrence.sorter(), null, null, null);
-		final RankingCollector tooShort = new RankingCollector(List.of(), List.of(segmentOrigin), List.of(occurrence));
+		final RankingCollector tooShort = new RankingCollector(
+			List.of(), List.of(segmentOrigin), List.of(occurrence), ArrayUtils.EMPTY_INT_ARRAY
+		);
 		tooShort.setRankingPageLength(2);
 		tooShort.record(new SorterInvocation(0, 0, 0, 2, 0));
 		tooShort.record(new SegmentInvocation(0, 0, 0, 2, 0, true, List.of(new SorterInvocation(0, 0, 0, 1, 0))));
@@ -314,7 +463,7 @@ class RankingCollectorTest {
 		);
 		final SorterOrigin fallback = new SorterOrigin(NoSorter.INSTANCE, null, null, null);
 		final RankingCollector collector = new RankingCollector(
-			List.of(), List.of(descending, ascending, idle, fallback), List.of()
+			List.of(), List.of(descending, ascending, idle, fallback), List.of(), ArrayUtils.EMPTY_INT_ARRAY
 		);
 		collector.setRankingPageLength(4);
 
@@ -338,11 +487,13 @@ class RankingCollectorTest {
 		final SegmentOccurrence occurrence = collectorSegmentOccurrence(List.of(defaultOrder));
 		final SorterOrigin segmentOrigin = new SorterOrigin(occurrence.sorter(), null, null, null);
 		final RankingCollector unrecorded = new RankingCollector(
-			List.of(), List.of(segmentOrigin), List.of(occurrence)
+			List.of(), List.of(segmentOrigin), List.of(occurrence), ArrayUtils.EMPTY_INT_ARRAY
 		);
 		unrecorded.setRankingPageLength(1);
 		unrecorded.record(new SorterInvocation(0, 0, 0, 1, 0));
-		final RankingCollector shorter = new RankingCollector(List.of(), List.of(segmentOrigin), List.of(occurrence));
+		final RankingCollector shorter = new RankingCollector(
+			List.of(), List.of(segmentOrigin), List.of(occurrence), ArrayUtils.EMPTY_INT_ARRAY
+		);
 		shorter.setRankingPageLength(2);
 		shorter.record(new SorterInvocation(0, 0, 0, 2, 0));
 		shorter.record(new SegmentInvocation(0, 0, 0, 1, 0, true, List.of(new SorterInvocation(0, 0, 0, 1, 0))));
@@ -363,7 +514,9 @@ class RankingCollectorTest {
 	@DisplayName("Rejects a top-level range past the page end and an embedded range overlapping its predecessor")
 	void shouldThrowExceptionWhenSorterRangesOverlapOrOvershoot() {
 		final SorterOrigin defaultOrder = new SorterOrigin(NoSorter.INSTANCE, null, null, null);
-		final RankingCollector overshoot = new RankingCollector(List.of(), List.of(defaultOrder), List.of());
+		final RankingCollector overshoot = new RankingCollector(
+			List.of(), List.of(defaultOrder), List.of(), ArrayUtils.EMPTY_INT_ARRAY
+		);
 		overshoot.setRankingPageLength(1);
 		overshoot.record(new SorterInvocation(0, 0, 0, 2, 0));
 		final SegmentOccurrence occurrence = collectorSegmentOccurrence(List.of(
@@ -371,7 +524,8 @@ class RankingCollectorTest {
 			new SorterOrigin(NoSorter.INSTANCE, entityPrimaryKeyNatural(ASC), null, null)
 		));
 		final RankingCollector overlap = new RankingCollector(
-			List.of(), List.of(new SorterOrigin(occurrence.sorter(), null, null, null)), List.of(occurrence)
+			List.of(), List.of(new SorterOrigin(occurrence.sorter(), null, null, null)), List.of(occurrence),
+			ArrayUtils.EMPTY_INT_ARRAY
 		);
 		overlap.setRankingPageLength(2);
 		overlap.record(new SorterInvocation(0, 0, 0, 2, 0));

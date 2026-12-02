@@ -25,6 +25,8 @@ package io.evitadb.core.query.filter.translator.fulltext;
 
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanningContext;
+import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import java.util.Arrays;
@@ -42,18 +44,23 @@ import java.util.Set;
 public final class TextMatchesOccurrenceDemand {
 
 	/** Shared demand for requests requiring no occurrence data. */
-	public static final TextMatchesOccurrenceDemand NONE = new TextMatchesOccurrenceDemand(Set.of());
+	public static final TextMatchesOccurrenceDemand NONE =
+		new TextMatchesOccurrenceDemand(Set.of(), ArrayUtils.EMPTY_INT_ARRAY);
 
 	/** Requested outputs; immutable, and empty only in {@link #NONE}. */
 	private final Set<Output> outputs;
+	/** Shared read-only primary keys, distinct and ascending in signed order. */
+	@Nonnull private final int[] explainedPrimaryKeys;
 
 	/**
-	 * Retains an immutable set of requested outputs.
+	 * Retains the immutable requested outputs and their shared key array.
 	 *
 	 * @param outputs requested outputs
+	 * @param explainedPrimaryKeys distinct named keys in signed ascending order
 	 */
-	private TextMatchesOccurrenceDemand(@Nonnull Set<Output> outputs) {
+	private TextMatchesOccurrenceDemand(@Nonnull Set<Output> outputs, @Nonnull int[] explainedPrimaryKeys) {
 		this.outputs = outputs;
+		this.explainedPrimaryKeys = explainedPrimaryKeys;
 	}
 
 	/**
@@ -64,7 +71,51 @@ public final class TextMatchesOccurrenceDemand {
 	 */
 	@Nonnull
 	public static TextMatchesOccurrenceDemand of(@Nonnull Output... outputs) {
-		return outputs.length == 0 ? NONE : new TextMatchesOccurrenceDemand(Set.copyOf(Arrays.asList(outputs)));
+		return outputs.length == 0 ? NONE :
+			new TextMatchesOccurrenceDemand(Set.copyOf(Arrays.asList(outputs)), ArrayUtils.EMPTY_INT_ARRAY);
+	}
+
+	/**
+	 * Copies the signed primary keys for the explained-entities output.
+	 *
+	 * @param primaryKeys at least one key named for explanation
+	 * @return demand with the same outputs and the distinct keys in signed ascending order
+	 */
+	@Nonnull
+	public TextMatchesOccurrenceDemand withExplainedPrimaryKeys(@Nonnull int... primaryKeys) {
+		Assert.isPremiseValid(contains(Output.EXPLAINED_ENTITIES), "Named keys require the explained-entities output!");
+		Assert.isPremiseValid(primaryKeys.length > 0, "At least one primary key must be named for explanation!");
+		final int[] sorted = primaryKeys.clone();
+		Arrays.sort(sorted);
+		int distinct = 1;
+		for (int i = 1; i < sorted.length; i++) {
+			if (sorted[i] != sorted[distinct - 1]) {
+				sorted[distinct++] = sorted[i];
+			}
+		}
+		return new TextMatchesOccurrenceDemand(
+			this.outputs, distinct == sorted.length ? sorted : Arrays.copyOf(sorted, distinct)
+		);
+	}
+
+	/**
+	 * Returns the keys named for explanation.
+	 *
+	 * @return shared read-only array of distinct keys in signed ascending order, empty when none are named
+	 */
+	@Nonnull
+	public int[] getExplainedPrimaryKeys() {
+		return this.explainedPrimaryKeys;
+	}
+
+	/**
+	 * Enables the same planning and real-execution capture for named keys as for the ranking output, including the
+	 * main filter's score bindings, segment rows and page placements. Record writers check their own outputs.
+	 *
+	 * @return true when ranking or explained entities were requested
+	 */
+	public boolean capturesRanking() {
+		return contains(Output.RANKING) || contains(Output.EXPLAINED_ENTITIES);
 	}
 
 	/**
@@ -91,6 +142,11 @@ public final class TextMatchesOccurrenceDemand {
 		/** Query occurrences and the formulas prepared in each candidate. */
 		OCCURRENCE_FORMULAS,
 		/** Executed plan orderings, the occurrences feeding their slots, and each execution's ranking capture. */
-		RANKING
+		RANKING,
+		/**
+		 * Primary keys named for explanation and how every relevance ordering of the executed plan and every numbered
+		 * segment treated each of them.
+		 */
+		EXPLAINED_ENTITIES
 	}
 }

@@ -596,6 +596,104 @@ public final class FulltextPhaseOneScorer {
 	}
 
 	/**
+	 * Counts the rank of each listed candidate in the same order as {@link #selectTopN(int[], long[], int, long)}.
+	 * Uses only storage proportional to the list of indexes.
+	 *
+	 * @param candidates distinct candidate primary keys
+	 * @param composites candidate-aligned scores, zero for keys that did not score
+	 * @param candidateIndexes indexes of the candidates whose ranks are needed
+	 * @return ranks aligned with the listed indexes, one-based among nonzero scores and zero for unscored candidates
+	 */
+	@Nonnull
+	public static int[] localRanks(
+		@Nonnull int[] candidates, @Nonnull long[] composites, @Nonnull int[] candidateIndexes
+	) {
+		Assert.isPremiseValid(candidates.length == composites.length, "Candidates and composites must be aligned!");
+		final int[] ranks = new int[candidateIndexes.length];
+		final int[] thresholds = new int[candidateIndexes.length];
+		int thresholdCount = 0;
+		for (final int index : candidateIndexes) {
+			if (composites[index] != 0L) {
+				thresholds[thresholdCount++] = index;
+			}
+		}
+		if (thresholdCount == 0) {
+			return ranks;
+		}
+		sortBestFirst(thresholds, thresholdCount, candidates, composites);
+
+		// A candidate outranks a suffix of the thresholds. Mark its start, then sum the suffix hits.
+		final int[] hits = new int[thresholdCount];
+		for (int i = 0; i < candidates.length; i++) {
+			if (composites[i] != 0L) {
+				final int firstLower = firstLowerThreshold(i, thresholds, thresholdCount, candidates, composites);
+				if (firstLower < thresholdCount) {
+					hits[firstLower]++;
+				}
+			}
+		}
+		for (int i = 1; i < thresholdCount; i++) {
+			hits[i] += hits[i - 1];
+		}
+		for (int i = 0; i < candidateIndexes.length; i++) {
+			final int index = candidateIndexes[i];
+			if (composites[index] != 0L) {
+				// Strict comparison puts the candidate's own threshold immediately before the first lower one.
+				ranks[i] = 1 + hits[firstLowerThreshold(index, thresholds, thresholdCount, candidates, composites) - 1];
+			}
+		}
+		return ranks;
+	}
+
+	/**
+	 * Sorts the live thresholds best first using the selection heap's ordering.
+	 *
+	 * @param thresholds candidate indexes, with only the first `size` entries live
+	 * @param size number of live thresholds
+	 * @param candidates distinct candidate primary keys
+	 * @param composites candidate-aligned scores
+	 */
+	private static void sortBestFirst(
+		@Nonnull int[] thresholds, int size, @Nonnull int[] candidates, @Nonnull long[] composites
+	) {
+		for (int start = size / 2 - 1; start >= 0; start--) {
+			siftDown(thresholds, start, size, candidates, composites);
+		}
+		for (int end = size - 1; end > 0; end--) {
+			final int worst = thresholds[0];
+			thresholds[0] = thresholds[end];
+			thresholds[end] = worst;
+			siftDown(thresholds, 0, end, candidates, composites);
+		}
+	}
+
+	/**
+	 * Locates the start of the threshold suffix that a candidate strictly outranks.
+	 *
+	 * @param index candidate to compare with the thresholds
+	 * @param thresholds best-first candidate indexes
+	 * @param size number of live thresholds
+	 * @param candidates distinct candidate primary keys
+	 * @param composites candidate-aligned scores
+	 * @return index of the first lower threshold, or `size` when the candidate outranks none
+	 */
+	private static int firstLowerThreshold(
+		int index, @Nonnull int[] thresholds, int size, @Nonnull int[] candidates, @Nonnull long[] composites
+	) {
+		int low = 0;
+		int high = size;
+		while (low < high) {
+			final int middle = (low + high) >>> 1;
+			if (ranksAbove(index, thresholds[middle], candidates, composites)) {
+				high = middle;
+			} else {
+				low = middle + 1;
+			}
+		}
+		return low;
+	}
+
+	/**
 	 * Decides how one expansion is merged. Each merge is priced in steps of the linear merge: the linear merge takes
 	 * one step per candidate and per posting, the galloping merge one search over the average gap between postings per
 	 * posting, the skipping merge one skip over the average gap between candidates per candidate. A search or a skip
