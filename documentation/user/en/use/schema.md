@@ -683,6 +683,7 @@ you to specify the order of the "pre-sorting" behavior (ascending/descending) fo
 the behavior for NULL values (first/last) if the attribute is completely missing in the entity. The sortable attribute
 compound is then used in the `orderBy` clause of the query instead of specifying the multiple individual attributes to
 achieve the expected sorting behavior while maintaining the speed of the "pre-sorted" indexes.
+Attributes of type `Predecessor` or `ReferencedEntityPredecessor` cannot be compound elements.
 
 A sortable attribute compound is only created if at least one of its attributes is present in the entity. This fact is 
 crucial for the standard sorting mechanism of evitaDB, where such entities are passed to the next sorter defined in 

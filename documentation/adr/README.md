@@ -33,6 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-01 | [Compound elements must be comparable, checked once on the finished entity schema where a change touches them](2026-12-01-compound-elements-checked-on-finished-schema.md) | fix | accepted | #2049, PR #2128 |
 | 2026-12-01 | [Ask for the parts of a query profile with child constraints of queryTelemetry, not with an enumerated level](2026-12-01-query-telemetry-parts-as-child-constraints.md) | feature | accepted | #2135, PR #2136 |
 | 2026-11-30 | [Number catalog folders from one engine-wide counter seeded from every token the engine state names](2026-11-30-engine-global-catalog-folder-generation.md) | refactor | accepted | #1573, PR #2114 |
 | 2026-11-27 | [Readiness waits until every start-up catalog is published or can no longer be, decided in the observability stack](2026-11-27-readiness-waits-for-catalog-publication.md) | fix | accepted | #2082, PR #2083 |
