@@ -142,20 +142,57 @@ class ConflictRingBufferTest {
 		@Test
 		@DisplayName("includes the watermark version itself and every later key in order")
 		void shouldReturnKeysAtAndAfterWatermarkVersion() throws OutsideScopeException {
-			// given a buffer holding one key per version 10, 11 and 12
+			// given a partially filled buffer with two keys at version 11
 			final ConflictRingBuffer buffer = newSpaciousBuffer();
 			final VersionedConflictKey key10 = key(10L, 0, 100);
-			final VersionedConflictKey key11 = key(11L, 0, 101);
-			final VersionedConflictKey key12 = key(12L, 0, 102);
+			final VersionedConflictKey firstKey11 = key(11L, 0, 101);
+			final VersionedConflictKey secondKey11 = key(11L, 1, 102);
+			final VersionedConflictKey key12 = key(12L, 0, 103);
 			buffer.offer(key10);
-			buffer.offer(key11);
+			buffer.offer(firstKey11);
+			buffer.offer(secondKey11);
 			buffer.offer(key12);
 
-			// when scanning since version 11
-			final List<VersionedConflictKey> scanned = collectSince(buffer, 11L);
+			// when scanning since version 10 and since version 11
+			// then each watermark version is inclusive, both keys of version 11 are reported, and order is kept
+			assertEquals(List.of(key10, firstKey11, secondKey11, key12), collectSince(buffer, 10L));
+			assertEquals(List.of(firstKey11, secondKey11, key12), collectSince(buffer, 11L));
+		}
 
-			// then the watermark version 11 is inclusive and version 10 is excluded, keeping order
-			assertEquals(List.of(key11, key12), scanned);
+		/**
+		 * Checks exact scan results from both segments of a wrapped, partially filled buffer after its oldest key was
+		 * trimmed.
+		 *
+		 * @throws OutsideScopeException if a watermark within the retained range is unexpectedly rejected
+		 */
+		@Test
+		@DisplayName("scans in order from either segment of a partially filled wrapped buffer")
+		void shouldScanPartiallyFilledWrappedBufferInOrder() throws OutsideScopeException {
+			// given a five-slot buffer that wrapped: versions 15 and 16 overwrote versions 10 and 11
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 5
+			);
+			buffer.offer(key(10L, 0, 100));
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			final VersionedConflictKey key13 = key(13L, 0, 130);
+			final VersionedConflictKey key14 = key(14L, 0, 140);
+			final VersionedConflictKey key15 = key(15L, 0, 150);
+			final VersionedConflictKey key16 = key(16L, 0, 160);
+			buffer.offer(key13);
+			buffer.offer(key14);
+			buffer.offer(key15);
+			buffer.offer(key16);
+
+			// when trimming version 12, which leaves versions 13 and 14 at the end of the array and versions 15 and
+			// 16 at its beginning
+			buffer.clearAllUntil(13L);
+
+			// then a scan from either segment reports every later key in order, and the trimmed version is out of scope
+			assertEquals(List.of(key13, key14, key15, key16), collectSince(buffer, 13L));
+			assertEquals(List.of(key14, key15, key16), collectSince(buffer, 14L));
+			assertEquals(List.of(key15, key16), collectSince(buffer, 15L));
+			assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 12L));
 		}
 	}
 
@@ -641,54 +678,6 @@ class ConflictRingBufferTest {
 		private static final String STATISTICS_CATALOG_NAME =
 			"conflictOccupancy_" + UUID.randomUUID().toString().replace("-", "");
 
-		@Test
-		@DisplayName("reports the capacity as present when the newest key of a wrapped buffer sits in the last slot")
-		void shouldReportCapacityAsPresentWhenWrappedBufferEndsAtArrayEnd() throws IOException {
-			// given a two-slot buffer that wrapped all the way round: versions 13 and 14 overwrote versions 11 and
-			// 12, so its keys start at the start of the array and end at the end of it
-			final ConflictRingBuffer buffer = new ConflictRingBuffer(
-				STATISTICS_CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2
-			);
-			buffer.offer(key(11L, 0, 110));
-			buffer.offer(key(12L, 0, 120));
-			buffer.offer(key(13L, 0, 130));
-			buffer.offer(key(14L, 0, 140));
-
-			// when the buffer emits its statistics
-			final List<RecordedEvent> events = recordStatistics(buffer::emitObservabilityEvents);
-
-			// then the event - the source of the `items_present` and `items_available` gauges - reports the two keys
-			// the buffer holds, never more than it can hold
-			assertEquals(1, events.size());
-			final RecordedEvent statistics = events.get(0);
-			assertAll(
-				() -> assertEquals(2, statistics.getInt("itemsPresent"), "items present"),
-				() -> assertEquals(2, statistics.getInt("itemsAvailable"), "items available")
-			);
-		}
-
-		@Test
-		@DisplayName("reports the keys of both segments as present when a wrapped buffer's keys span the array end")
-		void shouldReportBothSegmentsAsPresentWhenKeysOfWrappedBufferSpanArrayEnd() throws IOException {
-			// given a three-slot buffer that wrapped: version 14 overwrote version 11 at the start of the array, and
-			// releasing version 12 leaves version 13 at the end of the array and version 14 at its start
-			final ConflictRingBuffer buffer = new ConflictRingBuffer(
-				STATISTICS_CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 3
-			);
-			buffer.offer(key(11L, 0, 110));
-			buffer.offer(key(12L, 0, 120));
-			buffer.offer(key(13L, 0, 130));
-			buffer.offer(key(14L, 0, 140));
-			buffer.clearAllUntil(13L);
-
-			// when the buffer emits its statistics
-			final List<RecordedEvent> events = recordStatistics(buffer::emitObservabilityEvents);
-
-			// then the event counts the key in the last slot and the key in the first slot
-			assertEquals(1, events.size());
-			assertEquals(2, events.get(0).getInt("itemsPresent"));
-		}
-
 		/**
 		 * Checks availability immediately after an eviction for replacements on either side of the visibility limit.
 		 * The replacement takes the evicted key's slot: in the first row it lies beyond the limit, so a count that read
@@ -753,6 +742,54 @@ class ConflictRingBufferTest {
 				() -> assertEquals(2, statistics.getInt("itemsPresent"), "items present"),
 				() -> assertEquals(expectedAvailable, statistics.getInt("itemsAvailable"), "items available")
 			);
+		}
+
+		@Test
+		@DisplayName("reports the capacity as present when the newest key of a wrapped buffer sits in the last slot")
+		void shouldReportCapacityAsPresentWhenWrappedBufferEndsAtArrayEnd() throws IOException {
+			// given a two-slot buffer that wrapped all the way round: versions 13 and 14 overwrote versions 11 and
+			// 12, so its keys start at the start of the array and end at the end of it
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				STATISTICS_CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2
+			);
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.offer(key(13L, 0, 130));
+			buffer.offer(key(14L, 0, 140));
+
+			// when the buffer emits its statistics
+			final List<RecordedEvent> events = recordStatistics(buffer::emitObservabilityEvents);
+
+			// then the event - the source of the `items_present` and `items_available` gauges - reports the two keys
+			// the buffer holds, never more than it can hold
+			assertEquals(1, events.size());
+			final RecordedEvent statistics = events.get(0);
+			assertAll(
+				() -> assertEquals(2, statistics.getInt("itemsPresent"), "items present"),
+				() -> assertEquals(2, statistics.getInt("itemsAvailable"), "items available")
+			);
+		}
+
+		@Test
+		@DisplayName("reports the keys of both segments as present when a wrapped buffer's keys span the array end")
+		void shouldReportBothSegmentsAsPresentWhenKeysOfWrappedBufferSpanArrayEnd() throws IOException {
+			// given a three-slot buffer that wrapped: version 14 overwrote version 11 at the start of the array, and
+			// releasing version 12 leaves version 13 at the end of the array and version 14 at its start
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				STATISTICS_CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 3
+			);
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.offer(key(13L, 0, 130));
+			buffer.offer(key(14L, 0, 140));
+			buffer.clearAllUntil(13L);
+
+			// when the buffer emits its statistics
+			final List<RecordedEvent> events = recordStatistics(buffer::emitObservabilityEvents);
+
+			// then the event counts the key in the last slot and the key in the first slot
+			assertEquals(1, events.size());
+			assertEquals(2, events.get(0).getInt("itemsPresent"));
 		}
 
 		@Test
