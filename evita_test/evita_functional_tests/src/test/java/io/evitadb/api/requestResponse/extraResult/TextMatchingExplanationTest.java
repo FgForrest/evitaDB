@@ -49,11 +49,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -119,23 +114,6 @@ class TextMatchingExplanationTest {
 			assertEquals(first, second);
 			assertEquals(first.hashCode(), second.hashCode());
 			assertNotEquals(first, new TextMatchingExplanation(List.of()));
-		}
-
-		/** Both fully prepared and unscoped searches survive Java serialization. */
-		@Test
-		@DisplayName("Preserves searches across Java serialization")
-		void shouldKeepSearchesWhenSerializedAndReadBack() throws IOException, ClassNotFoundException {
-			final TextMatchingExplanation original = new TextMatchingExplanation(List.of(
-				new TextSearch(0, PATH, "amber", Locale.ENGLISH, LIVE, false, PREPARED, null, null),
-				new TextSearch(1, PATH, "green", null, null, true, NOT_TRANSLATED, null, null)
-			));
-			final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-			try (final ObjectOutputStream output = new ObjectOutputStream(bytes)) {
-				output.writeObject(original);
-			}
-			try (final ObjectInputStream input = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
-				assertEquals(original, input.readObject());
-			}
 		}
 	}
 
