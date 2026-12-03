@@ -33,6 +33,12 @@ import io.evitadb.api.query.Query;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
+import io.evitadb.api.requestResponse.EvitaResponse;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPreparation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPlace;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermExpansion;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.mutation.associatedData.UpsertAssociatedDataMutation;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
@@ -49,6 +55,8 @@ import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
+import io.evitadb.core.query.QueryPlanningTestSupport;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder;
@@ -537,6 +545,45 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 				final long[] scores = formula.getFulltextScores(new int[]{1, 2}, Map.of()).composites();
 				assertTrue(FulltextScoringPolicy.strength(scores[0]) < FulltextScoringPolicy.strength(scores[1]),
 					"Two places use best + t * other; one place sums both words: " + Arrays.toString(scores));
+			});
+		}
+
+		/** Target field ids can collide with owner field ids in the expansion record. */
+		@Test
+		@DisplayName("Names the composed place when a target field id collides with an own field id")
+		void shouldReportComposedExpansionAtItsOwnPlace() {
+			evita().queryCatalog(TEST_CATALOG, session -> {
+				final Query ordinary = query(collection("PlaceOwner"),
+					filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("silver ")),
+					require(queryTelemetry(plan())));
+				final Query requested = query(ordinary.getCollection(), ordinary.getFilterBy(),
+					require(queryTelemetry(plan(), textMatching())));
+				final EvitaResponse<?> baseline = QueryPlanner.planQuery(QueryPlanningTestSupport.context(
+					evita(), TEST_CATALOG, session, ordinary, null
+				)).execute();
+				final QueryPlan planned = QueryPlanner.planQuery(QueryPlanningTestSupport.context(
+					evita(), TEST_CATALOG, session, requested,
+					TextMatchesOccurrenceDemand.of(TextMatchesOccurrenceDemand.Output.TEXT_MATCHING)
+				));
+				final EvitaResponse<?> response = planned.execute();
+				assertEquals(baseline.getRecordData(), response.getRecordData());
+				assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount());
+				final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
+				final String annotations = "hash=-?[0-9]+, | · sources [0-9]+(?:, [0-9]+)*| = word [0-9]+";
+				assertEquals(
+					baseline.getExtraResult(QueryTelemetry.class).getPlan().toString().replaceAll(annotations, ""),
+					telemetry.getPlan().toString().replaceAll(annotations, "")
+				);
+				final TextMatchingExplanation record = telemetry.getTextMatching();
+				final SearchPreparation preparation = record.searches().getFirst().preparation();
+				final SearchPlace own = preparation.places().getFirst();
+				final SearchPlace composed = preparation.places().getLast();
+				assertEquals("blocks", preparation.groups().get(composed.group()).through());
+				assertNotEquals(own.place(), composed.place());
+				final TermExpansion row = preparation.words().getFirst().groups().getLast().expansions().getFirst();
+				assertEquals("silver", row.term());
+				assertEquals(TermFate.KEPT, row.fate());
+				assertEquals(List.of(composed.place()), row.places());
 			});
 		}
 

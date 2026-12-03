@@ -23,12 +23,10 @@
 
 package io.evitadb.core.query.filter.translator.fulltext;
 
-import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPostingsBudget.PreparedTerm;
 import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
 import javax.annotation.concurrent.NotThreadSafe;
 
 /**
@@ -37,12 +35,10 @@ import javax.annotation.concurrent.NotThreadSafe;
  */
 @NotThreadSafe
 final class FulltextLiftAttempt {
-	/** Set by `begin(int)`, so the attempt records a single call. */
+	/** Set by `begin()`, so the attempt records a single call. */
 	private boolean used;
 	/** Whether the call reused an earlier lift of the same term. */
 	private boolean memoHit;
-	/** Whether the call returned null because its cost exceeded the allowance. */
-	private boolean refused;
 	/** Cost in the lifted budget unit, target postings plus owner postings: charged, reached at refusal or memoized. */
 	private long chargedCost;
 	/** Targets read, from the lifter's owner cache or through a lookup. */
@@ -53,22 +49,14 @@ final class FulltextLiftAttempt {
 	private long ownerPostings;
 	/** Owners of the lifted term, -1 while no lifted term exists. */
 	private int uniqueOwners = -1;
-	/** Requested owner-space place, replaced by the lifted term's place once a lift exists. */
-	private int placeId;
-	/** Lifted term, including a memoized one refused for its cost; null while no lift exists. */
-	@Nullable private ExpandedTerm lifted;
 
 	/** Creates an attempt for one input field view. */
 	FulltextLiftAttempt() { }
 
-	/**
-	 * Claims the attempt before lifting starts.
-	 * @param placeId requested owner-space place
-	 */
-	void begin(int placeId) {
+	/** Claims the attempt before lifting starts. */
+	void begin() {
 		Assert.isPremiseValid(!this.used, "Fulltext lift evidence can only be used once.");
 		this.used = true;
-		this.placeId = placeId;
 	}
 
 	/**
@@ -93,11 +81,9 @@ final class FulltextLiftAttempt {
 	/**
 	 * Saves a memoized result, whose preparation accounts for no work in this call.
 	 * @param memoized earlier successful lift
-	 * @param refused whether the memoized cost exceeds this call's allowance
 	 */
-	void reuse(@Nonnull PreparedTerm memoized, boolean refused) {
+	void reuse(@Nonnull PreparedTerm memoized) {
 		this.memoHit = true;
-		this.refused = refused;
 		lifted(memoized, 0);
 	}
 
@@ -107,7 +93,6 @@ final class FulltextLiftAttempt {
 	 * @param ownerPostings owner postings unioned before refusal
 	 */
 	void refuse(long cost, long ownerPostings) {
-		this.refused = true;
 		this.chargedCost = cost;
 		this.ownerPostings += ownerPostings;
 	}
@@ -118,10 +103,8 @@ final class FulltextLiftAttempt {
 	 * @param ownerPostings owner postings unioned in this call, including duplicates
 	 */
 	void lifted(@Nonnull PreparedTerm prepared, long ownerPostings) {
-		this.lifted = prepared.term();
-		this.placeId = this.lifted.placeId();
 		this.chargedCost = prepared.cost();
-		this.uniqueOwners = this.lifted.postings().size();
+		this.uniqueOwners = prepared.term().postings().size();
 		this.ownerPostings += ownerPostings;
 	}
 
@@ -130,12 +113,7 @@ final class FulltextLiftAttempt {
 		return this.memoHit;
 	}
 
-	/** @return whether the lift returned null because its cost exceeded the allowance */
-	boolean refused() {
-		return this.refused;
-	}
-
-	/** @return charged cost on success or the cost reached at refusal */
+	/** @return charged or memoized cost, or the cost reached at an early refusal */
 	long chargedCost() {
 		return this.chargedCost;
 	}
@@ -158,16 +136,5 @@ final class FulltextLiftAttempt {
 	/** @return lifted cardinality, or -1 when refusal produced no lifted term and there was no memoized result */
 	int uniqueOwners() {
 		return this.uniqueOwners;
-	}
-
-	/** @return owner-space place of the lifted term, or the requested place when no result exists */
-	int placeId() {
-		return this.placeId;
-	}
-
-	/** @return lifted term including a memoized term refused for its cost, or null if no lift exists */
-	@Nullable
-	ExpandedTerm lifted() {
-		return this.lifted;
 	}
 }

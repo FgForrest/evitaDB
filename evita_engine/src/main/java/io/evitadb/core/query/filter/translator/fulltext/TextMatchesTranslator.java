@@ -70,6 +70,7 @@ import io.evitadb.core.query.filter.VirtualPartitionRows;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.BudgetRun;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionBatch;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionFieldView;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionPosition;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionRow;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.PreparationPlace;
@@ -1449,8 +1450,8 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	 * @param sourceIdentity structural search origin, excluding the processed scopes used by preparation
 	 * @param evidence empty evidence for this memo miss, filled before every return and carrying the reason when the
 	 *                 result is empty; null when preparation facts are not requested. Only when the root demand asks
-	 *                 for the text-matching output does it also receive the expansion rows, the place identities and
-	 *                 each budget pass; otherwise the expansion and the budget run with null sinks
+	 *                 for the text-matching output does it also receive the expansion rows with the place of each
+	 *                 field view and each budget pass; otherwise the expansion and the budget run with null sinks
 	 * @return retained union preparation used directly at top level and as the reference matcher's scoring input,
 	 *         or empty when no word survives preparation
 	 */
@@ -1601,7 +1602,8 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 						groupIndex, fieldIds.get(g), groupWeights, alternatives, group.surfaces()[i][part], fragments,
 						lastUnfinished, expansionEvidence);
 					if (expansionEvidence != null) {
-						detail.recordExpansion(i, g, part, expanded, expansionEvidence);
+						detail.recordExpansion(
+							i, g, part, expanded, expansionEvidence, groupIndex, fieldIds.get(g), group.source());
 					}
 					if (dropped && !containsCompletion(expanded)) {
 						continue;
@@ -1717,8 +1719,8 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 
 		/** Whether the text-matching output requires expansion and budget evidence. */
 		private final boolean recordExpansionDetails;
-		/** Views selected by each expansion before the completion gate, exact-part removal and the budget. */
-		@Nonnull private final Map<ExpansionPosition, UnbudgetedBatch> expansionBatches;
+		/** Expansion batches and target place maps keyed by execution group, empty without text matching. */
+		@Nonnull private final Map<Integer, UnbudgetedGroup> expansionGroups;
 		/** Every budget pass, with the original word ids at the time it ran. */
 		@Nonnull private final List<BudgetRun> budgetRuns;
 
@@ -1740,8 +1742,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			this.outcomes = new WordOutcome[tokens.length][][];
 			this.originalWords = new ArrayList<>(tokens.length);
 			this.recordExpansionDetails = recordExpansionDetails;
-			this.expansionBatches = recordExpansionDetails ?
-				CollectionUtils.createHashMap(tokens.length * groupCount) : Map.of();
+			this.expansionGroups = recordExpansionDetails ? CollectionUtils.createHashMap(groupCount) : Map.of();
 			this.budgetRuns = recordExpansionDetails ? new ArrayList<>(2) : List.of();
 		}
 
@@ -1752,13 +1753,31 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		 * @param part zero for the original or k for the kth part
 		 * @param views expansions returned by the leg selectors
 		 * @param evidence counts and reaches of this expansion
+		 * @param index index walked by the expansion
+		 * @param fields current field ids of this group in the searched index
+		 * @param source target of a composing reference, null for a group searching own fields
 		 */
 		private void recordExpansion(
 			int word, int group, int part, @Nonnull List<ExpandedTerm> views,
-			@Nonnull FulltextExpansionEvidence evidence
+			@Nonnull FulltextExpansionEvidence evidence, @Nonnull FulltextIndex index, @Nonnull int[] fields,
+			@Nullable SearchableSource source
 		) {
-			this.expansionBatches.put(new ExpansionPosition(word, group, part),
-				new UnbudgetedBatch(List.copyOf(views), evidence));
+			UnbudgetedGroup recorded = this.expansionGroups.get(group);
+			if (recorded == null) {
+				final Map<Integer, Integer> targetPlaces;
+				if (source == null) {
+					targetPlaces = null;
+				} else {
+					targetPlaces = CollectionUtils.createHashMap(fields.length);
+					for (final int field : fields) {
+						targetPlaces.put(field, source.places().get(index.getFieldKey(field)));
+					}
+				}
+				recorded = new UnbudgetedGroup(targetPlaces, new ArrayList<>(this.tokens.length));
+				this.expansionGroups.put(group, recorded);
+			}
+			recorded.batches().add(new UnbudgetedBatch(new ExpansionPosition(word, group, part),
+				List.copyOf(views), evidence));
 		}
 
 		/**
@@ -1854,32 +1873,58 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				}
 			}
 			final Map<ExpansionPosition, ExpansionBatch> batches =
-				CollectionUtils.createHashMap(this.expansionBatches.size());
-			for (final Map.Entry<ExpansionPosition, UnbudgetedBatch> entry : this.expansionBatches.entrySet()) {
-				final ExpansionPosition position = entry.getKey();
-				if (this.groups.get(position.group()).through() != null) {
-					continue;
+				CollectionUtils.createHashMap(this.expansionGroups.size() * this.tokens.length);
+			for (final UnbudgetedGroup group : this.expansionGroups.values()) {
+				for (final UnbudgetedBatch batch : group.batches()) {
+					batches.put(batch.position(),
+						assembleExpansionBatch(batch, group.targetPlaces(), placeIdentities, finalViews, latestPass));
 				}
-				final WordOutcome outcome = this.outcomes[position.word()][position.group()][position.part()];
-				final List<ExpandedTerm> views = entry.getValue().views();
-				final List<ExpansionRow> rows = new ArrayList<>();
-				for (int start = 0; start < views.size();) {
-					final String stem = views.get(start).term();
-					int end = start;
-					TermFate fate = TermFate.EXACT_PART_DROP;
-					while (end < views.size() && views.get(end).term().equals(stem)) {
-						final ExpandedTerm term = views.get(end++);
-						final TermFate candidate = expansionFate(term, outcome, finalViews, latestPass.get(term));
-						if (candidate.ordinal() < fate.ordinal()) {
-							fate = candidate;
-						}
-					}
-					rows.add(new ExpansionRow(List.copyOf(views.subList(start, end)), fate));
-					start = end;
-				}
-				batches.put(position, new ExpansionBatch(List.copyOf(rows), entry.getValue().evidence()));
 			}
-			return new SearchExpansion(Map.copyOf(batches), Map.copyOf(placeIdentities), List.copyOf(this.budgetRuns));
+			return new SearchExpansion(Map.copyOf(batches), List.copyOf(this.budgetRuns));
+		}
+
+		/**
+		 * Merges the field views of each stem, resolving their places and final fates.
+		 * @param batch field views and leg evidence in expansion order
+		 * @param targetPlaces target-field-to-place map of a composed group, null for own fields
+		 * @param placeIdentities logical place identities used by the formula
+		 * @param finalViews views actually supplied to the formula
+		 * @param latestPass last retention decision by original input view identity
+		 * @return the batch's merged rows and cap evidence
+		 */
+		@Nonnull
+		private ExpansionBatch assembleExpansionBatch(
+			@Nonnull UnbudgetedBatch batch, @Nullable Map<Integer, Integer> targetPlaces,
+			@Nonnull Map<Integer, Place> placeIdentities, @Nonnull Set<ExpandedTerm> finalViews,
+			@Nonnull Map<ExpandedTerm, FulltextBudgetEvidence.View> latestPass
+		) {
+			final ExpansionPosition position = batch.position();
+			final WordOutcome outcome = this.outcomes[position.word()][position.group()][position.part()];
+			final List<ExpandedTerm> views = batch.views();
+			final boolean composed = targetPlaces != null;
+			final List<ExpansionRow> rows = new ArrayList<>();
+			for (int start = 0; start < views.size();) {
+				final String stem = views.get(start).term();
+				int end = start;
+				TermFate fate = TermFate.EXACT_PART_DROP;
+				final List<ExpansionFieldView> fieldViews = new ArrayList<>();
+				while (end < views.size() && views.get(end).term().equals(stem)) {
+					final ExpandedTerm term = views.get(end++);
+					final FulltextBudgetEvidence.View decision = latestPass.get(term);
+					final TermFate candidate = expansionFate(term, outcome, finalViews, decision, composed);
+					if (candidate.ordinal() < fate.ordinal()) {
+						fate = candidate;
+					}
+					final Integer placeId =
+						composed ? targetPlaces.get(term.fieldId()) : Integer.valueOf(term.fieldId());
+					final Place place = placeId == null ? null : placeIdentities.get(placeId);
+					Assert.isPremiseValid(place != null, "A fulltext expansion view has no place.");
+					fieldViews.add(new ExpansionFieldView(term, place, composed ? decision : null));
+				}
+				rows.add(new ExpansionRow(List.copyOf(fieldViews), fate));
+				start = end;
+			}
+			return new ExpansionBatch(List.copyOf(rows), batch.evidence());
 		}
 
 		/**
@@ -1888,14 +1933,21 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		 * @param outcome the batch's final preparation outcome
 		 * @param finalViews views actually supplied to the formula
 		 * @param decision latest budget decision for the view, null if removed before retention
+		 * @param composed whether the final view uses lifted owner postings
 		 * @return fate of the field view
 		 */
 		@Nonnull
 		private static TermFate expansionFate(
 			@Nonnull ExpandedTerm term, @Nonnull WordOutcome outcome, @Nonnull Set<ExpandedTerm> finalViews,
-			@Nullable FulltextBudgetEvidence.View decision
+			@Nullable FulltextBudgetEvidence.View decision, boolean composed
 		) {
-			if (finalViews.contains(term)) {
+			final ExpandedTerm finalView;
+			if (composed) {
+				finalView = decision == null ? null : decision.prepared();
+			} else {
+				finalView = term;
+			}
+			if (finalViews.contains(finalView)) {
 				return TermFate.KEPT;
 			}
 			if (outcome == WordOutcome.STOP_WORD || outcome == WordOutcome.CHAIN_EMPTY ||
@@ -1912,12 +1964,23 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		}
 
 		/**
+		 * Batches and the shared place map created when a group first records an expansion.
+		 * @param targetPlaces formula place id by current target field id, null for own fields
+		 * @param batches expansions already recorded for the group
+		 */
+		private record UnbudgetedGroup(
+			@Nullable Map<Integer, Integer> targetPlaces, @Nonnull List<UnbudgetedBatch> batches
+		) { }
+
+		/**
 		 * The expansion's original field views and evidence, independent of edits to the batch.
+		 * @param position original word, group and part of the expansion
 		 * @param views selected field views in stem order
 		 * @param evidence counts and reaches from the expansion
 		 */
 		private record UnbudgetedBatch(
-			@Nonnull List<ExpandedTerm> views, @Nonnull FulltextExpansionEvidence evidence
+			@Nonnull ExpansionPosition position, @Nonnull List<ExpandedTerm> views,
+			@Nonnull FulltextExpansionEvidence evidence
 		) { }
 
 		/**

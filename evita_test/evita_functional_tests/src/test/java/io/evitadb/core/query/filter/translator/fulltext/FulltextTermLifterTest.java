@@ -291,10 +291,9 @@ class FulltextTermLifterTest {
 			assertEquals(2, attempt.ownerLookups());
 			assertEquals(8, attempt.ownerPostings());
 			assertEquals(3, attempt.uniqueOwners());
-			assertEquals(-1, attempt.placeId());
-			assertSame(result.term(), attempt.lifted());
+			assertEquals(-1, result.term().placeId());
+			assertEquals(6, result.cost());
 			assertFalse(attempt.memoHit());
-			assertFalse(attempt.refused());
 
 			final FulltextLiftAttempt cachedTargets = new FulltextLiftAttempt();
 			lifter.prepare(prefix(0, "winters", 1, 2), -1, 6, cachedTargets);
@@ -314,13 +313,11 @@ class FulltextTermLifterTest {
 				final FulltextLiftAttempt memo = new FulltextLiftAttempt();
 				assertSame(remaining == 3 ? prepared : null, lifter.prepare(source, -1, remaining, memo));
 				assertTrue(memo.memoHit());
-				assertEquals(remaining < 3, memo.refused());
 				assertEquals(3, memo.chargedCost());
 				assertEquals(0, memo.targetsRead());
 				assertEquals(0, memo.ownerLookups());
 				assertEquals(0, memo.ownerPostings());
 				assertEquals(2, memo.uniqueOwners());
-				assertSame(prepared.term(), memo.lifted());
 			}
 		}
 
@@ -331,13 +328,12 @@ class FulltextTermLifterTest {
 			final FulltextTermLifter lifter = new FulltextTermLifter((target, evidence) -> new BaseBitmap(5, 6));
 			final ExpandedTerm source = prefix(0, "winter", 1);
 			final FulltextLiftAttempt attempt = new FulltextLiftAttempt();
-			final PreparedTerm prepared = lifter.prepare(source, -1, 3, attempt);
+			assertNotNull(lifter.prepare(source, -1, 3, attempt));
 
 			assertThrows(GenericEvitaInternalError.class, () -> lifter.prepare(source, -1, 3, attempt));
 
-			assertSame(prepared.term(), attempt.lifted());
-			assertFalse(attempt.memoHit());
 			assertEquals(3, attempt.chargedCost());
+			assertFalse(attempt.memoHit());
 		}
 
 		/** An oversized target list and an overflowing fan-out report distinct refusal points. */
@@ -348,20 +344,17 @@ class FulltextTermLifterTest {
 			final ExpandedTerm source = prefix(0, "winter", 1, 2);
 			final FulltextLiftAttempt targetsTooWide = new FulltextLiftAttempt();
 			assertNull(lifter.prepare(source, -1, 1, targetsTooWide));
-			assertTrue(targetsTooWide.refused());
 			assertEquals(2, targetsTooWide.chargedCost());
 			assertEquals(0, targetsTooWide.targetsRead());
 			assertEquals(0, targetsTooWide.ownerLookups());
 			assertEquals(0, targetsTooWide.ownerPostings());
 			final FulltextLiftAttempt ownersTooWide = new FulltextLiftAttempt();
 			assertNull(lifter.prepare(source, -1, 7, ownersTooWide));
-			assertTrue(ownersTooWide.refused());
 			assertEquals(8, ownersTooWide.chargedCost());
 			assertEquals(2, ownersTooWide.targetsRead());
 			assertEquals(2, ownersTooWide.ownerLookups());
 			assertEquals(9, ownersTooWide.ownerPostings());
 			assertEquals(-1, ownersTooWide.uniqueOwners());
-			assertNull(ownersTooWide.lifted());
 		}
 
 		/** A cold owner bitmap is read for its hash even when its fan-out is refused before the union. */
@@ -371,7 +364,6 @@ class FulltextTermLifterTest {
 			final FulltextTermLifter lifter = new FulltextTermLifter((target, evidence) -> new BaseBitmap(3, 4, 5));
 			final FulltextLiftAttempt attempt = new FulltextLiftAttempt();
 			assertNull(lifter.prepare(prefix(0, "winter", 1, 2), -1, 4, attempt));
-			assertTrue(attempt.refused());
 			assertEquals(5, attempt.chargedCost());
 			assertEquals(1, attempt.targetsRead());
 			assertEquals(1, attempt.ownerLookups());
@@ -388,7 +380,6 @@ class FulltextTermLifterTest {
 
 			final FulltextLiftAttempt attempt = new FulltextLiftAttempt();
 			assertNull(lifter.prepare(prefix(0, "winters", 3, 4), -1, 4, attempt));
-			assertTrue(attempt.refused());
 			assertEquals(5, attempt.chargedCost());
 			assertEquals(1, attempt.targetsRead());
 			assertEquals(1, attempt.ownerLookups());
@@ -433,8 +424,8 @@ class FulltextTermLifterTest {
 			assertSame(result[0][0][0], views.get(0).prepared());
 			assertSame(result[0][1][0], views.get(1).prepared());
 			assertNotSame(views.get(0).prepared(), views.get(1).prepared());
-			assertEquals(-1, views.get(0).lift().placeId());
-			assertEquals(-2, views.get(1).lift().placeId());
+			assertEquals(-1, result[0][0][0].placeId());
+			assertEquals(-2, result[0][1][0].placeId());
 		}
 
 		/** Repricing can reuse one prepared view of a previously rejected stem. */
@@ -450,7 +441,7 @@ class FulltextTermLifterTest {
 			FulltextPostingsBudget.retainLifted(words, 4, preparations, new int[]{1, 1}, first);
 			assertEquals(-1, first.views().get(0).outputIndex());
 			assertNotNull(first.views().get(0).prepared());
-			assertTrue(first.views().get(1).lift().refused());
+			assertNull(first.views().get(1).prepared());
 			final FulltextBudgetEvidence second = new FulltextBudgetEvidence();
 			FulltextPostingsBudget.retainLifted(Arrays.copyOf(words, 1), 4, preparations, new int[]{1}, second);
 			assertTrue(second.views().get(0).lift().memoHit());
@@ -532,7 +523,6 @@ class FulltextTermLifterTest {
 
 				assertNull(new FulltextTermLifter(owners).prepare(prefix(0, "winter", SHARED_STORE), -1, 3, refused));
 
-				assertTrue(refused.refused());
 				assertEquals(4, refused.chargedCost());
 				assertEquals(1, refused.targetsRead());
 				assertEquals(1, refused.ownerLookups());

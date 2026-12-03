@@ -262,11 +262,21 @@ public final class FulltextPreparationEvidence {
 	record ExpansionPosition(int word, int group, int part) { }
 
 	/**
-	 * One stem and its original field views, preserving even the postings that the budget cut.
+	 * One field view and its logical place, retaining the target and lifted terms for composed fields.
+	 * @param input original expanded field view, including its postings
+	 * @param place logical own or composed place of the view
+	 * @param decision latest lifted pass decision, or null for an own view or a view removed before retention
+	 */
+	record ExpansionFieldView(
+		@Nonnull ExpandedTerm input, @Nonnull Place place, @Nullable FulltextBudgetEvidence.View decision
+	) { }
+
+	/**
+	 * One stem and its field views, preserving even the original postings that the budget cut.
 	 * @param views original field views of the stem
 	 * @param fate furthest stage reached by any of the views
 	 */
-	record ExpansionRow(@Nonnull List<ExpandedTerm> views, @Nonnull TermFate fate) { }
+	record ExpansionRow(@Nonnull List<ExpansionFieldView> views, @Nonnull TermFate fate) { }
 
 	/**
 	 * Untruncated expansion data of one original word or part in one group.
@@ -285,12 +295,10 @@ public final class FulltextPreparationEvidence {
 	/**
 	 * Expansion data shared by occurrences that use the same memoized formula.
 	 * @param expansionBatches capped batches keyed by original word, group and part
-	 * @param placeIdentities logical place of each own field view
 	 * @param budgetRuns passes that ran, in order
 	 */
 	record SearchExpansion(
 		@Nonnull Map<ExpansionPosition, ExpansionBatch> expansionBatches,
-		@Nonnull Map<Integer, Place> placeIdentities,
 		@Nonnull List<BudgetRun> budgetRuns
 	) { }
 }

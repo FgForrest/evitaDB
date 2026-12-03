@@ -222,6 +222,21 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 					first = false;
 				}
 			}
+			final TermLift lift = row.lift();
+			if (lift != null) {
+				if (lift.owners() != null) {
+					if (lift.owners() == 0) {
+						result.append(" · no owners");
+					} else {
+						result.append(" · owners ").append(lift.owners());
+					}
+				}
+				if (lift.charge() == null) {
+					result.append(" · not lifted");
+				} else {
+					result.append(" · charge ").append(lift.charge());
+				}
+			}
 		}
 		for (int i = 0; i < group.omitted().size(); i++) {
 			final OmittedTerms omitted = group.omitted().get(i);
@@ -265,6 +280,13 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 		if (cut != null) {
 			result.append(" · first cut at word ").append(cut.word() + 1).append(", group ").append(cut.group())
 				.append(", part ").append(cut.part()).append(": ").append(cut.term());
+		}
+		final LiftingWork lifting = pass.lifting();
+		if (lifting != null) {
+			result.append(" · lifting ").append(lifting.attempts()).append(" attempts, ")
+				.append(lifting.reused()).append(" reused, ").append(lifting.targetsRead()).append(" targets read, ")
+				.append(lifting.ownerLookups()).append(" owner lookups, ")
+				.append(lifting.ownerPostings()).append(" owner postings read");
 		}
 	}
 
@@ -508,7 +530,6 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 
 	/**
 	 * Preparation of the original word and its parts in one group with a current place.
-	 * Expansion rows, omission counts and cap outcomes are empty for composed groups.
 	 *
 	 * @param group zero-based group id within this search
 	 * @param outcomes the original's outcome at index zero and the outcome of part k at index k
@@ -545,13 +566,15 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 	 * @param term stem selected by an expansion leg
 	 * @param kind exact, prefix or fuzzy match
 	 * @param distance edit distance of the match
-	 * @param documents sum of the views' posting counts, an upper bound on the number of distinct documents
+	 * @param documents sum of the views' posting counts in the searched index, which is the target index for a
+	 *                  composed row, an upper bound on the number of distinct documents in that index
 	 * @param places source-local ids of the views
 	 * @param fate outcome of the stem, kept if any field view reached the formula
+	 * @param lift owner cardinality and charge of a composed row, null for an own row
 	 */
 	public record TermExpansion(
 		int part, @Nonnull String term, @Nonnull FulltextTermExactness kind, int distance, long documents,
-		@Nonnull List<Integer> places, @Nonnull TermFate fate
+		@Nonnull List<Integer> places, @Nonnull TermFate fate, @Nullable TermLift lift
 	) implements Serializable {
 
 		/**
@@ -561,13 +584,26 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 		 * @param term stem selected by an expansion leg
 		 * @param kind exact, prefix or fuzzy match
 		 * @param distance edit distance of the match
-		 * @param documents sum of the views' posting counts
+		 * @param documents sum of the views' posting counts in the searched index, which is the target index for a
+		 *                  composed row
 		 * @param places source-local ids of the views
 		 * @param fate outcome of the stem
+		 * @param lift owner cardinality and charge of a composed row, null for an own row
 		 */
 		public TermExpansion {
 			places = List.copyOf(places);
 		}
+	}
+
+	/**
+	 * Lifted cardinality and budget charge of a composed row, using each view's latest pass.
+	 *
+	 * @param owners sum of the distinct owners within each view, null unless every view was lifted. Zero means the
+	 *               row cannot witness a match.
+	 * @param charge sum of the target-plus-owner postings charged for lifts, including memoized cost and the cost
+	 *               reached at refusal. Null if no view was handed to the lifter.
+	 */
+	public record TermLift(@Nullable Long owners, @Nullable Long charge) implements Serializable {
 	}
 
 	/** What happened to a stem after its expansion leg selected it. */
@@ -613,9 +649,25 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 	 * @param reserved work reserved for exact terms before pricing any inexact terms
 	 * @param stop why the pass stopped admitting inexact stems, or that it finished within the limit
 	 * @param firstCut first stem the pass cut, or null if none
+	 * @param lifting work performed lifting views in this pass, null in the postings-only unit
 	 */
 	public record BudgetPass(
-		@Nonnull BudgetUnit unit, long limit, long reserved, @Nonnull BudgetStop stop, @Nullable FirstCut firstCut
+		@Nonnull BudgetUnit unit, long limit, long reserved, @Nonnull BudgetStop stop, @Nullable FirstCut firstCut,
+		@Nullable LiftingWork lifting
+	) implements Serializable {
+	}
+
+	/**
+	 * Work performed by the lifter during one retention pass, including the work of refused attempts.
+	 *
+	 * @param attempts field views handed to the lifter
+	 * @param reused attempts that reused a memoized lift and performed no reads
+	 * @param targetsRead target ids read, including targets whose owners were cached
+	 * @param ownerLookups targets whose owners had to be looked up
+	 * @param ownerPostings owner ids read while combining partitions, hashing and projecting postings
+	 */
+	public record LiftingWork(
+		int attempts, int reused, long targetsRead, long ownerLookups, long ownerPostings
 	) implements Serializable {
 	}
 

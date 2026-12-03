@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.Budget
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.CapOutcome;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.FirstCut;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.LiftingWork;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.OmittedTerms;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
@@ -38,6 +39,7 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.Search
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPreparation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermExpansion;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermLift;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
@@ -46,6 +48,7 @@ import io.evitadb.core.query.filter.translator.fulltext.FulltextBudgetEvidence.S
 import io.evitadb.core.query.filter.translator.fulltext.FulltextBudgetEvidence.View;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.BudgetRun;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionBatch;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionFieldView;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionPosition;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionRow;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.PreparationPlace;
@@ -53,7 +56,6 @@ import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvide
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.fulltext.FulltextFieldKey;
-import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 import io.evitadb.utils.Assert;
 import lombok.extern.slf4j.Slf4j;
 
@@ -185,8 +187,7 @@ public final class TextMatchingExplanationFactory {
 				for (final QueryWord word : words) {
 					final List<WordInGroup> inGroups = new ArrayList<>(word.groups().size());
 					for (final WordInGroup group : word.groups()) {
-						inGroups.add(groups.get(group.group()).through() == null ?
-							listExpansions(word.word(), group, expansion, ids, source, limit) : group);
+						inGroups.add(listExpansions(word.word(), group, expansion, ids, source, limit));
 					}
 					described.add(new QueryWord(word.word(), word.text(), word.startOffset(), word.endOffset(),
 						word.unfinished(), word.parts(), inGroups));
@@ -207,7 +208,7 @@ public final class TextMatchingExplanationFactory {
 	 * Converts one word and group's expansions into a limited listing and positive omission counts.
 	 * @param word original word id
 	 * @param group group and part outcomes of the word
-	 * @param expansion engine rows, cap counts and place identities
+	 * @param expansion engine rows with the place of each field view, and cap counts
 	 * @param ids registry that assigned this source's place ids
 	 * @param source source id of the search
 	 * @param limit maximum number of inexact rows in the listing
@@ -230,17 +231,15 @@ public final class TextMatchingExplanationFactory {
 			for (final ExpansionRow row : batch.rows()) {
 				final List<Integer> rowPlaces = new ArrayList<>(row.views().size());
 				long documents = 0;
-				for (final ExpandedTerm view : row.views()) {
-					final Place place = expansion.placeIdentities().get(view.fieldId());
-					Assert.isPremiseValid(place != null, "A fulltext expansion view has no place.");
-					final Integer id = ids.placeId(source, place);
+				for (final ExpansionFieldView view : row.views()) {
+					final Integer id = ids.placeId(source, view.place());
 					Assert.isPremiseValid(id != null, "A fulltext expansion place has no source id.");
 					rowPlaces.add(id);
-					documents += view.postings().size();
+					documents += view.input().postings().size();
 				}
-				final ExpandedTerm term = row.views().getFirst();
+				final ExpandedTerm term = row.views().getFirst().input();
 				final TermExpansion described = new TermExpansion(part, term.term(), term.exactness(), term.distance(),
-					documents, rowPlaces, row.fate());
+					documents, rowPlaces, row.fate(), describeTermLift(row.views()));
 				(term.exactness() == FulltextTermExactness.EXACT ? listed : inexact).add(described);
 			}
 			for (final FulltextTermExactness leg : FulltextTermExactness.values()) {
@@ -265,6 +264,36 @@ public final class TextMatchingExplanationFactory {
 	}
 
 	/**
+	 * Totals owner cardinalities and budget charges of the row's latest lifted pass decisions.
+	 * @param views original field views and the decisions of their last passes
+	 * @return lift details for a composed row, or null for an own row
+	 */
+	@Nullable
+	private static TermLift describeTermLift(@Nonnull List<ExpansionFieldView> views) {
+		if (views.getFirst().place().composingReference() == null) {
+			return null;
+		}
+		long liftedOwners = 0;
+		long liftCharge = 0;
+		boolean complete = true;
+		boolean charged = false;
+		for (final ExpansionFieldView view : views) {
+			final View decision = view.decision();
+			final FulltextLiftAttempt attempt = decision == null ? null : decision.lift();
+			if (attempt != null) {
+				charged = true;
+				liftCharge += attempt.chargedCost();
+			}
+			if (attempt != null && decision.prepared() != null) {
+				liftedOwners += attempt.uniqueOwners();
+			} else {
+				complete = false;
+			}
+		}
+		return new TermLift(complete ? liftedOwners : null, charged ? liftCharge : null);
+	}
+
+	/**
 	 * Summarizes one pass and translates its first cut to original query coordinates.
 	 * @param run pass evidence and the word map in use for that pass
 	 * @param words words in original split order
@@ -276,18 +305,48 @@ public final class TextMatchingExplanationFactory {
 		final BudgetUnit unit = pass.unit();
 		Assert.isPremiseValid(unit != null, "A fulltext budget pass has no unit.");
 		final StemRange range = pass.firstCut();
+		final boolean lifted = unit == BudgetUnit.TARGET_AND_OWNER_POSTINGS;
+		final List<View> views = lifted || range != null ? pass.views() : List.of();
+		final LiftingWork lifting = lifted ? describeLiftingWork(views) : null;
 		if (range != null) {
 			final int original = run.originalPositions().get(range.word());
 			final int partCount = words.get(original).parts().size() + 1;
-			for (final View view : pass.views()) {
+			for (final View view : views) {
 				if (view.word() == range.word() && view.batch() == range.batch() && view.view() == range.fromView()) {
 					final FirstCut cut = new FirstCut(original, range.batch() / partCount, range.batch() % partCount,
 						view.input().term());
-					return new BudgetPass(unit, pass.limit(), pass.reserved(), pass.stop(), cut);
+					return new BudgetPass(unit, pass.limit(), pass.reserved(), pass.stop(), cut, lifting);
 				}
 			}
 			throw new GenericEvitaInternalError("The first cut fulltext stem has no view in the budget pass.");
 		}
-		return new BudgetPass(unit, pass.limit(), pass.reserved(), pass.stop(), null);
+		return new BudgetPass(unit, pass.limit(), pass.reserved(), pass.stop(), null, lifting);
+	}
+
+	/**
+	 * Totals the reads and memo hits performed during one pass in the lifted budget unit.
+	 * @param views decisions in the pass, including refused attempts and views never handed to a lifter
+	 * @return work counted only during lifting in this pass
+	 */
+	@Nonnull
+	private static LiftingWork describeLiftingWork(@Nonnull List<View> views) {
+		int attempts = 0;
+		int reused = 0;
+		long targetsRead = 0;
+		long ownerLookups = 0;
+		long ownerPostings = 0;
+		for (final View view : views) {
+			final FulltextLiftAttempt attempt = view.lift();
+			if (attempt != null) {
+				attempts++;
+				if (attempt.memoHit()) {
+					reused++;
+				}
+				targetsRead += attempt.targetsRead();
+				ownerLookups += attempt.ownerLookups();
+				ownerPostings += attempt.ownerPostings();
+			}
+		}
+		return new LiftingWork(attempts, reused, targetsRead, ownerLookups, ownerPostings);
 	}
 }

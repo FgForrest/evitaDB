@@ -31,12 +31,19 @@ import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetPass;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.FirstCut;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.LiftingWork;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPreparation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermExpansion;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermLift;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanner;
+import io.evitadb.core.query.algebra.fulltext.FulltextFormula;
+import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
+import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextExpansionCensusMeasurementSupport.Group;
@@ -70,6 +77,7 @@ import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetStop.RESERVATION_OVER_LIMIT;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetStop.WITHIN_LIMIT;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit.POSTINGS;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit.TARGET_AND_OWNER_POSTINGS;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason.FINAL_WORD_WITHDRAWN;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.MATCHES_NOTHING;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.PREPARED;
@@ -78,6 +86,7 @@ import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate.KEPT;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome.KEPT_FOR_COMPLETION;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome.WITHDRAWN;
+import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSITION;
 import static io.evitadb.core.query.QueryPlanningTestSupport.context;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
 import static io.evitadb.test.TestTags.ENGINE;
@@ -306,9 +315,9 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 				assertEquals(COMPLETION_WITHDRAWN, finalGroup.expansions().getFirst().fate());
 				assertEquals(List.of(
 					new BudgetPass(POSTINGS, FulltextPostingsBudget.limit(2, 1_000_000), 700_000,
-						LIMIT_REACHED, new FirstCut(1, 0, 0, "within")),
+						LIMIT_REACHED, new FirstCut(1, 0, 0, "within"), null),
 					new BudgetPass(POSTINGS, FulltextPostingsBudget.limit(1, 1_000_000), 700_000,
-						LIMIT_REACHED, new FirstCut(0, 0, 0, "lump"))
+						LIMIT_REACHED, new FirstCut(0, 0, 0, "lump"), null)
 				), search.preparation().budget());
 				final TermExpansion lump = search.preparation().words().getFirst().groups().getFirst().expansions()
 					.stream().filter(row -> row.term().equals("lump")).findFirst().orElseThrow();
@@ -316,9 +325,9 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 				final FulltextPreparationEvidence evidence = binding.preparations().getFirst();
 				final FulltextPreparationEvidence.ExpansionRow cut = evidence.searchExpansion().expansionBatches()
 					.get(new FulltextPreparationEvidence.ExpansionPosition(0, 0, 0)).rows().stream()
-					.filter(row -> row.views().getFirst().term().equals("lump")).findFirst().orElseThrow();
+					.filter(row -> row.views().getFirst().input().term().equals("lump")).findFirst().orElseThrow();
 				assertEquals(CUT_BY_BUDGET, cut.fate());
-				assertEquals(1_000_000, cut.views().getFirst().postings().size());
+				assertEquals(1_000_000, cut.views().getFirst().input().postings().size());
 			});
 		}
 
@@ -382,8 +391,9 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 				).execute());
 				assertEquals(List.of(
 					new BudgetPass(POSTINGS, FulltextPostingsBudget.limit(3, documents), 2_000_000, LIMIT_REACHED,
-						new FirstCut(1, 0, 0, "lump")),
-					new BudgetPass(POSTINGS, FulltextPostingsBudget.limit(2, documents), 2_000_000, WITHIN_LIMIT, null)
+						new FirstCut(1, 0, 0, "lump"), null),
+					new BudgetPass(POSTINGS, FulltextPostingsBudget.limit(2, documents), 2_000_000,
+						WITHIN_LIMIT, null, null)
 				), search.preparation().budget());
 				final List<TermExpansion> expansions =
 					search.preparation().words().get(1).groups().getFirst().expansions();
@@ -394,6 +404,197 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 				assertEquals(COMPLETION_WITHDRAWN,
 					search.preparation().words().getLast().groups().getFirst().expansions().getFirst().fate());
 			});
+		}
+
+		/** A partially lifted stem exceeds the first allowance and fits when the completion word leaves. */
+		@Test
+		@DisplayName("Reports partial lift charges and memo reuse when a composed stem is repriced")
+		void shouldReportComposedCutAndMemoizedRepricing() throws ReflectiveOperationException {
+			final Evita evita = FulltextPostingsBudgetIntegrationTest.this.evita;
+			defineCategoryComposition();
+			final int documents = 500_000;
+			final long firstLimit = FulltextPostingsBudget.limit(3, documents);
+			final long secondLimit = FulltextPostingsBudget.limit(2, documents);
+			final long reservation = firstLimit - 3;
+			final GlobalEntityIndex global = global(Scope.LIVE);
+			final TransactionalBitmap full = range(1, documents + 1);
+			widenScope(global, Map.of(Locale.ENGLISH, full), documents + 1);
+			final FulltextIndex index = global.getFulltextIndex(Locale.ENGLISH);
+			final int[] fields = {index.getFieldId(FulltextFieldKey.attribute("title")),
+				index.getFieldId(FulltextFieldKey.attribute("body")),
+				index.getFieldId(FulltextFieldKey.attribute("subtitle"))};
+			Arrays.sort(fields);
+			loadPostings(index, new int[]{fields[0], fields[0], fields[0], fields[1], fields[1], fields[2], fields[2]},
+				new String[]{"bright", "lamp", "raven", "bright", "lamp", "bright", "lamp"},
+				full, full, range(1, 2), full, full, full, range(1, (int) (reservation - 2 - 5L * documents) + 1));
+			final FulltextIndex target = composedTargetIndex(evita);
+			final int name = target.getFieldId(FulltextFieldKey.attribute("name"));
+			final int description = target.getFieldId(FulltextFieldKey.attribute("description"));
+			final int firstField = Math.min(name, description);
+			final int secondField = Math.max(name, description);
+			loadPostings(target, new int[]{firstField, firstField, firstField, secondField},
+				new String[]{"lamp", "lump", "within", "lump"},
+				range(1, 2), range(1, 2), range(1, 2), range(1, 2));
+
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final TextSearch single = composedBudgetSearch(session, "the lamp bright raven ");
+				final WordInGroup cutGroup = single.preparation().words().get(1).groups().getLast();
+				assertEquals("category", single.preparation().groups().get(cutGroup.group()).through());
+				final TermExpansion cut = cutGroup.expansions().stream()
+					.filter(row -> row.term().equals("lump")).findFirst().orElseThrow();
+				assertEquals(CUT_BY_BUDGET, cut.fate());
+				assertEquals(2, cut.documents());
+				assertEquals(new TermLift(null, 3L), cut.lift(), single.preparation()::toString);
+				assertEquals(List.of(new BudgetPass(TARGET_AND_OWNER_POSTINGS, firstLimit, reservation + 1,
+					LIMIT_REACHED, new FirstCut(1, cutGroup.group(), 0, "lump"), new LiftingWork(3, 0, 2, 1, 3)
+				)), single.preparation().budget());
+				assertTrue(cut.lift().charge() > firstLimit - (reservation + 1));
+
+				final TextSearch repriced = composedBudgetSearch(session, "the lamp bright with");
+				final TermExpansion kept = repriced.preparation().words().get(1).groups().getLast().expansions()
+					.stream()
+					.filter(row -> row.term().equals("lump")).findFirst().orElseThrow();
+				assertEquals(KEPT, kept.fate());
+				assertEquals(cut.places(), kept.places());
+				assertEquals(new TermLift(2L, 4L), kept.lift());
+				final TermExpansion withdrawn = repriced.preparation().words().getLast().groups().getLast()
+					.expansions().getFirst();
+				assertEquals("within", withdrawn.term());
+				assertEquals(COMPLETION_WITHDRAWN, withdrawn.fate());
+				assertEquals(new TermLift(null, null), withdrawn.lift());
+				final List<BudgetPass> passes = repriced.preparation().budget();
+				assertEquals(List.of(
+					new BudgetPass(TARGET_AND_OWNER_POSTINGS, firstLimit, reservation, LIMIT_REACHED,
+						new FirstCut(1, cutGroup.group(), 0, "lump"), new LiftingWork(3, 0, 3, 1, 3)),
+					new BudgetPass(TARGET_AND_OWNER_POSTINGS, secondLimit, reservation, WITHIN_LIMIT,
+						null, new LiftingWork(3, 2, 1, 0, 1))
+				), passes);
+			});
+		}
+
+		/**
+		 * Above the sparse-branch threshold the completion word's withdrawal lowers the allowance, so the second pass
+		 * refuses by its memoized cost the lift of a stem the first pass kept.
+		 */
+		@Test
+		@DisplayName("Reports a memoized lift refused when the repriced allowance shrinks")
+		void shouldReportMemoizedLiftRefusedWhenRepricedAllowanceShrinks() throws ReflectiveOperationException {
+			final Evita evita = FulltextPostingsBudgetIntegrationTest.this.evita;
+			defineCategoryComposition();
+			final int documents = 1_000_000;
+			final long firstLimit = FulltextPostingsBudget.limit(3, documents);
+			final long secondLimit = FulltextPostingsBudget.limit(2, documents);
+			assertTrue(secondLimit < firstLimit);
+			final long reservation = secondLimit - 1;
+			final GlobalEntityIndex global = global(Scope.LIVE);
+			final TransactionalBitmap full = range(1, documents + 1);
+			widenScope(global, Map.of(Locale.ENGLISH, full), documents + 1);
+			final FulltextIndex index = global.getFulltextIndex(Locale.ENGLISH);
+			final int title = index.getFieldId(FulltextFieldKey.attribute("title"));
+			loadPostings(index, new int[]{title, title, title}, new String[]{"blight", "bright", "lamp"},
+				range(1, (int) (firstLimit - reservation) + 1), range(1, (int) (reservation - 2 - documents) + 1),
+				full);
+			final FulltextIndex target = composedTargetIndex(evita);
+			final int name = target.getFieldId(FulltextFieldKey.attribute("name"));
+			final int description = target.getFieldId(FulltextFieldKey.attribute("description"));
+			final int firstField = Math.min(name, description);
+			final int secondField = Math.max(name, description);
+			loadPostings(target, new int[]{firstField, firstField, firstField, secondField},
+				new String[]{"lamp", "lump", "within", "lump"},
+				range(1, 2), range(1, 2), range(1, 2), range(1, 2));
+
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final SearchPreparation preparation = composedBudgetSearch(session, "lamp bright with").preparation();
+				final WordInGroup composed = preparation.words().getFirst().groups().getLast();
+				final TermExpansion lump = composed.expansions().stream()
+					.filter(row -> row.term().equals("lump")).findFirst().orElseThrow();
+				assertEquals(CUT_BY_BUDGET, lump.fate(), preparation::toString);
+				assertEquals(new TermLift(null, 2L), lump.lift(), preparation::toString);
+				final int blightGroup = preparation.words().get(1).groups().stream()
+					.filter(group -> group.expansions().stream().anyMatch(row -> row.term().equals("blight")))
+					.findFirst().orElseThrow().group();
+				assertEquals(List.of(
+					new BudgetPass(TARGET_AND_OWNER_POSTINGS, firstLimit, reservation, LIMIT_REACHED,
+						new FirstCut(1, blightGroup, 0, "blight"), new LiftingWork(3, 0, 3, 1, 4)),
+					new BudgetPass(TARGET_AND_OWNER_POSTINGS, secondLimit, reservation, LIMIT_REACHED,
+						new FirstCut(0, composed.group(), 0, "lump"), new LiftingWork(2, 2, 0, 0, 0))
+				), preparation.budget(), preparation::toString);
+			});
+		}
+
+		/**
+		 * Defines `product` with three own text fields composing the `name` and `description` of the categories it
+		 * references, and one product referencing category 1; each test then loads its own postings.
+		 */
+		private void defineCategoryComposition() {
+			FulltextPostingsBudgetIntegrationTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema("category").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+					.withAttribute("name", String.class, attr -> attr.localized().searchable())
+					.withAttribute("description", String.class, attr -> attr.localized().searchable())
+					.updateVia(session);
+				session.getEntitySchemaOrThrowException("product").openForWrite()
+					.withAttribute("body", String.class, attr -> attr.localized().nullable().searchable())
+					.withAttribute("subtitle", String.class, attr -> attr.localized().searchable())
+					.withReferenceToEntity("category", "category", Cardinality.ZERO_OR_MORE,
+						ref -> ref.indexedForFiltering().searchableThrough(COMPOSITION))
+					.updateVia(session);
+				session.upsertEntity(session.createNewEntity("category", 1)
+					.setAttribute("name", Locale.ENGLISH, "lamp lump within")
+					.setAttribute("description", Locale.ENGLISH, "lump"));
+				session.upsertEntity(session.createNewEntity("category", 2)
+					.setAttribute("name", Locale.ENGLISH, "plain")
+					.setAttribute("description", Locale.ENGLISH, "plain"));
+				session.upsertEntity(session.createNewEntity("product", 1)
+					.setAttribute("title", Locale.ENGLISH, "bright lamp raven")
+					.setAttribute("body", Locale.ENGLISH, "bright lamp")
+					.setAttribute("subtitle", Locale.ENGLISH, "bright lamp")
+					.setReference("category", 1));
+			});
+		}
+
+		/** Compares ordinary and recorded composed preparations before reading the published record. */
+		@Nonnull
+		private TextSearch composedBudgetSearch(@Nonnull EvitaSessionContract session, @Nonnull String text) {
+			final Evita evita = FulltextPostingsBudgetIntegrationTest.this.evita;
+			final Query ordinary = query(collection("product"),
+				filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches(text)), require(page(1, 1),
+					queryTelemetry(plan())));
+			final Query requested = query(ordinary.getCollection(), ordinary.getFilterBy(),
+				require(page(1, 1), queryTelemetry(plan(), textMatching())));
+			final QueryPlan baselinePlan = QueryPlanner.planQuery(
+				context(evita, TEST_CATALOG, session, ordinary, null));
+			final QueryPlan recordedPlan = QueryPlanner.planQuery(context(
+				evita, TEST_CATALOG, session, requested, TextMatchesOccurrenceDemand.of(TEXT_MATCHING)
+			));
+			final EvitaResponse<?> baseline = baselinePlan.execute();
+			final EvitaResponse<?> response = recordedPlan.execute();
+			assertEquals(baseline.getRecordData(), response.getRecordData());
+			assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount());
+			final String annotations = "hash=-?[0-9]+, | · sources [0-9]+(?:, [0-9]+)*| = word [0-9]+";
+			assertEquals(
+				baseline.getExtraResult(QueryTelemetry.class).getPlan().toString().replaceAll(annotations, ""),
+				response.getExtraResult(QueryTelemetry.class).getPlan().toString().replaceAll(annotations, "")
+			);
+			final ExpandedTerm[][] expected = FormulaFinder.find(
+				baselinePlan.getFilter(), FulltextFormula.class, FormulaFinder.LookUp.SHALLOW
+			).iterator().next().getTokens();
+			final ExpandedTerm[][] actual = FormulaFinder.find(
+				recordedPlan.getFilter(), FulltextFormula.class, FormulaFinder.LookUp.SHALLOW
+			).iterator().next().getTokens();
+			assertEquals(expected.length, actual.length);
+			for (int i = 0; i < expected.length; i++) {
+				FulltextExpansionTestSupport.assertViews(Arrays.asList(expected[i]), Arrays.asList(actual[i]));
+			}
+			return budgetSearch(response);
+		}
+
+		/** Returns the target dictionary of the explicit composition fixture. */
+		@Nonnull
+		private FulltextIndex composedTargetIndex(@Nonnull Evita evita) {
+			final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+			final GlobalEntityIndex target = (GlobalEntityIndex) catalog.getCollectionForEntityOrThrowException(
+				"category").getIndexByKeyIfExists(new EntityIndexKey(EntityIndexType.GLOBAL, Scope.LIVE));
+			return target.getFulltextIndex(Locale.ENGLISH);
 		}
 
 		/** The two exact views of a closed sole word exceed the allowance before any inexact stem is priced. */
@@ -409,7 +610,7 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 				);
 				assertEquals(PREPARED, search.outcome());
 				assertEquals(List.of(new BudgetPass(POSTINGS, FulltextPostingsBudget.limit(1, documents),
-					2L * documents, RESERVATION_OVER_LIMIT, null)), search.preparation().budget());
+					2L * documents, RESERVATION_OVER_LIMIT, null, null)), search.preparation().budget());
 			});
 		}
 

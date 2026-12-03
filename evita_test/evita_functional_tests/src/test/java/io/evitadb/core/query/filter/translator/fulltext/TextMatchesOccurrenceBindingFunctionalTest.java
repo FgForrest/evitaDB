@@ -39,6 +39,7 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
@@ -122,6 +123,15 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	@DataSet(DATA)
 	void createDataSet(@Nonnull Evita evita) {
 		QueryPlanningTestSupport.createDataSet(evita, CATALOG);
+		evita.updateCatalog(CATALOG, session -> {
+			session.defineEntitySchema("RankedOwner").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("label", String.class, attr -> attr.localized())
+				.withReferenceToEntity("targets", TARGET, Cardinality.ZERO_OR_MORE,
+					ref -> ref.indexedForFiltering().searchableThrough(COMPOSITION))
+				.updateVia(session);
+			session.upsertEntity(session.createNewEntity("RankedOwner", 1)
+				.setAttribute("label", Locale.ENGLISH, "first").setReference("targets", 1));
+		});
 	}
 
 	/** Captures the requested scopes before the filter post-processor combines them. */
@@ -825,37 +835,46 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 		@DisplayName("Collects expansion and budget evidence only when text matching is requested")
 		void shouldCollectExpansionEvidenceOnlyWhenTextMatchingIsRequested(@Nonnull Evita evita) {
 			evita.queryCatalog(CATALOG, session -> {
-				final FilterBy filter = filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("onyx "));
-				final Query ranking = query(collection(OWNER), filter, orderBy(relevanceText()),
-					require(queryTelemetry(textRanking())));
-				final QueryPlanningContext rankingContext = context(evita, CATALOG, session, ranking, null);
-				final QueryPlan rankingPlan = QueryPlanner.planQuery(rankingContext);
-				assertTrue(rankingContext.getTextMatchesOccurrenceDemand().contains(RANKING));
-				assertFalse(rankingContext.getTextMatchesOccurrenceDemand().contains(TEXT_MATCHING));
-				final FulltextPreparationEvidence rankingEvidence =
-					preparationInScope(rankingPlan.getTextMatchesOccurrences(), 0, LIVE).preparations().getFirst();
+				for (final Map.Entry<String, String> searchTerm :
+					List.of(Map.entry(OWNER, "onyx"), Map.entry("RankedOwner", "copper"))) {
+					final FilterBy filter = filterBy(
+						entityLocaleEquals(Locale.ENGLISH), textMatches(searchTerm.getValue() + " "));
+					final Query ranking = query(collection(searchTerm.getKey()), filter, orderBy(relevanceText()),
+						require(queryTelemetry(textRanking())));
+					final QueryPlanningContext rankingContext = context(evita, CATALOG, session, ranking, null);
+					final QueryPlan rankingPlan = QueryPlanner.planQuery(rankingContext);
+					assertTrue(rankingContext.getTextMatchesOccurrenceDemand().contains(RANKING));
+					assertFalse(rankingContext.getTextMatchesOccurrenceDemand().contains(TEXT_MATCHING));
+					final FulltextPreparationEvidence rankingEvidence =
+						preparationInScope(rankingPlan.getTextMatchesOccurrences(), 0, LIVE).preparations().getFirst();
 
-				final Query both = query(collection(OWNER), filter, orderBy(relevanceText()),
-					require(queryTelemetry(textMatching(), textRanking())));
-				final QueryPlan bothPlan = QueryPlanner.planQuery(context(evita, CATALOG, session, both, null));
-				final FulltextPreparationEvidence bothEvidence =
-					preparationInScope(bothPlan.getTextMatchesOccurrences(), 0, LIVE).preparations().getFirst();
-				assertEquals(List.of(0), rankingEvidence.originalWordByCompactedIndex());
-				assertEquals(bothEvidence.words(), rankingEvidence.words());
-				assertFalse(rankingEvidence.places().isEmpty());
-				assertEquals(bothEvidence.places(), rankingEvidence.places());
+					final Query both = query(collection(searchTerm.getKey()), filter, orderBy(relevanceText()),
+						require(queryTelemetry(textMatching(), textRanking())));
+					final QueryPlan bothPlan = QueryPlanner.planQuery(context(evita, CATALOG, session, both, null));
+					final FulltextPreparationEvidence bothEvidence =
+						preparationInScope(bothPlan.getTextMatchesOccurrences(), 0, LIVE).preparations().getFirst();
+					assertEquals(List.of(0), rankingEvidence.originalWordByCompactedIndex());
+					assertEquals(bothEvidence.words(), rankingEvidence.words());
+					assertFalse(rankingEvidence.places().isEmpty());
+					assertEquals(bothEvidence.places(), rankingEvidence.places());
 
-				final QueryTelemetry telemetry = bothPlan.execute().getExtraResult(QueryTelemetry.class);
-				assertNotNull(telemetry);
-				assertNotNull(telemetry.getTextMatching());
-				final TextSearch search = telemetry.getTextMatching().searches().getFirst();
-				assertTrue(search.preparation().words().getFirst().groups().getFirst().expansions().stream()
-					.anyMatch(row -> row.term().equals("onyx")));
-				assertEquals(1, search.preparation().budget().size());
+					final QueryTelemetry telemetry = bothPlan.execute().getExtraResult(QueryTelemetry.class);
+					assertNotNull(telemetry);
+					assertNotNull(telemetry.getTextMatching());
+					final TextSearch search = telemetry.getTextMatching().searches().getFirst();
+					assertTrue(search.preparation().words().getFirst().groups().getFirst().expansions().stream()
+						.anyMatch(row -> row.term().equals(searchTerm.getValue())));
+					assertEquals(1, search.preparation().budget().size());
+					if (OWNER.equals(searchTerm.getKey())) {
+						assertNull(search.preparation().budget().getFirst().lifting(), searchTerm.getKey());
+					} else {
+						assertEquals(1, search.preparation().budget().getFirst().lifting().attempts(),
+							searchTerm.getKey());
+					}
 
-				assertNull(
-					rankingEvidence.searchExpansion(), "Ranking alone should not retain expansion or budget evidence"
-				);
+					assertNull(rankingEvidence.searchExpansion());
+					assertNull(rankingPlan.execute().getExtraResult(QueryTelemetry.class).getTextMatching());
+				}
 			});
 		}
 

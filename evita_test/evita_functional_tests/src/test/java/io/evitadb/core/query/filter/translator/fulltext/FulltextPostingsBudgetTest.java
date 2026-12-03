@@ -275,16 +275,15 @@ class FulltextPostingsBudgetTest {
 		void shouldReportLimitReservationAndFirstCutStemWhenInexactStemOverflows() {
 			final ExpandedTerm[][][] words = {{{term(0, "wide", PREFIX, 1, 2), term(1, "wide", PREFIX, 3),
 				term(0, "late", FUZZY, 4), term(0, "exact", EXACT, 5, 6)}}};
-			final FulltextBudgetEvidence evidence = retainWithParity(words, 4, null, new int[]{1}).evidence();
+			final PassResult result = retainWithParity(words, 4, null, new int[]{1});
+			final FulltextBudgetEvidence evidence = result.evidence();
 			assertEquals(BudgetUnit.POSTINGS, evidence.unit());
 			assertEquals(4, evidence.limit());
 			assertEquals(2, evidence.reserved());
 			assertEquals(BudgetStop.LIMIT_REACHED, evidence.stop());
-			assertEquals(new StemRange(0, 0, 0, 2), evidence.firstCut());
-			assertEquals(List.of(true, true, false, true), evidence.views().stream().map(View::priced).toList());
-			assertEquals(0, evidence.views().getFirst().cost());
-			assertNull(evidence.views().getFirst().prepared());
-			assertEquals(2, evidence.views().getLast().cost());
+			assertEquals(new StemRange(0, 0, 0), evidence.firstCut());
+			assertEquals(List.of(-1, -1, -1, 0), evidence.views().stream().map(View::outputIndex).toList());
+			assertArrayEquals(new ExpandedTerm[]{words[0][0][3]}, result.retained()[0][0]);
 		}
 
 		/** An oversized reservation flags both passes, including when there are no inexact stems. */
@@ -298,22 +297,19 @@ class FulltextPostingsBudgetTest {
 			assertEquals(2, plain.reserved());
 			assertSame(inexact, plain.views().getFirst().input());
 			assertNull(plain.views().getFirst().prepared());
-			assertTrue(plain.views().getFirst().priced());
 
 			final FulltextBudgetEvidence lifted = retainWithParity(words, 1,
 				() -> new TermPreparation[]{lifting()}, new int[]{1}).evidence();
 			assertEquals(BudgetUnit.TARGET_AND_OWNER_POSTINGS, lifted.unit());
 			assertEquals(4, lifted.reserved());
 			assertNull(lifted.views().getFirst().lift());
-			assertFalse(lifted.views().getFirst().priced());
 			assertNotNull(lifted.views().getLast().lift());
 			assertSame(exact, lifted.views().getLast().input());
 
 			for (final FulltextBudgetEvidence evidence : List.of(plain, lifted)) {
 				assertEquals(BudgetStop.RESERVATION_OVER_LIMIT, evidence.stop());
-				assertEquals(new StemRange(0, 0, 0, 1), evidence.firstCut());
+				assertEquals(new StemRange(0, 0, 0), evidence.firstCut());
 				assertEquals(-1, evidence.views().getFirst().outputIndex());
-				assertTrue(evidence.views().getLast().priced());
 			}
 
 			final ExpandedTerm[][][] exactOnly = {{{exact}}};
@@ -368,15 +364,12 @@ class FulltextPostingsBudgetTest {
 			final PassResult result = retainWithParity(words, 3, () -> new TermPreparation[]{lifting()}, new int[]{1});
 			final List<View> views = result.evidence().views();
 			assertEquals(0, result.retained()[0][0].length);
-			assertEquals(new StemRange(0, 0, 0, 2), result.evidence().firstCut());
-			assertEquals(List.of(true, true, false), views.stream().map(View::priced).toList());
+			assertEquals(new StemRange(0, 0, 0), result.evidence().firstCut());
 			assertNotNull(views.get(0).prepared());
-			assertSame(views.get(0).prepared(), views.get(0).lift().lifted());
-			assertEquals(2, views.get(0).cost());
+			assertEquals(2, views.get(0).lift().chargedCost());
 			assertEquals(-1, views.get(0).outputIndex());
 			assertNull(views.get(1).prepared());
-			assertTrue(views.get(1).lift().refused());
-			assertEquals(0, views.get(1).cost());
+			assertEquals(2, views.get(1).lift().chargedCost());
 			assertEquals(-1, views.get(1).outputIndex());
 			assertNull(views.get(2).lift());
 			assertNull(views.get(2).prepared());
@@ -395,7 +388,6 @@ class FulltextPostingsBudgetTest {
 			final View first = evidence.views().getFirst();
 			assertSame(own, first.input());
 			assertSame(own, first.prepared());
-			assertEquals(2, first.cost());
 			assertNull(first.lift());
 			assertNotNull(evidence.views().getLast().lift());
 
@@ -403,8 +395,6 @@ class FulltextPostingsBudgetTest {
 				() -> new TermPreparation[]{null, lifting()}, new int[]{1}).evidence();
 			final View cutOwn = overflows.views().getFirst();
 			assertSame(own, cutOwn.prepared());
-			assertTrue(cutOwn.priced());
-			assertEquals(0, cutOwn.cost());
 			assertEquals(-1, cutOwn.outputIndex());
 			assertNull(cutOwn.lift());
 		}

@@ -40,12 +40,14 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetPass;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.CapOutcome;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.LiftingWork;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.OmittedTerms;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPlace;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermExpansion;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermLift;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordPart;
@@ -117,6 +119,8 @@ class TextMatchingTelemetryFunctionalTest {
 	private static final String PREPARATION_DATA = "textMatchingPreparation";
 	/** One analyzer over two fields, with well-defined exact, prefix and fuzzy stems. */
 	private static final String EXPANSION_RECORD_DATA = "textMatchingExpansions";
+	/** Shared stems in both target scopes with overlapping and unreferenced targets. */
+	private static final String COMPOSED_RECORD_DATA = "textMatchingComposition";
 	private static final String ARTICLE = "Article";
 	private static final String CATEGORY = "Category";
 	private static final String CATEGORY_REF = "category";
@@ -206,6 +210,43 @@ class TextMatchingTelemetryFunctionalTest {
 				.setAttribute("title", Locale.ENGLISH,
 					"zircon quartz garnet abcdefgh abcdefgh_x " + prefixes + neighbours)
 				.setAttribute("body", Locale.ENGLISH, "zircon " + prefixes + "zirconzz"));
+		});
+	}
+
+	/** Indexes shared stems and a completion available only in the live target scope. */
+	@DataSet(COMPOSED_RECORD_DATA)
+	void createComposedRecordDataSet(@Nonnull Evita evita) {
+		evita.updateCatalog(CATALOG, session -> {
+			session.getCatalogSchema().openForWrite()
+				.withFulltextResource("completionStops", wordList("pásto"))
+				.withFulltextAnalyzer("completionStop",
+					a -> a.words(lowercase(), stopWords(resource("completionStops"))))
+				.updateVia(session);
+			session.defineEntitySchema(CATEGORY).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("name", String.class,
+					a -> a.localized().searchableInScope(LIVE, ARCHIVED).analyzer("completionStop"))
+				.updateVia(session);
+			session.defineEntitySchema(ARTICLE).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("label", String.class, attr -> attr.localized())
+				.withReferenceToEntity(CATEGORY_REF, CATEGORY, Cardinality.ZERO_OR_MORE,
+					ref -> ref.indexedForFilteringInScope(LIVE, ARCHIVED)
+						.indexedWithComponents(REFERENCED_ENTITY)
+						.indexedWithComponentsInScope(ARCHIVED, REFERENCED_ENTITY)
+						.searchableThroughInScope(COMPOSITION, BigDecimal.ONE, LIVE, ARCHIVED))
+				.updateVia(session);
+			session.upsertEntity(session.createNewEntity(CATEGORY, 1)
+				.setAttribute("name", Locale.ENGLISH, "canopy pasta pastoral"));
+			session.upsertEntity(session.createNewEntity(CATEGORY, 2)
+				.setAttribute("name", Locale.ENGLISH, "canopy"));
+			session.upsertEntity(session.createNewEntity(CATEGORY, 3).setScope(ARCHIVED)
+				.setAttribute("name", Locale.ENGLISH, "canopy pasta"));
+			session.upsertEntity(session.createNewEntity(CATEGORY, 4)
+				.setAttribute("name", Locale.ENGLISH, "unreferenced"));
+			session.upsertEntity(session.createNewEntity(ARTICLE, 1)
+				.setAttribute("label", Locale.ENGLISH, "first")
+				.setReference(CATEGORY_REF, 1).setReference(CATEGORY_REF, 2).setReference(CATEGORY_REF, 3));
+			session.upsertEntity(session.createNewEntity(ARTICLE, 2)
+				.setAttribute("label", Locale.ENGLISH, "second").setReference(CATEGORY_REF, 3));
 		});
 	}
 
@@ -469,18 +510,8 @@ class TextMatchingTelemetryFunctionalTest {
 				assertPreparationParity(evita, session, query, TextMatchesOccurrenceDemand.of(OCCURRENCE_FORMULAS),
 					TextMatchesOccurrenceDemand.of(OCCURRENCE_FORMULAS, TEXT_MATCHING));
 
-				// Successful lifts create deferred impact views whose query-local identities enter the raw hash.
-				// The strict hash case above visits both composed target scopes with a term from the owner's body.
-				final Query composed = query(collection(ARTICLE),
-					articleSearch(scope(LIVE, ARCHIVED), textMatches("canopy ")).getFilterBy(),
-					require(queryTelemetry(plan())));
-				final EvitaResponse<?> baseline = QueryPlanner.planQuery(context(
-					evita, CATALOG, session, composed, null
-				)).execute();
-				final EvitaResponse<?> response = recorded(evita, session, composed);
-				assertEquals(List.of(1), keys(baseline));
-				assertEquals(keys(baseline), keys(response));
-				assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount());
+				final Query composed = articleSearch(scope(LIVE, ARCHIVED), textMatches("canopy "));
+				assertEquals(List.of(1), keys(assertComposedPreparationParity(evita, session, composed)));
 			});
 		}
 
@@ -1159,7 +1190,7 @@ class TextMatchingTelemetryFunctionalTest {
 				assertEquals(List.of(), search.preparation().budget());
 				final WordInGroup group = search.preparation().words().getFirst().groups().getFirst();
 				assertEquals(List.of(new TermExpansion(0, "pasta", FulltextTermExactness.FUZZY, 1, 1, List.of(0),
-					TermFate.COMPLETION_WITHDRAWN)), group.expansions());
+					TermFate.COMPLETION_WITHDRAWN, null)), group.expansions());
 			});
 		}
 
@@ -1220,11 +1251,11 @@ class TextMatchingTelemetryFunctionalTest {
 			});
 		}
 
-		/** A composed group's terms are absent while the search reports its lifted pass. */
+		/** A composed group publishes its target expansion alongside the lifted budget pass. */
 		@Test
 		@UseDataSet(PREPARATION_DATA)
-		@DisplayName("Reports the composition budget unit with empty composed expansion detail")
-		void shouldReportComposedBudgetWithoutExpansionRows(@Nonnull Evita evita) {
+		@DisplayName("Reports composed expansion rows, cap and budget")
+		void shouldReportComposedExpansionAndBudget(@Nonnull Evita evita) {
 			evita.queryCatalog(CATALOG, session -> {
 				final EvitaResponse<?> response = recorded(evita, session, articleSearch(textMatches("canopy ")));
 				final TextSearch search = explanation(response).searches().getFirst();
@@ -1233,13 +1264,121 @@ class TextMatchingTelemetryFunctionalTest {
 				final WordInGroup group = search.preparation().words().getFirst().groups().stream()
 					.filter(entry -> entry.group() == groupId).findFirst().orElseThrow();
 				assertEquals(List.of(SEARCHED), group.outcomes());
-				assertTrue(group.expansions().isEmpty());
 				assertTrue(group.omitted().isEmpty());
-				assertTrue(group.cap().isEmpty());
 				final List<BudgetPass> passes = search.preparation().budget();
 				assertEquals(1, passes.size());
 				assertEquals(BudgetUnit.TARGET_AND_OWNER_POSTINGS, passes.getFirst().unit());
 				assertEquals(2, passes.getFirst().reserved());
+				assertEquals(new LiftingWork(1, 0, 1, 1, 2), passes.getFirst().lifting());
+				assertEquals(List.of(new TermExpansion(
+					0, "canopi", FulltextTermExactness.EXACT, 0, 1, List.of(5), TermFate.KEPT, new TermLift(1L, 2L)
+				)), group.expansions());
+				assertEquals(List.of(new CapOutcome(0, FulltextTermExactness.FUZZY, 0, 0, 100)), group.cap());
+				assertEquals("""
+					textMatches('canopy\s') · source 0 · en · LIVE · PREPARED
+					path: filterBy › textMatches
+					places: 6 in 4 groups
+					group 0 · analyzer plain · 1 place
+					  legacy: SKIPPED (OUTDATED)
+					group 1 · analyzer text · 3 places
+					  body, notes (associated data)
+					  subtitle: SKIPPED (UNKNOWN_FIELD)
+					group 2 · analyzer accentedStop · 1 place
+					  title
+					group 3 · analyzer text · through category · target LIVE · 1 place
+					  name
+					word 1 "canopy"
+					  group 1: SEARCHED
+					    FUZZY cap 100 not reached
+					  group 2: SEARCHED
+					    FUZZY cap 100 not reached
+					  group 3: SEARCHED
+					    EXACT canopi d=0 1 KEPT · name · owners 1 · charge 2
+					    FUZZY cap 100 not reached
+					budget: TARGET_AND_OWNER_POSTINGS · limit 3585064 · reserved 2 · WITHIN_LIMIT\
+					 · lifting 1 attempts, 0 reused, 1 targets read, 1 owner lookups, 2 owner postings read""",
+					explanation(response).toString());
+			});
+		}
+
+		/** Live and archived target postings produce independent rows for the same logical place. */
+		@Test
+		@UseDataSet(COMPOSED_RECORD_DATA)
+		@DisplayName("Lists the same stem independently in both target scopes")
+		void shouldListComposedRowsForBothTargetScopes(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query query = articleSearch(scope(LIVE, ARCHIVED), textMatches("canopy "));
+				final EvitaResponse<?> response = assertComposedPreparationParity(evita, session, query);
+				assertEquals(List.of(1, 2), keys(response));
+				final TextSearch search = explanation(response).searches().getFirst();
+				final List<SearchGroup> groups = search.preparation().groups();
+				assertEquals(List.of(LIVE, ARCHIVED), groups.stream().map(SearchGroup::targetScope).toList());
+				final List<WordInGroup> rows = search.preparation().words().getFirst().groups();
+				assertEquals(List.of(new TermExpansion(
+					0, "canopy", FulltextTermExactness.EXACT, 0, 2, List.of(0), TermFate.KEPT, new TermLift(1L, 4L)
+				)), rows.getFirst().expansions());
+				assertEquals(List.of(new TermExpansion(
+					0, "canopy", FulltextTermExactness.EXACT, 0, 1, List.of(0), TermFate.KEPT, new TermLift(2L, 3L)
+				)), rows.getLast().expansions());
+				assertFalse(rows.getFirst().cap().isEmpty());
+				assertFalse(rows.getLast().cap().isEmpty());
+
+				final Query completion = articleSearch(scope(LIVE, ARCHIVED), textMatches("pasto"));
+				final TextSearch completed = explanation(assertComposedPreparationParity(evita, session, completion))
+					.searches().getFirst();
+				final List<WordInGroup> groupsOfWord = completed.preparation().words().getFirst().groups();
+				final TermExpansion live = groupsOfWord.getFirst().expansions().stream()
+					.filter(row -> row.term().equals("pasta")).findFirst().orElseThrow();
+				assertEquals(List.of(0), live.places());
+				assertEquals(TermFate.KEPT, live.fate());
+				final TermExpansion archived = groupsOfWord.getLast().expansions().stream()
+					.filter(row -> row.term().equals("pasta")).findFirst().orElseThrow();
+				assertEquals(List.of(0), archived.places());
+				assertEquals(TermFate.COMPLETION_WITHDRAWN, archived.fate());
+				assertEquals(new TermLift(null, null), archived.lift());
+
+				final Query limited = query(completion.getCollection(), completion.getFilterBy(),
+					require(queryTelemetry(textMatching(expandedTerms(1)))));
+				final TextSearch listed = explanation(session.query(limited, EntityReference.class))
+					.searches().getFirst();
+				final List<WordInGroup> limitedGroups = listed.preparation().words().getFirst().groups();
+				assertEquals(List.of(live), limitedGroups.getFirst().expansions());
+				assertEquals(List.of(new OmittedTerms(TermFate.KEPT, 1)), limitedGroups.getFirst().omitted());
+				assertEquals(groupsOfWord.getFirst().cap(), limitedGroups.getFirst().cap());
+				assertEquals(List.of(archived), limitedGroups.getLast().expansions());
+				assertTrue(limitedGroups.getLast().omitted().isEmpty());
+			});
+		}
+
+		/** One owner links to both matching targets in the same scope. */
+		@Test
+		@UseDataSet(COMPOSED_RECORD_DATA)
+		@DisplayName("Separates target postings, distinct owners and budget charge")
+		void shouldKeepTargetFrequencyOwnerCountAndChargeSeparate(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query query = articleSearch(textMatches("canopy "));
+				final EvitaResponse<?> response = assertComposedPreparationParity(evita, session, query);
+				assertEquals(List.of(1), keys(response));
+				final TermExpansion row = expansionGroup(response).expansions().getFirst();
+				assertEquals(2, row.documents());
+				assertEquals(new TermLift(1L, 4L), row.lift());
+			});
+		}
+
+		/** A target posting can survive retention without matching any owner. */
+		@Test
+		@UseDataSet(COMPOSED_RECORD_DATA)
+		@DisplayName("Reports a kept term with no owners")
+		void shouldReportKeptComposedTermWithoutOwners(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query query = articleSearch(textMatches("unreferenced "));
+				final EvitaResponse<?> response = assertComposedPreparationParity(evita, session, query);
+				assertTrue(keys(response).isEmpty());
+				final TermExpansion row = expansionGroup(response).expansions().getFirst();
+				assertEquals(TermFate.KEPT, row.fate());
+				assertEquals(new TermLift(0L, 1L), row.lift());
+				assertTrue(explanation(response).toString()
+					.contains("EXACT unreferenced d=0 1 KEPT · name · no owners · charge 1"));
 			});
 		}
 
@@ -1790,6 +1929,28 @@ class TextMatchingTelemetryFunctionalTest {
 		assertSameFormulaPlan(baseline.getExtraResult(QueryTelemetry.class).getPlan(),
 			response.getExtraResult(QueryTelemetry.class).getPlan(), query);
 		assertFalse(explanation(response).searches().isEmpty(), query::toString);
+	}
+
+	/** Compares keys, counts and the executed plan around successful lifts with fresh impact view identities. */
+	@Nonnull
+	private static EvitaResponse<?> assertComposedPreparationParity(
+		@Nonnull Evita evita, @Nonnull EvitaSessionContract session, @Nonnull Query shape
+	) {
+		final Query ordinary = query(shape.getCollection(), shape.getFilterBy(), require(queryTelemetry(plan())));
+		final Query requested = query(shape.getCollection(), shape.getFilterBy(),
+			require(queryTelemetry(plan(), textMatching())));
+		final EvitaResponse<?> baseline = QueryPlanner.planQuery(context(evita, CATALOG, session, ordinary, null))
+			.execute();
+		final EvitaResponse<?> response = recorded(evita, session, requested);
+		assertEquals(keys(baseline), keys(response), shape::toString);
+		assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount(), shape::toString);
+		final String annotations = "hash=-?[0-9]+, | · sources [0-9]+(?:, [0-9]+)*| = word [0-9]+";
+		assertEquals(
+			baseline.getExtraResult(QueryTelemetry.class).getPlan().toString().replaceAll(annotations, ""),
+			response.getExtraResult(QueryTelemetry.class).getPlan().toString().replaceAll(annotations, ""),
+			shape::toString
+		);
+		return response;
 	}
 
 	/**

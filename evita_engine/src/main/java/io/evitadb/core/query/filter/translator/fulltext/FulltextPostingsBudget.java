@@ -128,7 +128,7 @@ final class FulltextPostingsBudget {
 						}
 					}
 					if (evidence != null) {
-						evidence.stem(w, b, batch, start, end, keep ? count : -1, keep || !stoppedBeforeStem);
+						evidence.stem(w, b, batch, start, end, keep ? count : -1);
 					}
 					if (keep) {
 						if (kept != null) {
@@ -252,7 +252,7 @@ final class FulltextPostingsBudget {
 						}
 					}
 					if (evidence != null) {
-						evidence.stem(w, b, batch, start, end, keep ? count : -1, false);
+						evidence.stem(w, b, batch, start, end, keep ? count : -1);
 					}
 					if (keep) {
 						System.arraycopy(kept, start, kept, count, end - start);
@@ -287,8 +287,7 @@ final class FulltextPostingsBudget {
 	) {
 		final FulltextLiftAttempt attempt = preparation == null ? null : new FulltextLiftAttempt();
 		final PreparedTerm prepared = prepareOrKeep(preparation, term, remaining, attempt);
-		final long cost = prepared != null && prepared.cost() <= remaining ? prepared.cost() : 0;
-		evidence.stage(word, batch, view, prepared, cost, attempt);
+		evidence.stage(word, batch, view, prepared, attempt);
 		return prepared;
 	}
 

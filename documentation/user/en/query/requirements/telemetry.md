@@ -344,8 +344,9 @@ textMatching(requireConstraint:expandedTerms?)
 The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryTextMatching.java</SourceClass>
 requirement adds a record to the telemetry root that shows how each `textMatches` search was prepared, including
 the searched places, words, expansions and their fates. Each bounded expansion leg reports the number of stems
-it kept and dropped across all its fields. Each search also reports its postings budget passes. Composed groups
-report preparation outcomes and contribute to the budget, with expansion details available for own fields.
+it kept and dropped across all its fields. Each search also reports its postings budget passes. Composed rows
+count postings in the target index and report the lifted owner count and budget charge when available. Budget
+passes for composed searches report lifting work, including how many lifts reused earlier results.
 Use it as a direct child of `queryTelemetry`.
 
 ```evitaql-syntax

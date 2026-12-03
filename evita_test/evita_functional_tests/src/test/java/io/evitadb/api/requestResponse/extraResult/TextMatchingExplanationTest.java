@@ -28,6 +28,7 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.Budget
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.CapOutcome;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.FirstCut;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.LiftingWork;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.OmittedTerms;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
@@ -35,6 +36,7 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.Search
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPreparation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermExpansion;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermLift;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome;
@@ -174,7 +176,7 @@ class TextMatchingExplanationTest {
 			final List<WordPart> parts = new ArrayList<>(List.of(new WordPart("ab", 0, 2)));
 			final List<Integer> termPlaces = new ArrayList<>(List.of(0));
 			final List<TermExpansion> expansions = new ArrayList<>(List.of(
-				new TermExpansion(0, "abcd", FulltextTermExactness.EXACT, 0, 1, termPlaces, TermFate.KEPT)
+				new TermExpansion(0, "abcd", FulltextTermExactness.EXACT, 0, 1, termPlaces, TermFate.KEPT, null)
 			));
 			final List<OmittedTerms> omitted = new ArrayList<>(List.of(new OmittedTerms(TermFate.KEPT, 2)));
 			final List<CapOutcome> cap = new ArrayList<>(List.of(
@@ -191,7 +193,7 @@ class TextMatchingExplanationTest {
 				new QueryWord(0, "abcd", 0, 4, false, parts, inGroup)
 			));
 			final List<BudgetPass> budget = new ArrayList<>(List.of(
-				new BudgetPass(BudgetUnit.POSTINGS, 10, 1, BudgetStop.WITHIN_LIMIT, null)
+				new BudgetPass(BudgetUnit.POSTINGS, 10, 1, BudgetStop.WITHIN_LIMIT, null, null)
 			));
 			final TextSearch actual = new TextSearch(
 				0, PATH, "abcd", Locale.ENGLISH, LIVE, false, PREPARED, null,
@@ -217,12 +219,12 @@ class TextMatchingExplanationTest {
 					List.of(new QueryWord(0, "abcd", 0, 4, false, List.of(new WordPart("ab", 0, 2)),
 						List.of(new WordInGroup(0, List.of(SEARCHED, SEARCHED),
 							List.of(new TermExpansion(
-								0, "abcd", FulltextTermExactness.EXACT, 0, 1, List.of(0), TermFate.KEPT
+								0, "abcd", FulltextTermExactness.EXACT, 0, 1, List.of(0), TermFate.KEPT, null
 							)),
 							List.of(new OmittedTerms(TermFate.KEPT, 2)),
 							List.of(new CapOutcome(0, FulltextTermExactness.FUZZY, 1, 0, 100))
 						)))),
-					List.of(new BudgetPass(BudgetUnit.POSTINGS, 10, 1, BudgetStop.WITHIN_LIMIT, null))
+					List.of(new BudgetPass(BudgetUnit.POSTINGS, 10, 1, BudgetStop.WITHIN_LIMIT, null, null))
 				)
 			);
 			assertEquals(expected, actual);
@@ -372,9 +374,9 @@ class TextMatchingExplanationTest {
 						List.of(new WordInGroup(0, List.of(SEARCHED, SEARCHED, SEARCHED),
 							List.of(
 								new TermExpansion(0, "abc123", FulltextTermExactness.EXACT, 0, 2, List.of(0),
-									TermFate.KEPT),
+									TermFate.KEPT, null),
 								new TermExpansion(1, "abd", FulltextTermExactness.FUZZY, 1, 5, List.of(1, 0),
-									TermFate.EXACT_PART_DROP)
+									TermFate.EXACT_PART_DROP, null)
 							),
 							List.of(new OmittedTerms(TermFate.KEPT, 3), new OmittedTerms(TermFate.CUT_BY_BUDGET, 2)),
 							List.of(
@@ -384,8 +386,8 @@ class TextMatchingExplanationTest {
 						)))),
 					List.of(
 						new BudgetPass(BudgetUnit.POSTINGS, 1000, 2, BudgetStop.LIMIT_REACHED,
-							new FirstCut(0, 0, 1, "abe")),
-						new BudgetPass(BudgetUnit.POSTINGS, 1200, 2, BudgetStop.WITHIN_LIMIT, null)
+							new FirstCut(0, 0, 1, "abe"), null),
+						new BudgetPass(BudgetUnit.POSTINGS, 1200, 2, BudgetStop.WITHIN_LIMIT, null, null)
 					)
 				)
 			)));
@@ -404,6 +406,48 @@ class TextMatchingExplanationTest {
 				    part 2 · PREFIX cap 100 not reached
 				budget: POSTINGS · limit 1000 · reserved 2 · LIMIT_REACHED · first cut at word 1, group 0, part 1: abe
 				budget: POSTINGS · limit 1200 · reserved 2 · WITHIN_LIMIT""", record.toString());
+		}
+
+		/** Composed lines describe completed, empty, refused and unattempted lifts and the pass's work. */
+		@Test
+		@DisplayName("Prints composed owner counts, charges and performed lifting work")
+		void shouldPrintComposedLiftAndWork() {
+			final TextMatchingExplanation record = new TextMatchingExplanation(List.of(new TextSearch(
+				0, PATH, "canopy", Locale.ENGLISH, LIVE, false, PREPARED, null,
+				new SearchPreparation(
+					List.of(new SearchGroup(0, List.of("text"), "category", LIVE)),
+					List.of(new SearchPlace(0, 0, ATTRIBUTE, null, "name", null)),
+					List.of(new QueryWord(0, "canopy", 0, 6, true, List.of(),
+						List.of(new WordInGroup(0, List.of(SEARCHED), List.of(
+							new TermExpansion(0, "canopy", FulltextTermExactness.EXACT, 0, 2, List.of(0),
+								TermFate.KEPT, new TermLift(1L, 4L)),
+							new TermExpansion(0, "canopying", FulltextTermExactness.PREFIX, 0, 1, List.of(0),
+								TermFate.KEPT, new TermLift(0L, 1L)),
+							new TermExpansion(0, "canopyish", FulltextTermExactness.PREFIX, 0, 3, List.of(0),
+								TermFate.CUT_BY_BUDGET, new TermLift(null, 3L)),
+							new TermExpansion(0, "canopyless", FulltextTermExactness.PREFIX, 0, 1, List.of(0),
+								TermFate.CUT_BY_BUDGET, new TermLift(null, null))
+						), List.of(), List.of())))),
+					List.of(new BudgetPass(BudgetUnit.TARGET_AND_OWNER_POSTINGS, 7, 4, BudgetStop.LIMIT_REACHED,
+						new FirstCut(0, 0, 0, "canopyish"), new LiftingWork(3, 1, 1, 1, 0)))
+				)
+			)));
+			assertEquals("""
+				textMatches('canopy') · source 0 · en · LIVE · PREPARED
+				path: filterBy › textMatches
+				places: 1 place in 1 group
+				group 0 · analyzer text · through category · target LIVE · 1 place
+				  name
+				word 1 "canopy…"
+				  group 0: SEARCHED
+				    EXACT canopy d=0 2 KEPT · name · owners 1 · charge 4
+				    PREFIX canopying d=0 1 KEPT · name · no owners · charge 1
+				    PREFIX canopyish d=0 3 CUT_BY_BUDGET · name · charge 3
+				    PREFIX canopyless d=0 1 CUT_BY_BUDGET · name · not lifted
+				budget: TARGET_AND_OWNER_POSTINGS · limit 7 · reserved 4 · LIMIT_REACHED\
+				 · first cut at word 1, group 0, part 0: canopyish\
+				 · lifting 3 attempts, 1 reused, 1 targets read, 1 owner lookups, 0 owner postings read""",
+				record.toString());
 		}
 	}
 }

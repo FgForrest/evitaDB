@@ -47,9 +47,8 @@ final class FulltextBudgetEvidence {
 	 * @param word compacted word index
 	 * @param batch raw batch index within the word
 	 * @param fromView inclusive starting field view
-	 * @param toView exclusive ending field view
 	 */
-	record StemRange(int word, int batch, int fromView, int toView) { }
+	record StemRange(int word, int batch, int fromView) { }
 
 	/**
 	 * Decision for one input field view. Dividing the batch by the word's part count gives its group. The remainder
@@ -60,14 +59,11 @@ final class FulltextBudgetEvidence {
 	 * @param input input term at that exact position
 	 * @param prepared returned preparation, even if discarded, or null without a successful preparation
 	 * @param outputIndex index in the returned batch, or -1 if cut
-	 * @param priced whether the pass summed this view’s postings or tried to prepare the view
-	 * @param cost postings charged for a retained view or work priced for a successful preparation that fit its
-	 *             remaining allowance, including when a later view causes the whole stem to be cut
 	 * @param lift lift attempt, or null for own views and views never handed to a lifter
 	 */
 	record View(
 		int word, int batch, int view, @Nonnull ExpandedTerm input, @Nullable ExpandedTerm prepared,
-		int outputIndex, boolean priced, long cost, @Nullable FulltextLiftAttempt lift
+		int outputIndex, @Nullable FulltextLiftAttempt lift
 	) { }
 
 	/** Work unit of the pass, null until `begin()`, which uses it to refuse a second pass. */
@@ -126,13 +122,12 @@ final class FulltextBudgetEvidence {
 	 * @param batch raw batch index
 	 * @param view input field view index
 	 * @param prepared term returned by preparation, or null on refusal
-	 * @param cost cost accepted for this view, or zero when refused or unaffordable
 	 * @param lift attempt for a lifted view, or null for an own view
 	 */
 	void stage(
-		int word, int batch, int view, @Nullable PreparedTerm prepared, long cost, @Nullable FulltextLiftAttempt lift
+		int word, int batch, int view, @Nullable PreparedTerm prepared, @Nullable FulltextLiftAttempt lift
 	) {
-		this.staged[word][batch][view] = new Preparation(prepared == null ? null : prepared.term(), cost, lift);
+		this.staged[word][batch][view] = new Preparation(prepared == null ? null : prepared.term(), lift);
 	}
 
 	/**
@@ -143,13 +138,10 @@ final class FulltextBudgetEvidence {
 	 * @param from inclusive start of this stem
 	 * @param to exclusive end of this stem
 	 * @param output start of the stem in the result batch, or -1 if cut
-	 * @param postingsSummed whether the postings-only pass summed this stem's postings
 	 */
-	void stem(
-		int word, int batch, @Nonnull ExpandedTerm[] input, int from, int to, int output, boolean postingsSummed
-	) {
+	void stem(int word, int batch, @Nonnull ExpandedTerm[] input, int from, int to, int output) {
 		if (output < 0 && this.firstCut == null) {
-			this.firstCut = new StemRange(word, batch, from, to);
+			this.firstCut = new StemRange(word, batch, from);
 			if (this.stop == BudgetStop.WITHIN_LIMIT) {
 				this.stop = BudgetStop.LIMIT_REACHED;
 			}
@@ -157,28 +149,9 @@ final class FulltextBudgetEvidence {
 		for (int v = from; v < to; v++) {
 			final int outputIndex = output < 0 ? -1 : output + v - from;
 			final Preparation preparation = this.staged == null ? null : this.staged[word][batch][v];
-			final long cost = viewCost(preparation, input[v], output);
 			this.views.add(new View(word, batch, v, input[v], preparation == null ? null : preparation.term(),
-				outputIndex, postingsSummed || preparation != null, cost,
-				preparation == null ? null : preparation.lift()));
+				outputIndex, preparation == null ? null : preparation.lift()));
 		}
-	}
-
-	/**
-	 * Prices one view of a decided stem.
-	 * @param preparation preparation staged for the view, or null in the postings unit and for a view never prepared
-	 * @param input input field view
-	 * @param output start of the stem in the result batch, or -1 if cut
-	 * @return the staged cost, the postings of a retained view in the postings unit, or zero otherwise
-	 */
-	private long viewCost(@Nullable Preparation preparation, @Nonnull ExpandedTerm input, int output) {
-		if (preparation != null) {
-			return preparation.cost();
-		}
-		if (this.unit == BudgetUnit.POSTINGS && output >= 0) {
-			return input.postings().size();
-		}
-		return 0;
 	}
 
 	/** Releases the temporary position index after all view decisions are emitted. */
@@ -241,8 +214,7 @@ final class FulltextBudgetEvidence {
 	/**
 	 * Holds a view's preparation until retention decides the entire stem.
 	 * @param term returned preparation, or null when refused
-	 * @param cost accepted cost, zero on refusal
 	 * @param lift attempt, or null for an own view
 	 */
-	private record Preparation(@Nullable ExpandedTerm term, long cost, @Nullable FulltextLiftAttempt lift) { }
+	private record Preparation(@Nullable ExpandedTerm term, @Nullable FulltextLiftAttempt lift) { }
 }

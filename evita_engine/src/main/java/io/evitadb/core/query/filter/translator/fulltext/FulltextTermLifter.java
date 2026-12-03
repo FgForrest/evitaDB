@@ -91,13 +91,13 @@ final class FulltextTermLifter {
 		@Nonnull ExpandedTerm term, int placeId, long remaining, @Nullable FulltextLiftAttempt attempt
 	) {
 		if (attempt != null) {
-			attempt.begin(placeId);
+			attempt.begin();
 		}
 		final PreparedTerm memoized = this.prepared.get(term);
 		if (memoized != null) {
 			final boolean refused = memoized.cost() > remaining;
 			if (attempt != null) {
-				attempt.reuse(memoized, refused);
+				attempt.reuse(memoized);
 			}
 			return refused ? null : memoized;
 		}
