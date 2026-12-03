@@ -42,6 +42,7 @@ import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
@@ -61,6 +62,8 @@ import static io.evitadb.api.query.QueryConstraints.plan;
 import static io.evitadb.api.query.QueryConstraints.queryTelemetry;
 import static io.evitadb.api.query.QueryConstraints.referenceContent;
 import static io.evitadb.api.query.QueryConstraints.require;
+import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
+import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TREES;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.REQUIRE;
@@ -183,6 +186,53 @@ class QueryTelemetryRootFunctionalTest implements EvitaTestSupport {
 			containsPhase(telemetry, QueryPhase.EXECUTION),
 			"The `EXECUTION` step must be reachable from the same root that carries `PLANNING`!"
 		);
+	}
+
+	/**
+	 * Telemetry produced while the planner verifies alternative execution paths.
+	 */
+	@Nested
+	@DisplayName("Alternative plan verification")
+	class AlternativePlanVerification {
+
+		/**
+		 * Verification dry runs of alternative plans add no execution step: the tree holds exactly one, directly under
+		 * the root, and none under `PLANNING`.
+		 */
+		@Test
+		@DisplayName("only the live execution appears as a step directly under the root")
+		void shouldKeepOneExecutionStepWhenAlternativePlansAreVerified() {
+			try (final EvitaSessionContract session =
+				     QueryTelemetryRootFunctionalTest.this.evita.createReadOnlySession(TEST_CATALOG)) {
+				final EvitaResponse<EntityReference> response = session.query(
+					Query.query(
+						collection(Entities.PRODUCT),
+						filterBy(attributeStartsWith(ATTRIBUTE_CODE, "garmin")),
+						require(queryTelemetry(),
+							debug(VERIFY_ALTERNATIVE_INDEX_RESULTS, VERIFY_POSSIBLE_CACHING_TREES))
+					),
+					EntityReference.class
+				);
+				final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
+				assertNotNull(telemetry);
+				assertEquals(1, countExecutionSteps(telemetry), "Only the live execution should create a step");
+				assertTrue(telemetry.getSteps().stream().anyMatch(step -> step.getOperation() == QueryPhase.EXECUTION));
+				final QueryTelemetry planning = findPhase(telemetry, QueryPhase.PLANNING);
+				assertNotNull(planning);
+				assertFalse(containsPhase(planning, QueryPhase.EXECUTION));
+			}
+		}
+	}
+
+	/**
+	 * Counts execution steps in the supplied telemetry subtree, including its root.
+	 *
+	 * @param telemetry root of the subtree to visit
+	 * @return the number of execution steps found
+	 */
+	private static int countExecutionSteps(@Nonnull QueryTelemetry telemetry) {
+		return (telemetry.getOperation() == QueryPhase.EXECUTION ? 1 : 0) +
+			telemetry.getSteps().stream().mapToInt(QueryTelemetryRootFunctionalTest::countExecutionSteps).sum();
 	}
 
 	@Test
