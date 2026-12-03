@@ -333,8 +333,7 @@ public class FormulaCostMeasurement {
 			new OrFormula(
 				(Formula) bucketDataSet.getFilteredPriceRecordAccessors().get(0),
 				(Formula) bucketDataSet.getFilteredPriceRecordAccessors().get(1)
-			),
-			null
+			)
 		);
 		blackhole.consume(testedFormula.compute());
 	}

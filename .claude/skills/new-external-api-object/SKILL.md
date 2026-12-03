@@ -344,7 +344,9 @@ Name the type deterministically, including every cache-key component in the name
 
 ## 5. GraphQL data fetchers
 
-Every field on a GraphQL type needs a `DataFetcher`. There are three flavours.
+Every field on a GraphQL type needs a `DataFetcher`. There are three flavours. How fetchers, handlers and header
+descriptors are split into classes - one per field or endpoint, shared logic in ancestors - is set by
+`.claude/rules/external-api-structure.md`.
 
 ### 5.1 Plain bean accessor
 

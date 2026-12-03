@@ -23,6 +23,7 @@
 
 package io.evitadb.externalApi.http;
 
+import com.linecorp.armeria.common.ContentTooLargeException;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpResponseBuilder;
@@ -86,6 +87,22 @@ public abstract class ExternalApiExceptionHandler extends SimpleDecoratingHttpSe
         if (exception instanceof RequestTimeoutException) {
             return handleError(
                 new HttpExchangeException(HttpStatus.REQUEST_TIMEOUT.code(), "Request timed out."),
+                httpRequest
+            );
+        }
+        // request body over `api.maxEntitySizeInBytes` - a client error the client can fix by sending less at once,
+        // e.g. smaller chunks of an upload
+        // (arrives wrapped when raised by the aggregation of the body)
+        final Throwable tooLargeCandidate = exception instanceof ContentTooLargeException ?
+            exception : exception.getCause();
+        if (tooLargeCandidate instanceof ContentTooLargeException contentTooLarge) {
+            return handleError(
+                new HttpExchangeException(
+                    HttpStatus.REQUEST_ENTITY_TOO_LARGE.code(),
+                    "The request body exceeds the maximum allowed size of " + contentTooLarge.maxContentLength() +
+                        " bytes. The limit is configured by `api.maxEntitySizeInBytes`; send the data in smaller " +
+                        "parts (e.g. smaller chunks of an upload) or raise the limit."
+                ),
                 httpRequest
             );
         }

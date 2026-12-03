@@ -1,4 +1,4 @@
-@ExtendWith(DbInstanceParameterResolver.class)
+@ExtendWith(EvitaParameterResolver.class)
 public class EmptyDataSetAlternativeTest {
 
 	@Test

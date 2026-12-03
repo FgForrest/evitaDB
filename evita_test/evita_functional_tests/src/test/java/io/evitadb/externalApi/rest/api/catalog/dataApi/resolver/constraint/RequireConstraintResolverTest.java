@@ -41,6 +41,7 @@ import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.utils.ListBuilder.list;
 import static io.evitadb.utils.MapBuilder.map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.evitadb.test.TestTags.REST;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
@@ -90,6 +91,24 @@ class RequireConstraintResolverTest extends AbstractConstraintResolverTest {
 				map().build()
 			)
 		);
+	}
+
+	@Test
+	void shouldResolveQueryTelemetryInBooleanAndObjectForm() {
+		// the boolean form the released `queryTelemetry` without parameters was written in
+		assertEquals(queryTelemetry(), this.resolver.resolve(Entities.PRODUCT, "queryTelemetry", true));
+		// the object form keyed by the parts of the profile, with and without them
+		assertEquals(queryTelemetry(), this.resolver.resolve(Entities.PRODUCT, "queryTelemetry", map().build()));
+		assertEquals(
+			queryTelemetry(plan()),
+			this.resolver.resolve(Entities.PRODUCT, "queryTelemetry", map().e("plan", true).build())
+		);
+		assertEquals(
+			queryTelemetry(),
+			this.resolver.resolve(Entities.PRODUCT, "queryTelemetry", map().e("plan", false).build())
+		);
+		// `false` leaves the constraint out, as it did for the released constraint without parameters
+		assertNull(this.resolver.resolve(Entities.PRODUCT, "queryTelemetry", false));
 	}
 
 	@Test

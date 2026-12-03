@@ -165,11 +165,6 @@ public interface BucketBPlusTree<K extends Comparable<K>> extends
 	void removeValueIdMinter();
 
 	/**
-	 * @return `true` when every bucket in this tree carries a stable value id
-	 */
-	boolean carriesValueIds();
-
-	/**
 	 * Returns the stable id of a distinct value, in a single tree descent.
 	 *
 	 * @param value the bucket value to resolve (may be null ⇒ unassigned)
@@ -183,13 +178,6 @@ public interface BucketBPlusTree<K extends Comparable<K>> extends
 	 * published version — after a commit merge, after a load, and when value ids are first switched on.
 	 */
 	void rebuildValueIdDirectory();
-
-	/**
-	 * Commit-merge variant of {@link #rebuildValueIdDirectory()} that re-stamps only the leaves the merge actually
-	 * rebuilt. Valid ONLY straight after a commit merge — an in-place mutation changes a leaf's content without
-	 * changing its instance, which this variant would skip.
-	 */
-	void rebuildValueIdDirectoryAfterMerge();
 
 	/**
 	 * Resolves a stable value id back to the distinct value it names — the reverse of {@link #valueIdOf}.

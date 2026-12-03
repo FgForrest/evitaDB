@@ -1682,13 +1682,15 @@ class EvitaTest implements EvitaTestSupport {
 			assertEquals(2, oldSession.getEntityCollectionSize(Entities.CATEGORY));
 		}
 
-		// give async process some time to finish
+		// the file is purged only once a checkpoint publishes the record that no longer names it; with the default
+		// checkpoint interval that takes up to two intervals after the last reader left (0.8 s idle, 2 s seen in CI),
+		// so the bound is generous and the loop ends as soon as the file is gone
 		final long start = System.currentTimeMillis();
 		do {
 			Thread.onSpinWait();
-		} while (theCollectionFile.exists() && System.currentTimeMillis() - start < 2000);
+		} while (theCollectionFile.exists() && System.currentTimeMillis() - start < 30_000);
 
-		// the original file is removed when old session is terminated - there is no other reader
+		// the original file is removed once the old session is terminated - there is no other reader
 		assertFalse(theCollectionFile.exists());
 	}
 
@@ -5177,6 +5179,9 @@ class EvitaTest implements EvitaTestSupport {
 		}
 	}
 
+	/**
+	 * Checks that a drop reclaims storage while recreation receives its own incarnation token.
+	 */
 	@Test
 	@DisplayName("Free the folder and the name when a catalog is dropped")
 	void shouldFreeFolderAndNameWhenCatalogIsDropped() {
@@ -5189,11 +5194,8 @@ class EvitaTest implements EvitaTestSupport {
 		this.evita.deleteCatalogIfExists(TEST_CATALOG);
 		assertTrue(Files.notExists(droppedFolder), "A dropped catalog's folder must leave the disk.");
 
-		// The catalog defined afterwards must land in a *different* folder. Handing the same generation back
-		// would collide with the folder a refused delete leaves behind - the one case the generation exists for.
-		// This holds within a single engine run because the in-memory sequence never walks back; it deliberately
-		// does not survive a restart, because nothing persists the generation peaks yet, so do not add a reboot
-		// here expecting it to.
+		// Recreation must draw a fresh token so expectations recorded against the old catalog cannot
+		// match the new one.
 		this.evita.defineCatalog(TEST_CATALOG);
 		final Path recreatedFolder = catalogFolder(TEST_CATALOG);
 		assertTrue(Files.isDirectory(recreatedFolder));
@@ -6082,7 +6084,9 @@ class EvitaTest implements EvitaTestSupport {
 					formerServerOptions.trafficRecording(),
 					formerServerOptions.readOnly(),
 					formerServerOptions.quiet(),
-					formerServerOptions.usageStatisticsTracking()
+					formerServerOptions.usageStatisticsTracking(),
+					formerServerOptions.engineMutationProgressRetentionInSeconds(),
+					formerServerOptions.engineMutationProgressRetentionLimit()
 				),
 				formerConfiguration.storage(),
 				formerConfiguration.transaction(),

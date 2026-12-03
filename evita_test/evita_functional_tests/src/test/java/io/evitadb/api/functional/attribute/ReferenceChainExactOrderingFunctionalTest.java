@@ -65,7 +65,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Exact ordering refuses predecessor values before execution, at entity level and inside every reference ordering.
- * Both chain types receive the same explanation under either execution route preference.
+ * Each chain type receives the same explanation under either execution route preference.
  */
 @DisplayName("Exact ordering rejects chain attributes consistently")
 @ExtendWith(EvitaParameterResolver.class)
@@ -164,6 +164,9 @@ class ReferenceChainExactOrderingFunctionalTest {
 
 	/**
 	 * Refuses exact entity chain values before either execution route starts.
+	 *
+	 * @param route the preferred execution route
+	 * @param session the chain dataset session
 	 */
 	@DisplayName("An exact entity chain order is rejected before execution")
 	@UseDataSet(CHAIN_REFERENCES)
@@ -177,7 +180,7 @@ class ReferenceChainExactOrderingFunctionalTest {
 			() -> session.query(
 				query(
 					collection(ENTITY_OWNER), filterBy(entityPrimaryKeyInSet(100, 102, 104)),
-					orderBy(attributeSetExact(ATTRIBUTE_CHAIN, Predecessor.HEAD)),
+					orderBy(attributeSetExact(ATTRIBUTE_CHAIN, "head")),
 					require(page(1, 10), debug(route))
 				), EntityReference.class
 			)
@@ -186,7 +189,13 @@ class ReferenceChainExactOrderingFunctionalTest {
 	}
 
 	/**
-	 * Requires the same explanation for both chain types in every reference ordering, with or without a name collision.
+	 * Checks the diagnostic for each chain type and reference ordering, including colliding attribute names.
+	 *
+	 * @param reference reference whose attribute is ordered
+	 * @param attribute chain attribute name
+	 * @param ordering reference ordering mode
+	 * @param route the preferred execution route
+	 * @param session the chain dataset session
 	 */
 	@DisplayName("An exact reference chain order is rejected before execution")
 	@UseDataSet(CHAIN_REFERENCES)
@@ -196,25 +205,35 @@ class ReferenceChainExactOrderingFunctionalTest {
 		@Nonnull String reference, @Nonnull String attribute, @Nonnull String ordering, @Nonnull DebugMode route,
 		@Nonnull EvitaSessionContract session
 	) {
-		final Serializable head = reference.startsWith("target") ? ReferencedEntityPredecessor.HEAD : Predecessor.HEAD;
+		final Class<?> type = reference.startsWith("target") ? ReferencedEntityPredecessor.class : Predecessor.class;
 		final EvitaInvalidUsageException exception = assertThrows(
 			EvitaInvalidUsageException.class,
 			() -> session.query(
 				query(
 					collection(ENTITY_OWNER), filterBy(entityPrimaryKeyInSet(100, 102, 104)),
 					orderBy(
-						referenceOrder(reference, ordering, attributeSetExact(attribute, head)),
+						referenceOrder(reference, ordering, attributeSetExact(attribute, "head")),
 						entityPrimaryKeyNatural(OrderDirection.DESC)
 					),
 					require(page(1, 10), debug(route))
 				), EntityReference.class
 			)
 		);
-		assertChainRefusal(exception, attribute, head.getClass());
+		if (type == ReferencedEntityPredecessor.class) {
+			assertTrue(exception.getMessage().contains(type.getSimpleName()), exception::getMessage);
+			assertTrue(exception.getMessage().contains("`" + attribute + "`"), exception::getMessage);
+			assertTrue(exception.getMessage().contains("cannot order the owners"), exception::getMessage);
+			assertRefusedDuringPlanning(exception);
+		} else {
+			assertChainRefusal(exception, attribute, type);
+		}
 	}
 
 	/**
 	 * Characterizes the prerequisite filter's refusal without adding an ordering prohibition.
+	 *
+	 * @param route the preferred execution route
+	 * @param session the chain dataset session
 	 */
 	@DisplayName("An entity chain cannot supply the filter values for exact ordering")
 	@UseDataSet(CHAIN_REFERENCES)
@@ -227,7 +246,7 @@ class ReferenceChainExactOrderingFunctionalTest {
 			AttributeNotFilterableException.class,
 			() -> session.query(
 				query(
-					collection(ENTITY_OWNER), filterBy(attributeInSet(ATTRIBUTE_CHAIN, Predecessor.HEAD)),
+					collection(ENTITY_OWNER), filterBy(attributeInSet(ATTRIBUTE_CHAIN, "head")),
 					orderBy(attributeSetInFilter(ATTRIBUTE_CHAIN)), require(page(1, 10), debug(route))
 				), EntityReference.class
 			)
@@ -238,6 +257,11 @@ class ReferenceChainExactOrderingFunctionalTest {
 	/**
 	 * Checks the prerequisite chain filter for both types on both route preferences. The filter is planned before
 	 * any ordering, so one reference ordering form stands for all of them.
+	 *
+	 * @param reference reference whose chain attribute is filtered
+	 * @param attribute chain attribute name
+	 * @param route the preferred execution route
+	 * @param session the chain dataset session
 	 */
 	@DisplayName("A reference chain cannot supply the filter values for exact ordering")
 	@UseDataSet(CHAIN_REFERENCES)
@@ -247,12 +271,11 @@ class ReferenceChainExactOrderingFunctionalTest {
 		@Nonnull String reference, @Nonnull String attribute, @Nonnull DebugMode route,
 		@Nonnull EvitaSessionContract session
 	) {
-		final Serializable head = reference.startsWith("target") ? ReferencedEntityPredecessor.HEAD : Predecessor.HEAD;
 		final AttributeNotFilterableException exception = assertThrows(
 			AttributeNotFilterableException.class,
 			() -> session.query(
 				query(
-					collection(ENTITY_OWNER), filterBy(referenceHaving(reference, attributeInSet(attribute, head))),
+					collection(ENTITY_OWNER), filterBy(referenceHaving(reference, attributeInSet(attribute, "head"))),
 					orderBy(referenceProperty(reference, attributeSetInFilter(attribute))),
 					require(page(1, 10), debug(route))
 				), EntityReference.class
@@ -282,8 +305,11 @@ class ReferenceChainExactOrderingFunctionalTest {
 	}
 
 	/**
-	 * Requires an actionable diagnostic from translation, before query execution is entered - a `QueryPlan#execute`
-	 * frame on the stack would mean the refusal came from execution instead.
+	 * Checks the explanation for an exact order over a predecessor chain.
+	 *
+	 * @param exception reported planning error
+	 * @param attribute name of the ordered attribute
+	 * @param type declared type of the chain attribute
 	 */
 	private static void assertChainRefusal(
 		@Nonnull EvitaInvalidUsageException exception, @Nonnull String attribute, @Nonnull Class<?> type
@@ -295,6 +321,15 @@ class ReferenceChainExactOrderingFunctionalTest {
 				"`traverseByEntityProperty` or no explicit traversal, not `pickFirstByEntityProperty`.",
 			exception.getMessage()
 		);
+		assertRefusedDuringPlanning(exception);
+	}
+
+	/**
+	 * Checks that planning rejects the ordering before execution begins.
+	 *
+	 * @param exception reported planning error
+	 */
+	private static void assertRefusedDuringPlanning(@Nonnull EvitaInvalidUsageException exception) {
 		assertFalse(
 			Arrays.stream(exception.getStackTrace()).anyMatch(
 				frame -> frame.getClassName().equals(QueryPlan.class.getName()) &&

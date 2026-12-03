@@ -43,6 +43,7 @@ import io.evitadb.api.exception.CatalogNotFoundException;
 import io.evitadb.api.exception.CatalogRequiresUpgradeException;
 import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.ReadOnlyException;
+import io.evitadb.api.exception.TransactionTimedOutException;
 import io.evitadb.api.observability.trace.TracingContext;
 import io.evitadb.api.observability.trace.TracingContextProvider;
 import io.evitadb.api.proxy.ProxyFactory;
@@ -80,6 +81,7 @@ import io.evitadb.core.cdc.SystemChangeObserver;
 import io.evitadb.core.engine.CatalogFolderContext;
 import io.evitadb.core.engine.CatalogFolderResolver;
 import io.evitadb.core.engine.ExpandedEngineState;
+import io.evitadb.core.engine.ExpandedEngineState.CatalogSwapOutcome;
 import io.evitadb.core.exception.CatalogCorruptedException;
 import io.evitadb.core.exception.CatalogInactiveException;
 import io.evitadb.core.exception.CatalogTransitioningException;
@@ -95,15 +97,15 @@ import io.evitadb.core.metric.event.system.EvitaStatisticsEvent;
 import io.evitadb.core.metric.event.system.RequestThreadPoolStatisticsEvent;
 import io.evitadb.core.metric.event.system.ScheduledExecutorStatisticsEvent;
 import io.evitadb.core.metric.event.system.TransactionThreadPoolStatisticsEvent;
-import io.evitadb.core.sequence.SequenceService;
-import io.evitadb.core.sequence.SequenceType;
 import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.core.session.EvitaSession;
 import io.evitadb.core.session.SessionRegistry;
 import io.evitadb.core.session.SuspendOperation;
 import io.evitadb.core.session.SuspensionInformation;
 import io.evitadb.core.session.task.SessionKiller;
+import io.evitadb.core.transaction.TransactionManager.CatalogPublicationSkippedException;
 import io.evitadb.core.transaction.engine.EngineMutationPrecondition;
+import io.evitadb.core.transaction.engine.EngineMutationProgressStatus;
 import io.evitadb.core.transaction.engine.EngineTransactionManager;
 import io.evitadb.core.transaction.engine.operators.DefaultUpgradeExecutor;
 import io.evitadb.exception.GenericEvitaInternalError;
@@ -116,7 +118,6 @@ import io.evitadb.spi.store.engine.EnginePersistenceService;
 import io.evitadb.spi.store.engine.EnginePersistenceServiceFactory;
 import io.evitadb.spi.store.engine.model.AdoptableCatalogFolder;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
-import io.evitadb.spi.store.engine.model.CatalogGenerationPeak;
 import io.evitadb.spi.store.engine.model.EngineState;
 import io.evitadb.spi.store.engine.model.CatalogInventoryDivergence;
 import io.evitadb.utils.ArrayUtils;
@@ -141,7 +142,6 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.ServiceLoader;
 import java.util.Set;
@@ -152,6 +152,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -275,43 +276,6 @@ public final class Evita implements EvitaContract {
 	 * Reference keeps the current state of the evitaDB engine instance.
 	 */
 	private final AtomicReference<ExpandedEngineState> engineState = new AtomicReference<>();
-	/**
-	 * Generation counters numbering the storage folders each catalog occupies over its lifetime, keyed by catalog
-	 * name under {@link SequenceType#CATALOG_GENERATION}.
-	 *
-	 * This is an engine-scoped instance, distinct from the per-catalog {@link SequenceService} that hands out
-	 * entity and index primary keys and dies with its catalog: a folder generation has to outlive the catalog
-	 * object that occupied it, because a folder left behind by a failed operation is exactly what the next
-	 * allocation must not collide with. Its counters burn a number per attempt rather than per success, and are
-	 * seeded at boot from the peaks the engine state carries.
-	 *
-	 * **A counter is never retired while the process runs**, so a generation this instance has handed out for
-	 * a name is never handed out for that name again. That is what lets a {@link CatalogFolderId} serve as the
-	 * identity of one *incarnation* of a catalog rather than merely of its name: the token embeds the generation,
-	 * so a catalog dropped and recreated under the same name is necessarily bound to a different token, and an
-	 * expectation recorded against the old one can no longer be satisfied by the new catalog. Retiring the
-	 * counters of names nothing refers to any more would cost exactly that guarantee - a recreated catalog would
-	 * restart at the first generation and reproduce a token a caller may still be holding an expectation against.
-	 *
-	 * **The retention this gives up is bounded by the set of catalog names, not by how often they churn.** Only
-	 * {@link SequenceType#CATALOG_GENERATION} is recorded here, so the map holds one `SequenceKey` and one
-	 * counter per *distinct* name the process has ever materialised - creating and dropping the same catalog a
-	 * million times adds one entry, not a million. The number of distinct catalog names a database uses is small
-	 * and does not grow with traffic, which is what makes keeping them the cheap side of this trade.
-	 *
-	 * **A name that is minted rather than chosen escapes that bound, and is given back explicitly.** A restore
-	 * unpacks into a scratch catalog whose name carries random hex and is fresh per invocation, so the set of
-	 * names the process has materialised grows by one on every restore and never stops - the reasoning above
-	 * holds for names a client chooses and for nothing else. Such a name is retired through
-	 * {@link #retireCatalogGenerationSequence(String)} when the operation that minted it ends; see that method
-	 * for why giving it back cannot cost the guarantee above.
-	 *
-	 * The guarantee is bounded by the process because it is the *counter* that carries it and the counter is
-	 * in-memory: across a restart the seeding above is all that keeps generations from repeating, and no
-	 * production path records a peak (see `seedCatalogGenerationSequences`). Everything that compares a folder
-	 * token to one captured earlier is therefore required to be work that cannot outlive the process.
-	 */
-	private final SequenceService catalogGenerationSequences = new SequenceService();
 	/**
 	 * List of futures that are used to load all catalogs in parallel during startup and when all are completed
 	 * the list is cleared.
@@ -499,7 +463,8 @@ public final class Evita implements EvitaContract {
 	 * `EvitaServer`) and any caller that needs real (asynchronous) thread pools pass
 	 * `directExecutor=false`; embedded callers that omit the flag get the {@link DevelopmentConstants#isTestRun()}
 	 * default, which collapses the request pool and scheduler into an immediate (synchronous) executor
-	 * during test runs to keep embedded execution deterministic.
+	 * during test runs to keep embedded execution deterministic. The folder allocator is seeded before
+	 * startup reconciliation can alter the catalog inventory.
 	 *
 	 * @param configuration                       evita configuration; never `null`
 	 * @param scheduleCatalogLoading              `true` schedules loading immediately; `false` defers it to
@@ -580,15 +545,12 @@ public final class Evita implements EvitaContract {
 		// Built only once the persistence service exists, because whole-folder operations are performed by the
 		// storage layer on the engine's behalf - the engine binds catalogs to opaque folder tokens and never
 		// joins one onto the storage root itself. See `CatalogFolderId` for the boundary rule.
+		final long folderGenerationSeed = enginePersistenceService.observedFolderGenerationPeak();
 		this.catalogFolderContext = new CatalogFolderContext(
 			catalogName -> this.engineState.get().boundFolderIdFor(catalogName),
 			enginePersistenceService,
 			configuration.storage().storageDirectory(),
-			// one number per allocation *attempt* - a name that could not be created is never redrawn, which is
-			// what stops a folder the filesystem refuses to clear from making the catalog unallocatable forever
-			catalogName -> this.catalogGenerationSequences
-				.getOrCreateSequence(catalogName, SequenceType.CATALOG_GENERATION, 0)
-				.incrementAndGet()
+			folderGenerationSeed
 		);
 
 		this.management = new EvitaManagement(this);
@@ -601,7 +563,6 @@ public final class Evita implements EvitaContract {
 		// instances attached and immediately superseded once the stubs exist - only the name-to-folder mapping is
 		// read in between.
 		this.engineState.set(ExpandedEngineState.create(engineState, Map.of()));
-		seedCatalogGenerationSequences(engineState);
 
 		final HashMap<String, CatalogContract> catalogs = CollectionUtils.createHashMap(
 			engineState.activeCatalogs().length + engineState.inactiveCatalogs().length
@@ -1149,10 +1110,13 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
-	 * Checks whether the current object has been fully initialized.
+	 * Reports whether all initial engine catalog load futures have completed.
 	 *
-	 * @return true if the initialization process is complete, false otherwise
+	 * @return true if all initial engine catalog load futures are done
+	 * @deprecated Reports only the initial engine load futures. Use {@link #waitUntilFullyInitialized()} to await them
+	 *             and the server readiness probe to check whether the instance is ready to serve requests.
 	 */
+	@Deprecated(since = "2026.3")
 	public boolean isFullyInitialized() {
 		return this.fullyInitialized.isDone();
 	}
@@ -1384,6 +1348,43 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
+	 * Returns a publisher of the progress of the engine mutation with the given progress id. Every engine mutation
+	 * is tracked automatically; its id is available as {@link Progress#progressId()} of the progress returned by the
+	 * `...WithProgress` methods. Each subscriber first receives the current state of the operation, then every further
+	 * change; a successful operation ends with a final item carrying the resulting versions followed by `onComplete`,
+	 * a failed one with `onError` ({@link io.evitadb.core.exception.EngineMutationFailedException}), an unknown or
+	 * expired id with `onError` ({@link io.evitadb.core.exception.EngineMutationProgressNotFoundException}). When the
+	 * engine shuts down, open subscriptions end with `onComplete` **without** a final item - a subscriber that saw no
+	 * finished item before `onComplete` must treat the outcome as unknown. The outcome of a finished operation is
+	 * retained only for a limited time - see
+	 * {@link io.evitadb.api.configuration.ServerOptions#engineMutationProgressRetentionInSeconds()} - and in memory
+	 * only.
+	 *
+	 * The method is server-side only and therefore not part of {@link EvitaContract}.
+	 *
+	 * @param progressId id of the operation
+	 * @return publisher of the progress of the operation
+	 */
+	@Nonnull
+	public Flow.Publisher<EngineMutationProgressStatus> subscribeToEngineMutationProgress(@Nonnull UUID progressId) {
+		return this.engineTransactionManager.subscribeToEngineMutationProgress(progressId);
+	}
+
+	/**
+	 * Returns the current status of an engine operation - running with its percentage, or its outcome once
+	 * finished - for clients that poll for it rather than subscribe via
+	 * {@link #subscribeToEngineMutationProgress(UUID)}. A finished outcome is available for the configured retention
+	 * and reading it does not extend it.
+	 *
+	 * @param progressId id of the operation, as returned by {@link Progress#progressId()}
+	 * @return the status, empty for an unknown or expired id
+	 */
+	@Nonnull
+	public Optional<EngineMutationProgressStatus> getEngineMutationProgressStatus(@Nonnull UUID progressId) {
+		return this.engineTransactionManager.getEngineMutationProgressStatus(progressId);
+	}
+
+	/**
 	 * Creates a new CatalogContract instance using the provided catalog schema and other dependencies.
 	 *
 	 * @param catalogSchema the schema definition for the catalog; must not be null
@@ -1606,70 +1607,6 @@ public final class Evita implements EvitaContract {
 			},
 			this.serviceExecutor
 		);
-	}
-
-	/**
-	 * Gives back the folder generation counter of a catalog name, so the name stops occupying an entry for the
-	 * rest of the process.
-	 *
-	 * **Only for a name nothing can still hold an expectation against.** Discarding a counter restarts it, so the
-	 * generations it already handed out become drawable again, and an `EngineMutationPrecondition` still carrying
-	 * one would then be satisfied by a catalog it was never issued against - the exact substitution these counters
-	 * exist to make impossible. The filesystem covers part of that on its own, because allocation burns a
-	 * generation whose directory it cannot create and draws the next, so a number is only genuinely redrawable
-	 * once its folder is gone. That is not something to lean on, and it is the wrong question anyway: what
-	 * licenses this call is that **no expectation against the name can be outstanding**, never what the storage
-	 * directory happens to look like.
-	 *
-	 * The restore's scratch name satisfies that by construction. It is minted per invocation and published to
-	 * nobody; the only expectation ever recorded against it is the restore's own, which the swap has consumed by
-	 * the time this is called, or which was never created because the restore failed earlier; and a second
-	 * restore that drew the same name would be refused by `CatalogFolderContext#allocateFolderFor`'s reservation
-	 * before it could record one. A name a *client* chose satisfies none of this - an operation may hold an
-	 * expectation against it for as long as a backup, an unpack and a load take, and nothing tracks that it
-	 * does - so **this must not be called for one**.
-	 *
-	 * @param catalogName name whose folder generation counter is to be discarded
-	 */
-	public void retireCatalogGenerationSequence(@Nonnull String catalogName) {
-		this.catalogGenerationSequences.removeSequences(catalogName);
-	}
-
-	/**
-	 * Fast-forwards the engine-scoped folder generation counters to the peaks the persisted state carries.
-	 *
-	 * Two terms are applied and they are complementary rather than redundant:
-	 *
-	 * - the **persisted peaks** carry a number that was handed out for a name which may be unusable yet
-	 *   invisible to a scan — `Files.exists` reports an `AccessDeniedException` as absence, so such a name
-	 *   would be drawn again after every restart;
-	 * - the **disk scan** observes a folder an operation created before dying without persisting anything, which
-	 *   no peak knows about.
-	 *
-	 * Neither subsumes the other, so the counter is fast-forwarded past both.
-	 *
-	 * **Nothing writes the peaks yet.** No production path records a `CatalogGenerationPeak`, so the peak set
-	 * is empty on every installation and only the disk scan is live today. The scan covers the ordinary case; the
-	 * gap it leaves is exactly the case described above — a generation burned against a name the filesystem then
-	 * refuses to report — which is redrawn after a restart. Recording the peak belongs in the engine-state commit
-	 * of whichever operation drew the number.
-	 *
-	 * @param engineState persisted snapshot whose generation peaks are to be applied
-	 */
-	private void seedCatalogGenerationSequences(@Nonnull EngineState<LogRecordReference> engineState) {
-		// `getOrCreateSequence` only ever fast-forwards, so seeding is idempotent and can never walk a counter
-		// back onto a number it has already handed out - which also makes the order of the two terms irrelevant.
-		for (final CatalogGenerationPeak peak : engineState.generationPeaks()) {
-			this.catalogGenerationSequences.getOrCreateSequence(
-				peak.catalogName(), SequenceType.CATALOG_GENERATION, peak.peak()
-			);
-		}
-		for (final Entry<String, Integer> observed :
-			this.catalogFolderContext.getFolderOperations().observedFolderGenerationPeaks().entrySet()) {
-			this.catalogGenerationSequences.getOrCreateSequence(
-				observed.getKey(), SequenceType.CATALOG_GENERATION, observed.getValue()
-			);
-		}
 	}
 
 	/**
@@ -1953,36 +1890,34 @@ public final class Evita implements EvitaContract {
 	}
 
 	/**
-	 * Replaces current catalog reference with updated one.
+	 * Publishes a finalized snapshot through the engine's live catalog binding and notifies the transaction
+	 * manager once the binding serves that snapshot. Emits host schema CDC when the swap advanced the schema.
 	 *
-	 * Delegates the swap (and the prior-vs-new schema-version comparison) to
-	 * {@link ExpandedEngineState#replaceCatalogReference(Catalog)}, which performs both atomically
-	 * and reports back whether the catalog schema version advanced. Emits a
-	 * {@link HostSystemEvent.CatalogSchemaUpdated} on the system CDC stream when it did, so HOST-area
-	 * subscribers (GraphQL / REST schema-refresh observers) coalesce a single refresh per real
-	 * schema bump instead of per-commit. Pure data-only commits emit nothing.
-	 *
-	 * Note: state-transition emits ({@link HostSystemEvent.CatalogInstalledIntoLiveView}) are NOT
-	 * issued here. This method is reached only via the commit pipeline (`TransactionManager#propagateCatalogSnapshot`),
-	 * where prior+new are always real `Catalog` instances of the same state. State transitions
-	 * (WARMING_UP→ALIVE, INACTIVE/MISSING/CORRUPTED settlements) flow through the matching
-	 * mutation-operator completion-phase callbacks which call `notifyCatalogStateSettled` directly.
+	 * @param catalog the finalized catalog snapshot
+	 * @throws CatalogPublicationSkippedException if the engine no longer serves the catalog incarnation
+	 * @throws TransactionTimedOutException if the current engine state still serves an older version
 	 */
 	private void replaceCatalogReference(@Nonnull Catalog catalog) {
-		notNull(catalog, "Sanity check.");
-
 		final ExpandedEngineState snapshot = this.engineState.get();
-		if (snapshot == null) {
-			// engine is shutting down — host events are best-effort on shutdown
-			return;
+		final CatalogSwapOutcome outcome = snapshot == null ?
+			CatalogSwapOutcome.SKIPPED : snapshot.replaceCatalogReference(catalog);
+		if (outcome == CatalogSwapOutcome.SKIPPED) {
+			throw new CatalogPublicationSkippedException(catalog.getName());
+		}
+		final ExpandedEngineState servingState = this.engineState.get();
+		if (servingState == null ||
+			!(servingState.getCatalog(catalog.getName()).orElse(null) instanceof Catalog servingCatalog) ||
+			!servingCatalog.getCatalogId().equals(catalog.getCatalogId())) {
+			throw new CatalogPublicationSkippedException(catalog.getName());
 		}
 
-		final boolean schemaAdvanced = snapshot.replaceCatalogReference(catalog);
-
-		// notify callback that it's now a live snapshot
-		catalog.notifyCatalogPresentInLiveView();
-
-		if (schemaAdvanced) {
+		if (servingCatalog.getVersion() < catalog.getVersion()) {
+			throw new TransactionTimedOutException(
+				"The engine still serves an older version of `" + catalog.getName() + "`."
+			);
+		}
+		servingCatalog.notifyCatalogPresentInLiveView();
+		if (outcome == CatalogSwapOutcome.INSTALLED_SCHEMA_ADVANCED) {
 			notifyCatalogSchemaUpdated(catalog.getName(), catalog.getSchema().version());
 		}
 	}

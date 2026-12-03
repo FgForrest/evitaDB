@@ -168,7 +168,8 @@ rather than its signature, and what changing an existing one costs: `.claude/rul
 ## Documentation
 
 User-facing docs live under `documentation/user/`. English is the only hand-written source; the
-Czech mirror is machine-translated, never hand-edited — see `.claude/rules/documentation.md`.
+Czech mirror is machine-translated, never hand-edited. Document the feature, not every edge case the code guards
+against: what the API refuses and rare corner cases stay out — see `.claude/rules/documentation.md`.
 
 ## Java Code Style
 

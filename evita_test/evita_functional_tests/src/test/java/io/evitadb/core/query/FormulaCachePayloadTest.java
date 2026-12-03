@@ -25,11 +25,11 @@ package io.evitadb.core.query;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.query.QueryConstraints;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.require.FacetStatisticsDepth;
 import io.evitadb.api.query.require.EmptyHierarchicalEntityBehaviour;
 import io.evitadb.api.query.require.StatisticsType;
-import io.evitadb.api.query.require.QueryTelemetryContent;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponse;
@@ -92,7 +92,7 @@ class FormulaCachePayloadTest extends FormulaCacheScenarioSupport {
 		start(0);
 		populate("payload", true);
 		final Query first = query(and(prices(), attributeGreaterThan("amount", 10)), priceNatural(),
-			queryTelemetry(QueryTelemetryContent.PLAN));
+			queryTelemetry(QueryConstraints.plan()));
 		final Query second = switch (position) {
 			case "top" -> first;
 			case "middle" -> query(and(prices(), attributeLessThan("amount", 80)), priceNatural());

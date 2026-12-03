@@ -37,6 +37,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Supplier;
 
 import static java.util.Optional.ofNullable;
@@ -53,33 +54,48 @@ import static java.util.Optional.ofNullable;
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2023
  */
 public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
-	private static final String CLIENT_ID_HEADER = "clientId";
+	/**
+	 * Metadata key the Java driver sends its client ID in.
+	 */
+	private static final Metadata.Key<String> DRIVER_CLIENT_ID_HEADER =
+		Metadata.Key.of("clientId", Metadata.ASCII_STRING_MARSHALLER);
 
 	/**
-	 * Keys of the headers the client context is read from. Initialized with no header names - a context nobody has
-	 * configured reads none - and replaced wholesale once {@link #configureHeaders(HeaderOptions)} runs.
+	 * Configured client metadata keys. A context created without header options, such as the
+	 * {@link java.util.ServiceLoader} prototype, uses {@link ClientHeaderKeys#NONE}.
 	 *
-	 * Declared `volatile` because the thread that builds the server writes it while gRPC request threads read it;
-	 * without the happens-before edge an early request could observe the empty initial value and publish no client
-	 * URI or labels at all.
+	 * Never replaced: {@link #withHeaders(HeaderOptions)} creates a new context instead, so request threads read the
+	 * keys without any synchronization.
 	 */
-	private volatile ClientHeaderKeys headerKeys = ClientHeaderKeys.NONE;
+	private final ClientHeaderKeys headerKeys;
 
 	private final TracingContext tracingContext;
 
 	/**
-	 * No-arg constructor required by {@link java.util.ServiceLoader}.
-	 * Loads the {@link TracingContext} via {@link TracingContextProvider}.
+	 * Creates the prototype for {@link java.util.ServiceLoader} using the registered tracing context.
 	 */
 	public GrpcTracingContext() {
-		this.tracingContext = TracingContextProvider.getContext();
+		this(TracingContextProvider.getContext());
 	}
 
 	/**
-	 * Constructor accepting an explicit {@link TracingContext} — useful for testing.
+	 * Creates a context with empty header keys and the supplied tracing context.
+	 *
+	 * @param tracingContext the underlying tracing context
 	 */
 	GrpcTracingContext(@Nonnull TracingContext tracingContext) {
+		this(tracingContext, ClientHeaderKeys.NONE);
+	}
+
+	/**
+	 * Creates a context with the supplied tracing context and resolved metadata keys.
+	 *
+	 * @param tracingContext the underlying tracing context
+	 * @param headerKeys     the metadata keys to read
+	 */
+	private GrpcTracingContext(@Nonnull TracingContext tracingContext, @Nonnull ClientHeaderKeys headerKeys) {
 		this.tracingContext = tracingContext;
+		this.headerKeys = headerKeys;
 	}
 
 	@Nonnull
@@ -89,18 +105,21 @@ public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
 	}
 
 	/**
-	 * {@inheritDoc}
+	 * Creates a gRPC tracing context that reads the client ID, IP address, URI and labels from the configured
+	 * headers. Their names are resolved into gRPC metadata keys during setup.
 	 *
-	 * The configured names are resolved into gRPC metadata keys here, once, rather than on every call. Resolving a
-	 * key validates the name, and the names come from free-form operator configuration - so a name gRPC cannot
-	 * represent has to fail while the server is being built, naming the offending header, instead of failing every
-	 * request that arrives afterwards.
+	 * Resolving a key validates the name, and the names come from free-form operator configuration - so a name gRPC
+	 * cannot represent has to fail while the server is being built, naming the offending header, instead of failing
+	 * every request that arrives afterwards.
 	 *
+	 * @param headerOptions the configured header names to resolve
+	 * @return a new configured gRPC tracing context; this context is left unchanged
 	 * @throws IllegalArgumentException when a configured header name is not a valid gRPC metadata key
 	 */
+	@Nonnull
 	@Override
-	public void configureHeaders(@Nonnull HeaderOptions headerOptions) {
-		this.headerKeys = ClientHeaderKeys.from(headerOptions);
+	public GrpcTracingContext withHeaders(@Nonnull HeaderOptions headerOptions) {
+		return new GrpcTracingContext(this.tracingContext, ClientHeaderKeys.from(headerOptions));
 	}
 
 	@Override
@@ -167,26 +186,25 @@ public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
 	 * byte array - grpc-java documents its keys as meant to be built once and reused, and holding them here is what
 	 * keeps that work off a path that runs on every call.
 	 *
+	 * @param clientId     keys of the headers carrying the caller's client ID
 	 * @param forwardedFor keys of the headers carrying the caller's IP address
 	 * @param forwardedUri keys of the headers carrying the URI the caller addressed
 	 * @param label        keys of the headers carrying client labels
 	 */
 	private record ClientHeaderKeys(
+		@Nonnull List<Metadata.Key<String>> clientId,
 		@Nonnull List<Metadata.Key<String>> forwardedFor,
 		@Nonnull List<Metadata.Key<String>> forwardedUri,
 		@Nonnull List<Metadata.Key<String>> label
 	) {
 
 		/**
-		 * The keys of a context that has not been configured yet - no client header is read at all.
+		 * Empty configured keys for a context created without header options. The driver client ID key still applies.
 		 */
-		static final ClientHeaderKeys NONE = new ClientHeaderKeys(List.of(), List.of(), List.of());
+		static final ClientHeaderKeys NONE = new ClientHeaderKeys(List.of(), List.of(), List.of(), List.of());
 
 		/**
 		 * Resolves every header name the operator configured into a gRPC metadata key.
-		 *
-		 * Nothing is assigned until all three groups resolve, so a configuration carrying an unusable name leaves
-		 * the context exactly as it was rather than half-applied.
 		 *
 		 * @param headerOptions the configured header names
 		 * @return the resolved keys
@@ -195,6 +213,7 @@ public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
 		@Nonnull
 		static ClientHeaderKeys from(@Nonnull HeaderOptions headerOptions) {
 			return new ClientHeaderKeys(
+				resolve(headerOptions.clientId()),
 				resolve(headerOptions.forwardedFor()),
 				resolve(headerOptions.forwardedUri()),
 				resolve(headerOptions.label())
@@ -214,7 +233,9 @@ public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
 			for (int i = 0; i < headerNames.size(); i++) {
 				final String headerName = headerNames.get(i);
 				try {
-					keys.add(Metadata.Key.of(headerName, Metadata.ASCII_STRING_MARSHALLER));
+					// gRPC lower-cases the name on the wire but checks the binary `-bin` suffix on the given spelling,
+					// so validate the wire name - `X-Id-BIN` would otherwise pass and then be read as binary
+					keys.add(Metadata.Key.of(headerName.toLowerCase(Locale.ROOT), Metadata.ASCII_STRING_MARSHALLER));
 				} catch (IllegalArgumentException ex) {
 					throw new IllegalArgumentException(
 						"Configured header name `" + headerName + "` cannot be used by the gRPC API: "
@@ -238,19 +259,18 @@ public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
 	 */
 	@Nonnull
 	private ClientMetadata extractClientMetadata(@Nonnull Metadata metadata) {
-		final ClientHeaderKeys keys = this.headerKeys;
 		return new ClientMetadata(
-			firstHeaderValue(metadata, keys.forwardedFor()),
-			firstHeaderValue(metadata, keys.forwardedUri()),
-			extractLabels(metadata, keys.label())
+			firstHeaderValue(metadata, this.headerKeys.forwardedFor()),
+			firstHeaderValue(metadata, this.headerKeys.forwardedUri()),
+			extractLabels(metadata, this.headerKeys.label())
 		);
 	}
 
 	/**
 	 * Returns the value of the first of the given headers the call actually carries.
 	 *
-	 * A repeated header answers with its last value - that is what the single-valued getter does, here and on the
-	 * JSON side, and it is deliberately different from how labels below are read.
+	 * A repeated header answers with its last value - that is what the gRPC single-valued getter does, and it is
+	 * deliberately different from how labels below are read.
 	 *
 	 * @param metadata the gRPC call metadata to read from
 	 * @param keys     the keys to try, in the configured order
@@ -265,6 +285,23 @@ public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Returns the client ID the call sends: the value of the first configured client ID header present, otherwise
+	 * the value of the {@link #DRIVER_CLIENT_ID_HEADER} key.
+	 *
+	 * The driver key is a fallback rather than one more configured name because every released Java driver sends its
+	 * client ID there and nowhere else, while the default configuration names only `X-EvitaDB-ClientID` - reading
+	 * the configured names alone would lose the client ID of every existing driver.
+	 *
+	 * @param metadata the gRPC call metadata to read from
+	 * @return the client ID the call sends, or null when it sends none
+	 */
+	@Nullable
+	private String firstClientIdHeader(@Nonnull Metadata metadata) {
+		final String configured = firstHeaderValue(metadata, this.headerKeys.clientId());
+		return configured != null ? configured : metadata.get(DRIVER_CLIENT_ID_HEADER);
 	}
 
 	/**
@@ -302,8 +339,13 @@ public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
 	}
 
 	/**
-	 * Method for extracting information from the context received via OpenTelemetry's Context Propagation mechanism. Besides
-	 * the extracted traceId, the clientId is also extracted and injected into the received context.
+	 * Extracts the propagated OpenTelemetry context and adds the client ID the call sends, as read by
+	 * {@link #firstClientIdHeader(Metadata)}. A call that sends none still gets a client ID - the default one
+	 * {@link ExternalApiTracingContext#convertClientId(String, String)} substitutes.
+	 *
+	 * @param protocolName the protocol name used in the internal client ID
+	 * @param metadata     the gRPC call metadata
+	 * @return the propagated context with the converted client ID, the default one when the call sends none
 	 */
 	@Nonnull
 	private Context extractContextFromHeaders(@Nonnull String protocolName, @Nonnull Metadata metadata) {
@@ -311,7 +353,7 @@ public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
 			.getPropagators()
 			.getTextMapPropagator()
 			.extract(Context.current(), metadata, CONTEXT_GETTER);
-		final String clientId = convertClientId(protocolName, CONTEXT_GETTER.get(metadata, CLIENT_ID_HEADER));
+		final String clientId = convertClientId(protocolName, firstClientIdHeader(metadata));
 		return context.with(OpenTelemetryTracerSetup.CONTEXT_KEY, clientId);
 	}
 

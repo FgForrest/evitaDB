@@ -28,6 +28,7 @@ import io.evitadb.api.exception.AttributeAlreadyPresentInCatalogSchemaException;
 import io.evitadb.api.exception.AttributeAlreadyPresentInEntitySchemaException;
 import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
+import io.evitadb.api.exception.SortableAttributeCompoundSchemaException;
 import io.evitadb.api.exception.ReferenceAlreadyPresentInEntitySchemaException;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
@@ -435,6 +436,13 @@ public final class InternalEntitySchemaBuilder implements EntitySchemaBuilder, I
 		return withAssociatedData(dataName, ofType, null);
 	}
 
+	/**
+	 * Refuses a definition whose name, in any naming convention, is held by other associated data of the entity,
+	 * and a type change of associated data the entity already declares.
+	 *
+	 * @throws AssociatedDataAlreadyPresentInEntitySchemaException when a naming variant conflicts
+	 * @throws InvalidMutationException when the existing associated data has a different type
+	 */
 	@Nonnull
 	@Override
 	public EntitySchemaBuilder withAssociatedData(
@@ -465,23 +473,13 @@ public final class InternalEntitySchemaBuilder implements EntitySchemaBuilder, I
 
 		if (existingAssociatedData.map(it -> !it.equals(associatedDataSchema)).orElse(true)) {
 			ClassifierUtils.validateClassifierFormat(ClassifierType.ASSOCIATED_DATA, dataName);
-			// check the names in all naming conventions are unique in the entity schema
-			getAssociatedData()
-				.values()
-				.stream()
-				.filter(it -> !Objects.equals(it.getName(), associatedDataSchema.getName()))
-				.flatMap(it -> it.getNameVariants()
-					.entrySet()
-					.stream()
-					.filter(nameVariant -> nameVariant.getValue().equals(associatedDataSchema.getNameVariant(nameVariant.getKey())))
-					.map(nameVariant -> new AssociatedDataNamingConventionConflict(it, nameVariant.getKey(), nameVariant.getValue()))
+			InternalSchemaBuilderHelper.checkNamesAreUniqueInAllNamingConventions(
+				getAssociatedData().values().stream().filter(it -> !it.getName().equals(dataName)),
+				associatedDataSchema,
+				(it, variant) -> new AssociatedDataAlreadyPresentInEntitySchemaException(
+					it, associatedDataSchema, variant.getKey(), variant.getValue()
 				)
-				.forEach(conflict -> {
-					throw new AssociatedDataAlreadyPresentInEntitySchemaException(
-						conflict.conflictingSchema(), associatedDataSchema,
-						conflict.convention(), conflict.conflictingName()
-					);
-				});
+			);
 			this.updatedSchemaDirty = updateMutationImpact(
 				this.updatedSchemaDirty,
 				addMutations(
@@ -831,6 +829,17 @@ public final class InternalEntitySchemaBuilder implements EntitySchemaBuilder, I
 		);
 	}
 
+	/**
+	 * Declares a sortable compound and checks comparability when it introduces a new element list.
+	 *
+	 * @param name the compound name
+	 * @param attributeElements the ordered compound elements
+	 * @param whichIs optional compound configuration
+	 * @return this builder
+	 * @throws AttributeAlreadyPresentInEntitySchemaException when an existing compound has different elements
+	 * @throws SortableAttributeCompoundSchemaException when the compound definition fails validation
+	 * @throws InvalidSchemaMutationException when a compound element is an array
+	 */
 	@Nonnull
 	@Override
 	public EntitySchemaBuilder withSortableAttributeCompound(
@@ -867,7 +876,7 @@ public final class InternalEntitySchemaBuilder implements EntitySchemaBuilder, I
 		final SortableAttributeCompoundSchemaContract compoundSchema = schemaBuilder.toInstance();
 		validateSortableAttributeCompound(
 			name, compoundSchema, this.getAttributes(),
-			this.getSortableAttributeCompounds().values()
+			this.getSortableAttributeCompounds().values(), existingCompound.isEmpty()
 		);
 
 		this.updatedSchemaDirty = updateMutationImpact(
@@ -1145,27 +1154,6 @@ public final class InternalEntitySchemaBuilder implements EntitySchemaBuilder, I
 		} else {
 			return false;
 		}
-	}
-
-	/**
-	 * DTO for passing the identified conflict in attribute names for certain naming convention.
-	 */
-	record AttributeNamingConventionConflict(
-		@Nullable AttributeSchemaContract conflictingAttributeSchema,
-		@Nullable SortableAttributeCompoundSchemaContract conflictingCompoundSchema,
-		@Nonnull NamingConvention convention,
-		@Nonnull String conflictingName
-	) {
-	}
-
-	/**
-	 * DTO for passing the identified conflict in associated data names for certain naming convention.
-	 */
-	record AssociatedDataNamingConventionConflict(
-		@Nonnull AssociatedDataSchemaContract conflictingSchema,
-		@Nonnull NamingConvention convention,
-		@Nonnull String conflictingName
-	) {
 	}
 
 	/**

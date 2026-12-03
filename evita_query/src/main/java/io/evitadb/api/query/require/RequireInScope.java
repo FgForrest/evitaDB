@@ -39,10 +39,17 @@ import java.io.Serial;
 import java.io.Serializable;
 
 /**
- * The `inScope` require container restricts a set of {@link RequireConstraint} children so that they are applied
- * only when the query is processing entities in a specific {@link Scope} (either {@link Scope#LIVE} or
- * {@link Scope#ARCHIVED}). Its filter-side counterpart is
- * {@link io.evitadb.api.query.filter.FilterInScope}.
+ * The `inScope` require container evaluates the extra results it wraps in the named {@link Scope}: from the indexes
+ * of that scope and the entities the query matches there, each extra result by its own counting rules. Histograms
+ * follow the
+ * [baseline rules](https://evitadb.io/documentation/query/filtering/behavioral#how-userfilter-shapes-predictions).
+ * An unwrapped histogram covers all scopes the query searches. The price histogram, each attribute histogram, and
+ * each named histogram of a reference can be requested for one scope set per query. Requests for the same histogram
+ * with different scope sets are rejected.
+ *
+ * The main {@link EntityFetch} fetches content for every returned entity, and its content is checked in the scopes
+ * it is fetched in. These are all scopes searched by the query unless a reference filter selects the scopes of
+ * the referenced entities. The filter-side counterpart is {@link io.evitadb.api.query.filter.FilterInScope}.
  *
  * ## Purpose and design intent
  *
@@ -52,11 +59,11 @@ import java.io.Serializable;
  * searches across multiple scopes via `scope(LIVE, ARCHIVED)`, applying a requirement that is unsupported in the
  * archived scope would ordinarily cause a query execution failure.
  *
- * `inScope` solves this by scoping each requirement to only the scope(s) where it is valid:
+ * Use `inScope` to plan such an extra result in the scope with the required indexes.
  *
  * ```evitaql
  * filterBy(
- *    entityScope(LIVE, ARCHIVED)
+ *    scope(LIVE, ARCHIVED)
  * ),
  * require(
  *    inScope(LIVE, facetSummary())
@@ -68,7 +75,7 @@ import java.io.Serializable;
  *
  * ## Constraints
  *
- * - The `scope` argument is mandatory and must not be `null`.
+ * - The mandatory `scope` argument must name one of the scopes requested by the query.
  * - At least one child {@link RequireConstraint} must be provided; an empty `inScope` is rejected at construction.
  * - Additional children of different constraint types are not accepted — all children must be
  *   `RequireConstraint` instances.
@@ -89,11 +96,12 @@ import java.io.Serializable;
  *
  * ```evitaql
  * require(
- *    inScope(ARCHIVED, entityFetch(attributeContentAll()))
+ *    entityFetch(attributeContentAll()),
+ *    inScope(LIVE, priceHistogram(5))
  * )
  * ```
  *
- * [Visit detailed user documentation](https://evitadb.io/documentation/query/require/behavioral#in-scope)
+ * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/behavioral#in-scope)
  *
  * @see Scope
  * @see io.evitadb.api.query.filter.FilterInScope
@@ -101,8 +109,9 @@ import java.io.Serializable;
  */
 @ConstraintDefinition(
 	name = "inScope",
-	shortDescription = "The constraint limits enclosed require constraints to apply only when processing entities in a specific scope (LIVE or ARCHIVED).",
-	userDocsLink = "/documentation/query/require/behavioral#in-scope"
+	shortDescription = "Evaluates the wrapped extra results in the named scope, from its indexes and the entities " +
+		"the query matches there. Each histogram can be requested for one scope set per query.",
+	userDocsLink = "/documentation/query/requirements/behavioral#in-scope"
 )
 public class RequireInScope extends AbstractRequireConstraintContainer
 	implements GenericConstraint<RequireConstraint>, InScopeContainer<RequireConstraint> {

@@ -197,7 +197,7 @@ class FormulaCacheSupervisorTest implements EvitaTestSupport {
 	@Nonnull
 	private static PriceHistogramComputer emptyPriceHistogram() {
 		return new PriceHistogramComputer(2, HistogramBehavior.STANDARD, 0, QueryPriceMode.WITH_TAX,
-			EmptyFormula.INSTANCE, EmptyFormula.INSTANCE, null);
+			EmptyFormula.INSTANCE, EmptyFormula.INSTANCE);
 	}
 
 	/** Binds and initializes one tree under an ordinary execution context. */
@@ -251,7 +251,7 @@ class FormulaCacheSupervisorTest implements EvitaTestSupport {
 		context.analyse(formula);
 		formula.initialize(execution);
 		final PriceHistogramComputer computer = new PriceHistogramComputer(
-			2, HistogramBehavior.STANDARD, 2, QueryPriceMode.WITH_TAX, formula, formula, null);
+			2, HistogramBehavior.STANDARD, 2, QueryPriceMode.WITH_TAX, formula, formula);
 		computer.initialize(execution);
 		assertNotSame(CacheableHistogramContract.EMPTY, execution.analyse(computer).compute());
 	}

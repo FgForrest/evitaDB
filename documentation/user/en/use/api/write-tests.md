@@ -68,8 +68,8 @@ Let's first take a look at what a commonly written automated test that uses data
 </SourceCodeTabs>
 
 That's quite a lot of work. Therefore, we provide better support for evitaDB server initialization using
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/extension/DbInstanceParameterResolver.java</SourceClass>,
-which can be integrated into your test via JUnit 5 annotation `@ExtendWith(DbInstanceParameterResolver.class)`:
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>,
+which can be integrated into your test via JUnit 5 annotation `@ExtendWith(EvitaParameterResolver.class)`:
 
 <SourceCodeTabs local>
 [Alternative test example](/documentation/user/en/use/api/example/test-with-empty-dataset-alternative.java)
@@ -78,8 +78,8 @@ which can be integrated into your test via JUnit 5 annotation `@ExtendWith(DbIns
 This example class will create *an anonymous instance* of an empty embedded evitaDB server and destroy it immediately
 after the test has finished. If you want to name the evitaDB server instance and use it in multiple tests (and possibly
 with some initial data fixture), you need to define a new initialization function in your test and use two new
-annotations <SourceClass>evita_test_support/src/main/java/io/evitadb/test/annotation/DataSet.java</SourceClass>
-and <SourceClass>evita_test_support/src/main/java/io/evitadb/test/annotation/UseDataSet.java</SourceClass>:
+annotations <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/annotation/DataSet.java</SourceClass>
+and <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/annotation/UseDataSet.java</SourceClass>:
 
 <SourceCodeTabs local>
 [Named and filled dataset test example](/documentation/user/en/use/api/example/test-with-prefilled-dataset.java)
@@ -87,7 +87,7 @@ and <SourceClass>evita_test_support/src/main/java/io/evitadb/test/annotation/Use
 
 As you can see in the example, the `setUpData` method declares that it will initialize a data set named
 `dataSetWithAFewData`, creates a new collection `Brand` with a single entity containing the attribute `name` with
-the value `Siemens`. The <SourceClass>evita_test_support/src/main/java/io/evitadb/test/extension/DbInstanceParameterResolver.java</SourceClass>
+the value `Siemens`. The <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
 automatically <Term name="autowiring">autowires</Term> a
 <SourceClass>evita_api/src/main/java/io/evitadb/api/EvitaSessionContract.java</SourceClass>
 object that allows communication with the evitaDB instance (see [reference](#annotations-reference) for more options
@@ -95,7 +95,7 @@ of the `@DataSet` annotation).
 
 In addition, there is a test method `exampleTestCaseWithAssertions`, which declares that it uses the dataset named
 `dataSetWithAFewData` by using the `@UseDataSet` annotation. The same
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/extension/DbInstanceParameterResolver.java</SourceClass>
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
 automatically <Term name="autowiring">autowires</Term> a reference to another evitaDB session object which is used in
 the test method implementation to query and assert the results of the data in the database.
 
@@ -118,7 +118,7 @@ with the embedded evitaDB server via direct method calls, it uses
 which communicates with the same embedded evitaDB server via gRPC protocol using HTTP/2 and local network. The server
 opens a free port, generates self-signed <Term location="/documentation/user/en/operate/tls.md">certificate authority</Term>
 certificate. The
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/extension/DbInstanceParameterResolver.java</SourceClass>
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
 creates a
 <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/EvitaClient.java</SourceClass>
 instance that is properly configured to communicate with this gRPC API, the client downloads the self-signed
@@ -143,12 +143,12 @@ exposed GraphQL API,
 which communicates with the same embedded evitaDB server via GraphQL protocol using HTTP and local network. The server
 opens a free port and generates self-signed <Term location="/documentation/user/en/operate/tls.md">certificate authority</Term>
 certificate. The
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/extension/DbInstanceParameterResolver.java</SourceClass>
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
 creates a
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/tester/GraphQLTester.java</SourceClass>
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/GraphQLTester.java</SourceClass>
 instance that is properly configured to communicate with this GraphQL API, and
 communicates with the *embedded evitaDB* over the wire.
-The <SourceClass>evita_test_support/src/main/java/io/evitadb/test/tester/GraphQLTester.java</SourceClass> is essentially
+The <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/GraphQLTester.java</SourceClass> is essentially
 just a wrapper around the [REST-assured](https://rest-assured.io/) library to provide a pre-configured tester with request
 builder specific to our GraphQL API. However, after the `.executeAndThen()` method is called, the request is sent,
 and you can use assertion methods provided directly by the [REST-assured](https://github.com/rest-assured/rest-assured/wiki/Usage#verifying-response-data) library.
@@ -170,12 +170,12 @@ exposed REST API,
 which communicates with the same embedded evitaDB server via REST protocol using HTTP and local network. The server
 opens a free port and generates self-signed <Term location="/documentation/user/en/operate/tls.md">certificate authority</Term>
 certificate. The
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/extension/DbInstanceParameterResolver.java</SourceClass>
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/EvitaParameterResolver.java</SourceClass>
 creates a
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/tester/RestTester.java</SourceClass>
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/RestTester.java</SourceClass>
 instance that is properly configured to communicate with this REST API, and
 communicates with the *embedded evitaDB* over the wire.
-The <SourceClass>evita_test_support/src/main/java/io/evitadb/test/tester/RestTester.java</SourceClass> is essentially
+The <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/RestTester.java</SourceClass> is essentially
 just a wrapper around the [REST-assured](https://rest-assured.io/) library to provide a pre-configured tester with request
 builder specific to our REST API. However, after the `.executeAndThen()` method is called, the request is sent,
 and you can use assertion methods provided directly by the [REST-assured](https://github.com/rest-assured/rest-assured/wiki/Usage#verifying-response-data) library.
@@ -195,15 +195,15 @@ tests along with other evitaDB related objects. Let's have a look at the followi
 </SourceCodeTabs>
 
 In the initial method we return a special
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass>. It is
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass>. It is
 a wrapper around a [Map](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html) that carries
 the shared object *name* and the *value*. All such objects that are returned in a
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass> will be
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass> will be
 available for <Term>autowiring</Term> in the input arguments of a test method. The arguments are <Term
 name="autowiring">autowired</Term> primarily by their name (and matching type), secondarily by type compatibility.
 If you only need to propagate a single shared object, it can be returned directly as the return value of the
 initialization method without wrapping it in a
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass>.
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/extension/DataCarrier.java</SourceClass>.
 
 You can see that in the test method, we accept `SealedEntity brand` and `String expectedBrandName` arguments that
 exactly match the named values provided in a data carrier of the initialization method.
@@ -215,10 +215,10 @@ each other. This fact allows you to run your integration tests in parallel. You 
 our blog post [about blazing fast integration tests](../../../../blog/en/04-blazing-fast-integration-tests.md).
 
 Each dataset is stored in a directory with randomized name in the OS temporary folder. When the dataset opens a web API,
-the opened ports are consulted with <SourceClass>evita_test_support/src/main/java/io/evitadb/test/PortManager.java</SourceClass>.
+the opened ports are consulted with <SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/PortManager.java</SourceClass>.
 It provides the evitaDB web server with information about free ports that can be used for web APIs of the dataset.
 When the dataset is destroyed the ports are closed and returned back to
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/PortManager.java</SourceClass>.
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/PortManager.java</SourceClass>.
 
 All datasets are switched to read-only mode after they are initially populated, so that the data cannot be
 inadvertently modified in the test implementations and cause problems in different tests running at the same time,
@@ -346,7 +346,7 @@ with the server over the network even if the server is running locally as an emb
 <LS to="g">
 
 Besides the standard [autowired arguments](#annotations-reference) you can also inject
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/tester/GraphQLTester.java</SourceClass>
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/GraphQLTester.java</SourceClass>
 to any of the defined arguments. The tester will open a GraphQL connection to the web API of
 <SourceClass>evita_server/src/main/java/io/evitadb/server/EvitaServer.java</SourceClass> and you can start communicating
 with the server over the network even if the server is running locally as an embedded database.
@@ -356,7 +356,7 @@ with the server over the network even if the server is running locally as an emb
 <LS to="r">
 
 Besides the standard [autowired arguments](#annotations-reference) you can also inject
-<SourceClass>evita_test_support/src/main/java/io/evitadb/test/tester/RestTester.java</SourceClass>
+<SourceClass>evita_test/evita_test_support/src/main/java/io/evitadb/test/tester/RestTester.java</SourceClass>
 to any of the defined arguments. The tester will open a REST connection to the web API of
 <SourceClass>evita_server/src/main/java/io/evitadb/server/EvitaServer.java</SourceClass> and you can start communicating
 with the server over the network even if the server is running locally as an embedded database.

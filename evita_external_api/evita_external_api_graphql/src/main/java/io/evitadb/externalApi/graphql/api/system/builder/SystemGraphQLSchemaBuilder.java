@@ -24,6 +24,7 @@
 package io.evitadb.externalApi.graphql.api.system.builder;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import graphql.schema.DataFetcher;
 import graphql.schema.GraphQLEnumType;
 import graphql.schema.GraphQLFieldDefinition;
 import graphql.schema.GraphQLObjectType;
@@ -102,6 +103,8 @@ import io.evitadb.externalApi.api.catalog.schemaApi.model.mutation.sortableAttri
 import io.evitadb.externalApi.api.catalog.schemaApi.model.mutation.sortableAttributeCompound.ReferenceSortableAttributeCompoundSchemaMutationUnionDescriptor;
 import io.evitadb.externalApi.api.catalog.schemaApi.model.mutation.sortableAttributeCompound.RemoveSortableAttributeCompoundSchemaMutationDescriptor;
 import io.evitadb.externalApi.api.catalog.schemaApi.model.mutation.sortableAttributeCompound.SetSortableAttributeCompoundIndexedMutationDescriptor;
+import io.evitadb.externalApi.api.model.EndpointDescriptor;
+import io.evitadb.externalApi.api.model.PropertyDescriptor;
 import io.evitadb.externalApi.api.model.TypeDescriptor;
 import io.evitadb.externalApi.api.model.mutation.MutationDescriptor;
 import io.evitadb.externalApi.api.system.model.CatalogContractDescriptor;
@@ -115,36 +118,90 @@ import io.evitadb.externalApi.api.system.model.cdc.ChangeSystemCaptureCriteriaDe
 import io.evitadb.externalApi.api.system.model.cdc.ChangeSystemCaptureDescriptor;
 import io.evitadb.externalApi.api.system.model.cdc.HostSystemEventDescriptor;
 import io.evitadb.externalApi.api.system.model.mutation.engine.*;
+import io.evitadb.externalApi.api.system.model.progress.EngineMutationProgressChangeDescriptor;
+import io.evitadb.externalApi.api.system.model.progress.EngineMutationProgressHandleDescriptor;
+import io.evitadb.externalApi.api.system.model.progress.EngineMutationProgressStatusDescriptor;
+import io.evitadb.externalApi.api.system.model.task.FileForFetchPageDescriptor;
+import io.evitadb.externalApi.api.system.model.task.TaskStatusDescriptor;
+import io.evitadb.externalApi.api.system.model.task.TaskStatusPageDescriptor;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.externalApi.api.transaction.model.mutation.TransactionMutationDescriptor;
 import io.evitadb.externalApi.graphql.api.builder.BuiltFieldDescriptor;
 import io.evitadb.externalApi.graphql.api.builder.FinalGraphQLSchemaBuilder;
 import io.evitadb.externalApi.graphql.api.builder.GraphQLSchemaBuildingContext;
 import io.evitadb.externalApi.graphql.api.resolver.dataFetcher.AsyncDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.model.BackupCatalogMutationHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.CancelTaskMutationHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.CatalogNameMutationHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.system.model.CatalogQueryHeaderDescriptor;
-import io.evitadb.externalApi.graphql.api.system.model.CreateCatalogMutationHeaderDescriptor;
-import io.evitadb.externalApi.graphql.api.system.model.DeleteCatalogIfExistsMutationHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.DeleteFileMutationHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.DuplicateCatalogMutationHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.EngineMutationProgressQueryHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.FileQueryHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.FilesQueryHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.FullBackupCatalogMutationHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.GraphQLFileForFetchDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.OnEngineMutationProgressChangeSubscriptionHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.system.model.OnCatalogChangeCaptureSubscriptionHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.system.model.OnSystemChangeCaptureSubscriptionHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.OnTaskStatusChangeSubscriptionHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.system.model.RenameCatalogMutationHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.system.model.ReplaceCatalogMutationHeaderDescriptor;
-import io.evitadb.externalApi.graphql.api.system.model.SwitchCatalogToAliveStateMutationHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.RestoreCatalogFromFileMutationHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.RestoreCatalogToVersionMutationHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.system.model.SystemRootDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.TaskQueryHeaderDescriptor;
+import io.evitadb.externalApi.graphql.api.system.model.TasksQueryHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.CatalogDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.CatalogReadOnlyDataFetcher;
 import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.CatalogsDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.EngineMutationFailedDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.EngineMutationProgressDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.FileDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.FileDownloadUrlDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.FilesDataFetcher;
 import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.LivenessDataFetcher;
-import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.CreateCatalogMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.TaskDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.TaskResultFileDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.TaskResultTextDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.TaskSettingsDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.dataFetcher.TasksDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.ActivateCatalogMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.ActivateCatalogWithProgressMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.BackupCatalogMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.CancelTaskMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.CreateNewCatalogMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.DeactivateCatalogMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.DeactivateCatalogWithProgressMutatingDataFetcher;
 import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.DeleteCatalogIfExistsMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.DeleteCatalogIfExistsWithProgressMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.DeleteFileMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.DuplicateCatalogMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.DuplicateCatalogWithProgressMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.FullBackupCatalogMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.MakeCatalogAliveMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.MakeCatalogAliveWithProgressMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.MakeCatalogImmutableMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.MakeCatalogImmutableWithProgressMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.MakeCatalogMutableMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.MakeCatalogMutableWithProgressMutatingDataFetcher;
 import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.RenameCatalogMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.RenameCatalogWithProgressMutatingDataFetcher;
 import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.ReplaceCatalogMutatingDataFetcher;
-import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.SwitchCatalogToAliveStateMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.ReplaceCatalogWithProgressMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.RestoreCatalogFromFileMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.mutatingDataFetcher.RestoreCatalogToVersionMutatingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.subscribingDataFetcher.OnEngineMutationProgressChangeSubscribingDataFetcher;
 import io.evitadb.externalApi.graphql.api.system.resolver.subscribingDataFetcher.ChangeCatalogCaptureUntypedBodyDataFetcher;
 import io.evitadb.externalApi.graphql.api.system.resolver.subscribingDataFetcher.ChangeSystemCaptureUntypedBodyDataFetcher;
 import io.evitadb.externalApi.graphql.api.system.resolver.subscribingDataFetcher.OnCatalogChangeCaptureSubscribingDataFetcher;
 import io.evitadb.externalApi.graphql.api.system.resolver.subscribingDataFetcher.OnSystemChangeCaptureSubscribingDataFetcher;
+import io.evitadb.externalApi.graphql.api.system.resolver.subscribingDataFetcher.OnTaskStatusChangeSubscribingDataFetcher;
 import io.evitadb.externalApi.graphql.configuration.GraphQLOptions;
 import io.evitadb.utils.NamingConvention;
 
 import javax.annotation.Nonnull;
+import java.util.List;
 import java.util.Map;
 
 import static graphql.schema.GraphQLTypeReference.typeRef;
@@ -174,10 +231,27 @@ public class SystemGraphQLSchemaBuilder extends FinalGraphQLSchemaBuilder<GraphQ
 
 	@Nonnull
 	private final Evita evita;
+	/**
+	 * Resolves the `readOnly` field of both catalog types.
+	 */
+	@Nonnull
+	private final CatalogReadOnlyDataFetcher catalogReadOnlyDataFetcher;
 
-	public SystemGraphQLSchemaBuilder(@Nonnull GraphQLOptions config, @Nonnull Evita evita) {
+	/**
+	 * Server-wide bridge pushing status changes of server tasks, used by the `onTaskStatusChange` subscription.
+	 */
+	@Nonnull
+	private final TaskStatusWatcher taskStatusWatcher;
+
+	public SystemGraphQLSchemaBuilder(
+		@Nonnull GraphQLOptions config,
+		@Nonnull Evita evita,
+		@Nonnull TaskStatusWatcher taskStatusWatcher
+	) {
 		super(new GraphQLSchemaBuildingContext(config, evita));
 		this.evita = evita;
+		this.catalogReadOnlyDataFetcher = new CatalogReadOnlyDataFetcher(evita);
+		this.taskStatusWatcher = taskStatusWatcher;
 	}
 
 	@Override
@@ -205,6 +279,14 @@ public class SystemGraphQLSchemaBuilder extends FinalGraphQLSchemaBuilder<GraphQ
 		this.buildingContext.registerType(ScopedBucketedPartiallyDescriptor.THIS.to(this.objectBuilderTransformer).build());
 		this.buildingContext.registerType(AttributeElementDescriptor.THIS.to(this.objectBuilderTransformer).build());
 		this.buildingContext.registerType(ConflictResolutionDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(
+			EngineMutationProgressHandleDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+		this.buildingContext.registerType(
+			EngineMutationProgressChangeDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+
+		registerManagementTypes();
 
 		buildMutationInterface();
 		final Map<Class<? extends Mutation>, GraphQLObjectType> registeredOutputMutations = buildOutputMutations();
@@ -244,16 +326,15 @@ public class SystemGraphQLSchemaBuilder extends FinalGraphQLSchemaBuilder<GraphQ
 		this.buildingContext.registerQueryField(buildCatalogField());
 		this.buildingContext.registerQueryField(buildCatalogsField());
 
-		this.buildingContext.registerMutationField(buildCreateCatalogField());
-		this.buildingContext.registerMutationField(buildSwitchCatalogToAliveStateField());
-		this.buildingContext.registerMutationField(buildRenameCatalogField());
-		this.buildingContext.registerMutationField(buildReplaceCatalogField());
-		this.buildingContext.registerMutationField(buildDeleteCatalogIfExistsField());
+		registerEngineMutationFields();
+		registerManagementFields();
 
 		this.buildingContext.registerSubscriptionField(buildOnSystemChangeField());
 		this.buildingContext.registerSubscriptionField(buildOnSystemChangeUntypedField());
 		this.buildingContext.registerSubscriptionField(buildOnCatalogChangeField());
 		this.buildingContext.registerSubscriptionField(buildOnCatalogChangeUntypedField());
+		this.buildingContext.registerSubscriptionField(buildOnEngineMutationProgressChangeField());
+		this.buildingContext.registerSubscriptionField(buildOnTaskStatusChangeField());
 
 		return this.buildingContext.buildGraphQLSchema();
 	}
@@ -416,6 +497,11 @@ public class SystemGraphQLSchemaBuilder extends FinalGraphQLSchemaBuilder<GraphQ
 			CatalogContractDescriptor.UNUSABLE,
 			CATALOG_UNUSABLE_DATA_FETCHER
 		);
+		this.buildingContext.registerDataFetcher(
+			CatalogDescriptor.THIS,
+			CatalogContractDescriptor.READ_ONLY,
+			this.catalogReadOnlyDataFetcher
+		);
 
 		return CatalogDescriptor.THIS.to(this.objectBuilderTransformer).build();
 	}
@@ -431,6 +517,11 @@ public class SystemGraphQLSchemaBuilder extends FinalGraphQLSchemaBuilder<GraphQ
 			UnusableCatalogDescriptor.THIS,
 			CatalogContractDescriptor.UNUSABLE,
 			UNUSABLE_CATALOG_UNUSABLE_DATA_FETCHER
+		);
+		this.buildingContext.registerDataFetcher(
+			UnusableCatalogDescriptor.THIS,
+			CatalogContractDescriptor.READ_ONLY,
+			this.catalogReadOnlyDataFetcher
 		);
 
 		return UnusableCatalogDescriptor.THIS.to(this.objectBuilderTransformer).build();
@@ -662,17 +753,298 @@ public class SystemGraphQLSchemaBuilder extends FinalGraphQLSchemaBuilder<GraphQ
 		);
 	}
 
+	/**
+	 * Registers the blocking and `...WithProgress` engine mutations. The blocking ones wait until the operation
+	 * finishes and return the resulting catalog, the `...WithProgress` ones return a progress handle as soon as the
+	 * engine accepts the operation. Both are wrapped in {@link AsyncDataFetcher} so they run on the transaction pool
+	 * rather than on the thread executing the GraphQL request.
+	 */
+	private void registerEngineMutationFields() {
+		final List<PropertyDescriptor> nameArgument = List.of(CatalogNameMutationHeaderDescriptor.NAME);
+		final List<PropertyDescriptor> renameArguments = List.of(
+			RenameCatalogMutationHeaderDescriptor.NAME, RenameCatalogMutationHeaderDescriptor.NEW_NAME
+		);
+		final List<PropertyDescriptor> duplicateArguments = List.of(
+			DuplicateCatalogMutationHeaderDescriptor.NAME, DuplicateCatalogMutationHeaderDescriptor.NEW_NAME
+		);
+		final List<PropertyDescriptor> replaceArguments = List.of(
+			ReplaceCatalogMutationHeaderDescriptor.NAME_TO_BE_REPLACED,
+			ReplaceCatalogMutationHeaderDescriptor.NAME_TO_BE_REPLACED_WITH
+		);
+
+		registerEngineMutationField(
+			SystemRootDescriptor.CREATE_NEW_CATALOG, nameArgument, new CreateNewCatalogMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.ACTIVATE_CATALOG, nameArgument, new ActivateCatalogMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.ACTIVATE_CATALOG_WITH_PROGRESS, nameArgument,
+			new ActivateCatalogWithProgressMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.DEACTIVATE_CATALOG, nameArgument, new DeactivateCatalogMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.DEACTIVATE_CATALOG_WITH_PROGRESS, nameArgument,
+			new DeactivateCatalogWithProgressMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.DELETE_CATALOG_IF_EXISTS, nameArgument,
+			new DeleteCatalogIfExistsMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.DELETE_CATALOG_IF_EXISTS_WITH_PROGRESS, nameArgument,
+			new DeleteCatalogIfExistsWithProgressMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.DUPLICATE_CATALOG, duplicateArguments,
+			new DuplicateCatalogMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.DUPLICATE_CATALOG_WITH_PROGRESS, duplicateArguments,
+			new DuplicateCatalogWithProgressMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.MAKE_CATALOG_ALIVE, nameArgument, new MakeCatalogAliveMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.MAKE_CATALOG_ALIVE_WITH_PROGRESS, nameArgument,
+			new MakeCatalogAliveWithProgressMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.MAKE_CATALOG_IMMUTABLE, nameArgument,
+			new MakeCatalogImmutableMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.MAKE_CATALOG_IMMUTABLE_WITH_PROGRESS, nameArgument,
+			new MakeCatalogImmutableWithProgressMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.MAKE_CATALOG_MUTABLE, nameArgument,
+			new MakeCatalogMutableMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.MAKE_CATALOG_MUTABLE_WITH_PROGRESS, nameArgument,
+			new MakeCatalogMutableWithProgressMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.RENAME_CATALOG, renameArguments, new RenameCatalogMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.RENAME_CATALOG_WITH_PROGRESS, renameArguments,
+			new RenameCatalogWithProgressMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.REPLACE_CATALOG, replaceArguments, new ReplaceCatalogMutatingDataFetcher(this.evita)
+		);
+		registerEngineMutationField(
+			SystemRootDescriptor.REPLACE_CATALOG_WITH_PROGRESS, replaceArguments,
+			new ReplaceCatalogWithProgressMutatingDataFetcher(this.evita)
+		);
+	}
+
+	/**
+	 * Registers a mutation field with the given arguments, its data fetcher wrapped in {@link AsyncDataFetcher}.
+	 */
+	private void registerEngineMutationField(
+		@Nonnull EndpointDescriptor endpoint,
+		@Nonnull List<PropertyDescriptor> arguments,
+		@Nonnull DataFetcher<?> dataFetcher
+	) {
+		final GraphQLFieldDefinition.Builder fieldBuilder = endpoint.to(this.staticEndpointBuilderTransformer);
+		for (PropertyDescriptor argument : arguments) {
+			fieldBuilder.argument(argument.to(this.argumentBuilderTransformer));
+		}
+		this.buildingContext.registerMutationField(
+			new BuiltFieldDescriptor(
+				fieldBuilder.build(),
+				new AsyncDataFetcher(
+					dataFetcher,
+					this.buildingContext.getConfig(),
+					this.buildingContext.getTracingContext(),
+					this.buildingContext.getEvita()
+				)
+			)
+		);
+	}
+
 	@Nonnull
-	private BuiltFieldDescriptor buildCreateCatalogField() {
-		final GraphQLFieldDefinition createCatalogField = SystemRootDescriptor.CREATE_CATALOG
-			.to(this.staticEndpointBuilderTransformer)
-			.argument(CreateCatalogMutationHeaderDescriptor.NAME.to(this.argumentBuilderTransformer))
-			.build();
+	private BuiltFieldDescriptor buildOnEngineMutationProgressChangeField() {
+		final GraphQLFieldDefinition onEngineMutationProgressChangeField =
+			SystemRootDescriptor.ON_ENGINE_MUTATION_PROGRESS_CHANGE
+				.to(this.staticEndpointBuilderTransformer)
+				.argument(
+					OnEngineMutationProgressChangeSubscriptionHeaderDescriptor.PROGRESS_ID
+						.to(this.argumentBuilderTransformer)
+				)
+				.build();
 
 		return new BuiltFieldDescriptor(
-			createCatalogField,
+			onEngineMutationProgressChangeField,
+			new OnEngineMutationProgressChangeSubscribingDataFetcher(this.evita)
+		);
+	}
+
+	/**
+	 * Registers the object types of the management part of the API: task statuses, files of the export storage,
+	 * their pages, and the polled status of an engine operation.
+	 */
+	private void registerManagementTypes() {
+		this.buildingContext.registerDataFetcher(
+			TaskStatusDescriptor.THIS, TaskStatusDescriptor.SETTINGS, TaskSettingsDataFetcher.getInstance()
+		);
+		this.buildingContext.registerDataFetcher(
+			TaskStatusDescriptor.THIS, TaskStatusDescriptor.RESULT_FILE, TaskResultFileDataFetcher.getInstance()
+		);
+		this.buildingContext.registerDataFetcher(
+			TaskStatusDescriptor.THIS, TaskStatusDescriptor.RESULT_TEXT, TaskResultTextDataFetcher.getInstance()
+		);
+		this.buildingContext.registerType(TaskStatusDescriptor.THIS.to(this.objectBuilderTransformer).build());
+		this.buildingContext.registerType(TaskStatusPageDescriptor.THIS.to(this.objectBuilderTransformer).build());
+
+		final GraphQLObjectType.Builder fileObjectBuilder =
+			GraphQLFileForFetchDescriptor.THIS.to(this.objectBuilderTransformer);
+		this.buildingContext.registerFieldToObject(
+			GraphQLFileForFetchDescriptor.THIS,
+			fileObjectBuilder,
+			new BuiltFieldDescriptor(
+				GraphQLFileForFetchDescriptor.DOWNLOAD_URL.to(this.fieldBuilderTransformer).build(),
+				FileDownloadUrlDataFetcher.getInstance()
+			)
+		);
+		this.buildingContext.registerType(fileObjectBuilder.build());
+		this.buildingContext.registerType(FileForFetchPageDescriptor.THIS.to(this.objectBuilderTransformer).build());
+
+		this.buildingContext.registerDataFetcher(
+			EngineMutationProgressStatusDescriptor.THIS, EngineMutationProgressStatusDescriptor.FAILED,
+			EngineMutationFailedDataFetcher.getInstance()
+		);
+		this.buildingContext.registerType(
+			EngineMutationProgressStatusDescriptor.THIS.to(this.objectBuilderTransformer).build()
+		);
+	}
+
+	/**
+	 * Registers the management queries and mutations: backups, restores, server tasks and files of the export
+	 * storage.
+	 */
+	private void registerManagementFields() {
+		registerManagementMutationField(
+			SystemRootDescriptor.BACKUP_CATALOG,
+			List.of(
+				BackupCatalogMutationHeaderDescriptor.NAME,
+				BackupCatalogMutationHeaderDescriptor.PAST_MOMENT,
+				BackupCatalogMutationHeaderDescriptor.CATALOG_VERSION,
+				BackupCatalogMutationHeaderDescriptor.INCLUDING_WAL
+			),
+			new BackupCatalogMutatingDataFetcher(this.evita)
+		);
+		registerManagementMutationField(
+			SystemRootDescriptor.FULL_BACKUP_CATALOG,
+			List.of(FullBackupCatalogMutationHeaderDescriptor.NAME),
+			new FullBackupCatalogMutatingDataFetcher(this.evita)
+		);
+		registerManagementMutationField(
+			SystemRootDescriptor.RESTORE_CATALOG_FROM_FILE,
+			List.of(
+				RestoreCatalogFromFileMutationHeaderDescriptor.NAME,
+				RestoreCatalogFromFileMutationHeaderDescriptor.FILE_ID
+			),
+			new RestoreCatalogFromFileMutatingDataFetcher(this.evita)
+		);
+		registerManagementMutationField(
+			SystemRootDescriptor.RESTORE_CATALOG_TO_VERSION,
+			List.of(
+				RestoreCatalogToVersionMutationHeaderDescriptor.NAME,
+				RestoreCatalogToVersionMutationHeaderDescriptor.PAST_MOMENT,
+				RestoreCatalogToVersionMutationHeaderDescriptor.CATALOG_VERSION,
+				RestoreCatalogToVersionMutationHeaderDescriptor.TARGET_CATALOG_NAME
+			),
+			new RestoreCatalogToVersionMutatingDataFetcher(this.evita)
+		);
+		registerManagementMutationField(
+			SystemRootDescriptor.CANCEL_TASK,
+			List.of(CancelTaskMutationHeaderDescriptor.TASK_ID),
+			new CancelTaskMutatingDataFetcher(this.evita)
+		);
+		registerManagementMutationField(
+			SystemRootDescriptor.DELETE_FILE,
+			List.of(DeleteFileMutationHeaderDescriptor.FILE_ID),
+			new DeleteFileMutatingDataFetcher(this.evita)
+		);
+
+		this.buildingContext.registerQueryField(
+			buildManagementField(
+				SystemRootDescriptor.TASKS,
+				List.of(
+					TasksQueryHeaderDescriptor.PAGE_NUMBER, TasksQueryHeaderDescriptor.PAGE_SIZE,
+					TasksQueryHeaderDescriptor.TASK_TYPES, TasksQueryHeaderDescriptor.STATES
+				),
+				new TasksDataFetcher(this.evita)
+			)
+		);
+		this.buildingContext.registerQueryField(
+			buildManagementField(
+				SystemRootDescriptor.TASK,
+				List.of(TaskQueryHeaderDescriptor.TASK_ID),
+				new TaskDataFetcher(this.evita)
+			)
+		);
+		this.buildingContext.registerQueryField(
+			buildManagementField(
+				SystemRootDescriptor.FILES,
+				List.of(
+					FilesQueryHeaderDescriptor.PAGE_NUMBER, FilesQueryHeaderDescriptor.PAGE_SIZE,
+					FilesQueryHeaderDescriptor.ORIGINS
+				),
+				new FilesDataFetcher(this.evita)
+			)
+		);
+		this.buildingContext.registerQueryField(
+			buildManagementField(
+				SystemRootDescriptor.FILE,
+				List.of(FileQueryHeaderDescriptor.FILE_ID),
+				new FileDataFetcher(this.evita)
+			)
+		);
+		this.buildingContext.registerQueryField(
+			buildManagementField(
+				SystemRootDescriptor.ENGINE_MUTATION_PROGRESS,
+				List.of(EngineMutationProgressQueryHeaderDescriptor.PROGRESS_ID),
+				new EngineMutationProgressDataFetcher(this.evita)
+			)
+		);
+	}
+
+	/**
+	 * Registers a management mutation field.
+	 */
+	private void registerManagementMutationField(
+		@Nonnull EndpointDescriptor endpoint,
+		@Nonnull List<PropertyDescriptor> arguments,
+		@Nonnull DataFetcher<?> dataFetcher
+	) {
+		this.buildingContext.registerMutationField(buildManagementField(endpoint, arguments, dataFetcher));
+	}
+
+	/**
+	 * Builds a management field with the given arguments, its data fetcher wrapped in {@link AsyncDataFetcher}.
+	 */
+	@Nonnull
+	private BuiltFieldDescriptor buildManagementField(
+		@Nonnull EndpointDescriptor endpoint,
+		@Nonnull List<PropertyDescriptor> arguments,
+		@Nonnull DataFetcher<?> dataFetcher
+	) {
+		final GraphQLFieldDefinition.Builder fieldBuilder = endpoint.to(this.staticEndpointBuilderTransformer);
+		for (PropertyDescriptor argument : arguments) {
+			fieldBuilder.argument(argument.to(this.argumentBuilderTransformer));
+		}
+		return new BuiltFieldDescriptor(
+			fieldBuilder.build(),
 			new AsyncDataFetcher(
-				new CreateCatalogMutatingDataFetcher(this.evita),
+				dataFetcher,
 				this.buildingContext.getConfig(),
 				this.buildingContext.getTracingContext(),
 				this.buildingContext.getEvita()
@@ -681,77 +1053,12 @@ public class SystemGraphQLSchemaBuilder extends FinalGraphQLSchemaBuilder<GraphQ
 	}
 
 	@Nonnull
-	private BuiltFieldDescriptor buildSwitchCatalogToAliveStateField() {
-		final GraphQLFieldDefinition switchCatalogToAliveStateField = SystemRootDescriptor.SWITCH_CATALOG_TO_ALIVE_STATE
+	private BuiltFieldDescriptor buildOnTaskStatusChangeField() {
+		final GraphQLFieldDefinition field = SystemRootDescriptor.ON_TASK_STATUS_CHANGE
 			.to(this.staticEndpointBuilderTransformer)
-			.argument(SwitchCatalogToAliveStateMutationHeaderDescriptor.NAME.to(this.argumentBuilderTransformer))
+			.argument(OnTaskStatusChangeSubscriptionHeaderDescriptor.TASK_ID.to(this.argumentBuilderTransformer))
 			.build();
-
-		return new BuiltFieldDescriptor(
-			switchCatalogToAliveStateField,
-			new AsyncDataFetcher(
-				new SwitchCatalogToAliveStateMutatingDataFetcher(this.evita),
-				this.buildingContext.getConfig(),
-				this.buildingContext.getTracingContext(),
-				this.buildingContext.getEvita()
-			)
-		);
-	}
-
-	@Nonnull
-	private BuiltFieldDescriptor buildRenameCatalogField() {
-		final GraphQLFieldDefinition renameCatalogField = SystemRootDescriptor.RENAME_CATALOG
-			.to(this.staticEndpointBuilderTransformer)
-			.argument(RenameCatalogMutationHeaderDescriptor.NAME.to(this.argumentBuilderTransformer))
-			.argument(RenameCatalogMutationHeaderDescriptor.NEW_NAME.to(this.argumentBuilderTransformer))
-			.build();
-
-		return new BuiltFieldDescriptor(
-			renameCatalogField,
-			new AsyncDataFetcher(
-				new RenameCatalogMutatingDataFetcher(this.evita),
-				this.buildingContext.getConfig(),
-				this.buildingContext.getTracingContext(),
-				this.buildingContext.getEvita()
-			)
-		);
-	}
-
-	@Nonnull
-	private BuiltFieldDescriptor buildReplaceCatalogField() {
-		final GraphQLFieldDefinition replaceCatalogField = SystemRootDescriptor.REPLACE_CATALOG
-			.to(this.staticEndpointBuilderTransformer)
-			.argument(ReplaceCatalogMutationHeaderDescriptor.NAME_TO_BE_REPLACED.to(this.argumentBuilderTransformer))
-			.argument(ReplaceCatalogMutationHeaderDescriptor.NAME_TO_BE_REPLACED_WITH.to(this.argumentBuilderTransformer))
-			.build();
-
-		return new BuiltFieldDescriptor(
-			replaceCatalogField,
-			new AsyncDataFetcher(
-				new ReplaceCatalogMutatingDataFetcher(this.evita),
-				this.buildingContext.getConfig(),
-				this.buildingContext.getTracingContext(),
-				this.buildingContext.getEvita()
-			)
-		);
-	}
-
-	@Nonnull
-	private BuiltFieldDescriptor buildDeleteCatalogIfExistsField() {
-		final GraphQLFieldDefinition deleteCatalogIfExistsCatalogField = SystemRootDescriptor.DELETE_CATALOG_IF_EXISTS
-			.to(this.staticEndpointBuilderTransformer)
-			.argument(DeleteCatalogIfExistsMutationHeaderDescriptor.NAME.to(this.argumentBuilderTransformer))
-			.build();
-
-		return new BuiltFieldDescriptor(
-			deleteCatalogIfExistsCatalogField,
-			new AsyncDataFetcher(
-				new DeleteCatalogIfExistsMutatingDataFetcher(this.evita),
-				this.buildingContext.getConfig(),
-				this.buildingContext.getTracingContext(),
-				this.buildingContext.getEvita()
-			)
-		);
+		return new BuiltFieldDescriptor(field, new OnTaskStatusChangeSubscribingDataFetcher(this.taskStatusWatcher));
 	}
 
 	@Nonnull

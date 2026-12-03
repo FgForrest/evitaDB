@@ -32,11 +32,9 @@ import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.identity.FormulaKey;
 import io.evitadb.core.query.algebra.identity.IdentityExempt;
 import io.evitadb.core.query.algebra.identity.IdentityRecord;
-import io.evitadb.core.query.algebra.identity.IdentityToken;
 import io.evitadb.core.query.algebra.identity.KeyAccumulator;
 import io.evitadb.core.query.algebra.facet.UserFilterFormula;
 import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
-import io.evitadb.core.query.algebra.price.FilteredPriceRecordsLookupResult;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.FilteredPriceRecords;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.algebra.price.termination.LowestPriceTerminationFormula;
@@ -64,8 +62,7 @@ import java.util.function.ToIntFunction;
 
 /**
  * Computes the price histogram extra result from the filtering formula tree. The computer is instantiated by
- * {@link PriceHistogramProducer} and its {@link #compute()} method is called lazily by the extra-result fabrication
- * phase.
+ * {@link PriceHistogramProducer} and its {@link #compute()} method is called lazily during extra-result fabrication.
  *
  * The computation strategy depends on what {@link io.evitadb.api.requestResponse.data.PriceInnerRecordHandling}
  * the matched entities use:
@@ -123,8 +120,9 @@ public class PriceHistogramComputer implements CacheableEvitaResponseExtraResult
 	 */
 	@Nonnull private final QueryPriceMode queryPriceMode;
 	/**
-	 * Contains filtering formula tree that was used to produce results so that computed sub-results can be used for
-	 * sorting.
+	 * The formula selecting the entities the histogram describes, as handed over by {@link PriceHistogramProducer}:
+	 * the query's filtering formula, intersected with the entities of the requested scopes when they are narrower
+	 * than the scopes the query searches.
 	 */
 	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	@Nonnull private final Formula filteringFormula;
@@ -142,12 +140,6 @@ public class PriceHistogramComputer implements CacheableEvitaResponseExtraResult
 	 */
 	@IdentityExempt(IdentityExempt.Reason.DERIVED)
 	@Nonnull private final Collection<FilteredPriceRecordAccessor> filteredPriceRecordAccessors;
-	/**
-	 * Contains existing {@link FilteredPriceRecordsLookupResult} if it was already produced by filtering or sorter logic.
-	 * We can reuse already computed data in this producer and save precious ticks.
-	 */
-	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
-	@Nullable private final FilteredPriceRecordsLookupResult priceRecordsLookupResult;
 	/**
 	 * Contains memoized value of {@link #getEstimatedCost()} ()}  of this formula.
 	 */
@@ -191,16 +183,15 @@ public class PriceHistogramComputer implements CacheableEvitaResponseExtraResult
 	}
 
 	/**
-	 * Captures filtering and baseline provenance without retaining a sorter lookup in the key.
+	 * Captures the histogram settings together with the filtering and baseline provenance.
 	 *
-	 * @return a fresh detached identity record marking any retained sorter lookup as opaque
+	 * @return a fresh detached identity record of this computation
 	 */
 	@Nonnull
 	protected IdentityRecord identity() {
 		return new Identity(
 			this.bucketCount, this.behavior, this.indexedPricePlaces, this.queryPriceMode,
-			this.filteringFormula.getKey(), this.relaxedBaseline.getKey(),
-			this.priceRecordsLookupResult == null ? null : IdentityToken.OPAQUE
+			this.filteringFormula.getKey(), this.relaxedBaseline.getKey()
 		);
 	}
 
@@ -262,10 +253,9 @@ public class PriceHistogramComputer implements CacheableEvitaResponseExtraResult
 	 * @param behavior the retained choice of equal-width or equalized buckets and empty-bucket optimization
 	 * @param indexedPricePlaces the number of decimal places used to decode indexed integer price amounts
 	 * @param queryPriceMode the retained mode selecting tax-inclusive or tax-exclusive amounts for bucketing
-	 * @param filteringFormula the retained original query filter defining the matched entities
+	 * @param filteringFormula the retained formula selecting the entities the histogram describes - the query's filter,
+	 *                         restricted to the requested scopes when they are narrower than the query's
 	 * @param relaxedBaseline the filtering formula with its price-between carriers peeled off
-	 * @param priceRecordsLookupResult the retained sorter lookup reused by the per-entity collector, or null to
-	 *                                 resolve prices through the accessors instead
 	 */
 	public PriceHistogramComputer(
 		int bucketCount,
@@ -273,8 +263,7 @@ public class PriceHistogramComputer implements CacheableEvitaResponseExtraResult
 		int indexedPricePlaces,
 		@Nonnull QueryPriceMode queryPriceMode,
 		@Nonnull Formula filteringFormula,
-		@Nonnull Formula relaxedBaseline,
-		@Nullable FilteredPriceRecordsLookupResult priceRecordsLookupResult
+		@Nonnull Formula relaxedBaseline
 	) {
 		this.bucketCount = bucketCount;
 		this.behavior = behavior;
@@ -287,7 +276,6 @@ public class PriceHistogramComputer implements CacheableEvitaResponseExtraResult
 		this.filteredPriceRecordAccessors = FormulaFinder.find(
 			relaxedBaseline, FilteredPriceRecordAccessor.class, FormulaFinder.LookUp.SHALLOW
 		);
-		this.priceRecordsLookupResult = priceRecordsLookupResult;
 
 		// floor((size + 1) / 2) — equivalent to ceil(size / 2.0) without floating-point arithmetic. The
 		// previous formulation `size / 2` collapsed to 0 for the common single-accessor case, hiding the
@@ -428,9 +416,7 @@ public class PriceHistogramComputer implements CacheableEvitaResponseExtraResult
 	 * The second pass runs over `baseline \ covered` rather than over the whole baseline, which is what
 	 * makes double counting impossible by construction — including on the prefetch plan, where a
 	 * `SelectionFormula`'s per-entity alternative would happily answer for a `LOWEST_PRICE` entity that
-	 * pass 1 already expanded. For the same reason {@link #priceRecordsLookupResult} (computed by
-	 * {@link io.evitadb.core.query.sort.price.FilteredPricesSorter} over the *full* accessor set and the
-	 * *full* result) must not be reused here.
+	 * pass 1 already expanded.
 	 *
 	 * @param histogramAccessors accessors exposing the per-inner-record side-output; never empty
 	 * @return every price record the histogram should bucket
@@ -532,18 +518,11 @@ public class PriceHistogramComputer implements CacheableEvitaResponseExtraResult
 	 */
 	@Nonnull
 	private PriceRecordContract[] collectViaPriceRecordsCollector() {
-		// create price records collector reusing existing data or computing them from scratch
-		final FilteredPriceRecordsCollector priceRecordsCollector = this.priceRecordsLookupResult == null ?
-			new FilteredPriceRecordsCollector(
-				RoaringBitmapBackedBitmap.getRoaringBitmap(this.filteringFormula.compute()),
-				this.filteredPriceRecordAccessors,
-				this.context
-			) :
-			new FilteredPriceRecordsCollector(
-				this.priceRecordsLookupResult,
-				this.filteredPriceRecordAccessors,
-				this.context
-			);
+		final FilteredPriceRecordsCollector priceRecordsCollector = new FilteredPriceRecordsCollector(
+			RoaringBitmapBackedBitmap.getRoaringBitmap(this.filteringFormula.compute()),
+			this.filteredPriceRecordAccessors,
+			this.context
+		);
 
 		// collect all price records that match filtering formula computation (ignoring price between query)
 		if (this.filteringFormulaWithFilteredOutRecords == null) {
@@ -571,9 +550,8 @@ public class PriceHistogramComputer implements CacheableEvitaResponseExtraResult
 	 * @param behavior histogram behavior
 	 * @param indexedPricePlaces indexed price precision
 	 * @param queryPriceMode price mode
-	 * @param filteringFormula original filtering key
+	 * @param filteringFormula key of the formula selecting the entities the histogram describes
 	 * @param relaxedBaseline price-range-relaxed baseline key
-	 * @param priceRecordsLookupResult opaque marker when a sorter lookup was captured
 	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
 	 */
 	public record Identity(
@@ -582,8 +560,7 @@ public class PriceHistogramComputer implements CacheableEvitaResponseExtraResult
 		int indexedPricePlaces,
 		@Nonnull QueryPriceMode queryPriceMode,
 		@Nonnull FormulaKey filteringFormula,
-		@Nonnull FormulaKey relaxedBaseline,
-		@Nullable IdentityToken priceRecordsLookupResult
+		@Nonnull FormulaKey relaxedBaseline
 	) implements IdentityRecord {
 		/** Returns the owning holder's identifier. */
 		@Override
@@ -600,7 +577,6 @@ public class PriceHistogramComputer implements CacheableEvitaResponseExtraResult
 			accumulator.add(this.queryPriceMode);
 			accumulator.add(this.filteringFormula);
 			accumulator.add(this.relaxedBaseline);
-			accumulator.add(this.priceRecordsLookupResult);
 		}
 	}
 }

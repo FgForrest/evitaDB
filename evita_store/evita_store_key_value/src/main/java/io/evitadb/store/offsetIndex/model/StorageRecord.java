@@ -73,31 +73,37 @@ public record StorageRecord<T>(
 	 */
 	public static final int RECORD_LENGTH_CONTROL_SIZE = 4 + 1;
 	/**
-	 * CRC not covered head 13B: length(int), control (byte), generationId (long)
+	 * Head of the record that precedes the payload, 13B: length (int), control (byte), generationId (long). The
+	 * per-record CRC32C never covers the length and the generation id; the control byte is the exception - it is
+	 * folded into the checksum after the payload (see {@link ObservableOutput}).
 	 */
 	public static final int CRC_NOT_COVERED_HEAD = RECORD_LENGTH_CONTROL_SIZE + 8;
 	/**
-	 * CRC not covered part 13B: length(int), control (byte), crc itself (long)
+	 * Part of the record outside the payload, 21B: the 13B head ({@link #CRC_NOT_COVERED_HEAD}) and the CRC itself
+	 * (long). The record length minus this value is the length of the payload as stored on disk.
 	 */
 	public static final int CRC_NOT_COVERED_PART = CRC_NOT_COVERED_HEAD + ObservableOutput.TAIL_MANDATORY_SPACE;
 	/**
-	 * Overhead is 22B: length(int), control (byte), generationId (long), crc (long).
+	 * Overhead is 21B: length (int), control (byte), generationId (long), crc (long).
 	 */
 	public static final int OVERHEAD_SIZE = CRC_NOT_COVERED_HEAD + ObservableOutput.TAIL_MANDATORY_SPACE;
 	/**
-	 * First bit of control byte marks end of generation record span.
+	 * Control byte bit no. 1 (mask `0x02`) marks the record closing a generation. In offset-index data files it ends
+	 * the block of records written under one generation id, and the generation id may change only after such a record
+	 * (verified when the file is loaded). Bit numbers are {@link io.evitadb.utils.BitUtils} indexes counted from
+	 * the least significant bit; bit no. 0 is not used.
 	 */
 	public static final byte GENERATION_CLOSING_BIT = 1;
 	/**
-	 * Second bit of control byte marks that record spans with next record.
+	 * Control byte bit no. 2 (mask `0x04`) marks that the payload continues in the immediately following record.
 	 */
 	public static final byte CONTINUATION_BIT = 2;
 	/**
-	 * Third bit of control byte marks that record has CRC32 calculated.
+	 * Control byte bit no. 3 (mask `0x08`) marks that the record has a CRC32C checksum calculated.
 	 */
 	public static final byte CRC32_BIT = 3;
 	/**
-	 * Fourth bit of control byte marks that record is compressed.
+	 * Control byte bit no. 4 (mask `0x10`) marks that the record payload is compressed.
 	 */
 	public static final byte COMPRESSION_BIT = 4;
 

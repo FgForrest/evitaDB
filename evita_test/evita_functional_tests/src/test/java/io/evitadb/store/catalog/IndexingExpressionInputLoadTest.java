@@ -28,8 +28,11 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.query.expression.ExpressionFactory;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
+import io.evitadb.api.requestResponse.schema.dto.EntityAttributeSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedBucketedPartially;
@@ -41,18 +44,12 @@ import io.evitadb.core.Evita;
 import io.evitadb.core.expression.trigger.IndexingExpressionInputValidator.IndexingExpressionKind;
 import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.expression.Expression;
-import io.evitadb.spi.store.catalog.header.model.CatalogHeader;
-import io.evitadb.spi.store.catalog.persistence.PersistenceService;
-import io.evitadb.spi.store.catalog.persistence.storageParts.schema.EntitySchemaStoragePart;
-import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.catalog.model.CatalogBootstrap;
-import io.evitadb.store.model.header.CollectionFileReference;
-import io.evitadb.store.model.reference.LogFileRecordReference;
-import io.evitadb.store.offsetIndex.OffsetIndexDescriptor;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.ExceptionUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -60,19 +57,18 @@ import org.junit.jupiter.params.provider.MethodSource;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.stream.Stream;
 
 import static io.evitadb.core.expression.trigger.IndexingExpressionInputCells.ENGINE_MAINTAINED;
 import static io.evitadb.core.expression.trigger.IndexingExpressionInputCells.HOP;
 import static io.evitadb.core.expression.trigger.IndexingExpressionInputCells.VALUE_FORM;
 import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
-import static io.evitadb.store.catalog.OfflineCatalogImages.withOfflineCatalog;
+import static io.evitadb.store.catalog.OfflineCatalogImages.rewriteEntitySchema;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.STORAGE;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -101,6 +97,49 @@ class IndexingExpressionInputLoadTest implements EvitaTestSupport {
 	private static final String PLACEHOLDER = "$entity.attributes['status'] == 'A'";
 	private static final String CONTROL = "$entity.attributes['status'] == 'B'";
 	private static final String VERSION_READ = "$entity.version >= 3";
+
+	/**
+	 * Reopens a catalog whose published attribute schema declares an `Expression` type, which new attribute
+	 * definitions refuse but which a stored catalog must still load and open in the schema builder.
+	 *
+	 * @throws AssertionError when the catalog fails to load or the stored attribute cannot be opened in the builder
+	 */
+	@Test
+	@DisplayName("A catalog with a stored Expression attribute loads and its attribute builder opens")
+	void shouldLoadCatalogWithStoredExpressionAttribute() {
+		final String attributeName = "condition";
+		final TestPaths paths = createTestPaths("StoredExpressionAttribute");
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		try {
+			try (Evita evita = new Evita(configuration)) {
+				evita.defineCatalog(TEST_CATALOG);
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.defineEntitySchema(PRODUCT).updateVia(session);
+					session.goLiveAndClose();
+				});
+			}
+			rewriteEntitySchema(
+				configuration, TEST_CATALOG, PRODUCT,
+				stored -> EntitySchema._internalBuildWithAttributes(
+					stored, stored.version() + 1,
+					Map.of(attributeName, EntityAttributeSchema._internalBuild(
+						attributeName, Expression.class, false, ConflictResolutionOverride.INHERITED
+					))
+				)
+			);
+			try (Evita reopened = new Evita(configuration)) {
+				reopened.waitUntilFullyInitialized();
+				assertEquals(CatalogState.ALIVE, reopened.getCatalogState(TEST_CATALOG).orElseThrow());
+				reopened.queryCatalog(TEST_CATALOG, session -> {
+					final SealedEntitySchema schema = session.getEntitySchemaOrThrowException(PRODUCT);
+					assertEquals(Expression.class, schema.getAttribute(attributeName).orElseThrow().getType());
+					assertDoesNotThrow(() -> schema.openForWrite().withAttribute(attributeName, Expression.class));
+				});
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
 
 	/**
 	 * Every stored state and slot, with the refused read and its reason, and the accepted controls of the histogram
@@ -267,54 +306,10 @@ class IndexingExpressionInputLoadTest implements EvitaTestSupport {
 		@Nonnull IndexingExpressionKind slot,
 		@Nonnull Expression expression
 	) {
-		final int catalogFileIndex = lastBootstrap(configuration, TEST_CATALOG).catalogFileIndex();
-		withOfflineCatalog(
-			configuration, TEST_CATALOG,
-			service -> {
-				final long catalogVersion = service.getLastCatalogVersion();
-				final CatalogOffsetIndexStoragePartPersistenceService catalogParts =
-					service.getStoragePartPersistenceService(catalogVersion);
-				final CatalogHeader<LogFileRecordReference, CollectionFileReference> header =
-					catalogParts.getCatalogHeader(catalogVersion);
-				final CollectionFileReference reference = Objects.requireNonNull(
-					header.collectionFileIndex().get(PRODUCT), "the catalog must hold the owner collection"
-				);
-				final DefaultEntityCollectionPersistenceService collectionService =
-					service.getOrCreateEntityCollectionPersistenceService(
-						catalogVersion, PRODUCT, reference.entityTypePrimaryKey()
-					);
-				final EntitySchema stored = Objects.requireNonNull(
-					collectionService.getStoragePartPersistenceService()
-						.getStoragePart(catalogVersion, 1, EntitySchemaStoragePart.class)
-				).entitySchema();
-				final EntitySchema rewrittenSchema = (EntitySchema) mutationOf(slot, expression)
-					.mutate(catalogSchema, stored);
-				collectionService.getStoragePartPersistenceService()
-					.putStoragePart(catalogVersion, new EntitySchemaStoragePart(rewrittenSchema));
-				final OffsetIndexDescriptor descriptor = collectionService.flush(
-					catalogVersion,
-					new NoChangeHeaderInfoSupplier(collectionService.getEntityCollectionHeader())
-				);
-				catalogParts.putStoragePart(catalogVersion, collectionService.getEntityCollectionHeader());
-				final Map<String, CollectionFileReference> collectionFileIndex =
-					new HashMap<>(header.collectionFileIndex());
-				collectionFileIndex.compute(
-					PRODUCT,
-					(key, current) -> new CollectionFileReference(
-						PRODUCT, Objects.requireNonNull(current).entityTypePrimaryKey(), current.fileIndex(),
-						descriptor.fileLocation()
-					)
-				);
-				catalogParts.writeCatalogHeader(
-					PersistenceService.STORAGE_PROTOCOL_VERSION, catalogVersion, service.getCatalogStoragePath(),
-					header.walFileReference(), collectionFileIndex, header.catalogId(), header.catalogName(),
-					header.catalogState(), header.lastEntityCollectionPrimaryKey()
-				);
-				service.recordBootstrap(catalogVersion, TEST_CATALOG, catalogFileIndex, null);
-				return Boolean.TRUE;
-			}
+		return OfflineCatalogImages.rewriteEntitySchema(
+			configuration, TEST_CATALOG, PRODUCT,
+			stored -> (EntitySchema) mutationOf(slot, expression).mutate(catalogSchema, stored)
 		);
-		return lastBootstrap(configuration, TEST_CATALOG);
 	}
 
 	/**

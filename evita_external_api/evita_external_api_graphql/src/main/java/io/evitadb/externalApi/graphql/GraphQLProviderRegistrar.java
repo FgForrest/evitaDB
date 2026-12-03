@@ -60,7 +60,9 @@ public class GraphQLProviderRegistrar implements ExternalApiProviderRegistrar<Gr
         @Nonnull ApiOptions apiOptions,
         @Nonnull GraphQLOptions graphQLConfig
     ) {
-        final GraphQLManager graphQLManager = new GraphQLManager(evita, apiOptions.headers(), graphQLConfig);
+        final GraphQLManager graphQLManager = new GraphQLManager(
+			evita, apiOptions.headers(), graphQLConfig, externalApiServer.getTaskStatusWatcher()
+		);
         return new GraphQLProvider(graphQLConfig, graphQLManager, apiOptions.requestTimeoutInMillis());
     }
 }

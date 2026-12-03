@@ -49,6 +49,7 @@ import io.evitadb.api.query.HeadConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.head.Head;
+import io.evitadb.api.query.require.DataInLocales;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.EntityFetch;
 import io.evitadb.api.query.require.SeparateEntityContentRequireContainer;
@@ -130,6 +131,8 @@ import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ReflectionLookup;
 import io.grpc.ClientCall;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.grpc.stub.ClientCalls;
 import io.grpc.stub.StreamObserver;
 import lombok.EqualsAndHashCode;
@@ -321,6 +324,40 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
+	 * Adds the locales the enriched entity reports when the requirements select none, as the embedded session does:
+	 * the server then fetches the named localized data in those locales instead of refusing them. An entity that
+	 * reports no locale gets `dataInLocales()` with no locale, which selects all of them.
+	 *
+	 * @param entity       the entity or the proxy being enriched
+	 * @param requirements the content requirements of the caller
+	 * @return the requirements of the caller, with `dataInLocales` added when they hold none
+	 */
+	@Nonnull
+	private static EntityContentRequire[] propagateOriginalLocales(
+		@Nonnull Serializable entity,
+		@Nonnull EntityContentRequire[] requirements
+	) {
+		for (final EntityContentRequire requirement : requirements) {
+			if (requirement instanceof DataInLocales) {
+				return requirements;
+			}
+		}
+		final Set<Locale> locales;
+		if (entity instanceof EntityContract contract) {
+			locales = contract.getLocales();
+		} else if (entity instanceof SealedEntityProxy proxy) {
+			locales = proxy.entity().getLocales();
+		} else {
+			locales = Set.of();
+		}
+		// the caller's array may be typed narrower than `EntityContentRequire[]` and could not hold `dataInLocales`
+		final EntityContentRequire[] result =
+			Arrays.copyOf(requirements, requirements.length + 1, EntityContentRequire[].class);
+		result[requirements.length] = dataInLocales(locales.toArray(new Locale[0]));
+		return result;
+	}
+
+	/**
 	 * Combines the entity type derived from the expected result type with the header the caller wrote.
 	 *
 	 * Omitting the {@link io.evitadb.api.query.head.Collection} from the header is a legitimate caller shape - the
@@ -499,6 +536,12 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * takes longer than the streaming timeout to reach the requested behaviour keeps
 	 * the call alive as long as progress keeps flowing, while a silent/dead connection
 	 * unblocks the caller once the streaming timeout elapses without activity.
+	 *
+	 * @param commitBehaviour the phase to wait for
+	 * @return the versions received at the requested phase
+	 * @throws java.util.concurrent.CompletionException if the close fails before reaching the requested phase - with
+	 *         {@link InstanceTerminatedException} as the cause when the server answers that it has already
+	 *         terminated the session
 	 */
 	@Nonnull
 	@Override
@@ -509,6 +552,15 @@ public class EvitaClientSession implements EvitaSessionContract {
 			.join();
 	}
 
+	/**
+	 * {@inheritDoc}
+	 *
+	 * Successful go-live resolves every commit milestone with the catalog and schema versions returned by the server.
+	 *
+	 * @param progressObserver optional observer for go-live completion percentages
+	 * @return progress of the go-live operation, including the final commit versions
+	 * @throws InstanceTerminatedException if the session is inactive
+	 */
 	@Nonnull
 	@Override
 	public Progress<CommitVersions> goLiveAndCloseWithProgress(@Nullable IntConsumer progressObserver) {
@@ -564,7 +616,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 								);
 
 								final CommitProgressRecord cpr = new CommitProgressRecord();
-								cpr.complete(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, commitVersions);
+								cpr.complete(commitVersions);
 								EvitaClientSession.this.commitProgress = cpr;
 
 								if (this.catalogVersion > -1 && this.catalogSchemaVersion > -1) {
@@ -613,6 +665,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * being torn down — no further call may be issued on it — so there is nothing left to order against. Do
 	 * not copy the shape into a call that leaves the session usable; see
 	 * {@link #registerChangeCatalogCapture(ChangeCatalogCaptureRequest)} for the serialization invariant.
+	 *
+	 * When the server answers the close with `UNAUTHENTICATED` - it has already terminated the session while
+	 * suspending its catalog - the returned stage fails with {@link InstanceTerminatedException}.
 	 */
 	@Nonnull
 	@Override
@@ -647,7 +702,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 
 							@Override
 							public void onError(Throwable throwable) {
-								result.completeExceptionally(throwable);
+								result.completeExceptionally(mapCloseFailure(throwable));
 							}
 
 							@Override
@@ -767,6 +822,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 	 * missing acknowledgement gate is acceptable on a teardown path, and
 	 * {@link #registerChangeCatalogCapture(ChangeCatalogCaptureRequest)} for the serialization invariant that
 	 * any new asynchronous session API must respect.
+	 *
+	 * When the server answers the close with `UNAUTHENTICATED` - it has already terminated the session while
+	 * suspending its catalog - every milestone of the returned progress fails with
+	 * {@link InstanceTerminatedException}.
 	 */
 	@Nonnull
 	@Override
@@ -816,7 +875,9 @@ public class EvitaClientSession implements EvitaSessionContract {
 
 							@Override
 							public void onError(Throwable throwable) {
-								EvitaClientSession.this.commitProgress.completeExceptionally(throwable);
+								EvitaClientSession.this.commitProgress.completeExceptionally(
+									mapCloseFailure(throwable)
+								);
 							}
 
 							@Override
@@ -1219,6 +1280,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 		assertActive();
 
 		/* TOBEDONE https://github.com/FgForrest/evitaDB/issues/13 */
+		final EntityContentRequire[] requirements = propagateOriginalLocales(partiallyLoadedEntity, require);
 		final EntityReference entityReference = toEntityReference(partiallyLoadedEntity);
 		final Class<?> expectedType = partiallyLoadedEntity instanceof SealedEntityProxy sealedEntityProxy ?
 			sealedEntityProxy.getProxyClass() : partiallyLoadedEntity.getClass();
@@ -1226,7 +1288,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 			Query.query(
 				collection(entityReference.type()),
 				require(
-					entityFetch(require)
+					entityFetch(requirements)
 				)
 			),
 			OffsetDateTime.now(),
@@ -1236,8 +1298,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 		);
 
 		//noinspection unchecked
-		return (T) getEntityInternal(entityReference.type(), expectedType, this::createEntityProxy, entityReference.primaryKey(), evitaRequest, require)
-			.orElseThrow(() -> new EntityAlreadyRemovedException(entityReference.type(), entityReference.primaryKey()));
+		return (T) getEntityInternal(
+			entityReference.type(), expectedType, this::createEntityProxy, entityReference.primaryKey(), evitaRequest,
+			requirements
+		).orElseThrow(() -> new EntityAlreadyRemovedException(entityReference.type(), entityReference.primaryKey()));
 	}
 
 	@Nonnull
@@ -1246,6 +1310,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 		assertActive();
 
 		/* TOBEDONE https://github.com/FgForrest/evitaDB/issues/13 */
+		final EntityContentRequire[] requirements = propagateOriginalLocales(partiallyLoadedEntity, require);
 		final EntityReference entityReference = toEntityReference(partiallyLoadedEntity);
 		final Class<?> expectedType = partiallyLoadedEntity instanceof SealedEntityProxy sealedEntityProxy ?
 			sealedEntityProxy.getProxyClass() : partiallyLoadedEntity.getClass();
@@ -1254,7 +1319,7 @@ public class EvitaClientSession implements EvitaSessionContract {
 			Query.query(
 				collection(entityReference.type()),
 				require(
-					entityFetch(require)
+					entityFetch(requirements)
 				)
 			),
 			OffsetDateTime.now(),
@@ -1264,8 +1329,10 @@ public class EvitaClientSession implements EvitaSessionContract {
 		);
 
 		//noinspection unchecked
-		return (T) getEntityInternal(entityReference.type(), expectedType, this::createEntityProxy, entityReference.primaryKey(), evitaRequest, require)
-			.orElseThrow(() -> new EntityAlreadyRemovedException(entityReference.type(), entityReference.primaryKey()));
+		return (T) getEntityInternal(
+			entityReference.type(), expectedType, this::createEntityProxy, entityReference.primaryKey(), evitaRequest,
+			requirements
+		).orElseThrow(() -> new EntityAlreadyRemovedException(entityReference.type(), entityReference.primaryKey()));
 	}
 
 	@Override
@@ -2243,7 +2310,26 @@ public class EvitaClientSession implements EvitaSessionContract {
 	}
 
 	/**
-	 * Method internally closes the session
+	 * Translates the failure of a close RPC. The server answers `UNAUTHENTICATED` to the close of a session it has
+	 * already terminated while suspending its catalog, so no commit result exists; the caller then sees
+	 * {@link InstanceTerminatedException} rather than a raw transport status. Any other failure passes unchanged.
+	 *
+	 * @param failure the failure reported by the close RPC
+	 * @return the session termination exception or the original failure
+	 */
+	@Nonnull
+	private static Throwable mapCloseFailure(@Nonnull Throwable failure) {
+		if (failure instanceof StatusRuntimeException status &&
+			status.getStatus().getCode() == Status.Code.UNAUTHENTICATED) {
+			return EvitaClient.transformStatusRuntimeException(status, () -> {});
+		}
+		return failure;
+	}
+
+	/**
+	 * Marks this session as closing and arranges local termination when its close completes.
+	 *
+	 * @return the future for the caller to complete, or the existing close future if the session is already closing
 	 */
 	@Nonnull
 	public CompletableFuture<CommitVersions> closeInternally() {

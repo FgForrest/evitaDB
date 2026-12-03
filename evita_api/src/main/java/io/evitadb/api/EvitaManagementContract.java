@@ -211,13 +211,19 @@ public interface EvitaManagementContract {
 	) throws UnexpectedIOException;
 
 	/**
-	 * Restores a catalog from the provided InputStream which contains the binary data of a previously backed up zip
-	 * file. The input stream is closed within the method.
+	 * Restores a catalog from a backup archive already stored on the server - typically the result of
+	 * {@link #backupCatalog} or {@link #fullBackupCatalog} - under a new name. The restored catalog is registered
+	 * as inactive and has to be activated before it can be used.
 	 *
-	 * @param catalogName the name of the catalog to restore
+	 * The call returns as soon as the restore task is queued. Copying the archive out of the export storage is the
+	 * first phase of the returned task, so the call itself never waits for IO proportional to the size of the
+	 * archive, and a failure of the copy is reported by the task rather than thrown from this method. A malformed
+	 * or already taken catalog name and a missing file are refused synchronously.
+	 *
+	 * @param catalogName the name of the catalog to restore, must not denote an existing catalog
 	 * @param fileId      fileId of the file containing the binary data of the zip file
-	 * @return jobId of the restore process
-	 * @throws UnexpectedIOException if an I/O error occurs
+	 * @return the restore task
+	 * @throws FileForFetchNotFoundException if no file with the given id exists
 	 */
 	@Nonnull
 	Task<?, Void> restoreCatalog(

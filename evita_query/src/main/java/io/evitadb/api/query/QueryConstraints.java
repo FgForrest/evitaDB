@@ -69,7 +69,12 @@ import static java.util.Optional.ofNullable;
  * - **Null Handling**: A null value omits its constraint unless the constraint gives null a meaning (an open bound,
  *   the default page). A null or blank name throws `EvitaInvalidUsageException`. A null enum selects its documented
  *   default and throws only where there is none (`inScope`, the special value of `attributeIs`, the mode of
- *   `priceContent`).
+ *   `priceContent`). A single nullable variable in `entityPrimaryKeyInSet(id)`, `attributeInSet("code", value)` or
+ *   `priceInPriceLists(priceList)` binds to the single-value overload and leaves the filter out if it is null.
+ * - **Attribute Values**: Comparisons take scalar values. An attribute value list can be supplied as scalar items
+ *   or as a single array, with primitive elements boxed; an array among other items is refused. Chain predecessors
+ *   (`Predecessor`, `ReferencedEntityPredecessor`) are refused as query values: order by a chain with
+ *   `attributeNatural`.
  * - **Consistency**: Provides a uniform API across all constraint types (head, filter, order, require).
  *
  * **Usage Pattern:**
@@ -122,8 +127,10 @@ import static java.util.Optional.ofNullable;
  * - **Immutability**: All constraint objects returned by these factory methods are immutable. Modifying a query
  *   requires constructing a new constraint tree.
  * - **Null Tolerance**: Nullable values allow conditional query building. Null items of a value list are ignored,
- *   and so are blank price-list names: a null filter value list omits the filter, one with only null items matches
- *   nothing, and elsewhere a null list means an empty one. A null or blank item of a name or enum list throws.
+ *   and so are blank price-list names. A null filter value list omits the filter. An explicit filter value list
+ *   of only nulls, such as `f(null, null)` or an array containing only nulls, matches nothing. EvitaQL treats a lone
+ *   parameter bound to a scalar or null as one value. Elsewhere a null list means an empty one.
+ *   A null or blank item of a name or enum list throws.
  *   A container that means nothing without children is omitted when all its children were omitted.
  * - **Validation**: Factory methods perform basic validation (e.g., non-null checks for mandatory parameters) but
  *   do not validate against schema — schema validation occurs at query execution time.
@@ -366,7 +373,7 @@ public interface QueryConstraints {
 	@Nullable
 	static ReferenceHaving referenceHaving(@Nonnull String referenceName, @Nullable FilterConstraint... constraint) {
 		requireName(referenceName, "referenceName");
-		return new ReferenceHaving(referenceName, constraint);
+		return new ReferenceHaving(referenceName, constraint == null ? FilterConstraint.EMPTY_ARRAY : constraint);
 	}
 
 	/**
@@ -410,6 +417,8 @@ public interface QueryConstraints {
 	static <T extends Serializable> AttributeBetween attributeBetween(@Nonnull String attributeName, @Nullable T from,
 		@Nullable T to) {
 		requireName(attributeName, "attributeName");
+		requireScalarAttributeValue(attributeName, from);
+		requireScalarAttributeValue(attributeName, to);
 		if (from == null && to == null) {
 			return null;
 		} else {
@@ -495,6 +504,7 @@ public interface QueryConstraints {
 	static <T extends Serializable> AttributeEquals attributeEquals(@Nonnull String attributeName,
 		@Nullable T attributeValue) {
 		requireName(attributeName, "attributeName");
+		requireScalarAttributeValue(attributeName, attributeValue);
 		return attributeValue == null ? null : new AttributeEquals(attributeName, attributeValue);
 	}
 
@@ -516,6 +526,7 @@ public interface QueryConstraints {
 	static <T extends Serializable> AttributeLessThan attributeLessThan(@Nonnull String attributeName,
 		@Nullable T attributeValue) {
 		requireName(attributeName, "attributeName");
+		requireScalarAttributeValue(attributeName, attributeValue);
 		return attributeValue == null ? null : new AttributeLessThan(attributeName, attributeValue);
 	}
 
@@ -537,6 +548,7 @@ public interface QueryConstraints {
 	static <T extends Serializable> AttributeLessThanEquals attributeLessThanEquals(@Nonnull String attributeName,
 		@Nullable T attributeValue) {
 		requireName(attributeName, "attributeName");
+		requireScalarAttributeValue(attributeName, attributeValue);
 		return attributeValue == null ? null : new AttributeLessThanEquals(attributeName, attributeValue);
 	}
 
@@ -558,6 +570,7 @@ public interface QueryConstraints {
 	static <T extends Serializable> AttributeGreaterThan attributeGreaterThan(@Nonnull String attributeName,
 		@Nullable T attributeValue) {
 		requireName(attributeName, "attributeName");
+		requireScalarAttributeValue(attributeName, attributeValue);
 		return attributeValue == null ? null : new AttributeGreaterThan(attributeName, attributeValue);
 	}
 
@@ -579,6 +592,7 @@ public interface QueryConstraints {
 	static <T extends Serializable> AttributeGreaterThanEquals attributeGreaterThanEquals(@Nonnull String attributeName,
 		@Nullable T attributeValue) {
 		requireName(attributeName, "attributeName");
+		requireScalarAttributeValue(attributeName, attributeValue);
 		return attributeValue == null ? null : new AttributeGreaterThanEquals(attributeName, attributeValue);
 	}
 
@@ -610,6 +624,29 @@ public interface QueryConstraints {
 			return new PriceInPriceLists();
 		}
 		return new PriceInPriceLists(normalizedPriceList);
+	}
+
+	/**
+	 * Filters entities to those with at least one price in the given price list. It is the single price list form of
+	 * `priceInPriceLists`: only one such constraint is allowed per query, and it cannot be nested in user filters.
+	 * A null or blank price list returns null, and the constraint is then left out of the query.
+	 *
+	 * ```evitaql
+	 * filterBy(
+	 *   priceInPriceLists("basic")
+	 * )
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/filtering/price#price-in-price-lists)
+	 *
+	 * @param priceList the price list to match
+	 * @return the price list filter, or null when the price list is null or blank
+	 * @see io.evitadb.api.query.filter.PriceInPriceLists
+	 */
+	@SourceHash("28bb219ae6dc8bc77cb5a144fb6de65a")
+	@Nullable
+	static PriceInPriceLists priceInPriceLists(@Nullable String priceList) {
+		return priceList == null || priceList.isBlank() ? null : new PriceInPriceLists(priceList);
 	}
 
 	/**
@@ -1000,8 +1037,41 @@ public interface QueryConstraints {
 	@Nullable
 	static <T extends Serializable> AttributeInSet attributeInSet(@Nonnull String attributeName, @Nullable T... set) {
 		requireName(attributeName, "attributeName");
-		final T[] normalizedSet = withoutNullValues(set);
+		final Serializable[] normalizedSet = normalizeAttributeValues(attributeName, set);
 		return normalizedSet == null ? null : new AttributeInSet(attributeName, normalizedSet);
+	}
+
+	/**
+	 * Filters entities whose attribute equals the given value; an array attribute matches when any of its items does.
+	 * It is the single value form of `attributeInSet`: an array passed as the value is the list of values, as if its
+	 * items were passed one by one. A null value returns null, and the constraint is then left out of the query.
+	 *
+	 * ```evitaql
+	 * filterBy(
+	 *   attributeInSet("status", "PUBLISHED")
+	 * )
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/filtering/comparable#attribute-in-set)
+	 *
+	 * @param attributeName  name of the attribute to match
+	 * @param attributeValue the value to match, or an array of the values to match
+	 * @param <T>            type of the attribute value
+	 * @return the attribute filter, or null when the value is null
+	 * @throws io.evitadb.exception.EvitaInvalidUsageException when the attribute name is null or blank, or when the
+	 *                                                         value is of a type the engine cannot compare
+	 * @see io.evitadb.api.query.filter.AttributeInSet
+	 */
+	@SourceHash("dbf823e37c7cfe250efd7abdaf3b5e67")
+	@Nullable
+	static <T extends Serializable> AttributeInSet attributeInSet(
+		@Nonnull String attributeName, @Nullable T attributeValue
+	) {
+		requireName(attributeName, "attributeName");
+		return attributeValue == null ? null :
+			new AttributeInSet(
+				attributeName, normalizeAttributeValues(attributeName, new Serializable[]{attributeValue})
+			);
 	}
 
 	/**
@@ -1211,7 +1281,7 @@ public interface QueryConstraints {
 		if (from == null && to == null) {
 			return null;
 		}
-		return new HistogramHaving(referenceName, null, toBigDecimal(from), toBigDecimal(to), null);
+		return new HistogramHaving(referenceName, null, toHistogramBound(from), toHistogramBound(to), null);
 	}
 
 	/**
@@ -1239,7 +1309,7 @@ public interface QueryConstraints {
 		if (from == null && to == null) {
 			return null;
 		}
-		return new HistogramHaving(referenceName, histogramName, toBigDecimal(from), toBigDecimal(to), null);
+		return new HistogramHaving(referenceName, histogramName, toHistogramBound(from), toHistogramBound(to), null);
 	}
 
 	/**
@@ -1269,7 +1339,7 @@ public interface QueryConstraints {
 		if (from == null && to == null) {
 			return null;
 		}
-		return new HistogramHaving(referenceName, null, toBigDecimal(from), toBigDecimal(to), groupHaving);
+		return new HistogramHaving(referenceName, null, toHistogramBound(from), toHistogramBound(to), groupHaving);
 	}
 
 	/**
@@ -1302,22 +1372,9 @@ public interface QueryConstraints {
 		if (from == null && to == null) {
 			return null;
 		}
-		return new HistogramHaving(referenceName, histogramName, toBigDecimal(from), toBigDecimal(to), groupHaving);
-	}
-
-	/**
-	 * Converts an arbitrary {@link Number} to {@link BigDecimal} losslessly for the histogram-bound
-	 * factories above. {@code BigDecimal} round-trips through {@code Number#toString()} preserves the
-	 * exact decimal representation for every Evita-supported numeric type (Byte/Short/Integer/Long via
-	 * their integral string form, BigDecimal via its own string form), avoiding the precision loss that
-	 * {@code BigDecimal.valueOf(double)} would introduce for non-trivial decimals.
-	 */
-	@Nullable
-	private static BigDecimal toBigDecimal(@Nullable Number value) {
-		if (value == null) {
-			return null;
-		}
-		return value instanceof BigDecimal bd ? bd : new BigDecimal(value.toString());
+		return new HistogramHaving(
+			referenceName, histogramName, toHistogramBound(from), toHistogramBound(to), groupHaving
+		);
 	}
 
 	/**
@@ -1400,6 +1457,29 @@ public interface QueryConstraints {
 	static EntityPrimaryKeyInSet entityPrimaryKeyInSet(@Nullable Integer... primaryKey) {
 		final Integer[] normalizedPrimaryKey = withoutNullValues(primaryKey);
 		return normalizedPrimaryKey == null ? null : new EntityPrimaryKeyInSet(normalizedPrimaryKey);
+	}
+
+	/**
+	 * Filters entities by an exact match on the given primary key, the fastest lookup evitaDB offers. It is the single
+	 * key form of `entityPrimaryKeyInSet`. A null primary key returns null, and the constraint is then left out of
+	 * the query.
+	 *
+	 * ```evitaql
+	 * filterBy(
+	 *     entityPrimaryKeyInSet(1)
+	 * )
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/filtering/constant#entity-primary-key-in-set)
+	 *
+	 * @param primaryKey the primary key to match
+	 * @return the primary key filter, or null when the primary key is null
+	 * @see io.evitadb.api.query.filter.EntityPrimaryKeyInSet
+	 */
+	@SourceHash("e05a3fa43cc07b963525ab56e544dc4b")
+	@Nullable
+	static EntityPrimaryKeyInSet entityPrimaryKeyInSet(@Nullable Integer primaryKey) {
+		return primaryKey == null ? null : new EntityPrimaryKeyInSet(primaryKey);
 	}
 
 	/**
@@ -1874,7 +1954,7 @@ public interface QueryConstraints {
 	static AttributeSetExact attributeSetExact(@Nonnull String attributeName,
 		@Nullable Serializable... attributeValues) {
 		requireName(attributeName, "attributeName");
-		final Serializable[] normalizedAttributeValues = withoutNullValues(attributeValues);
+		final Serializable[] normalizedAttributeValues = normalizeAttributeValues(attributeName, attributeValues);
 		return ArrayUtils.isEmpty(normalizedAttributeValues) ? null :
 			new AttributeSetExact(attributeName, normalizedAttributeValues);
 	}
@@ -2209,7 +2289,10 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Restricts the enclosed require constraints to apply only when processing entities in the specified scope (LIVE or ARCHIVED), ensuring requirements incompatible with a scope (e.g., facetSummary in ARCHIVED) are safely ignored there. At least one unique RequireConstraint is required; nesting is disallowed within the same evaluation context.
+	 * Plans the enclosed extra results in one scope requested by the query. If an extra result requires an index
+	 * missing from that scope, the query fails. The main entity fetch still applies to every returned entity.
+	 * Supply at least one child requirement. Children must be unique, and nested `inScope` containers in the same
+	 * evaluation context are rejected.
 	 *
 	 * ```evitaql
 	 * require(
@@ -2270,19 +2353,13 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Requests computation of histogram statistics for one or more named histogram indexes within a reference summary, producing the specified number of equal-width buckets (including empty ones) for each index. Use as a child of `referenceSummary` or `referenceSummaryOfReference` to retrieve histogram data alongside facet statistics. At least one index name must be provided; otherwise, the constraint is ignored.
+	 * Requests histogram statistics for one or more named histogram indexes within a reference summary, producing the specified number of equal-width buckets (default `STANDARD` behavior). At least one index name must be provided; otherwise, the constraint is ignored.
 	 *
-	 * ```evitaql
-	 * referenceSummary(
-	 *     COUNTS,
-	 *     histogramStatistics(20, "priceIndex")
-	 * )
-	 * ```
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/facet#histogram-statistics)
 	 *
 	 * @see io.evitadb.api.query.require.ReferenceHistogramStatistics
 	 */
-	@SourceHash("11258c3be38da1e54865fa8e3aed91fc")
+	@SourceHash("0a2318057d9d08468eeb91e4cff100b4")
 	@Nullable
 	static ReferenceHistogramStatistics histogramStatistics(int requestedBucketCount, @Nullable String... indexNames) {
 		requireNonNullItems(indexNames, "indexNames");
@@ -2293,7 +2370,7 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Requests computation of histogram statistics for one or more named histogram indexes within a reference summary, producing the specified number of buckets per index. The `behavior` argument controls bucket boundaries and handling of empty buckets, supporting modes like `STANDARD`, `OPTIMIZED`, and `EQUALIZED`. At least one index name must be provided; otherwise, the constraint is ignored.
+	 * Requests computation of histogram statistics for one or more named histogram indexes within a reference summary, producing up to the specified number of buckets. The `behavior` parameter controls bucket distribution and handling of empty buckets. At least one index name must be provided; otherwise, the constraint is ignored.
 	 *
 	 * ```evitaql
 	 * histogramStatistics(10, OPTIMIZED, "ratingIndex", "weightIndex")
@@ -2303,7 +2380,7 @@ public interface QueryConstraints {
 	 *
 	 * @see io.evitadb.api.query.require.ReferenceHistogramStatistics
 	 */
-	@SourceHash("577fe34dd045212340f8bd33bc379431")
+	@SourceHash("b7baed5e1ead2cedbf050004e4f9b609")
 	@Nullable
 	static ReferenceHistogramStatistics histogramStatistics(int requestedBucketCount,
 		@Nullable HistogramBehavior behavior, @Nullable String... indexNames) {
@@ -2315,13 +2392,19 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Requests computation of histogram statistics for specified histogram indexes within a reference summary, producing the given number of buckets per index and optionally fetching referenced entities with the provided `EntityFetch` constraint. At least one index name must be supplied; otherwise, the constraint is ignored. The default bucket behavior is `STANDARD`, generating equal-width buckets, including empty ones.
+	 * Requests histogram statistics for one or more named histogram indexes within a reference summary, producing the specified number of buckets for each index. Optionally fetches referenced entity data alongside histograms. At least one index name must be provided.
+	 *
+	 * ```evitaql
+	 * referenceSummary(
+	 *     histogramStatistics(20, entityFetch(attributeContent("code")), "priceIndex")
+	 * )
+	 * ```
 	 *
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/facet#histogram-statistics)
 	 *
 	 * @see io.evitadb.api.query.require.ReferenceHistogramStatistics
 	 */
-	@SourceHash("d177ff7205a36c2c27835c74872e4ff4")
+	@SourceHash("e7a5193607544e82ded54186c9a3083e")
 	@Nullable
 	static ReferenceHistogramStatistics histogramStatistics(int requestedBucketCount, @Nullable EntityFetch entityFetch,
 		@Nullable String... indexNames) {
@@ -2333,17 +2416,19 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Requests computation of histogram statistics for one or more named histogram indexes within a reference summary, producing the specified number of buckets using the chosen behavior (e.g., `STANDARD`, `OPTIMIZED`, `EQUALIZED`). Optionally fetches referenced entities alongside histogram data. At least one index name must be provided; otherwise, the constraint is ignored.
+	 * Requests histogram statistics for one or more named histogram indexes within a reference summary, producing the specified number of buckets using the given behavior. Optionally enriches results with referenced entity data via an `EntityFetch` child. Ignored if no index names are provided.
 	 *
 	 * ```evitaql
-	 * histogramStatistics(20, STANDARD, entityFetch(attributeContent()), "priceIndex")
+	 * referenceSummary(
+	 *     histogramStatistics(10, OPTIMIZED, entityFetch(attributeContent("code")), "ratingIndex", "weightIndex")
+	 * )
 	 * ```
 	 *
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/facet#histogram-statistics)
 	 *
 	 * @see io.evitadb.api.query.require.ReferenceHistogramStatistics
 	 */
-	@SourceHash("42dc234624b7f42ff8f2bc1215edf955")
+	@SourceHash("96b13be83b01b4f68b88fd9a59bbeb46")
 	@Nullable
 	static ReferenceHistogramStatistics histogramStatistics(
 		int requestedBucketCount,
@@ -3078,8 +3163,10 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirement
 	) {
 		requireName(outputName, "outputName");
-		return entityFetch == null ? new HierarchyFromRoot(outputName,
-				requirement) : new HierarchyFromRoot(outputName, entityFetch, requirement);
+		final HierarchyOutputRequireConstraint[] requirements = emptyHierarchyRequirementsIfNull(requirement);
+		return entityFetch == null ?
+			new HierarchyFromRoot(outputName, requirements) :
+			new HierarchyFromRoot(outputName, entityFetch, requirements);
 	}
 
 	/**
@@ -3145,9 +3232,10 @@ public interface QueryConstraints {
 		if (node == null) {
 			return null;
 		} else {
+			final HierarchyOutputRequireConstraint[] requirements = emptyHierarchyRequirementsIfNull(requirement);
 			return entityFetch == null ?
-				new HierarchyFromNode(outputName, node, requirement) :
-				new HierarchyFromNode(outputName, node, entityFetch, requirement);
+				new HierarchyFromNode(outputName, node, requirements) :
+				new HierarchyFromNode(outputName, node, entityFetch, requirements);
 		}
 	}
 
@@ -3180,7 +3268,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirement
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchyChildren(outputName, entityFetch, requirement);
+		return new HierarchyChildren(outputName, entityFetch, emptyHierarchyRequirementsIfNull(requirement));
 	}
 
 	/**
@@ -3204,7 +3292,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirement
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchyChildren(outputName, requirement);
+		return new HierarchyChildren(outputName, emptyHierarchyRequirementsIfNull(requirement));
 	}
 
 	/**
@@ -3235,7 +3323,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchySiblings(outputName, entityFetch, requirements);
+		return new HierarchySiblings(outputName, entityFetch, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3260,7 +3348,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchySiblings(outputName, requirements);
+		return new HierarchySiblings(outputName, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3276,7 +3364,7 @@ public interface QueryConstraints {
 		@Nullable EntityFetch entityFetch,
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
-		return new HierarchySiblings(null, entityFetch, requirements);
+		return new HierarchySiblings(null, entityFetch, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3289,7 +3377,7 @@ public interface QueryConstraints {
 	@SourceHash("143ac8f9eb2aa9ccdc128fd7c47484af")
 	@Nullable
 	static HierarchySiblings siblings(@Nullable HierarchyOutputRequireConstraint... requirements) {
-		return new HierarchySiblings(null, requirements);
+		return new HierarchySiblings(null, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3315,7 +3403,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchyParents(outputName, entityFetch, requirements);
+		return new HierarchyParents(outputName, entityFetch, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3343,12 +3431,15 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
+		final HierarchyOutputRequireConstraint[] outputRequirements = emptyHierarchyRequirementsIfNull(requirements);
 		if (siblings == null) {
 			return entityFetch == null ?
-				new HierarchyParents(outputName, requirements) : new HierarchyParents(outputName, entityFetch, requirements);
+				new HierarchyParents(outputName, outputRequirements) :
+				new HierarchyParents(outputName, entityFetch, outputRequirements);
 		} else {
 			return entityFetch == null ?
-				new HierarchyParents(outputName, siblings, requirements) : new HierarchyParents(outputName, entityFetch, siblings, requirements);
+				new HierarchyParents(outputName, siblings, outputRequirements) :
+				new HierarchyParents(outputName, entityFetch, siblings, outputRequirements);
 		}
 	}
 
@@ -3379,7 +3470,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchyParents(outputName, requirements);
+		return new HierarchyParents(outputName, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3406,9 +3497,25 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
+		final HierarchyOutputRequireConstraint[] outputRequirements = emptyHierarchyRequirementsIfNull(requirements);
 		return siblings == null ?
-				new HierarchyParents(outputName, requirements) :
-				new HierarchyParents(outputName, siblings, requirements);
+			new HierarchyParents(outputName, outputRequirements) :
+			new HierarchyParents(outputName, siblings, outputRequirements);
+	}
+
+	/**
+	 * Supplies an empty child array when the hierarchy requirements are omitted. The hierarchy constraint
+	 * constructors dereference their child array, so replacing a `null` one here makes the factory return the same
+	 * constraint it returns for no requirements.
+	 *
+	 * @param requirements the supplied child array
+	 * @return the supplied array if present, or an empty array
+	 */
+	@Nonnull
+	private static HierarchyOutputRequireConstraint[] emptyHierarchyRequirementsIfNull(
+		@Nullable HierarchyOutputRequireConstraint[] requirements
+	) {
+		return requirements == null ? new HierarchyOutputRequireConstraint[0] : requirements;
 	}
 
 	/**
@@ -11156,8 +11263,7 @@ public interface QueryConstraints {
 	@Nullable
 	static FacetSummaryOfReference facetSummaryOfReference(@Nonnull String referenceName,
 		@Nullable EntityFetchRequire... requirements) {
-		requireName(referenceName, "referenceName");
-		return new FacetSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
+		return facetSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
 	}
 
 	/**
@@ -11183,9 +11289,9 @@ public interface QueryConstraints {
 	static FacetSummaryOfReference facetSummaryOfReference(@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth, @Nullable EntityFetchRequire... requirements) {
 		requireName(referenceName, "referenceName");
-		return statisticsDepth == null ?
-			new FacetSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements) :
-			new FacetSummaryOfReference(referenceName, statisticsDepth, requirements);
+		return new FacetSummaryOfReference(
+			referenceName, statisticsDepth, requirements == null ? new EntityFetchRequire[0] : requirements
+		);
 	}
 
 	/**
@@ -13125,8 +13231,7 @@ public interface QueryConstraints {
 	@Nullable
 	static ReferenceSummaryOfReference referenceSummaryOfReference(@Nonnull String referenceName,
 		@Nullable EntityFetchRequire... requirements) {
-		requireName(referenceName, "referenceName");
-		return new ReferenceSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
+		return referenceSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
 	}
 
 	/**
@@ -13152,9 +13257,9 @@ public interface QueryConstraints {
 	static ReferenceSummaryOfReference referenceSummaryOfReference(@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth, @Nullable EntityFetchRequire... requirements) {
 		requireName(referenceName, "referenceName");
-		return statisticsDepth == null ?
-			new ReferenceSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements) :
-			new ReferenceSummaryOfReference(referenceName, statisticsDepth, requirements);
+		return new ReferenceSummaryOfReference(
+			referenceName, statisticsDepth, requirements == null ? new EntityFetchRequire[0] : requirements
+		);
 	}
 
 	/**
@@ -14219,34 +14324,56 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Enables detailed query execution profiling, capturing a hierarchical breakdown of all processing phases, their timings, and arguments. Telemetry is included only when explicitly requested, as it adds overhead; use it for debugging or profiling, not in production hot paths. The response includes a tree of operations, their durations, and phase-specific details to help diagnose performance bottlenecks.
+	 * Includes the `queryTelemetry` require constraint in a query, instructing the engine to gather and expose detailed execution metrics for all query phases. This enables profiling and diagnosis of slow queries, but adds overhead and should be used only when needed.
 	 *
-	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/debug#query-telemetry)
+	 * ```evitaql
+	 * queryTelemetry()
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#query-telemetry)
 	 *
 	 * @see io.evitadb.api.query.require.QueryTelemetry
 	 */
-	@SourceHash("ab12bc4a4c1081e5637274c937072740")
+	@SourceHash("2bc719cb1666c6041744d490b6f7512a")
 	@Nonnull
 	static QueryTelemetry queryTelemetry() {
 		return new QueryTelemetry();
 	}
 
 	/**
-	 * Enables detailed query execution profiling, returning a hierarchical breakdown of all phases (planning, filtering, etc.) with timing, arguments, and sub-steps in the extra-results. Use for debugging or profiling; incurs overhead and is never implicit. Pass `PLAN` to also include the internal formula tree and planner decisions. Not recommended for production hot paths.
+	 * Creates a `queryTelemetry` constraint that instructs the engine to collect detailed query execution metrics, optionally including additional telemetry parts via child constraints (e.g., `plan()`). Use this only for debugging or profiling, as it incurs overhead.
 	 *
 	 * ```evitaql
-	 * queryTelemetry()
-	 * queryTelemetry(PLAN)
+	 * queryTelemetry(plan())
 	 * ```
 	 *
-	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/debug#query-telemetry)
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#query-telemetry)
 	 *
 	 * @see io.evitadb.api.query.require.QueryTelemetry
 	 */
-	@SourceHash("234e4a08ed8de25067a80055336175e5")
+	@SourceHash("95252900d78c9be2485eb6e459b4fc10")
 	@Nonnull
-	static QueryTelemetry queryTelemetry(@Nullable QueryTelemetryContent content) {
-		return new QueryTelemetry(content);
+	static QueryTelemetry queryTelemetry(@Nullable QueryTelemetryRequireConstraint... requirements) {
+		return new QueryTelemetry(requirements);
+	}
+
+	/**
+	 * Creates a `plan` constraint that, when used as a direct child of `queryTelemetry`, requests the query's formula plan—detailing the planner's decision structure, estimated and actual costs, and all considered alternatives—at the cost of extra profiling overhead. Use to analyze *why* the query executed as it did; note that enabling this changes the reported timings and should be run separately from performance measurements.
+	 *
+	 * ```evitaql
+	 * queryTelemetry(
+	 *    plan()
+	 * )
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#the-formula-plan)
+	 *
+	 * @see io.evitadb.api.query.require.QueryTelemetryPlan
+	 */
+	@SourceHash("1d387ec88402e253321edba6366fd5cf")
+	@Nonnull
+	static QueryTelemetryPlan plan() {
+		return new QueryTelemetryPlan();
 	}
 
 	/**

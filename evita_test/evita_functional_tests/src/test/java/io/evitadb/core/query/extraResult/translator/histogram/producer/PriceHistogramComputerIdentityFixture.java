@@ -27,13 +27,10 @@ import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
-import io.evitadb.core.query.algebra.price.FilteredPriceRecordsLookupResult;
-import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.test.identity.ConstructionMode;
 import io.evitadb.test.identity.IdentityFixture;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
 
 import java.util.Map;
 import java.util.Set;
@@ -45,7 +42,7 @@ import java.util.Set;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 public class PriceHistogramComputerIdentityFixture implements IdentityFixture<PriceHistogramComputer> {
-	/** Covers relaxed, unchanged and empty baselines and a captured sorter lookup. */
+	/** Covers relaxed, unchanged and empty baselines. */
 	@Nonnull
 	@Override
 	public Map<String, ConstructionMode<PriceHistogramComputer>> modes() {
@@ -53,36 +50,33 @@ public class PriceHistogramComputerIdentityFixture implements IdentityFixture<Pr
 		final Formula second = AttributeHistogramComputerIdentityFixture.leaf(2);
 		final Formula third = AttributeHistogramComputerIdentityFixture.leaf(3);
 		final Formula opaque = AttributeHistogramComputerIdentityFixture.opaqueLeaf();
-		final FilteredPriceRecordsLookupResult lookup = new FilteredPriceRecordsLookupResult(new PriceRecordContract[0]);
 		return Map.of("request", new ConstructionMode<>(
-			() -> create(10, HistogramBehavior.STANDARD, 2, QueryPriceMode.WITH_TAX, first, second, null),
+			() -> create(10, HistogramBehavior.STANDARD, 2, QueryPriceMode.WITH_TAX, first, second),
 			Map.of(
 				"bucketCount", () -> create(11, HistogramBehavior.STANDARD, 2,
-					QueryPriceMode.WITH_TAX, first, second, null),
+					QueryPriceMode.WITH_TAX, first, second),
 				"behavior", () -> create(10, HistogramBehavior.OPTIMIZED, 2,
-					QueryPriceMode.WITH_TAX, first, second, null),
+					QueryPriceMode.WITH_TAX, first, second),
 				"indexedPricePlaces", () -> create(10, HistogramBehavior.STANDARD, 3,
-					QueryPriceMode.WITH_TAX, first, second, null),
+					QueryPriceMode.WITH_TAX, first, second),
 				"queryPriceMode", () -> create(10, HistogramBehavior.STANDARD, 2,
-					QueryPriceMode.WITHOUT_TAX, first, second, null),
+					QueryPriceMode.WITHOUT_TAX, first, second),
 				"filteringFormula", () -> create(10, HistogramBehavior.STANDARD, 2,
-					QueryPriceMode.WITH_TAX, third, second, null),
+					QueryPriceMode.WITH_TAX, third, second),
 				"relaxedBaseline", () -> create(10, HistogramBehavior.STANDARD, 2,
-					QueryPriceMode.WITH_TAX, first, third, null),
+					QueryPriceMode.WITH_TAX, first, third),
 				"empty baseline", () -> create(10, HistogramBehavior.STANDARD, 2,
-					QueryPriceMode.WITH_TAX, first, EmptyFormula.INSTANCE, null),
+					QueryPriceMode.WITH_TAX, first, EmptyFormula.INSTANCE),
 				"unchanged baseline", () -> {
 					final Formula filter = first;
-					return create(10, HistogramBehavior.STANDARD, 2, QueryPriceMode.WITH_TAX, filter, filter, null);
+					return create(10, HistogramBehavior.STANDARD, 2, QueryPriceMode.WITH_TAX, filter, filter);
 				}
 			),
 			Map.of(
-				"priceRecordsLookupResult", () -> create(10, HistogramBehavior.STANDARD, 2,
-					QueryPriceMode.WITH_TAX, first, second, lookup),
 				"filteringFormula", () -> create(10, HistogramBehavior.STANDARD, 2,
-					QueryPriceMode.WITH_TAX, opaque, second, null),
+					QueryPriceMode.WITH_TAX, opaque, second),
 				"relaxedBaseline", () -> create(10, HistogramBehavior.STANDARD, 2,
-					QueryPriceMode.WITH_TAX, first, opaque, null)
+					QueryPriceMode.WITH_TAX, first, opaque)
 			), Map.of(), Map.of(), Set.of(), Set.of(), Set.of()
 		));
 	}
@@ -91,8 +85,8 @@ public class PriceHistogramComputerIdentityFixture implements IdentityFixture<Pr
 	@Nonnull
 	static PriceHistogramComputer create(
 		int buckets, @Nonnull HistogramBehavior behavior, int places, @Nonnull QueryPriceMode mode,
-		@Nonnull Formula filter, @Nonnull Formula baseline, @Nullable FilteredPriceRecordsLookupResult lookup
+		@Nonnull Formula filter, @Nonnull Formula baseline
 	) {
-		return new PriceHistogramComputer(buckets, behavior, places, mode, filter, baseline, lookup);
+		return new PriceHistogramComputer(buckets, behavior, places, mode, filter, baseline);
 	}
 }

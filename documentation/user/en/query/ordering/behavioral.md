@@ -30,7 +30,7 @@ inScope(
     </dd>
 </dl>
 
-The `inScope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/ordering/OrderInScope.java</SourceClass></LS>
+The `inScope` (<LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/order/OrderInScope.java</SourceClass></LS>
 <LS to="c"><SourceClass>EvitaDB.Client/Queries/Ordering/OrderInScope.cs</SourceClass></LS>) order container is used
 to restrict order conditions so that they only apply to a specific scope.
 
@@ -43,6 +43,11 @@ tasks.
 The [inScope](#in-scope) order constraint allows us to query entities in both scopes at once,
 which would be impossible if we couldn't tell which order constraint to apply to which scope. The `inScope` container 
 is designed to handle this situation.
+
+Inside [`referenceContent`](../requirements/fetching.md#ordering-references), `inScope` uses the scope of the entity
+that owns the references. References of owners outside that scope pass to the next ordering in the same `orderBy`.
+The default order, ascending referenced primary key, applies last. When combining `entityGroupProperty` and
+`entityProperty`, put `entityGroupProperty` first. If you use `inScope`, put both in the same container.
 
 <Note type="info">
 

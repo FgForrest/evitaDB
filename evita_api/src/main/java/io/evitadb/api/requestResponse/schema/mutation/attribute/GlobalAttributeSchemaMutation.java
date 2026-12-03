@@ -24,10 +24,12 @@
 package io.evitadb.api.requestResponse.schema.mutation.attribute;
 
 import io.evitadb.api.exception.InvalidSchemaMutationException;
+import io.evitadb.api.exception.SortableAttributeCompoundSchemaException;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeSchemaContract;
+import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaValidator;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
 import io.evitadb.api.requestResponse.schema.mutation.AttributeSchemaMutation;
@@ -90,10 +92,16 @@ public interface GlobalAttributeSchemaMutation extends AttributeSchemaMutation, 
 	 * The existing attribute is taken out by its own name, so a rename moves the attribute to the new name rather
 	 * than adding it next to the original. A rename to a name another global attribute holds is refused, and so is a
 	 * rename any entity schema using the attribute refuses - verified for all of them before the catalog schema
-	 * changes.
+	 * changes. A type mutation is checked against every consumer's actual type before creating the cascade.
 	 *
-	 * @throws InvalidSchemaMutationException when the rename is refused by the catalog or by an entity schema using
-	 *                                        the attribute
+	 * @param catalogSchema the catalog schema containing the global attribute
+	 * @param existingAttributeSchema the current global attribute
+	 * @param updatedAttributeSchema the updated global attribute
+	 * @param entitySchemaAccessor the provider of entity schemas using the attribute
+	 * @param attributeSchemaMutation the mutation to propagate to those entity schemas
+	 * @return the resulting catalog schema and any entity mutations it requires
+	 * @throws InvalidSchemaMutationException when a rename is refused by the catalog or a consuming entity
+	 * @throws SortableAttributeCompoundSchemaException when a consuming entity's compound cannot compare the new type
 	 */
 	@Nonnull
 	default CatalogSchemaWithImpactOnEntitySchemas replaceAttributeIfDifferent(
@@ -114,6 +122,12 @@ public interface GlobalAttributeSchemaMutation extends AttributeSchemaMutation, 
 				AttributeSchemaMutationVerifier.verifyRenameInCatalog(
 					catalogSchema, usingEntitySchemas, existingName, updatedAttributeSchema.getName()
 				);
+			} else if (attributeSchemaMutation instanceof ModifyAttributeSchemaTypeMutation) {
+				for (final EntitySchemaContract entitySchema : usingEntitySchemas) {
+					SortableAttributeCompoundSchemaValidator.checkGlobalTypeChange(
+						entitySchema, existingName, updatedAttributeSchema.getType()
+					);
+				}
 			}
 			final ModifyEntitySchemaMutation[] entitySchemaMutations =
 				new ModifyEntitySchemaMutation[usingEntitySchemas.size()];

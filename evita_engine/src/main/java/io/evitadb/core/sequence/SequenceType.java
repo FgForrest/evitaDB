@@ -29,7 +29,7 @@ import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.spi.store.catalog.shared.model.PriceInternalIdContainer;
 
 /**
- * This enum represents various type of sequences used in {@link Catalog} and {@link EntityCollection}.
+ * Identifies the key and ID sequences shared by instances of {@link Catalog} or {@link EntityCollection}.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
@@ -49,14 +49,5 @@ public enum SequenceType {
 	/**
 	 * {@link PriceInternalIdContainer#getInternalPriceId()} type.
 	 */
-	PRICE,
-	/**
-	 * Generation counter of a catalog's storage folder, drawn per catalog name.
-	 *
-	 * Unlike every other type here, this one is not a primary key inside a catalog — it numbers the *folders* a
-	 * catalog occupies over its lifetime and therefore lives in an engine-scoped {@link SequenceService}, not
-	 * the per-catalog one. Its defining property is that a number is burned per allocation *attempt*: a failed attempt
-	 * may leave its folder on disk, so the retry must never be handed the same number back.
-	 */
-	CATALOG_GENERATION
+	PRICE
 }

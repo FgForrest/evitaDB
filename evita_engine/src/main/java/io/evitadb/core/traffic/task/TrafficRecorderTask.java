@@ -107,6 +107,19 @@ public class TrafficRecorderTask extends ClientInfiniteCallableTask<TrafficRecor
 		}
 	}
 
+	/**
+	 * Creates a recording task whose duration timers are armed when it executes.
+	 *
+	 * @param catalogName catalog to record
+	 * @param samplingRate percentage of sessions to record
+	 * @param exportFile whether to write the recording to an export
+	 * @param recordingDuration maximum recording duration, or null for manual or size-based stopping
+	 * @param recordingSizeLimitInBytes maximum export size in bytes, or null for no recording size limit
+	 * @param chunkFileSizeInBytes maximum size of each export chunk in bytes
+	 * @param trafficRecordingEngine engine that manages recording
+	 * @param exportService service that stores the exported recording
+	 * @param scheduler scheduler for stopping the recording and updating progress
+	 */
 	public TrafficRecorderTask(
 		@Nonnull String catalogName,
 		int samplingRate,
@@ -134,10 +147,6 @@ public class TrafficRecorderTask extends ClientInfiniteCallableTask<TrafficRecor
 		this.exportService = exportService;
 		this.scheduler = scheduler;
 		this.trafficRecordingEngine = trafficRecordingEngine;
-		if (recordingDuration != null) {
-			scheduler.schedule(this::stopInternal, recordingDuration.toMillis(), TimeUnit.MILLISECONDS);
-			scheduler.schedule(this::updateTaskProgress, 5, TimeUnit.SECONDS);
-		}
 	}
 
 	@Override
@@ -153,29 +162,35 @@ public class TrafficRecorderTask extends ClientInfiniteCallableTask<TrafficRecor
 	}
 
 	/**
-	 * Updates the task progress based on the remaining time until the recording finishes.
+	 * Updates a running recording's progress and schedules the next update while more than five seconds remain.
 	 */
 	private void updateTaskProgress() {
 		final TaskStatus<TrafficRecordingSettings, FileForFetch> theStatus = getStatus();
 		final Duration duration = theStatus.settings().recordingDuration();
-		if (theStatus.started() != null && duration != null) {
+		if (theStatus.started() != null && theStatus.finished() == null && duration != null) {
 			final OffsetDateTime finishTime = theStatus.started().plusSeconds(duration.getSeconds());
 			final long remaining = finishTime.toEpochSecond() - OffsetDateTime.now().toEpochSecond();
 			this.updateProgress((int) ((1.0 - ((float) remaining / (float) duration.getSeconds())) * 100.0));
 			if (remaining > 5) {
 				this.scheduler.schedule(this::updateTaskProgress, 5, TimeUnit.SECONDS);
 			}
-		} else {
-			this.scheduler.schedule(this::updateTaskProgress, 5, TimeUnit.SECONDS);
 		}
 	}
 
 	/**
-	 * Starts the traffic recording.
+	 * Arms any duration timers, runs the traffic recording and finalizes its export.
+	 *
+	 * @return the published export, or null when no valid export was produced
 	 */
 	@Nullable
 	private FileForFetch start() {
 		final TrafficRecordingSettings settings = getStatus().settings();
+		final Duration duration = settings.recordingDuration();
+		// A task that never gets to execute must leave no scheduled work behind.
+		if (duration != null) {
+			this.scheduler.schedule(this::stopInternal, duration.toMillis(), TimeUnit.MILLISECONDS);
+			this.scheduler.schedule(this::updateTaskProgress, 5, TimeUnit.SECONDS);
+		}
 		final String fileName = "traffic_recording_" + settings.catalogName() + "_" +
 			OffsetDateTime.now().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
 		ExportSessionSink exportSessionSink = null;

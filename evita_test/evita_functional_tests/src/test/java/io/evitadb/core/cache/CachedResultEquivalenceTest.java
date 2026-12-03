@@ -187,9 +187,9 @@ class CachedResultEquivalenceTest {
 		permutedPrices[1] = originalPrices[0];
 		assertTrue(equivalent(original, permuted));
 		final PriceHistogramComputer originalHistogram = new PriceHistogramComputer(
-			2, behavior, 2, QueryPriceMode.WITH_TAX, first, first, null);
+			2, behavior, 2, QueryPriceMode.WITH_TAX, first, first);
 		final PriceHistogramComputer permutedHistogram = new PriceHistogramComputer(
-			2, behavior, 2, QueryPriceMode.WITH_TAX, second, second, null);
+			2, behavior, 2, QueryPriceMode.WITH_TAX, second, second);
 		assertEquals(originalHistogram.getKey(), permutedHistogram.getKey());
 		assertTrue(equivalent(new CachedHistogramResult(originalHistogram.compute(), 1),
 			new CachedHistogramResult(permutedHistogram.compute(), 1)));

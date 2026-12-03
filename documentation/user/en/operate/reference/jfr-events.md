@@ -3,29 +3,29 @@
 #### API
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/event/Http2GoAwayEvent.java</SourceClass> HTTP/2 connection closed with GOAWAY</dt>
+  <dt><SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/event/Http2GoAwayEvent.java</SourceClass> HTTP/2 connection closed with GOAWAY</dt>
   <dd>Event that is fired when an HTTP/2 connection is closed by an erroneous GOAWAY frame, either sent by the server or received from the peer.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/event/Http2RstFloodEvent.java</SourceClass> HTTP/2 RST_STREAM flood</dt>
+  <dt><SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/event/Http2RstFloodEvent.java</SourceClass> HTTP/2 RST_STREAM flood</dt>
   <dd>Event that is fired when a single HTTP/2 connection sends more RST_STREAM (cancelled request) frames within one window than the reporting threshold allows.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/event/ReadinessEvent.java</SourceClass> Readiness probe</dt>
+  <dt><SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/event/ReadinessEvent.java</SourceClass> Readiness probe</dt>
   <dd>Event that is fired when a readiness probe is either executed by client or invoked on the server side.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/event/RequestEvent.java</SourceClass> Request</dt>
+  <dt><SourceClass>evita_external_api/evita_external_api_core/src/main/java/io/evitadb/externalApi/event/RequestEvent.java</SourceClass> Request</dt>
   <dd>Event that is fired when a request is completed, tracking success/error counts, timing and payload sizes.</dd>
 </dl>
 
 #### API / GraphQL / Instance / Schema
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/graphql/metric/event/instance/BuiltEvent.java</SourceClass> GraphQL instance built</dt>
+  <dt><SourceClass>evita_external_api/evita_external_api_graphql/src/main/java/io/evitadb/externalApi/graphql/metric/event/instance/BuiltEvent.java</SourceClass> GraphQL instance built</dt>
   <dd>Event that is fired when a GraphQL instance is built.</dd>
 </dl>
 
 #### API / gRPC
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/grpc/metric/event/EvitaProcedureCalledEvent.java</SourceClass> gRPC evitaDB procedure called</dt>
+  <dt><SourceClass>evita_external_api/evita_external_api_grpc/server/src/main/java/io/evitadb/externalApi/grpc/metric/event/EvitaProcedureCalledEvent.java</SourceClass> gRPC evitaDB procedure called</dt>
   <dd>Event that is fired when evitaDB gRPC procedure is called.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/grpc/metric/event/SessionProcedureCalledEvent.java</SourceClass> gRPC session procedure called</dt>
+  <dt><SourceClass>evita_external_api/evita_external_api_grpc/server/src/main/java/io/evitadb/externalApi/grpc/metric/event/SessionProcedureCalledEvent.java</SourceClass> gRPC session procedure called</dt>
   <dd>Event that is fired when a session gRPC procedure is called.</dd>
 </dl>
 
@@ -43,21 +43,21 @@
 #### ExternalAPI / GraphQL / Request
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/graphql/metric/event/request/ExecutedEvent.java</SourceClass> GraphQL request executed</dt>
+  <dt><SourceClass>evita_external_api/evita_external_api_graphql/src/main/java/io/evitadb/externalApi/graphql/metric/event/request/ExecutedEvent.java</SourceClass> GraphQL request executed</dt>
   <dd>Event that is fired when a GraphQL request is executed.</dd>
 </dl>
 
 #### ExternalAPI / REST / Instance / Schema
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/rest/metric/event/instance/BuiltEvent.java</SourceClass> REST API instance built</dt>
+  <dt><SourceClass>evita_external_api/evita_external_api_rest/src/main/java/io/evitadb/externalApi/rest/metric/event/instance/BuiltEvent.java</SourceClass> REST API instance built</dt>
   <dd>Event that is fired when a REST API instance is built.</dd>
 </dl>
 
 #### ExternalAPI / REST / Request
 
 <dl>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/externalApi/rest/metric/event/request/ExecutedEvent.java</SourceClass> REST request executed</dt>
+  <dt><SourceClass>evita_external_api/evita_external_api_rest/src/main/java/io/evitadb/externalApi/rest/metric/event/request/ExecutedEvent.java</SourceClass> REST request executed</dt>
   <dd>Event that is fired when a REST request is executed.</dd>
 </dl>
 
@@ -79,9 +79,9 @@
   <dd>Event fired when an entity is directly fetched.</dd>
   <dt><SourceClass>evita_engine/src/main/java/io/evitadb/core/metric/event/query/FinishedEvent.java</SourceClass> Query finished</dt>
   <dd>Event that is fired when a query is finished.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/store/traffic/event/TrafficRecorderSkippedRecordsEvent.java</SourceClass> Traffic recorder skipped records</dt>
+  <dt><SourceClass>evita_store/evita_traffic_engine/src/main/java/io/evitadb/store/traffic/event/TrafficRecorderSkippedRecordsEvent.java</SourceClass> Traffic recorder skipped records</dt>
   <dd>Event that reports traffic records and sessions skipped or dropped, broken down by reason.</dd>
-  <dt><SourceClass>evita_engine/src/main/java/io/evitadb/store/traffic/event/TrafficRecorderStatisticsEvent.java</SourceClass> Traffic recorder statistics</dt>
+  <dt><SourceClass>evita_store/evita_traffic_engine/src/main/java/io/evitadb/store/traffic/event/TrafficRecorderStatisticsEvent.java</SourceClass> Traffic recorder statistics</dt>
   <dd>Event that regularly monitors traffic recorder statistics.</dd>
 </dl>
 

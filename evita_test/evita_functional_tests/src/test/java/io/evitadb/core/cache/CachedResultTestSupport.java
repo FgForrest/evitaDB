@@ -178,12 +178,17 @@ final class CachedResultTestSupport {
 		return new PriceIndexContainerFormula(index, index, index.getIndexedPriceEntityIdsFormula());
 	}
 
-	/** Builds a fresh price histogram computer without a captured sorter lookup. */
+	/**
+	 * Builds a fresh price histogram computer whose filter and relaxed baseline are one lowest-price formula.
+	 *
+	 * @param index the price index the lowest-price formula reads
+	 * @return a new computer with nothing relaxed
+	 */
 	@Nonnull
 	static PriceHistogramComputer priceHistogram(@Nonnull PriceListAndCurrencyPriceSuperIndex index) {
 		final Formula formula = lowestPriceFormula(index);
 		return new PriceHistogramComputer(2, HistogramBehavior.STANDARD, 2, QueryPriceMode.WITH_TAX,
-			formula, formula, null);
+			formula, formula);
 	}
 
 	/** Builds a fresh lowest-price formula collecting per-inner-record prices over the passed index. */

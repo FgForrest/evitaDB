@@ -366,7 +366,7 @@ class FormulaCacheMetricsTest implements EvitaTestSupport {
 			new MetricHandler(new ObservabilityOptions(
 				null, "localhost:5555", null, null, null, null, null,
 				List.of(FormulaCacheStatisticsEvent.class.getName(), FormulaCacheMismatchEvent.class.getName()),
-				null, null, null
+				null, null, null, null
 			)).registerHandlers(engine);
 			assertTrue(handlerStarted.await(30, SECONDS), "The handler's recording stream must be running");
 		} finally {

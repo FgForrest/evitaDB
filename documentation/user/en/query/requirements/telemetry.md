@@ -16,20 +16,41 @@ preferredLang: 'evitaql'
 
 ```evitaql-syntax
 queryTelemetry(
-    argument:enum(TIMINGS|PLAN)
+    requireConstraint:plan?
 )
 ```
 
 <dl>
-	<dt>argument:enum(TIMINGS|PLAN)</dt>
+	<dt>requireConstraint:plan?</dt>
 	<dd>
-		How much detail to profile at, `TIMINGS` being the default and an implicit argument — `queryTelemetry()`
-		and `queryTelemetry(TIMINGS)` are the same constraint, and both print as the former.
-		`PLAN` additionally returns the formula plan the query engine built — see
-		<LS to="j,e,r">[the formula plan](#the-formula-plan)</LS><LS to="c">the formula plan</LS> below. The two are
-		levels rather than flags: a profile carries the timings, or the timings *and* the plan.
+		Optional additional parts of the profile, in any order and each at most once. Without any of them, the
+		profile carries the phase timings and the root metrics — that is what a bare `queryTelemetry()` asks for.
+		`plan()` additionally returns the formula plan the query engine built — see
+		<LS to="j,e,r">[the formula plan](#the-formula-plan)</LS><LS to="c">the formula plan</LS> below. The parts
+		are constraints of their own so that later parts can carry parameters and parts can be combined.
 	</dd>
 </dl>
+
+</LS>
+<LS to="g">
+
+The telemetry is requested by selecting the `queryTelemetry` field in the extra results of a query. The field takes
+an optional argument:
+
+<dl>
+	<dt>requirements</dt>
+	<dd>
+		Optional additional parts of the profile, as an object keyed by the name of the part. Without the argument —
+		or with an empty object — the profile carries the phase timings and the root metrics.
+		`requirements: { plan: true }` additionally returns the formula plan the query engine built — see the formula
+		plan below. The object has the same shape as the value of `queryTelemetry` in the other APIs, so later parts
+		that take parameters will appear in it as well.
+	</dd>
+</dl>
+
+The argument, not the selection set, decides what the engine computes: selecting the `plan` field without asking
+for it in `requirements` returns `null` on every step. The field can be selected several times under different
+aliases, but all of its occurrences in a query must ask for the same parts — a query computes a single profile.
 
 </LS>
 
@@ -165,6 +186,8 @@ ever expect to profile — and would silently truncate anything deeper. A flat l
 already the shape a flame chart consumes. The `hierarchy` extra result makes the same trade for the same reason.
 
 Reconstruct the tree by walking the list and attaching each step to the closest preceding step with a lower `level`.
+The formula plan of a step is flattened the same way: it is a list of plan nodes in pre-order, and the parent of a
+node is the closest preceding node with a lower `level`.
 
 Note also that the nanosecond durations arrive as **strings**, not numbers: `Long` is a custom scalar in this API so
 that values beyond JavaScript's safe integer range survive intact.
@@ -175,18 +198,18 @@ that values beyond JavaScript's safe integer range survive intact.
 
 <LS to="r">
 
-<Note type="warning">
+<Note type="info">
 
-**The require shape changed.** `queryTelemetry` used to be written `"queryTelemetry": true`, the form a constraint
-with no arguments takes. Now that it carries an argument it is published as that argument's bare value:
+**The require shape.** `queryTelemetry` takes either the boolean form of a constraint without parameters, or an
+object keyed by the additional parts of the profile:
 
 ```json
-"queryTelemetry": "TIMINGS"   // timings only — the equivalent of the old `true`
-"queryTelemetry": "PLAN"      // timings plus the formula plan
+"queryTelemetry": true              // timings only
+"queryTelemetry": { "plan": true }  // timings plus the formula plan
 ```
 
-This is a deliberate breaking change, made while nothing depends on the old shape yet rather than layering a
-compatible workaround over a shape that had to change regardless.
+`true` is the form `queryTelemetry` was always written in and keeps working; `false` leaves the requirement out,
+exactly as it always did. An empty object `{}` is the same as `true`.
 
 </Note>
 
@@ -196,10 +219,10 @@ compatible workaround over a shape that had to change regardless.
 
 ## The formula plan
 
-The timings say *where* the query spent itself; the plan says *what it was doing*. Ask for it by parametrizing the
-constraint — <LS to="j,e">`queryTelemetry(PLAN)`</LS><LS to="r">`"queryTelemetry": "PLAN"`</LS><LS to="g">selecting
-the `plan` field, which is how this API opts in</LS> — and the steps that own a formula additionally carry the
-structure of that formula:
+The timings say *where* the query spent itself; the plan says *what it was doing*. Ask for it with the `plan` part
+of the profile — <LS to="j,e">`queryTelemetry(plan())`</LS><LS to="r">`"queryTelemetry": { "plan": true }`</LS>
+<LS to="g">`queryTelemetry(requirements: { plan: true })`</LS> — and the steps that own a formula
+additionally carry the structure of that formula:
 
 - every **index-selection alternative** carries the candidate the planner costed, *including the ones that lost*
 - the **root** carries the plan that actually ran
@@ -218,6 +241,17 @@ Each node of the plan reports:
 | `estimatedCost` | What the planner expected this part to cost |
 | `actualCost` | Recorded computation cost, or **absent** when no cost has been memoized |
 | `resultCount` | How many records it produced, or **absent** if it never ran |
+
+<LS to="g">
+
+GraphQL returns the plan flattened, just like the steps, so each node additionally reports:
+
+| Property | Meaning |
+|---|---|
+| `level` | Depth of the node in the plan, the root always being `1` |
+| `childrenCount` | Number of direct children of the node, so a leaf is recognizable without looking ahead in the list |
+
+</LS>
 
 The `hash` comes from `FormulaKey.getHash64()`. Formula deduplication and the cross-query result cache use the
 complete key with equality checks; equal hashes alone do not establish equal computations. Inputs without a value
@@ -260,6 +294,43 @@ skip — telemetry would stop observing the query and start changing it.
 Note also that asking for the plan **changes the profile's own numbers**, because the rendering happens inside the
 query being measured. A run made with the plan is not directly comparable with one made without it; re-running the
 query to get the deeper view is the expected workflow.
+
+</Note>
+
+The following query asks for the plan of a simple filter over a few primary keys and a single attribute, so that the
+whole plan fits on a screen:
+
+<SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
+
+[Example query to compute query telemetry with the formula plan](/documentation/user/en/query/requirements/examples/telemetry/queryTelemetryPlan.evitaql)
+</SourceCodeTabs>
+
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### Result query telemetry with the formula plan
+
+</NoteTitle>
+
+The result contains query telemetry with the formula plan on the root step and on the index-selection alternative,
+and some products (which we omitted here for brevity):
+
+<LS to="e,j">
+
+<MDInclude sourceVariable="extraResults.QueryTelemetry">[Result query telemetry with the formula plan](/documentation/user/en/query/requirements/examples/telemetry/queryTelemetryPlanResult.evitaql.json.md)</MDInclude>
+
+</LS>
+<LS to="g">
+
+<MDInclude sourceVariable="data.queryProduct.extraResults.queryTelemetry">[Result query telemetry with the formula plan](/documentation/user/en/query/requirements/examples/telemetry/queryTelemetryPlanResult.graphql.json.md)</MDInclude>
+
+</LS>
+<LS to="r">
+
+<MDInclude sourceVariable="extraResults.queryTelemetry">[Result query telemetry with the formula plan](/documentation/user/en/query/requirements/examples/telemetry/queryTelemetryPlanResult.rest.json.md)</MDInclude>
+
+</LS>
 
 </Note>
 
