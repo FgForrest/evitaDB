@@ -369,9 +369,9 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 			discardPendingActivationCapture();
 			// Clear the queue to release memory
 			this.queue.clear();
-			// cancel() is invoked by whoever owns the subscription, from outside the delivery path, so the
-			// release may run on the calling thread - unlike the two terminal signals, see
-			// #releaseRegistrationLater()
+			// cancel() is invoked by whoever owns the subscription, so the release runs on the calling thread -
+			// unlike the two terminal signals, see #releaseRegistrationLater(). Called from the subscriber's own
+			// onNext it runs under the delivery lock, taking the publisher lock in the same order a fill does.
 			releaseRegistration();
 		}
 	}
@@ -490,13 +490,17 @@ public class DefaultChangeCaptureSubscription<T extends ChangeCapture> implement
 	/**
 	 * Performs {@link #releaseRegistration()} on the capture executor rather than on the calling thread, because
 	 * the terminal signals are raised from {@link #consumeQueue()} and the immediate host-event path while this
-	 * subscription's delivery lock is held. The release reaches the publisher's `checkSubscribersLeft()` and
-	 * from there its retirement, which takes the publisher's own lock - so an inline release is the one thing
-	 * that puts a subscription lock beneath a publisher lock. Nothing takes them the other way round (the
-	 * publisher cancels its subscriptions only after letting go of its lock), so this is defence rather than a
-	 * live deadlock, and deferring keeps it that way independently of that choice. Note it is not defence under
-	 * the `ImmediateExecutorService` the functional suite boots with, which runs the deferred task inline: that
-	 * is precisely the configuration that exercises the inline ordering.
+	 * subscription's delivery lock is held. The release reaches the publisher's `checkSubscribersLeft()`, which
+	 * takes the publisher's own lock, so run inline it takes the order delivery lock -> publisher lock. Other paths
+	 * take that order on any executor: a queue fill that finds a zero count at the publisher's lowest version takes
+	 * the publisher lock to trim its ring buffer, and a {@link #cancel()} the subscriber calls from `onNext`
+	 * releases inline. The order closes no cycle: the publisher takes a delivery lock under its own only to retract
+	 * a registration that was never activated - it cancels its subscriptions only after letting go of its lock -
+	 * and before activation nothing holding this delivery lock enters the publisher. Deferring is therefore not
+	 * what rules a deadlock out; it keeps the release - the publisher's bookkeeping and the subscriber's `close()` -
+	 * off the delivery lock. It does not do even that under the `ImmediateExecutorService` the functional suite
+	 * boots with, which runs the deferred task inline: that is precisely the configuration that exercises the
+	 * inline ordering.
 	 *
 	 * A second reason used to apply and no longer does: {@link #request(long)} reaches `consumeQueue()` from the
 	 * subscriber's own `onSubscribe`, which once ran inside the `ConcurrentHashMap#computeIfAbsent` registering

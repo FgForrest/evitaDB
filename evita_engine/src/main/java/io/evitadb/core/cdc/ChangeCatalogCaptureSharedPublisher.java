@@ -71,7 +71,8 @@ import java.util.stream.Stream;
  * predicate to filter mutations that are relevant to the subscribers based on the provided criteria.
  *
  * The cleaner uses per-version subscriber counts to release visible captures older than the lowest
- * version any subscriber still tracks.
+ * version any subscriber still tracks. A fill trims too: when it finds a zero count at the lowest version, it
+ * drops that count and releases the visible captures before the next counted version.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
@@ -84,8 +85,8 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 	private final AtomicBoolean closed = new AtomicBoolean(false);
 
 	/**
-	 * Serializes registration, publisher retirement, the lazy creation of the ring buffer and the cleaner's trim of
-	 * it against each other.
+	 * Serializes registration, publisher retirement, the lazy creation of the ring buffer and the trims of it - the
+	 * cleaner's and the one at the end of a fill - against each other.
 	 */
 	private final ReentrantLock lock = new ReentrantLock();
 
@@ -524,13 +525,15 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 		} finally {
 			this.lock.unlock();
 		}
-		// Cancelling happens outside the lock on purpose, so this publisher never holds its own lock while
-		// entering a subscription. The reverse direction does occur: a terminal signal raised under a
-		// subscription's delivery lock reaches `unsubscribe` and from there `checkSubscribersLeft()`, which takes
-		// this lock. That only happens when the capture executor runs the release inline - which the
-		// `ImmediateExecutorService` the functional suite boots with does, on every release - because
-		// `releaseRegistrationLater()` otherwise hands it to another thread. Keeping the cancel loop outside the
-		// lock means the two directions never both exist, whichever executor is installed.
+		// Cancelling happens outside the lock on purpose, so closing never enters a subscription while holding
+		// this lock. The order delivery lock -> publisher lock is routine: a fill takes this lock while holding its
+		// subscription's delivery lock whenever it finds a zero count at the lowest version, and a release run
+		// inline under that delivery lock reaches it through `unsubscribe` and `checkSubscribersLeft()` - on any
+		// executor when the subscriber cancels from `onNext`, and for a terminal signal under the
+		// `ImmediateExecutorService` the functional suite boots with. The reverse order is confined to a
+		// registration retracting its own never-activated subscription, whose delivery lock no thread holds while
+		// waiting for this one - see `trySubscribe`. A cancel loop under this lock would add a second place that
+		// takes a delivery lock under it, so it stays outside.
 		for (DefaultChangeCaptureSubscription<ChangeCatalogCapture> subscription : subscriptionsToCancel) {
 			subscription.cancel();
 		}
@@ -643,9 +646,12 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 		// reach the new subscription and a client would wait forever on a subscribe call that reported success.
 		//
 		// Nothing inside the mapping function calls user code or takes a subscription's delivery lock, and
-		// `activate()` is deliberately left outside this block, so holding the lock here adds no
-		// publisher -> subscription edge. The retraction below reaches only the subscription's accounting lock,
-		// which is a leaf.
+		// `activate()` is deliberately left outside this block. The retraction below does take the order
+		// publisher lock -> delivery lock, on the new subscription only, to clear its pending activation slot; it
+		// also takes that subscription's accounting lock, which is a leaf. That closes no cycle: before activation
+		// nothing holding the delivery lock enters this publisher. `consumeQueue()` and `request()` do not take it
+		// until `activate()` enables delivery, which never happens for a retracted registration, and otherwise it is
+		// held only to clear that slot.
 		this.lock.lock();
 		try {
 			if (this.closed.get()) {
@@ -905,13 +911,49 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 	}
 
 	/**
+	 * Removes the lowest version's count if it is still zero, then trims the ring buffer up to the next version that
+	 * has a count or the first unpublished version, whichever is lower.
+	 *
+	 * @param firstEntry the lowest entry of {@link #versionSubscribersCount} as a fill read it without the lock, with
+	 *                   a zero count
+	 */
+	private void releaseStaleFirstVersion(@Nonnull Entry<Long, Integer> firstEntry) {
+		// A registration installs its count under this lock, so it cannot land between choosing the boundary
+		// and trimming up to it. The calling fill holds the subscription's delivery lock, so this takes the order
+		// delivery lock -> publisher lock, as a release run inline through `unsubscribe` and `checkSubscribersLeft()`
+		// already does; the reverse order is confined to a registration retracting its never-activated
+		// subscription, see `trySubscribe`. Moves stay outside the lock and can raise this count again, hence the
+		// expected-zero removal.
+		this.lock.lock();
+		try {
+			if (this.versionSubscribersCount.remove(firstEntry.getKey(), 0) && this.lastCaptures != null) {
+				final Entry<Long, Integer> nextEntry = this.versionSubscribersCount.firstEntry();
+				// Captures can already be in the buffer before their version is visible.
+				final long firstUnpublishedVersion = this.lastCaptures.getEffectiveLastCatalogVersion() + 1L;
+				final long trimBeforeVersion = nextEntry == null ?
+					firstUnpublishedVersion : Math.min(nextEntry.getKey(), firstUnpublishedVersion);
+				if (trimBeforeVersion > this.lastCaptures.getEffectiveStartCatalogVersion()) {
+					this.lastCaptures.clearAllUntil(trimBeforeVersion);
+				}
+			}
+		} finally {
+			this.lock.unlock();
+		}
+	}
+
+	/**
 	 * Fills the subscriber's buffer with change catalog captures starting from the specified WAL pointer.
 	 * This method is called by the subscription when it needs more data.
 	 *
 	 * It first tries to get data from the in-memory ring buffer for efficiency, and falls back to
 	 * reading from the WAL if the requested data is no longer in the buffer.
 	 *
+	 * After updating the subscription's tracked version, the fill removes a zero count it finds at the lowest version
+	 * and trims the ring buffer up to the next counted version, never past the first unpublished one - see
+	 * {@link #releaseStaleFirstVersion(Entry)}. The publisher lock is taken only when that count reads zero.
+	 *
 	 * @param walPointer            the WAL pointer indicating where to start filling from
+	 * @param subscription          the subscription whose queue is filled and whose tracked version moves
 	 * @param changeCatalogCaptures the queue to fill with change catalog captures
 	 */
 	private void fillBuffer(
@@ -969,19 +1011,9 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 			);
 		}
 
-		// clear the ring buffer if the first entry has no subscribers
 		final Entry<Long, Integer> firstEntry = this.versionSubscribersCount.firstEntry();
 		if (firstEntry != null && firstEntry.getValue() == 0) {
-			// If the first entry has no subscribers, we can clear it
-			this.versionSubscribersCount.remove(firstEntry.getKey());
-			// and clear the ring buffer as well
-			if (this.lastCaptures != null) {
-				if (this.versionSubscribersCount.isEmpty()) {
-					this.lastCaptures.clearAll();
-				} else {
-					this.lastCaptures.clearAllUntil(this.versionSubscribersCount.firstKey());
-				}
-			}
+			releaseStaleFirstVersion(firstEntry);
 		}
 	}
 
