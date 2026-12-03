@@ -51,6 +51,12 @@ import java.util.Optional;
  * This is handler is not registered automatically, instead each API's registrar can use this as ancestor for its own
  * exception handling to not duplication common logic and also provide unified internal exception logging.
  *
+ * A request timeout is rendered by the subclass as a 408 {@link HttpExchangeException}, while a client disconnect is
+ * answered with Armeria's default 408 response without involving the subclass. A failure that is an interrupt of a
+ * cancelled request is classified by the request's cancellation cause rather than by the failure itself, because the
+ * interrupt does not say why the request was cancelled: a timeout cause is handled as a timeout, any other cause as a
+ * disconnect.
+ *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */
 @Slf4j
@@ -70,7 +76,7 @@ public abstract class ExternalApiExceptionHandler extends SimpleDecoratingHttpSe
         try {
             httpResponse = unwrap().serve(ctx, httpRequest);
         } catch (Exception exception) {
-            return handleException(exception, httpRequest);
+			return this.handleException(ctx, exception, httpRequest);
         }
 
         // Use recover() to intercept errors from the streaming response without
@@ -78,13 +84,25 @@ public abstract class ExternalApiExceptionHandler extends SimpleDecoratingHttpSe
         // so that Armeria's CancellationScheduler can start immediately on subscription.
         // recover() catches errors signaled before ResponseHeaders are written (i.e., errors
         // during request processing) and replaces the failed stream with a formatted error response.
-        return httpResponse.recover(cause -> handleException(cause, httpRequest));
+		return httpResponse.recover(cause -> this.handleException(ctx, cause, httpRequest));
     }
 
-    private HttpResponse handleException(Throwable exception, HttpRequest httpRequest) {
+	/**
+	 * Maps a service failure to the API's error response, using the cancellation cause for interrupted requests.
+	 *
+	 * @param ctx the failed request's context
+	 * @param exception the failure reported by the service
+	 * @param httpRequest the failed request
+	 * @return the error response
+	 */
+	@Nonnull
+	private HttpResponse handleException(
+		@Nonnull ServiceRequestContext ctx, @Nonnull Throwable exception, @Nonnull HttpRequest httpRequest
+	) {
+		final Throwable cancellationCause = CancellationSupport.getCancellationCauseForInterrupt(ctx, exception);
         // Armeria request timeout — convert to HttpExchangeException so that
         // API-specific renderers format a proper 408 response
-        if (exception instanceof RequestTimeoutException) {
+		if (cancellationCause instanceof RequestTimeoutException || exception instanceof RequestTimeoutException) {
             return handleError(
                 new HttpExchangeException(HttpStatus.REQUEST_TIMEOUT.code(), "Request timed out."),
                 httpRequest
@@ -106,8 +124,9 @@ public abstract class ExternalApiExceptionHandler extends SimpleDecoratingHttpSe
                 httpRequest
             );
         }
-        // Client disconnected — no point formatting an error, return minimal response
-        if (exception instanceof ClosedStreamException) {
+		// Client disconnected, or a worker was interrupted because the request was cancelled for a reason other
+		// than a timeout — no point formatting an error, return minimal response
+		if (cancellationCause != null || exception instanceof ClosedStreamException) {
             return HttpResponse.of(HttpStatus.REQUEST_TIMEOUT);
         }
 

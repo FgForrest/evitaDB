@@ -25,6 +25,7 @@ package io.evitadb.externalApi.graphql.exception;
 
 import com.linecorp.armeria.common.stream.ClosedStreamException;
 import com.linecorp.armeria.server.RequestTimeoutException;
+import com.linecorp.armeria.server.ServiceRequestContext;
 import graphql.GraphQLContext;
 import graphql.execution.DataFetcherExceptionHandler;
 import graphql.execution.DataFetcherExceptionHandlerParameters;
@@ -34,10 +35,12 @@ import io.evitadb.exception.EvitaError;
 import io.evitadb.externalApi.event.ResponseStatus;
 import io.evitadb.externalApi.graphql.api.catalog.GraphQLContextKey;
 import io.evitadb.externalApi.graphql.metric.event.request.ExecutedEvent;
+import io.evitadb.externalApi.http.CancellationSupport;
 import io.evitadb.utils.ExceptionUtils;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +55,11 @@ import java.util.concurrent.CompletionException;
  * RST_STREAM CANCEL) are logged at DEBUG level and not treated as server errors. Server-enforced request timeouts
  * are logged at WARN level and reported with a `TIMEOUT` response status.
  *
+ * A failure whose cause chain contains an `InterruptedException` of an already cancelled request — a fetcher whose
+ * worker the cancellation interrupted — is classified by the request's cancellation cause (see
+ * {@link CancellationSupport#getCancellationCauseForInterrupt}): a timeout cause is reported as a timeout, any other
+ * cause as a client cancellation. An interrupt of a request that was not cancelled stays an internal error.
+ *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */
 @Slf4j
@@ -60,12 +68,14 @@ public class EvitaDataFetcherExceptionHandler implements DataFetcherExceptionHan
 	@Override
 	public CompletableFuture<DataFetcherExceptionHandlerResult> handleException(DataFetcherExceptionHandlerParameters handlerParameters) {
 		final Throwable exception = unwrap(handlerParameters.getException());
+		final GraphQLContext graphQlContext = handlerParameters.getDataFetchingEnvironment().getGraphQlContext();
+		final ServiceRequestContext ctx = graphQlContext.get(GraphQLContextKey.SERVICE_REQUEST_CONTEXT);
+		final Throwable cancellationCause = CancellationSupport.getCancellationCauseForInterrupt(ctx, exception);
 
-		// client disconnected or cancelled the request — not a server error
-		if (isClientCancellation(exception)) {
+		// client disconnected or cancelled the request — not a server error; an interrupted fetcher is judged by
+		// the request's cancellation cause, because the interrupt itself does not say why the request was cancelled
+		if (isCancelledByClient(cancellationCause, exception)) {
 			log.debug("Client cancelled GraphQL request: {}", exception.getMessage());
-
-			final GraphQLContext graphQlContext = handlerParameters.getDataFetchingEnvironment().getGraphQlContext();
 
 			final ExecutedEvent requestExecutedEvent = graphQlContext.get(GraphQLContextKey.METRIC_EXECUTED_EVENT);
 			if (requestExecutedEvent != null) {
@@ -84,13 +94,12 @@ public class EvitaDataFetcherExceptionHandler implements DataFetcherExceptionHan
 				.build());
 		}
 
-		// server-enforced request timeout — expected, but worth noting
-		if (isServerTimeout(exception)) {
+		// server-enforced request timeout — expected, but worth noting; this includes an interrupted fetcher of a
+		// request whose cancellation cause is a timeout
+		if (cancellationCause instanceof RequestTimeoutException || isServerTimeout(exception)) {
 			log.warn("GraphQL request timed out: {}", exception.getMessage());
 
-			final GraphQLContext graphQlTimeoutContext = handlerParameters.getDataFetchingEnvironment().getGraphQlContext();
-
-			final ExecutedEvent timeoutExecutedEvent = graphQlTimeoutContext.get(GraphQLContextKey.METRIC_EXECUTED_EVENT);
+			final ExecutedEvent timeoutExecutedEvent = graphQlContext.get(GraphQLContextKey.METRIC_EXECUTED_EVENT);
 			if (timeoutExecutedEvent != null) {
 				timeoutExecutedEvent.provideResponseStatus(ResponseStatus.TIMEOUT);
 			}
@@ -128,8 +137,6 @@ public class EvitaDataFetcherExceptionHandler implements DataFetcherExceptionHan
 				graphQLInternalError
 			);
 		}
-
-		final GraphQLContext graphQlContext = handlerParameters.getDataFetchingEnvironment().getGraphQlContext();
 
 		final TracingBlockReference operationBlockReference = graphQlContext.get(GraphQLContextKey.OPERATION_TRACING_BLOCK);
 		operationBlockReference.setError((Throwable) evitaError);
@@ -175,6 +182,23 @@ public class EvitaDataFetcherExceptionHandler implements DataFetcherExceptionHan
 			return exception.getCause();
 		}
 		return exception;
+	}
+
+	/**
+	 * Decides whether a fetcher failure is reported as a cancellation by the client. For an interrupt of a
+	 * cancelled request, any cancellation cause other than a timeout is reported as a client cancellation; any
+	 * other failure is judged by its own cause chain.
+	 *
+	 * @param cancellationCause the request's cancellation cause if the failure is an interrupt of a cancelled
+	 *                          request, otherwise null
+	 * @param exception the unwrapped fetcher failure
+	 * @return true if the failure is reported as a client cancellation
+	 */
+	private static boolean isCancelledByClient(@Nullable Throwable cancellationCause, @Nonnull Throwable exception) {
+		if (cancellationCause == null) {
+			return isClientCancellation(exception);
+		}
+		return !(cancellationCause instanceof RequestTimeoutException);
 	}
 
 	/**
