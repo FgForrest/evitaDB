@@ -38,19 +38,19 @@ The telemetry is requested by selecting the `queryTelemetry` field in the extra 
 an optional argument:
 
 <dl>
-	<dt>parts</dt>
+	<dt>requirements</dt>
 	<dd>
 		Optional additional parts of the profile, as an object keyed by the name of the part. Without the argument —
-		or with an empty object — the profile carries the phase timings and the root metrics. `parts: { plan: true }`
-		additionally returns the formula plan the query engine built — see the formula plan below. The object has the
-		same shape as the value of `queryTelemetry` in the other APIs, so later parts that take parameters will appear
-		in it as well.
+		or with an empty object — the profile carries the phase timings and the root metrics.
+		`requirements: { plan: true }` additionally returns the formula plan the query engine built — see the formula
+		plan below. The object has the same shape as the value of `queryTelemetry` in the other APIs, so later parts
+		that take parameters will appear in it as well.
 	</dd>
 </dl>
 
 The argument, not the selection set, decides what the engine computes: selecting the `plan` field without asking
-for it in `parts` returns `null` on every step. The field can be selected several times under different aliases, but
-all of its occurrences in a query must ask for the same parts — a query computes a single profile.
+for it in `requirements` returns `null` on every step. The field can be selected several times under different
+aliases, but all of its occurrences in a query must ask for the same parts — a query computes a single profile.
 
 </LS>
 
@@ -221,7 +221,7 @@ exactly as it always did. An empty object `{}` is the same as `true`.
 
 The timings say *where* the query spent itself; the plan says *what it was doing*. Ask for it with the `plan` part
 of the profile — <LS to="j,e">`queryTelemetry(plan())`</LS><LS to="r">`"queryTelemetry": { "plan": true }`</LS>
-<LS to="g">`queryTelemetry(parts: { plan: true })`</LS> — and the steps that own a formula
+<LS to="g">`queryTelemetry(requirements: { plan: true })`</LS> — and the steps that own a formula
 additionally carry the structure of that formula:
 
 - every **index-selection alternative** carries the candidate the planner costed, *including the ones that lost*

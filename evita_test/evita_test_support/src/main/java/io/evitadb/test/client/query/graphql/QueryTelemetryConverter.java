@@ -57,7 +57,7 @@ public class QueryTelemetryConverter extends RequireConverter {
 	 * Adds the `queryTelemetry` field for the passed constraint to the extra results.
 	 *
 	 * @param extraResultsBuilder builder of the extra results object
-	 * @param entityType          queried entity type, which roots the data locator of the `parts` argument
+	 * @param entityType          queried entity type, which roots the data locator of the `requirements` argument
 	 * @param queryTelemetry      the constraint to convert, nothing is added when null
 	 */
 	public void convert(@Nonnull GraphQLOutputFieldsBuilder extraResultsBuilder,
@@ -67,13 +67,13 @@ public class QueryTelemetryConverter extends RequireConverter {
 			return;
 		}
 
-		// the parts of the profile travel in the `parts` argument, whose value is the value of the constraint
+		// the parts of the profile travel in the `requirements` argument, whose value is the value of the constraint
 		// itself; a bare `queryTelemetry()` needs no argument at all
 		final ArgumentSupplier[] arguments = queryTelemetry.getChildren().length == 0
 			? new ArgumentSupplier[0]
 			: new ArgumentSupplier[]{
 				(offset, multipleArguments) -> new Argument(
-					QueryTelemetryHeaderDescriptor.PARTS,
+					QueryTelemetryHeaderDescriptor.REQUIREMENTS,
 					offset,
 					multipleArguments,
 					convertRequireConstraint(

@@ -10981,10 +10981,10 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
 	@DisplayName("Should return formula plan in query telemetry when requested by the parts argument")
 	void shouldReturnQueryTelemetryWithFormulaPlan(GraphQLTester tester) {
-		// the plan is asked for through the `parts` argument, which is typed from the `QUERY_TELEMETRY` constraint
-		// domain and resolves to `queryTelemetry(plan())` - the same constraint the other APIs send. The plan is
-		// flattened exactly as the steps are, so it too carries `level` and `childrenCount` in place of a recursive
-		// `children` field
+		// the plan is asked for through the `requirements` argument, which is typed from the `QUERY_TELEMETRY`
+		// constraint domain and resolves to `queryTelemetry(plan())` - the same constraint the other APIs send. The
+		// plan is flattened exactly as the steps are, so it too carries `level` and `childrenCount` in place of a
+		// recursive `children` field
 		tester.test(TEST_CATALOG)
 			// two constraints so the formula is a conjunction rather than a single node - an unfiltered query
 			// produces a one-node plan, which cannot show that the flattening carries structure at all
@@ -11002,7 +11002,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 							}
 						}
 						extraResults {
-							queryTelemetry(parts: { plan: true }) {
+							queryTelemetry(requirements: { plan: true }) {
 								level
 								operation
 								plan {
@@ -11037,7 +11037,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 	}
 
 	@ParameterizedTest(name = "queryTelemetry{0}")
-	@ValueSource(strings = {"", "(parts: {})", "(parts: { plan: false })"})
+	@ValueSource(strings = {"", "(requirements: {})", "(requirements: { plan: false })"})
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
 	@DisplayName("Should not compute formula plan when not requested by the parts argument")
 	void shouldNotReturnFormulaPlanWhenNotRequested(String arguments, GraphQLTester tester) {
@@ -11096,10 +11096,10 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 							}
 						}
 						extraResults {
-							queryTelemetry(parts: { plan: true }) {
+							queryTelemetry(requirements: { plan: true }) {
 								operation
 							}
-							otherTelemetry: queryTelemetry(parts: { plan: true }) {
+							otherTelemetry: queryTelemetry(requirements: { plan: true }) {
 								operation
 								plan {
 									level
@@ -11137,7 +11137,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 							queryTelemetry {
 								operation
 							}
-							otherTelemetry: queryTelemetry(parts: { plan: true }) {
+							otherTelemetry: queryTelemetry(requirements: { plan: true }) {
 								operation
 							}
 						}

@@ -46,7 +46,7 @@ import static io.evitadb.utils.CollectionUtils.createHashSet;
  * Custom constraint resolver which resolves additional constraints from output fields defined by client, rather
  * than using main query.
  * Resolves {@link QueryTelemetry} from the `queryTelemetry` extra result field and its
- * {@link QueryTelemetryHeaderDescriptor#PARTS} argument.
+ * {@link QueryTelemetryHeaderDescriptor#REQUIREMENTS} argument.
  *
  * The argument carries the value of the `queryTelemetry` constraint itself, so it is resolved by the generic
  * {@link RequireConstraintResolver} - the same path REST takes for `"queryTelemetry": {...}` - and a new part of the
@@ -77,7 +77,7 @@ public class QueryTelemetryResolver {
 	 * Creates a resolver for a single queried collection.
 	 *
 	 * @param entitySchema              schema of the queried collection
-	 * @param requireConstraintResolver resolver of the `parts` argument value
+	 * @param requireConstraintResolver resolver of the `requirements` argument value
 	 */
 	public QueryTelemetryResolver(
 		@Nonnull EntitySchemaContract entitySchema,
@@ -129,14 +129,16 @@ public class QueryTelemetryResolver {
 	 */
 	@Nonnull
 	private RequireConstraint resolveQueryTelemetry(@Nonnull SelectedField queryTelemetryField) {
-		final Object parts = queryTelemetryField.getArguments().get(QueryTelemetryHeaderDescriptor.PARTS.name());
-		if (parts == null) {
+		final Object requirements = queryTelemetryField.getArguments().get(
+			QueryTelemetryHeaderDescriptor.REQUIREMENTS.name()
+		);
+		if (requirements == null) {
 			return queryTelemetry();
 		}
 		final RequireConstraint resolved = this.requireConstraintResolver.resolve(
 			this.entityType,
 			QUERY_TELEMETRY_CONSTRAINT_KEY,
-			parts
+			requirements
 		);
 		return resolved == null ? queryTelemetry() : resolved;
 	}

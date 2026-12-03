@@ -39,8 +39,8 @@ import io.evitadb.externalApi.api.model.PropertyDescriptor;
  */
 public interface QueryTelemetryHeaderDescriptor {
 
-	PropertyDescriptor PARTS = PropertyDescriptor.builder()
-		.name("parts")
+	PropertyDescriptor REQUIREMENTS = PropertyDescriptor.builder()
+		.name("requirements")
 		.description("""
 			Additional parts of the profile to compute on top of the phase timings and root metrics, which are
 			always returned. For example, `plan` additionally returns the formula plan the query engine built.

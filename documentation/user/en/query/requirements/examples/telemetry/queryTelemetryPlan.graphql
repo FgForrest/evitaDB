@@ -16,7 +16,7 @@
     }
     extraResults {
       queryTelemetry(
-        parts: {
+        requirements: {
           plan: true
         }
       ) {

@@ -1279,7 +1279,7 @@ public class FullResponseObjectBuilder {
 		final DataLocator queryTelemetryDataLocator = new GenericDataLocator(
 			new ManagedEntityTypePointer(entitySchema.getName())
 		);
-		final GraphQLInputType partsConstraint = this.complementaryRequireConstraintSchemaBuilder.build(
+		final GraphQLInputType requirementsConstraint = this.complementaryRequireConstraintSchemaBuilder.build(
 			queryTelemetryDataLocator,
 			QueryTelemetry.class
 		);
@@ -1291,9 +1291,9 @@ public class FullResponseObjectBuilder {
 				// selects - so it is published flattened into a pre-order list carrying `level`, the same trade
 				// `LevelInfo` makes for the hierarchy extra result, rather than as an untyped JSON scalar
 				.type(nonNull(list(nonNull(typeRef(QueryTelemetryNodeDescriptor.THIS.name())))))
-				.argument(QueryTelemetryHeaderDescriptor.PARTS
+				.argument(QueryTelemetryHeaderDescriptor.REQUIREMENTS
 					.to(this.argumentBuilderTransformer)
-					.type(partsConstraint))
+					.type(requirementsConstraint))
 				.build(),
 			QueryTelemetryDataFetcher.getInstance()
 		);
