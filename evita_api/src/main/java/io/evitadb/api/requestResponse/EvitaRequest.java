@@ -148,6 +148,13 @@ public class EvitaRequest {
 	@Nullable private Map<FacetGroupRelationKey, FacetFilterBy> facetGroupExclusivity;
 	@Nullable private Boolean queryTelemetryRequested;
 	@Nullable private Boolean queryTelemetryPlanRequested;
+	/**
+	 * Cached listing limit for this query's text-matching record. Derived requests with a rebuilt query do not
+	 * copy it, since their query omits `queryTelemetry`.
+	 */
+	@Nullable private Integer queryTelemetryExpandedTermsLimit;
+	/** Whether the potentially absent listing limit has been examined. */
+	private boolean queryTelemetryExpandedTermsLimitExamined;
 	@Nullable private Boolean priceHistogramRequested;
 	@Nullable private EnumSet<DebugMode> debugModes;
 	/**
@@ -1493,6 +1500,27 @@ public class EvitaRequest {
 			this.queryTelemetryPlanRequested = telemetry != null && telemetry.isPlanRequested();
 		}
 		return this.queryTelemetryPlanRequested;
+	}
+
+	/**
+	 * Returns the listing limit when the query asks for a text-matching record as a direct child of
+	 * `queryTelemetry`. The limit defaults to {@link QueryTelemetryTextMatching#DEFAULT_EXPANDED_TERMS_LIMIT}
+	 * when `expandedTerms` is omitted. Ordinary queries return immediately after the cached telemetry check.
+	 *
+	 * @return the listing limit, or null when the record was not requested
+	 */
+	@Nullable
+	public Integer getQueryTelemetryExpandedTermsLimit() {
+		if (!isQueryTelemetryRequested()) {
+			return null;
+		}
+		if (!this.queryTelemetryExpandedTermsLimitExamined) {
+			final QueryTelemetry telemetry = QueryUtils.findRequire(this.query, QueryTelemetry.class);
+			final QueryTelemetryTextMatching textMatching = telemetry == null ? null : telemetry.getTextMatching();
+			this.queryTelemetryExpandedTermsLimit = textMatching == null ? null : textMatching.getExpandedTermsLimit();
+			this.queryTelemetryExpandedTermsLimitExamined = true;
+		}
+		return this.queryTelemetryExpandedTermsLimit;
 	}
 
 	/**

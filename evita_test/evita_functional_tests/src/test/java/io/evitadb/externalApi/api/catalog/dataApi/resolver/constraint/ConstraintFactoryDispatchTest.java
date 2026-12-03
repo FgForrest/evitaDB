@@ -81,7 +81,7 @@ class ConstraintFactoryDispatchTest {
 			assertEquals(Set.of("AttributeInRange", "SegmentLimit", "HierarchyDistance", "HierarchyLevel",
 				"ReferenceSummary", "ReferenceSummaryOfReference", "ReferenceSummaryOfReference:withHistograms",
 				"AttributeIn", "AttributeIn:all", "AssociatedDataIn", "AssociatedDataIn:all",
-				"ReferenceIn", "EntityIn"),
+				"ReferenceIn", "EntityIn", "QueryTelemetryExpandedTerms"),
 				fallbacks);
 			assertEquals(Set.of("HistogramHaving", "Segment"), adapters);
 		}
@@ -221,6 +221,7 @@ class ConstraintFactoryDispatchTest {
 		if (type == SpacingGap.class) return gap(position + 1, "true");
 		if (type == Spacing.class) return spacing(gap(position + 1, "true"));
 		if (type == QueryTelemetryRequireConstraint.class) return plan();
+		if (type == QueryTelemetryTextMatchingRequireConstraint.class) return expandedTerms(position + 1);
 		throw new IllegalArgumentException("Missing dispatch fixture for " + type.getName());
 	}
 }

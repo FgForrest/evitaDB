@@ -26,6 +26,7 @@ package io.evitadb.api.requestResponse;
 import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
 import io.evitadb.api.query.Constraint;
 import io.evitadb.api.query.QueryUtils;
+import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.EntityScope;
 import io.evitadb.api.query.filter.FilterBy;
@@ -1767,6 +1768,60 @@ class EvitaRequestTest {
 			assertTrue(
 				request.isQueryTelemetryRequested()
 			);
+		}
+
+		/** Queries without a direct text-matching part have no listing limit. */
+		@Test
+		@DisplayName("Omits the listing limit without a direct text-matching part")
+		void shouldReturnNoListingLimitWhenTextMatchingIsNotRequested() {
+			final Query[] queries = {
+				query(collection("product")),
+				query(collection("product"), require(queryTelemetry())),
+				query(collection("product"), require(queryTelemetry(plan()))),
+				query(collection("product"), require(textMatching())),
+				query(collection("product"), require(queryTelemetry(), textMatching()))
+			};
+			for (final Query query : queries) {
+				final EvitaRequest request = createRequest(query);
+				assertNull(request.getQueryTelemetryExpandedTermsLimit(), query::toString);
+				// the second read answers from the cached absence
+				assertNull(request.getQueryTelemetryExpandedTermsLimit(), query::toString);
+			}
+		}
+
+		/** The text-matching part supplies a default, a positive limit or an explicit zero. */
+		@Test
+		@DisplayName("Returns the requested limit, including zero and the default")
+		void shouldReturnListingLimitWhenTextMatchingIsRequested() {
+			assertEquals(20, createRequest(query(collection("product"), require(queryTelemetry(textMatching()))))
+				.getQueryTelemetryExpandedTermsLimit());
+			assertEquals(5, createRequest(query(collection("product"),
+				require(queryTelemetry(textMatching(expandedTerms(5)))))).getQueryTelemetryExpandedTermsLimit());
+			assertEquals(0, createRequest(query(collection("product"),
+				require(queryTelemetry(plan(), textMatching(expandedTerms(0))))))
+				.getQueryTelemetryExpandedTermsLimit());
+		}
+
+		/** A derived request rebuilds its query without telemetry even when the source has cached a limit. */
+		@Test
+		@DisplayName("Omits the cached limit when deriving a request that rebuilds the query")
+		void shouldReturnNoListingLimitWhenRequestIsDerived() {
+			final EvitaRequest request = createRequest(query(collection("product"),
+				require(queryTelemetry(textMatching(expandedTerms(5))))));
+			assertEquals(5, request.getQueryTelemetryExpandedTermsLimit());
+			final EvitaRequest derived = request.deriveCopyWith("category", null, null, null, Set.of(Scope.LIVE));
+			assertNull(derived.getQueryTelemetryExpandedTermsLimit());
+		}
+
+		/** Adding an implicit locale leaves the original query and its limit intact. */
+		@Test
+		@DisplayName("Returns the same listing limit when the copy adds an implicit locale")
+		void shouldPreserveListingLimitWhenCopyAddsImplicitLocale() {
+			final EvitaRequest request = createRequest(query(collection("product"),
+				require(queryTelemetry(textMatching(expandedTerms(5))))));
+			assertEquals(5, request.getQueryTelemetryExpandedTermsLimit());
+			final EvitaRequest localized = new EvitaRequest(request, Locale.ENGLISH);
+			assertEquals(5, localized.getQueryTelemetryExpandedTermsLimit());
 		}
 
 		/**

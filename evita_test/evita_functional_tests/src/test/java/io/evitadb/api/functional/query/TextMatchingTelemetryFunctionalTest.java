@@ -27,6 +27,8 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.filter.FilterBy;
+import io.evitadb.api.query.require.Require;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
@@ -49,6 +51,7 @@ import io.evitadb.core.query.QueryPlanningTestSupport;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
@@ -79,6 +82,7 @@ import static io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents.R
 import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSITION;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.core.query.QueryPlanningTestSupport.*;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.NONE;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
 import static io.evitadb.dataType.Scope.ARCHIVED;
@@ -389,43 +393,6 @@ class TextMatchingTelemetryFunctionalTest {
 			});
 		}
 
-		/** Compares normal planning with injected demand for each supported filter shape. */
-		@Test
-		@UseDataSet(DATA)
-		@DisplayName("Preserves ordered keys, total count and the executed formula plan")
-		void shouldReturnSameResultWhenTextMatchingIsRecorded(@Nonnull Evita evita) {
-			evita.queryCatalog(CATALOG, session -> {
-				// Fulltext hashes include impact view identity. Single-record postings share their impact views
-				// across plans, so these searches let the test compare raw hashes of prepared formulas.
-				final FilterConstraint text = textMatches("onyx ");
-				final FilterConstraint targetText = textMatches("copper ");
-				final FilterConstraint branch = and(text, entityPrimaryKeyInSet(1, 2));
-				final Query scopedTarget = query(collection(TARGET),
-					filterBy(entityLocaleEquals(Locale.ENGLISH), scope(LIVE, ARCHIVED), targetText));
-				final List<Query> queries = List.of(
-					scopedTarget,
-					search(and(text, not(text))),
-					search(referenceHaving(LABELS, text)),
-					search(referenceHaving(LABELS, entityHaving(targetText))),
-					query(scopedTarget.getCollection(), scopedTarget.getFilterBy(), orderBy(relevanceText())),
-					search(or(branch, branch))
-				);
-				for (final Query shape : queries) {
-					final Query query = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
-						require(queryTelemetry(plan())));
-					final EvitaResponse<?> baseline = QueryPlanner.planQuery(context(
-						evita, CATALOG, session, query, null
-					)).execute();
-					final EvitaResponse<?> response = recorded(evita, session, query);
-					assertEquals(keys(baseline), keys(response), query::toString);
-					assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount(), query::toString);
-					assertSameFormulaPlan(baseline.getExtraResult(QueryTelemetry.class).getPlan(),
-						response.getExtraResult(QueryTelemetry.class).getPlan(), query);
-					assertFalse(explanation(response).searches().isEmpty(), query::toString);
-				}
-			});
-		}
-
 		/** Exercises drops, splits, completion, stale places, composition and negation with and without evidence. */
 		@Test
 		@UseDataSet(PREPARATION_DATA)
@@ -468,6 +435,178 @@ class TextMatchingTelemetryFunctionalTest {
 			});
 		}
 
+	}
+
+	/** Exercises text-matching telemetry requested through the public query API. */
+	@Nested
+	@DisplayName("Asked for in the query")
+	class AskedForInTheQuery {
+
+		/**
+		 * Root planning reads the listing limit, an explicit zero included, and shares the empty demand for every
+		 * non-requesting form.
+		 *
+		 * @param evita the Evita instance with the shared fulltext dataset
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Resolves occurrence demand only for a direct text-matching part")
+		void shouldResolveTextMatchingDemandFromRequest(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query limited = query(collection(OWNER), require(queryTelemetry(textMatching(expandedTerms(5)))));
+				final TextMatchesOccurrenceDemand demand = context(evita, CATALOG, session, limited, null)
+					.getTextMatchesOccurrenceDemand();
+				assertTrue(demand.contains(TEXT_MATCHING));
+				assertEquals(5, demand.getExpandedTermsLimit());
+				assertTrue(demand.needsPreparationEvidence());
+
+				final Query defaults = query(collection(OWNER), require(queryTelemetry(textMatching())));
+				final TextMatchesOccurrenceDemand defaultDemand = context(evita, CATALOG, session, defaults, null)
+					.getTextMatchesOccurrenceDemand();
+				assertTrue(defaultDemand.contains(TEXT_MATCHING));
+				assertEquals(20, defaultDemand.getExpandedTermsLimit());
+				assertTrue(defaultDemand.needsPreparationEvidence());
+
+				final Query zero = query(collection(OWNER),
+					require(queryTelemetry(plan(), textMatching(expandedTerms(0)))));
+				final TextMatchesOccurrenceDemand zeroDemand = context(evita, CATALOG, session, zero, null)
+					.getTextMatchesOccurrenceDemand();
+				assertTrue(zeroDemand.contains(TEXT_MATCHING));
+				assertEquals(0, zeroDemand.getExpandedTermsLimit());
+				assertTrue(zeroDemand.needsPreparationEvidence());
+
+				for (final Query query : List.of(
+					query(collection(OWNER)),
+					query(collection(OWNER), require(queryTelemetry())),
+					query(collection(OWNER), require(queryTelemetry(plan()))),
+					query(collection(OWNER), require(textMatching())),
+					query(collection(OWNER), require(queryTelemetry(), textMatching()))
+				)) {
+					assertSame(NONE, context(evita, CATALOG, session, query, null).getTextMatchesOccurrenceDemand(),
+						query::toString);
+				}
+			});
+		}
+
+		/**
+		 * The public request produces the same complete record as explicit demand on both detail shapes.
+		 *
+		 * @param evita the Evita instance with the preparation detail dataset
+		 */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Attaches the injected demand's record, including its preparation detail")
+		void shouldAttachSameRecordWhenQueryAsksForTextMatching(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				for (final Query shape : List.of(
+					articleSearch(scope(LIVE), textMatches("amber ")),
+					articleSearch(textMatches("amber když", inAttribute("title")))
+				)) {
+					final TextMatchingExplanation injected = explanation(recorded(evita, session, shape));
+					assertNotNull(injected.searches().getFirst().preparation(), shape::toString);
+					final Query query = query(shape.getCollection(), shape.getFilterBy(),
+						require(queryTelemetry(textMatching())));
+					assertEquals(injected, explanation(session.query(query, EntityReference.class)), query::toString);
+				}
+			});
+		}
+
+		/**
+		 * Plain telemetry, plan-only telemetry and a top-level part yield telemetry without the record.
+		 *
+		 * @param evita the Evita instance with the shared fulltext dataset
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Omits the record when the telemetry container does not ask for it")
+		void shouldAttachNoRecordWhenTextMatchingIsNotAPartOfQueryTelemetry(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = search(textMatches("onyx "));
+				for (final Require requirements : List.of(
+					require(queryTelemetry()), require(queryTelemetry(plan())),
+					require(queryTelemetry(), textMatching())
+				)) {
+					final Query query = query(shape.getCollection(), shape.getFilterBy(), requirements);
+					final EvitaResponse<?> response = session.query(query, EntityReference.class);
+					final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
+					assertNotNull(telemetry, query::toString);
+					assertNull(telemetry.getTextMatching(), query::toString);
+				}
+			});
+		}
+
+		/**
+		 * A query without a collection refuses `textMatches` with the same usage error whether it asks for the record,
+		 * for telemetry alone or for neither.
+		 *
+		 * @param evita the Evita instance with the shared fulltext dataset
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Refuses text without a collection with the same error when the record is requested")
+		void shouldRaiseSameErrorWhenQueryWithoutCollectionAsksForTextMatching(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterBy filter = filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("amber "));
+				final EvitaInvalidUsageException expected = assertThrows(EvitaInvalidUsageException.class,
+					() -> session.query(query(filter), EntityReference.class));
+				assertTrue(expected.getMessage().contains("`textMatches`"), expected::getMessage);
+				for (final Require requirements : List.of(
+					require(queryTelemetry()), require(queryTelemetry(textMatching()))
+				)) {
+					final Query query = query(filter, requirements);
+					final EvitaInvalidUsageException actual = assertThrows(EvitaInvalidUsageException.class,
+						() -> session.query(query, EntityReference.class), query::toString);
+					assertEquals(expected.getClass(), actual.getClass(), query::toString);
+					assertEquals(expected.getMessage(), actual.getMessage(), query::toString);
+				}
+			});
+		}
+
+		/**
+		 * Compares public queries with the default and zero listing limits against a plan-only request.
+		 *
+		 * @param evita the Evita instance with single-record postings for the parity queries
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Preserves ordered keys, total count and the executed formula plan")
+		void shouldReturnSameResultWhenTextMatchingIsRecorded(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				// Fulltext hashes include impact view identity. Single-record postings share their impact views
+				// across plans, so these searches let the test compare raw hashes of prepared formulas.
+				final FilterConstraint text = textMatches("onyx ");
+				final FilterConstraint targetText = textMatches("copper ");
+				final FilterConstraint branch = and(text, entityPrimaryKeyInSet(1, 2));
+				final Query scopedTarget = query(collection(TARGET),
+					filterBy(entityLocaleEquals(Locale.ENGLISH), scope(LIVE, ARCHIVED), targetText));
+				final List<Query> queries = List.of(
+					scopedTarget,
+					search(and(text, not(text))),
+					search(referenceHaving(LABELS, text)),
+					search(referenceHaving(LABELS, entityHaving(targetText))),
+					query(scopedTarget.getCollection(), scopedTarget.getFilterBy(), orderBy(relevanceText())),
+					search(or(branch, branch))
+				);
+				for (final Query shape : queries) {
+					final Query baselineQuery = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
+						require(queryTelemetry(plan())));
+					final EvitaResponse<?> baseline = session.query(baselineQuery, EntityReference.class);
+					for (final RequireConstraint telemetry : List.of(
+						queryTelemetry(plan(), textMatching()),
+						queryTelemetry(plan(), textMatching(expandedTerms(0)))
+					)) {
+						final Query query = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
+							require(telemetry));
+						final EvitaResponse<?> response = session.query(query, EntityReference.class);
+						assertEquals(keys(baseline), keys(response), query::toString);
+						assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount(), query::toString);
+						assertSameFormulaPlan(baseline.getExtraResult(QueryTelemetry.class).getPlan(),
+							response.getExtraResult(QueryTelemetry.class).getPlan(), query);
+						assertFalse(explanation(response).searches().isEmpty(), query::toString);
+					}
+				}
+			});
+		}
 	}
 
 	/** Verifies the execution groups, fields and analysis of the published preparation. */

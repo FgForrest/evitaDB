@@ -143,8 +143,8 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 	 */
 	@Nullable @Getter private FormulaPlan plan;
 	/**
-	 * Text matching record, stored on the telemetry root only. Null unless the query asked for text matching
-	 * telemetry, in which case the record is present and may contain no searches.
+	 * Text matching record, stored on the telemetry root only. Null unless the query asked for
+	 * {@link io.evitadb.api.query.require.QueryTelemetryTextMatching}, in which case it may contain no searches.
 	 */
 	@Nullable @Getter private TextMatchingExplanation textMatching;
 	/**

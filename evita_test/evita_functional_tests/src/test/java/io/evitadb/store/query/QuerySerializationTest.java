@@ -44,6 +44,8 @@ import io.evitadb.api.query.require.ManagedReferencesBehaviour;
 import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.query.require.QueryTelemetry;
+import io.evitadb.api.query.require.QueryTelemetryExpandedTerms;
+import io.evitadb.api.query.require.QueryTelemetryTextMatching;
 import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.query.require.StatisticsBase;
 import io.evitadb.api.query.require.StatisticsType;
@@ -109,6 +111,8 @@ public class QuerySerializationTest {
 		assertEquals(1466, this.kryo.getRegistration(io.evitadb.api.query.order.AssociatedDataWeight.class).getId());
 		assertEquals(1467, this.kryo.getRegistration(io.evitadb.api.query.order.ReferenceWeight.class).getId());
 		assertEquals(1468, this.kryo.getRegistration(io.evitadb.api.query.order.EntityWeight.class).getId());
+		assertEquals(1469, this.kryo.getRegistration(QueryTelemetryTextMatching.class).getId());
+		assertEquals(1470, this.kryo.getRegistration(QueryTelemetryExpandedTerms.class).getId());
 	}
 
 	/**
@@ -1476,6 +1480,39 @@ public class QuerySerializationTest {
 				try (final Input input = new Input(os.toByteArray())) {
 					assertEquals(plan(), kryo.readClassAndObject(input));
 					assertEquals(page(2, 10), kryo.readClassAndObject(input));
+				}
+			}
+		}
+
+		/** Checks the serialized record request and the boundaries of its wire payload. */
+		@Nested
+		@DisplayName("Text-matching telemetry")
+		class TextMatchingTelemetry {
+
+			/** Both the part and its limit survive through their registered serializers. */
+			@Test
+			@DisplayName("Round-trips bare, limited, combined and wrapped text-matching requests")
+			void shouldPreserveTextMatchingWhenTelemetryIsSerialized() {
+				assertSerializationRound(queryTelemetry(textMatching()));
+				assertSerializationRound(queryTelemetry(textMatching(expandedTerms(5))));
+				assertSerializationRound(queryTelemetry(plan(), textMatching(expandedTerms(0))));
+				assertSerializationRound(require(queryTelemetry(textMatching())));
+			}
+
+			/** A bare container writes its count and the leaf writes its limit before the next constraint. */
+			@Test
+			@DisplayName("Reads the following constraint after each standalone text-matching constraint")
+			void shouldKeepFollowingConstraintReadableWhenTextMatchingIsSerializedOnItsOwn() {
+				final ByteArrayOutputStream bytes = new ByteArrayOutputStream(64);
+				try (final Output output = new Output(bytes, 64)) {
+					QuerySerializationTest.this.kryo.writeClassAndObject(output, textMatching());
+					QuerySerializationTest.this.kryo.writeClassAndObject(output, expandedTerms(5));
+					QuerySerializationTest.this.kryo.writeClassAndObject(output, page(2, 10));
+				}
+				try (final Input input = new Input(bytes.toByteArray())) {
+					assertEquals(textMatching(), QuerySerializationTest.this.kryo.readClassAndObject(input));
+					assertEquals(expandedTerms(5), QuerySerializationTest.this.kryo.readClassAndObject(input));
+					assertEquals(page(2, 10), QuerySerializationTest.this.kryo.readClassAndObject(input));
 				}
 			}
 		}

@@ -5619,6 +5619,60 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 		assertTrue(document.at("/components/schemas/QueryTelemetryContent").isMissingNode());
 	}
 
+	/** Checks that only the text-matching object in the served schema offers the listing limit. */
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Publishes text matching as a Boolean or object part of query telemetry")
+	void shouldPublishTextMatchingWhenQueryTelemetrySchemaIsServed(@Nonnull RestTester tester) throws IOException {
+		final JsonNode document = RestOpenApiAssertions.fetchDocument(tester, TEST_CATALOG);
+		final List<JsonNode> telemetry = document.path("components").path("schemas")
+			.findValues(ExtraResultsDescriptor.QUERY_TELEMETRY.name()).stream()
+			.filter(property -> property.has("anyOf"))
+			.toList();
+		assertFalse(telemetry.isEmpty(), "The require container must offer queryTelemetry.");
+		for (final JsonNode property : telemetry) {
+			final JsonNode container = document.at(property.path("anyOf").get(0).path("$ref").asText().substring(1));
+			final JsonNode parts = container.path("properties");
+			assertFalse(parts.has("expandedTerms"), parts::toString);
+			final JsonNode alternatives = parts.path("textMatching").path("anyOf");
+			assertEquals(2, alternatives.size(), parts::toString);
+			assertTrue(declaresBooleanType(alternatives.get(1)), alternatives::toString);
+			final JsonNode options = document.at(alternatives.get(0).path("$ref").asText().substring(1));
+			assertTrue(options.path("properties").has("expandedTerms"), options::toString);
+		}
+	}
+
+	/** The served endpoint accepts the limit under text matching and attaches the telemetry root. */
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Returns the telemetry root for a limited text-matching request")
+	void shouldReturnQueryTelemetryWhenTextMatchingHasAListingLimit(@Nonnull RestTester tester) {
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/PRODUCT/query")
+			.httpMethod(Request.METHOD_POST)
+			.requestBody("""
+				{"require": {"queryTelemetry": {"textMatching": {"expandedTerms": 5}}}}
+				""")
+			.executeAndThen()
+			.statusCode(200)
+			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()));
+	}
+
+	/** The served endpoint rejects a listing option placed directly under query telemetry. */
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Rejects a listing limit placed directly under query telemetry")
+	void shouldRejectQueryTelemetryWhenTheListingLimitIsMisplaced(@Nonnull RestTester tester) {
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/PRODUCT/query")
+			.httpMethod(Request.METHOD_POST)
+			.requestBody("""
+				{"require": {"queryTelemetry": {"expandedTerms": 5}}}
+				""")
+			.executeAndThen()
+			.statusCode(400);
+	}
+
 	/**
 	 * Returns whether a served schema declares the boolean type, written either as a single string or as a type set.
 	 *

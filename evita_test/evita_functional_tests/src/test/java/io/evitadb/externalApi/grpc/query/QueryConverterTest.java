@@ -39,6 +39,7 @@ import io.evitadb.api.query.require.HierarchyParentsBehaviour;
 import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.query.require.ManagedReferencesBehaviour;
 import io.evitadb.api.query.require.QueryPriceMode;
+import io.evitadb.api.query.require.QueryTelemetryTextMatching;
 import io.evitadb.api.query.visitor.PrettyPrintingVisitor.StringWithParameters;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.core.Evita;
@@ -60,6 +61,7 @@ import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.DataCarrier;
 import io.evitadb.test.extension.EvitaParameterResolver;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -90,6 +92,7 @@ import static io.evitadb.api.query.QueryConstraints.attributeSetExact;
 import static io.evitadb.api.query.QueryConstraints.collection;
 import static io.evitadb.api.query.QueryConstraints.entityFetch;
 import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
+import static io.evitadb.api.query.QueryConstraints.expandedTerms;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.histogramHaving;
 import static io.evitadb.api.query.QueryConstraints.histogramStatistics;
@@ -102,6 +105,7 @@ import static io.evitadb.api.query.QueryConstraints.referenceContentWithAttribut
 import static io.evitadb.api.query.QueryConstraints.referenceSummaryWithHistograms;
 import static io.evitadb.api.query.QueryConstraints.require;
 import static io.evitadb.api.query.QueryConstraints.scope;
+import static io.evitadb.api.query.QueryConstraints.textMatching;
 import static io.evitadb.api.query.QueryConstraints.userFilter;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
@@ -297,6 +301,31 @@ class QueryConverterTest {
 			(queryString, positionalArguments, namedArguments, error) -> fail(error)
 		);
 		assertEquals(original, parsed.parsedQuery());
+	}
+
+	/** Checks the query text and parameter round trip of text-matching requests. */
+	@Nested
+	@DisplayName("Text-matching telemetry")
+	class TextMatchingTelemetry {
+
+		/** The container travels in the query text and the limit as an ordinary integer parameter. */
+		@Test
+		@DisplayName("Round-trips bare and limited text-matching requests")
+		void shouldPreserveTextMatchingWhenQueryTravelsThroughGrpc() {
+			for (final QueryTelemetryTextMatching part : List.of(textMatching(), textMatching(expandedTerms(5)))) {
+				final Query original = query(collection("product"), require(queryTelemetry(part))).normalizeQuery();
+				final StringWithParameters extracted = original.toStringWithParameterExtraction();
+				assertTrue(extracted.query().contains("queryTelemetry(textMatching("), extracted::query);
+				final List<GrpcQueryParam> encoded = extracted.parameters().stream()
+					.map(QueryConverter::convertQueryParam)
+					.toList();
+				final QueryWithParameters parsed = QueryUtil.parseQuery(
+					extracted.query(), encoded, Map.of(), null,
+					(queryString, positionalArguments, namedArguments, error) -> fail(error)
+				);
+				assertEquals(original, parsed.parsedQuery());
+			}
+		}
 	}
 
 	/**

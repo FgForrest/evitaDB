@@ -1864,14 +1864,18 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
-	 * Decides which occurrence outputs a root collects when its constructor received no explicit demand. No query
-	 * constraint requests occurrence data, so the request never asks for any output.
+	 * Resolves the request parts that need occurrence data once per root without an explicit demand.
+	 * The text-matching record is the only request part that currently needs occurrence data.
 	 *
-	 * @return always {@link TextMatchesOccurrenceDemand#NONE}
+	 * @return demand for the requested record, or the shared {@link TextMatchesOccurrenceDemand#NONE} otherwise
 	 */
 	@Nonnull
 	private TextMatchesOccurrenceDemand resolveTextMatchesOccurrenceDemand() {
-		return TextMatchesOccurrenceDemand.NONE;
+		final Integer expandedTermsLimit = this.evitaRequest.getQueryTelemetryExpandedTermsLimit();
+		return expandedTermsLimit == null ?
+			TextMatchesOccurrenceDemand.NONE :
+			TextMatchesOccurrenceDemand.of(TextMatchesOccurrenceDemand.Output.TEXT_MATCHING)
+				.withExpandedTermsLimit(expandedTermsLimit);
 	}
 
 	/**

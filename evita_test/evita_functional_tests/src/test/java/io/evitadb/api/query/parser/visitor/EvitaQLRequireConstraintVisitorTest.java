@@ -4950,6 +4950,61 @@ class EvitaQLRequireConstraintVisitorTest {
 		assertEquals(plan(), parseRequireConstraint("plan ( )"));
 	}
 
+	/** Exercises the text-matching request syntax and child validation. */
+	@Nested
+	@DisplayName("Text-matching telemetry")
+	class TextMatchingTelemetry {
+
+		/** The EvitaQL spellings work both inside the telemetry and as standalone constraints. */
+		@Test
+		@DisplayName("Parses bare and limited text-matching requests")
+		void shouldParseTextMatchingWhenSyntaxIsValid() {
+			assertEquals(textMatching(), parseRequireConstraint("textMatching()"));
+			assertEquals(textMatching(), parseRequireConstraint("textMatching ( )"));
+			assertEquals(expandedTerms(5), parseRequireConstraintUnsafe("expandedTerms(5)"));
+			assertEquals(
+				textMatching(expandedTerms(5)), parseRequireConstraintUnsafe("textMatching(expandedTerms(5))")
+			);
+			assertEquals(
+				queryTelemetry(plan(), textMatching(expandedTerms(5))),
+				parseRequireConstraintUnsafe("queryTelemetry(plan(),textMatching(expandedTerms(5)))")
+			);
+		}
+
+		/** Safe mode accepts both styles of bound limit parameters. */
+		@Test
+		@DisplayName("Reads positional and named parameters for the limit")
+		void shouldParseExpandedTermsWhenLimitIsBound() {
+			final RequireConstraint expected = textMatching(expandedTerms(5));
+			assertEquals(expected, parseRequireConstraint("textMatching(expandedTerms(?))", 5));
+			assertEquals(expected,
+				parseRequireConstraint("textMatching(expandedTerms(@limit))", Map.of("limit", 5)));
+		}
+
+		/** The nullable factory omits the option when the literal supplies no value. */
+		@Test
+		@DisplayName("Treats a null limit as an omitted listing option")
+		void shouldOmitExpandedTermsWhenLimitIsNull() {
+			assertEquals(textMatching(), parseRequireConstraintUnsafe("textMatching(expandedTerms(null))"));
+		}
+
+		/**
+		 * Placement, multiplicity and integer validation reject malformed requests.
+		 *
+		 * @param input the malformed EvitaQL requirement to parse
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {
+			"queryTelemetry(expandedTerms(5))", "textMatching(plan())",
+			"textMatching(expandedTerms(1),expandedTerms(2))", "queryTelemetry(textMatching(),textMatching())",
+			"expandedTerms(-1)", "expandedTerms(3000000000)", "expandedTerms('a')", "expandedTerms()", "textMatching"
+		})
+		@DisplayName("Rejects malformed text-matching requests and options")
+		void shouldRejectSyntaxWhenPlacementOrArgumentsAreInvalid(@Nonnull String input) {
+			assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraintUnsafe(input));
+		}
+	}
+
 	@Test
 	void shouldParseInScopeConstraint() {
 		final RequireConstraint constraint1 = parseRequireConstraintUnsafe("inScope(LIVE, facetSummary())");

@@ -23,8 +23,10 @@
 
 package io.evitadb.core.query.filter.translator.fulltext;
 
+import io.evitadb.api.query.require.QueryTelemetryTextMatching;
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanningContext;
+import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import java.util.Arrays;
@@ -36,35 +38,49 @@ import java.util.Set;
  * With no output requested, occurrence collection performs no per-request allocation, enumeration, binding or
  * retention of query-specific occurrence data. A constant number of null checks, field loads and the existing
  * constructor delegation are allowed. The two shared marker stores are constant-time.
- * A {@link QueryPlanningContext} created without an explicit demand resolves it to {@link #NONE}.
+ * A root {@link QueryPlanningContext} without an explicit demand resolves a `textMatching` part of
+ * `queryTelemetry` to {@link Output#TEXT_MATCHING} with its listing limit, and otherwise uses {@link #NONE}.
  * Each {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either construction path.
  */
 public final class TextMatchesOccurrenceDemand {
 
-	/** Shared demand for requests requiring no occurrence data. */
-	public static final TextMatchesOccurrenceDemand NONE = new TextMatchesOccurrenceDemand(Set.of());
+	/**
+	 * Shared demand for requests requiring no occurrence data. It carries the default listing limit, which has no
+	 * meaning without {@link Output#TEXT_MATCHING}.
+	 */
+	public static final TextMatchesOccurrenceDemand NONE = new TextMatchesOccurrenceDemand(
+		Set.of(), QueryTelemetryTextMatching.DEFAULT_EXPANDED_TERMS_LIMIT
+	);
 
 	/** Requested outputs; immutable, and empty only in {@link #NONE}. */
 	private final Set<Output> outputs;
+	/** Maximum expanded terms listed per word and execution group for {@link Output#TEXT_MATCHING}. */
+	private final int expandedTermsLimit;
 
 	/**
-	 * Retains an immutable set of requested outputs.
+	 * Retains an immutable set of requested outputs and the listing limit.
 	 *
 	 * @param outputs requested outputs
+	 * @param expandedTermsLimit maximum expanded terms listed per word and execution group
 	 */
-	private TextMatchesOccurrenceDemand(@Nonnull Set<Output> outputs) {
+	private TextMatchesOccurrenceDemand(@Nonnull Set<Output> outputs, int expandedTermsLimit) {
 		this.outputs = outputs;
+		this.expandedTermsLimit = expandedTermsLimit;
 	}
 
 	/**
-	 * Creates a demand for the supplied outputs.
+	 * Creates a demand for the supplied outputs. It carries the default listing limit,
+	 * {@link QueryTelemetryTextMatching#DEFAULT_EXPANDED_TERMS_LIMIT}; {@link #withExpandedTermsLimit(int)} returns a
+	 * copy with another one.
 	 *
 	 * @param outputs outputs to collect
 	 * @return demand containing the supplied outputs
 	 */
 	@Nonnull
 	public static TextMatchesOccurrenceDemand of(@Nonnull Output... outputs) {
-		return outputs.length == 0 ? NONE : new TextMatchesOccurrenceDemand(Set.copyOf(Arrays.asList(outputs)));
+		return outputs.length == 0 ? NONE : new TextMatchesOccurrenceDemand(
+			Set.copyOf(Arrays.asList(outputs)), QueryTelemetryTextMatching.DEFAULT_EXPANDED_TERMS_LIMIT
+		);
 	}
 
 	/**
@@ -87,6 +103,28 @@ public final class TextMatchesOccurrenceDemand {
 	}
 
 	/**
+	 * Copies the demand with a new limit for the text-matching record.
+	 *
+	 * @param expandedTermsLimit non-negative maximum expanded terms listed per word and execution group
+	 * @return a demand retaining the same requested outputs
+	 */
+	@Nonnull
+	public TextMatchesOccurrenceDemand withExpandedTermsLimit(int expandedTermsLimit) {
+		Assert.isPremiseValid(contains(Output.TEXT_MATCHING), "The listing limit requires text matching telemetry.");
+		Assert.isPremiseValid(expandedTermsLimit >= 0, "The expanded terms listing limit must be non-negative.");
+		return new TextMatchesOccurrenceDemand(this.outputs, expandedTermsLimit);
+	}
+
+	/**
+	 * Returns the reporting limit, which is meaningful only with {@link Output#TEXT_MATCHING}.
+	 *
+	 * @return maximum expanded terms listed per word and execution group, independent of the terms the search uses
+	 */
+	public int getExpandedTermsLimit() {
+		return this.expandedTermsLimit;
+	}
+
+	/**
 	 * Checks whether the request needs preparation evidence. Every output whose record names words, groups
 	 * or places joins this predicate.
 	 *
@@ -100,7 +138,7 @@ public final class TextMatchesOccurrenceDemand {
 	public enum Output {
 		/** Query occurrences and the formulas prepared in each candidate. */
 		OCCURRENCE_FORMULAS,
-		/** Record of each `textMatches` of the executed plan's main filter, attached to the telemetry root. */
+		/** Record of each `textMatches` of the main filter, requested by {@link QueryTelemetryTextMatching}. */
 		TEXT_MATCHING
 	}
 }

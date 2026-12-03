@@ -2242,6 +2242,48 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	}
 
 	/**
+	 * Parses a request for the text-matching record with optional listing requirements.
+	 *
+	 * @param ctx parsed text-matching clause
+	 * @return the text-matching telemetry part
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitQueryTelemetryTextMatchingConstraint(
+		@Nonnull QueryTelemetryTextMatchingConstraintContext ctx
+	) {
+		return parse(
+			ctx,
+			() -> ctx.args == null ?
+				QueryConstraints.textMatching() :
+				QueryConstraints.textMatching(
+					ctx.args.requirements.stream()
+						.map(c -> visitChildConstraint(c, QueryTelemetryTextMatchingRequireConstraint.class))
+						.toArray(QueryTelemetryTextMatchingRequireConstraint[]::new)
+				)
+		);
+	}
+
+	/**
+	 * Parses the listing limit from an integer value or a bound parameter.
+	 *
+	 * @param ctx parsed listing option
+	 * @return the listing option, or null when the value is null
+	 */
+	@Nullable
+	@Override
+	public RequireConstraint visitQueryTelemetryExpandedTermsConstraint(
+		@Nonnull QueryTelemetryExpandedTermsConstraintContext ctx
+	) {
+		return parse(
+			ctx,
+			() -> QueryConstraints.expandedTerms(
+				ctx.args == null ? null : ctx.args.value.accept(this.intValueTokenVisitor).asInt()
+			)
+		);
+	}
+
+	/**
 	 * Resolves the optional leading {@link HierarchyParentsBehaviour} argument of `hierarchyContent`, falling back to
 	 * {@link HierarchyContent#DEFAULT_PARENTS_BEHAVIOUR} when the caller omitted it.
 	 *

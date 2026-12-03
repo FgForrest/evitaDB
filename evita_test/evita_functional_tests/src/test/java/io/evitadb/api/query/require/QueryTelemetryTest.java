@@ -41,10 +41,12 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.collection;
+import static io.evitadb.api.query.QueryConstraints.expandedTerms;
 import static io.evitadb.api.query.QueryConstraints.page;
 import static io.evitadb.api.query.QueryConstraints.plan;
 import static io.evitadb.api.query.QueryConstraints.queryTelemetry;
 import static io.evitadb.api.query.QueryConstraints.require;
+import static io.evitadb.api.query.QueryConstraints.textMatching;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.REQUIRE;
 import static org.junit.jupiter.api.Assertions.*;
@@ -141,6 +143,34 @@ class QueryTelemetryTest {
 					new RequireConstraint[]{plan(), plan()}, new Constraint<?>[0]
 				)
 			);
+		}
+	}
+
+	/** Checks text-matching part lookup and placement. */
+	@Nested
+	@DisplayName("Text matching")
+	class TextMatchingPart {
+
+		/** Lookup considers only the direct part, independently of sibling order. */
+		@Test
+		@DisplayName("Finds the text-matching part in either order beside the plan")
+		void shouldFindTextMatchingWhenItIsADirectChild() {
+			final QueryTelemetryTextMatching part = textMatching(expandedTerms(5));
+			assertNull(queryTelemetry().getTextMatching());
+			assertNull(queryTelemetry(plan()).getTextMatching());
+			assertSame(part, queryTelemetry(part).getTextMatching());
+			assertSame(part, queryTelemetry(plan(), part).getTextMatching());
+			assertSame(part, queryTelemetry(part, plan()).getTextMatching());
+		}
+
+		/** The listing option belongs to the text-matching container and the part can occur once. */
+		@Test
+		@DisplayName("Rejects duplicate parts and misplaced listing options")
+		void shouldRejectChildrenWhenTextMatchingOptionsAreMisplacedOrRepeated() {
+			assertThrows(EvitaInvalidUsageException.class, () -> queryTelemetry(textMatching(), textMatching()));
+			assertThrows(EvitaInvalidUsageException.class, () -> queryTelemetry().getCopyWithNewChildren(
+				new RequireConstraint[]{expandedTerms(5)}, new Constraint<?>[0]
+			));
 		}
 	}
 

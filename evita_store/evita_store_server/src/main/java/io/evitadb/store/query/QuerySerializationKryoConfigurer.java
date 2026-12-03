@@ -233,6 +233,9 @@ public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(AssociatedDataWeight.class, new AssociatedDataWeightSerializer(), index++);
 		kryo.register(ReferenceWeight.class, new ReferenceWeightSerializer(), index++);
 		kryo.register(EntityWeight.class, new EntityWeightSerializer(), index++);
+		// textMatching and its expandedTerms listing option
+		kryo.register(QueryTelemetryTextMatching.class, new QueryTelemetryTextMatchingSerializer(), index++);
+		kryo.register(QueryTelemetryExpandedTerms.class, new QueryTelemetryExpandedTermsSerializer(), index++);
 
 		Assert.isPremiseValid(index < 2000, "Index count overflow.");
 	}

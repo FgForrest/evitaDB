@@ -37,6 +37,8 @@ import io.evitadb.externalApi.api.catalog.dataApi.constraint.HierarchyDataLocato
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ManagedEntityTypePointer;
 import io.evitadb.test.Entities;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
@@ -125,6 +127,30 @@ class RequireConstraintToJsonConverterTest extends AbstractConstraintToJsonConve
 			new JsonConstraint("queryTelemetry", parts),
 			this.baseConverter.convert(dataLocator, queryTelemetry(plan())).get()
 		);
+	}
+
+	/** Checks JSON request shapes produced by the query converter. */
+	@Nested
+	@DisplayName("Text-matching telemetry")
+	class TextMatchingTelemetry {
+
+		/** A bare part becomes true and a part with a child is represented as an object. */
+		@Test
+		@DisplayName("Converts bare and limited text matching into their corresponding JSON forms")
+		void shouldConvertTextMatchingWhenTelemetryIsSerializedToJson() {
+			final GenericDataLocator locator = new GenericDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT));
+			final ObjectNode bare = jsonNodeFactory.objectNode().put("textMatching", true);
+			final ObjectNode limited = jsonNodeFactory.objectNode();
+			limited.putObject("textMatching").put("expandedTerms", 5);
+			assertEquals(new JsonConstraint("queryTelemetry", bare),
+				RequireConstraintToJsonConverterTest.this.baseConverter.convert(
+					locator, queryTelemetry(textMatching())
+				).orElseThrow());
+			assertEquals(new JsonConstraint("queryTelemetry", limited),
+				RequireConstraintToJsonConverterTest.this.baseConverter.convert(
+					locator, queryTelemetry(textMatching(expandedTerms(5)))
+				).orElseThrow());
+		}
 	}
 
 	@Test

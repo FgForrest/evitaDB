@@ -30,6 +30,8 @@ import io.evitadb.externalApi.api.catalog.dataApi.constraint.HierarchyDataLocato
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ManagedEntityTypePointer;
 import io.evitadb.test.Entities;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -109,6 +111,39 @@ class RequireConstraintResolverTest extends AbstractConstraintResolverTest {
 		);
 		// `false` leaves the constraint out, as it did for the released constraint without parameters
 		assertNull(this.resolver.resolve(Entities.PRODUCT, "queryTelemetry", false));
+	}
+
+	/** Resolves the Boolean and object request forms of the text-matching part. */
+	@Nested
+	@DisplayName("Text-matching telemetry")
+	class TextMatchingTelemetry {
+
+		/** Boolean true and an empty object use the default limit. A populated object overrides it. */
+		@Test
+		@DisplayName("Resolves true, empty and limited text-matching requests")
+		void shouldResolveTextMatchingWhenEnabled() {
+			assertEquals(queryTelemetry(textMatching()),
+				RequireConstraintResolverTest.this.resolver.resolve(
+					Entities.PRODUCT, "queryTelemetry", map().e("textMatching", true).build()
+				));
+			assertEquals(queryTelemetry(textMatching()),
+				RequireConstraintResolverTest.this.resolver.resolve(
+					Entities.PRODUCT, "queryTelemetry", map().e("textMatching", map().build()).build()
+				));
+			assertEquals(queryTelemetry(textMatching(expandedTerms(5))),
+				RequireConstraintResolverTest.this.resolver.resolve(
+					Entities.PRODUCT, "queryTelemetry", map().e("textMatching", map().e("expandedTerms", 5)).build()
+				));
+		}
+
+		/** Boolean false leaves the text-matching part out of the parent. */
+		@Test
+		@DisplayName("Omits the text-matching part when its value is false")
+		void shouldOmitTextMatchingWhenDisabled() {
+			assertEquals(queryTelemetry(), RequireConstraintResolverTest.this.resolver.resolve(
+				Entities.PRODUCT, "queryTelemetry", map().e("textMatching", false).build()
+			));
+		}
 	}
 
 	@Test

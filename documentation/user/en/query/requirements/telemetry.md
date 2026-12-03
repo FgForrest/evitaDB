@@ -28,6 +28,7 @@ queryTelemetry(
 		`plan()` additionally returns the formula plan the query engine built — see
 		<LS to="j,e,r">[the formula plan](#the-formula-plan)</LS><LS to="c">the formula plan</LS> below. The parts
 		are constraints of their own so that later parts can carry parameters and parts can be combined.
+		<LS to="e,j">`textMatching()` adds the [text-matching record](#text-matching).</LS>
 	</dd>
 </dl>
 
@@ -250,6 +251,42 @@ query being measured. A run made with the plan is not directly comparable with o
 query to get the deeper view is the expected workflow.
 
 </Note>
+
+</LS>
+
+<LS to="e,j">
+
+## Text matching
+
+```evitaql-syntax
+textMatching(requireConstraint:expandedTerms?)
+```
+
+<dl>
+	<dt>requireConstraint:expandedTerms?</dt>
+	<dd>
+		Optional limit on the expanded terms listed per word and execution group. The default is 20.
+	</dd>
+</dl>
+
+The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryTextMatching.java</SourceClass>
+requirement adds a record to the telemetry root that shows how each `textMatches` search was prepared, including
+the searched places, words, variants, expansions and their fates. Use it as a direct child of `queryTelemetry`.
+
+```evitaql-syntax
+expandedTerms(argument:int!)
+```
+
+<dl>
+	<dt>argument:int!</dt>
+	<dd>
+		A non-negative listing limit. Zero lists only exact terms. Exact terms are always listed, and omitted
+		expanded terms are counted by fate.
+	</dd>
+</dl>
+
+The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryExpandedTerms.java</SourceClass>
+requirement limits only how many expanded terms the record lists. The search uses every term regardless of the limit.
 
 </LS>
 

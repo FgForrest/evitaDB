@@ -140,6 +140,22 @@ class QueryPurifierVisitorTest {
 		}
 	}
 
+	/** Checks purification of the optional text-matching part. */
+	@Nested
+	@DisplayName("Text-matching telemetry")
+	class TextMatchingTelemetry {
+
+		/** A bare part still requests a record, and a part with a child retains its limit. */
+		@Test
+		@DisplayName("Preserves text matching with or without a listing option")
+		void shouldKeepTextMatchingWhenTelemetryIsPurified() {
+			assertEquals(queryTelemetry(textMatching()),
+				QueryPurifierVisitor.purify(queryTelemetry(textMatching())));
+			assertEquals(queryTelemetry(textMatching(expandedTerms(5))),
+				QueryPurifierVisitor.purify(queryTelemetry(textMatching(expandedTerms(5)))));
+		}
+	}
+
 	@Nested
 	@DisplayName("Custom translation")
 	class CustomTranslationTest {
