@@ -149,12 +149,12 @@ public class EvitaRequest {
 	@Nullable private Boolean queryTelemetryRequested;
 	@Nullable private Boolean queryTelemetryPlanRequested;
 	/**
-	 * Telemetry container found once in this request's own query. No constructor copies it: a copy sharing the
-	 * query finds the same container again, and a copy that rebuilds its query without `queryTelemetry` reports
-	 * neither the text-matching limit nor ranking, whatever presence and plan flags it copied.
+	 * Telemetry container cached for this request's own query when found or when the presence flag is already known.
+	 * Copies resolve their own container. A copy with a rebuilt query can cache an absent container even when it
+	 * inherited a true presence flag.
 	 */
 	@Nullable private QueryTelemetry queryTelemetryContainer;
-	/** Whether this request's own query has been searched for the telemetry container. */
+	/** Whether the container lookup result was cached, including absence when the presence flag was already known. */
 	private boolean queryTelemetryContainerExamined;
 	@Nullable private Boolean priceHistogramRequested;
 	@Nullable private EnumSet<DebugMode> debugModes;
@@ -1538,15 +1538,20 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Resolves the telemetry container once from the query owned by this request.
+	 * Searches this request's query for the telemetry container and caches the result when it finds one or when
+	 * the presence flag is already known. The initial presence check for an ordinary query caches only that flag.
 	 *
 	 * @return this query's telemetry container, or null when absent
 	 */
 	@Nullable
 	private QueryTelemetry getQueryTelemetryConstraint() {
 		if (!this.queryTelemetryContainerExamined) {
-			this.queryTelemetryContainer = QueryUtils.findRequire(this.query, QueryTelemetry.class);
-			this.queryTelemetryContainerExamined = true;
+			final QueryTelemetry container = QueryUtils.findRequire(this.query, QueryTelemetry.class);
+			if (container != null || this.queryTelemetryRequested != null) {
+				this.queryTelemetryContainer = container;
+				this.queryTelemetryContainerExamined = true;
+			}
+			return container;
 		}
 		return this.queryTelemetryContainer;
 	}

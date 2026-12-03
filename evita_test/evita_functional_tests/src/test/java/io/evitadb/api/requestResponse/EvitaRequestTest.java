@@ -37,6 +37,7 @@ import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.EntityFetch;
 import io.evitadb.api.query.require.HierarchyContent;
 import io.evitadb.api.query.require.ManagedReferencesBehaviour;
+import io.evitadb.api.query.require.QueryTelemetry;
 import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.query.require.Require;
 import io.evitadb.api.query.require.SeparateEntityContentRequireContainer;
@@ -86,6 +87,7 @@ import static io.evitadb.api.query.require.PriceContentMode.NONE;
 import static io.evitadb.api.query.require.PriceContentMode.RESPECTING_FILTER;
 import static io.evitadb.api.query.require.QueryPriceMode.WITHOUT_TAX;
 import static io.evitadb.api.query.require.QueryPriceMode.WITH_TAX;
+import static io.evitadb.index.IndexHeapSizeAssertions.readField;
 import static io.evitadb.test.TestTags.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -1769,6 +1771,65 @@ class EvitaRequestTest {
 			assertTrue(
 				request.isQueryTelemetryRequested()
 			);
+		}
+
+		/** Ordinary accessors record absence only in the presence flag. */
+		@Test
+		@DisplayName("Caches only the presence flag on the ordinary query path")
+		void shouldCacheOnlyPresenceWhenTelemetryIsAbsent() {
+			final EvitaRequest request = createRequest(query(collection("product")));
+
+			assertFalse(request.isQueryTelemetryRequested());
+			assertFalse(request.isQueryTelemetryRankingRequested());
+			assertNull(request.getQueryTelemetryExpandedTermsLimit());
+			assertEquals(Boolean.FALSE, readField(request, "queryTelemetryRequested"));
+			assertNull(readField(request, "queryTelemetryContainer"));
+			assertEquals(Boolean.FALSE, readField(request, "queryTelemetryContainerExamined"));
+		}
+
+		/** The first plan check caches its absent container once the request knows telemetry is absent. */
+		@Test
+		@DisplayName("Caches an absent container when the plan check follows the presence check")
+		void shouldCacheAbsenceWhenPlanCheckFollowsPresenceCheck() {
+			final EvitaRequest request = createRequest(query(collection("product")));
+			assertFalse(request.isQueryTelemetryRequested());
+			assertEquals(Boolean.FALSE, readField(request, "queryTelemetryContainerExamined"));
+			assertNull(readField(request, "queryTelemetryPlanRequested"));
+
+			assertFalse(request.isQueryTelemetryPlanRequested());
+			assertNull(readField(request, "queryTelemetryContainer"));
+			assertEquals(Boolean.TRUE, readField(request, "queryTelemetryContainerExamined"));
+		}
+
+		/** The first presence check caches the actual container when one exists. */
+		@Test
+		@DisplayName("Caches the telemetry container when the query carries one")
+		void shouldCacheContainerWhenTelemetryIsPresent() {
+			final QueryTelemetry telemetry = queryTelemetry(textRanking());
+			final EvitaRequest request = createRequest(query(collection("product"), require(telemetry)));
+
+			assertTrue(request.isQueryTelemetryRequested());
+			assertSame(telemetry, readField(request, "queryTelemetryContainer"));
+			assertEquals(Boolean.TRUE, readField(request, "queryTelemetryContainerExamined"));
+			assertTrue(request.isQueryTelemetryRankingRequested());
+		}
+
+		/** A rebuilt query caches its own absence after the first ranking check uses the inherited presence flag. */
+		@Test
+		@DisplayName("Caches an absent container when a rebuilt query inherits the presence flag")
+		void shouldCacheAbsentContainerWhenDerivedRequestInheritsPresence() {
+			final EvitaRequest request = createRequest(
+				query(collection("product"), require(queryTelemetry(textRanking())))
+			);
+			assertTrue(request.isQueryTelemetryRequested());
+			final EvitaRequest derived = request.deriveCopyWith("category", null, null, null, Set.of(Scope.LIVE));
+			assertNull(readField(derived, "queryTelemetryContainer"));
+			assertEquals(Boolean.FALSE, readField(derived, "queryTelemetryContainerExamined"));
+
+			assertFalse(derived.isQueryTelemetryRankingRequested());
+			assertTrue(derived.isQueryTelemetryRequested());
+			assertNull(readField(derived, "queryTelemetryContainer"));
+			assertEquals(Boolean.TRUE, readField(derived, "queryTelemetryContainerExamined"));
 		}
 
 		/** Queries without a direct text-matching part have no listing limit. */
