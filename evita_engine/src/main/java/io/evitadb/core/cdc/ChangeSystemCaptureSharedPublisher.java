@@ -193,7 +193,7 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 	 *
 	 * @param evita 			  the evita instance that this publisher is associated with
 	 * @param cdcExecutor          the executor service for handling CDC operations asynchronously
-	 * @param bufferSize           the size of the ring buffer for storing recent changes
+	 * @param bufferSize           the size of the ring buffer for storing recent changes, at least 2
 	 * @param subscriberBufferSize the size of the buffer for each subscriber
 	 */
 	public ChangeSystemCaptureSharedPublisher(
@@ -966,9 +966,11 @@ public class ChangeSystemCaptureSharedPublisher implements Flow.Publisher<Change
 					this::moveTrackedVersionsInCache
 				),
 				() -> {
-					// Decrement the subscriber count for the previous version
+					// nothing was copied because the fill started past the newest version it could examine - the
+					// subscriber continues from that position, so its version is the oldest one the subscriber still
+					// needs, and the ring buffer must not be trimmed past it before its captures are offered
 					subscription.setTrackedVersion(
-						walPointer.version() + 1,
+						walPointer.version(),
 						this::moveTrackedVersionsInCache
 					);
 				}

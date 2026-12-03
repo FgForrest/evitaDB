@@ -50,31 +50,39 @@ import java.util.function.Predicate;
  */
 final class AwaitableCaptureSubscriber<T extends ChangeCapture> implements Subscriber<T> {
 	/**
-	 * Guards received signals and the condition used to await them.
-	 */
-	private final ReentrantLock stateLock = new ReentrantLock();
-	private final Condition changed = this.stateLock.newCondition();
-	/**
 	 * Number of captures requested when the subscription starts.
 	 */
 	private final long initialDemand;
 	/**
-	 * Captures received so far, in delivery order. Guarded by {@link #stateLock}.
+	 * Guards the received captures and the terminal state.
+	 */
+	private final ReentrantLock lock = new ReentrantLock();
+	/**
+	 * Signalled on every state change, so that {@link #awaitUntil} re-evaluates its condition.
+	 */
+	private final Condition stateChanged = this.lock.newCondition();
+	/**
+	 * Captures received so far, in delivery order. Guarded by {@link #lock}.
 	 */
 	private final List<T> items = new ArrayList<>(64);
 	/**
-	 * The error the publisher terminated the stream with, if any. Guarded by {@link #stateLock}.
+	 * The error the publisher terminated the stream with, if any. Guarded by {@link #lock}.
 	 */
 	@Nullable private Throwable error;
 	/**
-	 * Whether the publisher completed the stream. Guarded by {@link #stateLock}.
+	 * Whether the publisher completed the stream. Guarded by {@link #lock}.
 	 */
 	private boolean completed;
+	/**
+	 * The subscription handed over by the publisher, kept so that a test can raise the demand later.
+	 */
+	@Nullable private volatile Subscription subscription;
 
 	/**
-	 * Creates a subscriber that requests the given number of captures once subscribed and nothing more.
+	 * Creates a subscriber that requests the given number of captures once subscribed and nothing more unless the test
+	 * calls {@link #request(long)}.
 	 *
-	 * @param initialDemand the number of captures to request, `Long.MAX_VALUE` for an unbounded demand
+	 * @param initialDemand the number of captures to request, `Long.MAX_VALUE` for an unbounded demand, zero for none
 	 */
 	AwaitableCaptureSubscriber(long initialDemand) {
 		this.initialDemand = initialDemand;
@@ -93,39 +101,57 @@ final class AwaitableCaptureSubscriber<T extends ChangeCapture> implements Subsc
 
 	@Override
 	public void onSubscribe(@Nonnull Subscription subscription) {
-		subscription.request(this.initialDemand);
+		this.subscription = subscription;
+		// a non-positive request is a protocol violation the publisher answers with `onError`
+		if (this.initialDemand > 0L) {
+			subscription.request(this.initialDemand);
+		}
+	}
+
+	/**
+	 * Raises the demand by the passed number of captures. The publisher may deliver them on the calling thread before
+	 * this method returns.
+	 *
+	 * @param demand the number of further captures to request, positive
+	 */
+	void request(long demand) {
+		final Subscription theSubscription = this.subscription;
+		if (theSubscription == null) {
+			throw new AssertionError("The publisher has not handed over the subscription yet.");
+		}
+		theSubscription.request(demand);
 	}
 
 	@Override
 	public void onNext(@Nonnull T item) {
-		this.stateLock.lock();
+		this.lock.lock();
 		try {
 			this.items.add(item);
-			this.changed.signalAll();
+			this.stateChanged.signalAll();
 		} finally {
-			this.stateLock.unlock();
+			this.lock.unlock();
 		}
 	}
 
 	@Override
 	public void onError(@Nonnull Throwable throwable) {
-		this.stateLock.lock();
+		this.lock.lock();
 		try {
 			this.error = throwable;
-			this.changed.signalAll();
+			this.stateChanged.signalAll();
 		} finally {
-			this.stateLock.unlock();
+			this.lock.unlock();
 		}
 	}
 
 	@Override
 	public void onComplete() {
-		this.stateLock.lock();
+		this.lock.lock();
 		try {
 			this.completed = true;
-			this.changed.signalAll();
+			this.stateChanged.signalAll();
 		} finally {
-			this.stateLock.unlock();
+			this.lock.unlock();
 		}
 	}
 
@@ -136,11 +162,11 @@ final class AwaitableCaptureSubscriber<T extends ChangeCapture> implements Subsc
 	 */
 	@Nonnull
 	List<T> getItems() {
-		this.stateLock.lock();
+		this.lock.lock();
 		try {
 			return new ArrayList<>(this.items);
 		} finally {
-			this.stateLock.unlock();
+			this.lock.unlock();
 		}
 	}
 
@@ -151,11 +177,11 @@ final class AwaitableCaptureSubscriber<T extends ChangeCapture> implements Subsc
 	 */
 	@Nullable
 	Throwable getError() {
-		this.stateLock.lock();
+		this.lock.lock();
 		try {
 			return this.error;
 		} finally {
-			this.stateLock.unlock();
+			this.lock.unlock();
 		}
 	}
 
@@ -165,11 +191,11 @@ final class AwaitableCaptureSubscriber<T extends ChangeCapture> implements Subsc
 	 * @return true when `onComplete` was received
 	 */
 	boolean isCompleted() {
-		this.stateLock.lock();
+		this.lock.lock();
 		try {
 			return this.completed;
 		} finally {
-			this.stateLock.unlock();
+			this.lock.unlock();
 		}
 	}
 
@@ -187,19 +213,15 @@ final class AwaitableCaptureSubscriber<T extends ChangeCapture> implements Subsc
 		long timeout,
 		@Nonnull TimeUnit unit
 	) throws InterruptedException {
-		this.stateLock.lock();
+		this.lock.lock();
 		try {
-			final long deadline = System.nanoTime() + unit.toNanos(timeout);
-			while (!condition.test(this.items) && this.error == null && !this.completed) {
-				final long remainingNanos = deadline - System.nanoTime();
-				if (remainingNanos <= 0L) {
-					break;
-				}
-				this.changed.awaitNanos(remainingNanos);
+			long remainingNanos = unit.toNanos(timeout);
+			while (!condition.test(this.items) && this.error == null && !this.completed && remainingNanos > 0L) {
+				remainingNanos = this.stateChanged.awaitNanos(remainingNanos);
 			}
 			return condition.test(this.items);
 		} finally {
-			this.stateLock.unlock();
+			this.lock.unlock();
 		}
 	}
 

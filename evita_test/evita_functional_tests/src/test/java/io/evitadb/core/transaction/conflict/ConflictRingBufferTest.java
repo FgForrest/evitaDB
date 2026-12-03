@@ -26,17 +26,30 @@ package io.evitadb.core.transaction.conflict;
 import io.evitadb.api.requestResponse.mutation.conflict.EntityConflictKey;
 import io.evitadb.core.buffer.RingBuffer.OutsideScopeException;
 import io.evitadb.core.transaction.conflict.ConflictRingBuffer.CatalogVersionIndex;
+import io.evitadb.exception.GenericEvitaInternalError;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordedEvent;
+import jdk.jfr.consumer.RecordingFile;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Queue;
+import java.util.UUID;
 
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.OBSERVABILITY;
 import static io.evitadb.test.TestTags.TRANSACTION;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -53,6 +66,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
  *
  * The tests build a real buffer over real {@link VersionedConflictKey} instances wrapping real
  * {@link EntityConflictKey} keys — no mocks — and collect scan results through a list-appending consumer.
+ * The occupancy the buffer reports to operators is read from the JFR statistics event it emits, which is the
+ * source of the ring buffer gauges.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -77,6 +92,46 @@ class ConflictRingBufferTest {
 	 * eviction perturbs the effective-start boundary in those scenarios.
 	 */
 	private static final int SPACIOUS_BUFFER_SIZE = 16;
+	/**
+	 * Name of the JFR event a ring buffer emits its traffic counters and occupancy gauges in.
+	 */
+	private static final String RING_BUFFER_STATISTICS_EVENT = "io.evitadb.system.RingBufferStatistics";
+
+	/**
+	 * Tests the capacity required to advance the oldest-element boundary on eviction.
+	 */
+	@Nested
+	@DisplayName("Construction")
+	class Construction {
+
+		/**
+		 * Verifies that a single-slot buffer fails the capacity premise.
+		 */
+		@Test
+		@DisplayName("rejects a single-slot buffer")
+		void shouldRejectSingleSlotBuffer() {
+			final GenericEvitaInternalError exception = assertThrows(
+				GenericEvitaInternalError.class,
+				() -> new ConflictRingBuffer(CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 1)
+			);
+			assertEquals(
+				"Ring buffer capacity must be at least 2 because eviction reads the next slot as the " +
+					"new oldest element.",
+				exception.getMessage()
+			);
+		}
+
+		/**
+		 * Verifies that the buffer accepts the minimum capacity.
+		 */
+		@Test
+		@DisplayName("accepts a two-slot buffer")
+		void shouldAcceptTwoSlotBuffer() {
+			assertDoesNotThrow(
+				() -> new ConflictRingBuffer(CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2)
+			);
+		}
+	}
 
 	@Nested
 	@DisplayName("Scanning since a watermark version")
@@ -167,6 +222,203 @@ class ConflictRingBufferTest {
 			assertEquals(List.of(key11, key12), collectSince(buffer, 11L));
 		}
 
+		/**
+		 * Verifies that a trim to a version without keys keeps that version scannable.
+		 */
+		@Test
+		@DisplayName("clearAllUntil to a version without keys keeps that version in scope when later keys remain")
+		void shouldKeepReleasedVersionInScopeWhenClearAllUntilStopsAtLaterKey() {
+			// given the keys of versions 11 and 13 - version 12 committed without registering any conflict key
+			final ConflictRingBuffer buffer = newSpaciousBuffer();
+			buffer.offer(key(11L, 0, 110));
+			final VersionedConflictKey key13 = key(13L, 0, 130);
+			buffer.offer(key13);
+
+			// when releasing every key below version 12
+			buffer.clearAllUntil(12L);
+
+			// then the buffer still answers for version 12 onwards: it held every key registered from version 11 on
+			// and released only those below 12, so nothing of version 12 can be missing - a scan from there needs
+			// no fallback to the write-ahead log
+			assertEquals(new CatalogVersionIndex(12L, 0), buffer.getEffectiveStart());
+			assertEquals(List.of(key13), assertDoesNotThrow(() -> collectSince(buffer, 12L)));
+		}
+
+		/**
+		 * Verifies that a full clear leaves dropped keys outside the buffer's scope, even after a later offer.
+		 */
+		@Test
+		@DisplayName("clearAll puts discarded versions outside the buffer's scope")
+		void shouldKeepDroppedVersionsOutsideScopeAfterClearAll() {
+			final ConflictRingBuffer buffer = newSpaciousBuffer();
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.clearAll();
+
+			assertAll(
+				() -> assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 11L), "After clearing"),
+				() -> assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 12L), "At the last key"),
+				() -> {
+					buffer.offer(key(20L, 0, 200));
+					assertThrows(
+						OutsideScopeException.class, () -> collectSince(buffer, 11L), "After offering again"
+					);
+					assertThrows(
+						OutsideScopeException.class, () -> collectSince(buffer, 12L),
+						"At the last key after offering again"
+					);
+				}
+			);
+		}
+
+		/**
+		 * Verifies that rolling back the version a full clear discarded makes that version scannable again.
+		 */
+		@Test
+		@DisplayName("clearAllAfter below the cutoff of clearAll lets the rolled back version be offered again")
+		void shouldServeRetriedVersionWhenRollbackReachesClearAllCutoff() {
+			final ConflictRingBuffer buffer = newSpaciousBuffer();
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.offer(key(12L, 1, 121));
+			// the ring is emptied while version 12 is still being incorporated, then version 12 is rolled back
+			buffer.clearAll();
+			buffer.clearAllAfter(12L);
+
+			// when version 12 is retried
+			final VersionedConflictKey retried0 = key(12L, 0, 120);
+			final VersionedConflictKey retried1 = key(12L, 1, 121);
+			buffer.offer(retried0);
+			buffer.offer(retried1);
+
+			// then the retried version is served from the buffer, while the discarded version 11 still falls back
+			assertEquals(new CatalogVersionIndex(12L, 0), buffer.getEffectiveStart());
+			assertEquals(List.of(retried0, retried1), assertDoesNotThrow(() -> collectSince(buffer, 12L)));
+			assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 11L));
+		}
+
+		/**
+		 * Verifies that a full clear with nothing left to discard keeps the start a trim set, inclusive.
+		 */
+		@Test
+		@DisplayName("clearAll of a buffer a trim emptied keeps the trimmed version in scope")
+		void shouldKeepTrimmedVersionInScopeWhenClearAllFindsBufferEmpty() {
+			// given the keys of versions 11 and 12, both released below version 30 - the buffer is empty and covers
+			// version 30 onwards
+			final ConflictRingBuffer buffer = newSpaciousBuffer();
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.clearAllUntil(30L);
+
+			// when clearing everything - nothing is left to discard
+			buffer.clearAll();
+
+			// then the start stays at version 30 and still covers it, so a key registered under it is served
+			assertEquals(new CatalogVersionIndex(30L, 0), buffer.getEffectiveStart());
+			final VersionedConflictKey key30 = key(30L, 0, 300);
+			buffer.offer(key30);
+			assertEquals(List.of(key30), assertDoesNotThrow(() -> collectSince(buffer, 30L)));
+		}
+
+		/**
+		 * Verifies that a release past the start a full clear left covers the released version again.
+		 */
+		@Test
+		@DisplayName("clearAllUntil above the cutoff of clearAll covers the released version again")
+		void shouldServeReleasedVersionWhenClearAllUntilAdvancesPastClearAllCutoff() {
+			// given a buffer cleared after versions 11 and 12, which then took the keys of versions 20 and 21
+			final ConflictRingBuffer buffer = newSpaciousBuffer();
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.clearAll();
+			final VersionedConflictKey key20 = key(20L, 0, 200);
+			final VersionedConflictKey key21 = key(21L, 0, 210);
+			buffer.offer(key20);
+			buffer.offer(key21);
+
+			// when releasing every key below version 15
+			buffer.clearAllUntil(15L);
+
+			// then version 15 is covered - the buffer holds every key registered after the discarded version 12 -
+			// while version 12 stays outside the scope
+			assertEquals(new CatalogVersionIndex(15L, 0), buffer.getEffectiveStart());
+			assertEquals(List.of(key20, key21), assertDoesNotThrow(() -> collectSince(buffer, 15L)));
+			assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 12L));
+		}
+
+		/**
+		 * Verifies that an eviction after a full clear covers the version of the oldest retained key.
+		 */
+		@Test
+		@DisplayName("eviction after clearAll covers the version of the oldest retained key")
+		void shouldServeOldestRetainedVersionWhenEvictionFollowsClearAll() {
+			// given a two-slot buffer cleared after versions 11 and 12
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2
+			);
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.clearAll();
+
+			// when versions 20 to 22 overflow it, evicting version 20
+			buffer.offer(key(20L, 0, 200));
+			final VersionedConflictKey key21 = key(21L, 0, 210);
+			final VersionedConflictKey key22 = key(22L, 0, 220);
+			buffer.offer(key21);
+			buffer.offer(key22);
+
+			// then the start is the oldest retained key, which the buffer still holds, so a scan from it is served
+			assertEquals(new CatalogVersionIndex(21L, 0), buffer.getEffectiveStart());
+			assertEquals(List.of(key21, key22), assertDoesNotThrow(() -> collectSince(buffer, 21L)));
+		}
+
+		/**
+		 * Verifies that a rollback above the newest key a full clear discarded leaves that key outside the scope.
+		 */
+		@Test
+		@DisplayName("clearAllAfter above the cutoff of clearAll keeps the discarded version outside the scope")
+		void shouldKeepDiscardedVersionOutsideScopeWhenRollbackStaysAboveClearAllCutoff() {
+			// given a buffer cleared after versions 11 and 12
+			final ConflictRingBuffer buffer = newSpaciousBuffer();
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.clearAll();
+
+			// when rolling back version 13 - nothing the clear discarded belongs to it
+			buffer.clearAllAfter(13L);
+
+			// then the start stays at the discarded version 12, which still has to be read from another source
+			assertEquals(new CatalogVersionIndex(12L, 0), buffer.getEffectiveStart());
+			assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 12L));
+		}
+
+		/**
+		 * Verifies that a full clear finds the newest key of a wrapped buffer whose whole head a rollback removed.
+		 */
+		@Test
+		@DisplayName("clearAll after a rollback emptied the wrapped head puts the newest key outside the scope")
+		void shouldPutNewestTailKeyOutsideScopeWhenClearAllFollowsRollbackOfWrappedHead() {
+			// given a three-slot buffer that wrapped - version 14 overwrote version 11 at the start of the array - and
+			// then rolled back version 14, the whole head, so versions 12 and 13 remain at the end of the array alone
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 3
+			);
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.offer(key(13L, 0, 130));
+			buffer.offer(key(14L, 0, 140));
+			buffer.clearAllAfter(14L);
+
+			// when clearing everything
+			buffer.clearAll();
+
+			// then the start is the newest discarded key - version 13 in the last slot of the array - which is outside
+			// the scope, while the version after it is covered
+			assertEquals(new CatalogVersionIndex(13L, 0), buffer.getEffectiveStart());
+			assertThrows(OutsideScopeException.class, () -> collectSince(buffer, 13L));
+			assertEquals(List.of(), assertDoesNotThrow(() -> collectSince(buffer, 14L)));
+		}
+
 		@Test
 		@DisplayName("clearAllUntil with a lower version never moves the start boundary back over released keys")
 		void shouldKeepStartBoundaryWhenEmptiedBufferIsClearedUntilLowerVersion() {
@@ -188,6 +440,36 @@ class ConflictRingBufferTest {
 				() -> buffer.forEachSince(11L, ignored -> { })
 			);
 			assertEquals(new CatalogVersionIndex(12L, 0), exception.getEffectiveStart());
+		}
+
+		/**
+		 * Verifies that a release below the start keeps the start also when retained keys sit below it.
+		 */
+		@Test
+		@DisplayName("clearAllUntil with a lower version keeps the start boundary when retried keys sit below it")
+		void shouldKeepStartBoundaryWhenClearAllUntilLowerVersionFindsKeysBelowIt() throws OutsideScopeException {
+			// given a two-slot buffer whose eviction moved the start to the second key of version 15, and which then
+			// rolled version 15 back and took its retried keys - the first of them below the start
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2
+			);
+			buffer.offer(key(15L, 0, 150));
+			buffer.offer(key(15L, 1, 151));
+			buffer.offer(key(15L, 2, 152));
+			buffer.clearAllAfter(15L);
+			buffer.offer(key(15L, 0, 150));
+			final VersionedConflictKey retried1 = key(15L, 1, 151);
+			buffer.offer(retried1);
+			assertEquals(new CatalogVersionIndex(15L, 1), buffer.getEffectiveStart());
+
+			// when a later release reports a lower version
+			buffer.clearAllUntil(14L);
+
+			// then the start does not move back to the oldest retained key, and the key at the start is still served
+			assertEquals(new CatalogVersionIndex(15L, 1), buffer.getEffectiveStart());
+			final Queue<VersionedConflictKey> copied = new ArrayDeque<>();
+			buffer.copyTo(new CatalogVersionIndex(15L, 1), copied);
+			assertEquals(List.of(retried1), List.copyOf(copied));
 		}
 
 		@Test
@@ -235,6 +517,27 @@ class ConflictRingBufferTest {
 			final VersionedConflictKey key15 = key(15L, 0, 150);
 			buffer.offer(key15);
 			assertEquals(List.of(key15), collectSince(buffer, 15L));
+		}
+
+		@Test
+		@DisplayName("clearAllAfter removing the whole wrapped head leaves none of the removed keys scannable")
+		void shouldNotScanRemovedKeyWhenClearAllAfterRemovesWholeWrappedHead() throws OutsideScopeException {
+			// given a two-slot buffer that wrapped: version 13 overwrote version 11 at the start of the array, so the
+			// tail segment (end of the array) holds version 12 and the head segment (start of the array) version 13
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2
+			);
+			buffer.offer(key(11L, 0, 110));
+			final VersionedConflictKey key12 = key(12L, 0, 120);
+			buffer.offer(key12);
+			buffer.offer(key(13L, 0, 130));
+
+			// when rolling back version 13 - the whole head segment and nothing of the tail
+			buffer.clearAllAfter(13L);
+
+			// then a scan starting in the tail reports version 12 alone: the removed key still sits in its slot, and
+			// reporting it would make a rolled-back transaction's write look committed
+			assertEquals(List.of(key12), collectSince(buffer, 12L));
 		}
 	}
 
@@ -294,6 +597,146 @@ class ConflictRingBufferTest {
 
 			// then the previously withheld versions 12 and 13 become visible
 			assertEquals(List.of(key10, key11, key12, key13), collectSince(buffer, 10L));
+		}
+
+		@Test
+		@DisplayName("withholds keys above the effective-last version in both segments of a wrapped buffer")
+		void shouldWithholdKeysOfBothSegmentsWhenCeilingFallsInWrappedTail() throws OutsideScopeException {
+			// given a three-slot buffer with the visibility ceiling at version 12 that wrapped: version 14 overwrote
+			// version 11 at the start of the array, so the tail segment (end of the array) holds versions 12 and 13
+			// and the head segment (start of the array) version 14
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				CATALOG_NAME, START_VERSION, 12L, 3
+			);
+			buffer.offer(key(11L, 0, 110));
+			final VersionedConflictKey key12 = key(12L, 0, 120);
+			final VersionedConflictKey key13 = key(13L, 0, 130);
+			final VersionedConflictKey key14 = key(14L, 0, 140);
+			buffer.offer(key12);
+			buffer.offer(key13);
+			buffer.offer(key14);
+
+			// when scanning while the ceiling sits inside the tail segment
+			// then the scan stops at version 13 in the tail and reports nothing of the head
+			assertEquals(List.of(key12), collectSince(buffer, 12L));
+
+			// when the effective-last version advances to 14
+			buffer.setEffectiveLastCatalogVersion(14L);
+
+			// then the scan runs on from the tail into the head
+			assertEquals(List.of(key12, key13, key14), collectSince(buffer, 12L));
+		}
+	}
+
+	@Nested
+	@DisplayName("Occupancy reported in the statistics event")
+	@Tag(OBSERVABILITY)
+	class OccupancyStatistics {
+		/**
+		 * Catalog name unique to this nested class: JFR recordings are JVM-wide, so the captured events are
+		 * filtered by it to ignore statistics emitted by other buffers in the same JVM.
+		 */
+		private static final String STATISTICS_CATALOG_NAME =
+			"conflictOccupancy_" + UUID.randomUUID().toString().replace("-", "");
+
+		@Test
+		@DisplayName("reports the capacity as present when the newest key of a wrapped buffer sits in the last slot")
+		void shouldReportCapacityAsPresentWhenWrappedBufferEndsAtArrayEnd() throws IOException {
+			// given a two-slot buffer that wrapped all the way round: versions 13 and 14 overwrote versions 11 and
+			// 12, so its keys start at the start of the array and end at the end of it
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				STATISTICS_CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 2
+			);
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.offer(key(13L, 0, 130));
+			buffer.offer(key(14L, 0, 140));
+
+			// when the buffer emits its statistics
+			final List<RecordedEvent> events = recordStatistics(buffer::emitObservabilityEvents);
+
+			// then the event - the source of the `items_present` and `items_available` gauges - reports the two keys
+			// the buffer holds, never more than it can hold
+			assertEquals(1, events.size());
+			final RecordedEvent statistics = events.get(0);
+			assertAll(
+				() -> assertEquals(2, statistics.getInt("itemsPresent"), "items present"),
+				() -> assertEquals(2, statistics.getInt("itemsAvailable"), "items available")
+			);
+		}
+
+		@Test
+		@DisplayName("reports the keys of both segments as present when a wrapped buffer's keys span the array end")
+		void shouldReportBothSegmentsAsPresentWhenKeysOfWrappedBufferSpanArrayEnd() throws IOException {
+			// given a three-slot buffer that wrapped: version 14 overwrote version 11 at the start of the array, and
+			// releasing version 12 leaves version 13 at the end of the array and version 14 at its start
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				STATISTICS_CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 3
+			);
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.offer(key(13L, 0, 130));
+			buffer.offer(key(14L, 0, 140));
+			buffer.clearAllUntil(13L);
+
+			// when the buffer emits its statistics
+			final List<RecordedEvent> events = recordStatistics(buffer::emitObservabilityEvents);
+
+			// then the event counts the key in the last slot and the key in the first slot
+			assertEquals(1, events.size());
+			assertEquals(2, events.get(0).getInt("itemsPresent"));
+		}
+
+		@Test
+		@DisplayName("reports nothing present when a rollback removes every key of a wrapped buffer")
+		void shouldReportNothingPresentWhenRollbackRemovesEveryKeyOfWrappedBuffer() throws IOException {
+			// given a three-slot buffer that wrapped - version 14 overwrote version 11, so it held versions 12 to 14 -
+			// and then rolled back version 12 and everything after it, every key it held
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				STATISTICS_CATALOG_NAME, START_VERSION, UNBOUNDED_LAST_VERSION, 3
+			);
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			buffer.offer(key(13L, 0, 130));
+			buffer.offer(key(14L, 0, 140));
+			buffer.clearAllAfter(12L);
+
+			// when the buffer emits its statistics
+			final List<RecordedEvent> events = recordStatistics(buffer::emitObservabilityEvents);
+
+			// then the event reports an empty buffer: a rollback clears no slot, so the slots still hold the removed
+			// keys, and counting them would report rolled-back keys as present
+			assertEquals(1, events.size());
+			assertEquals(0, events.get(0).getInt("itemsPresent"));
+		}
+
+		/**
+		 * Runs the actions inside a JFR recording of the ring buffer statistics event and returns the events this
+		 * nested class's buffers emitted. The recording is dumped to a temporary file deleted before returning.
+		 *
+		 * @param actions the actions emitting the statistics
+		 * @return the statistics events emitted for {@link #STATISTICS_CATALOG_NAME}, in emission order
+		 * @throws IOException if the recording cannot be dumped or read back
+		 */
+		@Nonnull
+		private static List<RecordedEvent> recordStatistics(@Nonnull Runnable actions) throws IOException {
+			try (final Recording recording = new Recording()) {
+				recording.enable(RING_BUFFER_STATISTICS_EVENT);
+				recording.start();
+				actions.run();
+				recording.stop();
+				final Path dump = Files.createTempFile("ring-buffer-statistics", ".jfr");
+				try {
+					recording.dump(dump);
+					return RecordingFile.readAllEvents(dump)
+						.stream()
+						.filter(event -> RING_BUFFER_STATISTICS_EVENT.equals(event.getEventType().getName()))
+						.filter(event -> STATISTICS_CATALOG_NAME.equals(event.getString("catalogName")))
+						.toList();
+				} finally {
+					Files.deleteIfExists(dump);
+				}
+			}
 		}
 	}
 

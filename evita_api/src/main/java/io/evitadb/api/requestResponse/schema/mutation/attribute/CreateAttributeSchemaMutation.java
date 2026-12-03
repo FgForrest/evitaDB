@@ -155,8 +155,8 @@ public class CreateAttributeSchemaMutation extends AbstractAttributeSchemaMutati
 	 * @param localized            whether the attribute values are locale-specific
 	 * @param nullable             whether the attribute value can be null
 	 * @param representative       whether the attribute is representative for the entity
-	 * @param type                 the data type stored in this attribute (must be a supported evitaDB
-	 *                             type or its array)
+	 * @param type                 the data type stored in this attribute (must be accepted by
+	 *                             {@link EvitaDataTypes#isSupportedAttributeType(Class)})
 	 * @param defaultValue         optional default value for the attribute
 	 * @param indexedDecimalPlaces number of decimal places indexed for number-based attribute types
 	 * @throws InvalidSchemaMutationException if the type is not allowed in attributes
@@ -201,8 +201,8 @@ public class CreateAttributeSchemaMutation extends AbstractAttributeSchemaMutati
 	 * @param localized                  whether the attribute values are locale-specific
 	 * @param nullable                   whether the attribute value can be null
 	 * @param representative             whether the attribute is representative for the entity
-	 * @param type                       the data type stored in this attribute (must be a supported evitaDB type or
-	 *                                   its array)
+	 * @param type                       the data type stored in this attribute (must be accepted by
+	 *                                   {@link EvitaDataTypes#isSupportedAttributeType(Class)})
 	 * @param defaultValue               optional default value for the attribute
 	 * @param indexedDecimalPlaces       number of decimal places indexed for number-based attribute types
 	 * @param conflictResolutionOverride the per-item override of the conflict resolution granularity
@@ -245,8 +245,8 @@ public class CreateAttributeSchemaMutation extends AbstractAttributeSchemaMutati
 	 * @param localized                  whether the attribute values are locale-specific
 	 * @param nullable                   whether the attribute value can be null
 	 * @param representative             whether the attribute is representative for the entity
-	 * @param type                       the data type stored in this attribute (must be a supported
-	 *                                   evitaDB type or its array)
+	 * @param type                       the data type stored in this attribute (must be accepted by
+	 *                                   {@link EvitaDataTypes#isSupportedAttributeType(Class)})
 	 * @param defaultValue               optional default value for the attribute
 	 * @param indexedDecimalPlaces       number of decimal places indexed for number-based attribute types
 	 * @param conflictResolutionOverride the per-item override of the conflict resolution granularity
@@ -342,8 +342,10 @@ public class CreateAttributeSchemaMutation extends AbstractAttributeSchemaMutati
 		super(name);
 		this.normalization = normalization == null ? null : normalization.clone();
 		ClassifierUtils.validateClassifierFormat(ClassifierType.ATTRIBUTE, name);
-		if (!EvitaDataTypes.isSupportedTypeOrItsArray(type)) {
-			throw new InvalidSchemaMutationException("The type `" + type + "` is not allowed in attributes!");
+		if (!EvitaDataTypes.isSupportedAttributeType(type)) {
+			throw new InvalidSchemaMutationException(
+				"For attribute `" + name + "`, `" + type.getSimpleName() + "` is not a supported attribute type!"
+			);
 		}
 		this.description = description;
 		this.deprecationNotice = deprecationNotice;

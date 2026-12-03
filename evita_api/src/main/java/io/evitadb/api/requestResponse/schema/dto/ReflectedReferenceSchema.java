@@ -37,6 +37,7 @@ import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
+import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedHistogramIndexDefinition;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedBucketedPartially;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedFacetedPartially;
@@ -1502,6 +1503,43 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 		return createInheritancePredicate(
 			originalReference.getSortableAttributeCompounds(), this.attributesInheritanceBehavior,
 			this.attributeInheritanceFilter
+		);
+	}
+
+	/**
+	 * Checks an inherited compound rename against this reflected reference's own declarations. The source
+	 * mutation checks the source namespace. The inheritance filter determines whether the reflection will
+	 * expose the renamed compound.
+	 *
+	 * @param source the current source reference
+	 * @param compound the renamed source compound, already under its new name
+	 * @throws InvalidSchemaMutationException when the destination or a variant conflicts on this reflection
+	 */
+	public void verifyCompoundRenameAgainstInheritance(
+		@Nonnull ReferenceSchemaContract source,
+		@Nonnull SortableAttributeCompoundSchemaContract compound
+	) {
+		if (!createCompoundInheritancePredicate(source).test(compound.getName())) {
+			return;
+		}
+		final Map<String, AttributeSchemaContract> attributes = getDeclaredAttributes();
+		final Map<String, SortableAttributeCompoundSchemaContract> compounds = getDeclaredSortableAttributeCompounds();
+		final String destination = compound.getName();
+		final String message = "Cannot use sortable attribute compound rename destination `" + destination +
+			"` on reflected reference `" + this.name + "`";
+		if (attributes.containsKey(destination) || compounds.containsKey(destination)) {
+			throw new InvalidSchemaMutationException(message + " because the name is already in use.");
+		}
+		InternalSchemaBuilderHelper.checkNamesAreUniqueInAllNamingConventions(
+			Stream.concat(
+				attributes.values().stream(),
+				compounds.values().stream()
+			),
+			compound,
+			(it, variant) -> new InvalidSchemaMutationException(
+				message + " because `" + it.getName() + "` has the same name `" + variant.getValue() +
+					"` in `" + variant.getKey() + "` convention."
+			)
 		);
 	}
 
