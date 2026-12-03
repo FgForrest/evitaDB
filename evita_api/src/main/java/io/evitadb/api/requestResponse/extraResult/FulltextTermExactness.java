@@ -21,11 +21,11 @@
  *   limitations under the License.
  */
 
-package io.evitadb.index.fulltext;
+package io.evitadb.api.requestResponse.extraResult;
 
 /** Best matching class of a dictionary term across a query word's expansion legs, in preference order. */
 public enum FulltextTermExactness {
-	/** The dictionary term is one of the query word's analyzed variants. */
+	/** The dictionary term matched an analyzed variant or an exact surface form. */
 	EXACT,
 	/** The dictionary term starts with the unfinished fragment or one of its analyzed variants. */
 	PREFIX,

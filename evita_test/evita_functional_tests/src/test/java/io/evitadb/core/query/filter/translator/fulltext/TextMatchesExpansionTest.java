@@ -42,9 +42,9 @@ import javax.annotation.Nonnull;
 import java.util.*;
 
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.*;
-import static io.evitadb.index.fulltext.FulltextTermExactness.EXACT;
-import static io.evitadb.index.fulltext.FulltextTermExactness.FUZZY;
-import static io.evitadb.index.fulltext.FulltextTermExactness.PREFIX;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.EXACT;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.FUZZY;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.PREFIX;
 import static io.evitadb.core.query.filter.translator.fulltext.FulltextExpansionTestSupport.*;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
@@ -132,25 +132,25 @@ class TextMatchesExpansionTest {
 			final FulltextExpansionEvidence evidence = expandWithEvictedFieldView().evidence();
 			assertTrue(evidence.ran(EXACT));
 			assertEquals(0, evidence.kept(EXACT));
-			assertEquals(0, evidence.lost(EXACT));
+			assertEquals(0, evidence.droppedStems(EXACT));
 			assertTrue(evidence.ran(PREFIX));
 			assertEquals(CAP, evidence.kept(PREFIX));
-			assertEquals(1, evidence.lost(PREFIX));
+			assertEquals(1, evidence.droppedStems(PREFIX));
 			assertTrue(evidence.reaches("stemrank" + alphabeticSuffix(CAP - 1)).isEmpty());
 			assertFalse(evidence.ran(FUZZY));
 		}
 
-		/** A drop inside a single field heap never counts toward the final cap loss. */
+		/** The bounded leg counts stems dropped by its only field heap. */
 		@Test
-		@DisplayName("Counts zero final losses when a single field heap discarded a hit")
-		void shouldCountNoLossWhenOneFieldHeapDroppedTheHit() {
+		@DisplayName("Counts a cap drop inside a single field heap")
+		void shouldCountOfferedStemsWhenOneFieldHeapOverflows() {
 			for (int i = 0; i <= CAP; i++) {
 				add(i + 1, "stem" + alphabeticSuffix(i));
 			}
 			final ExpansionResult result = expandWithEvidence("stem", true);
 			assertEquals(CAP, result.terms().size());
 			assertEquals(CAP, result.evidence().kept(PREFIX));
-			assertEquals(0, result.evidence().lost(PREFIX));
+			assertEquals(1, result.evidence().droppedStems(PREFIX));
 			assertTrue(result.evidence().reaches("stem" + alphabeticSuffix(CAP)).isEmpty());
 		}
 
@@ -172,9 +172,9 @@ class TextMatchesExpansionTest {
 				unitWeights(index), new String[]{"happi"}, new String[0], new String[]{"happy"}, true);
 			final FulltextExpansionEvidence evidence = result.evidence();
 			assertEquals(CAP, evidence.kept(PREFIX));
-			assertEquals(1, evidence.lost(PREFIX));
+			assertEquals(1, evidence.droppedStems(PREFIX));
 			assertEquals(1, evidence.kept(FUZZY));
-			assertEquals(0, evidence.lost(FUZZY));
+			assertEquals(0, evidence.droppedStems(FUZZY));
 			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_TYPO, 0, 1)), evidence.reaches("happyzz"));
 		}
 
@@ -195,12 +195,25 @@ class TextMatchesExpansionTest {
 
 			assertTrue(evidence.ran(EXACT));
 			assertEquals(1, evidence.kept(EXACT));
-			assertEquals(0, evidence.lost(EXACT));
+			assertEquals(0, evidence.droppedStems(EXACT));
 			assertFalse(evidence.ran(PREFIX));
 			assertTrue(evidence.ran(FUZZY));
 			assertEquals(CAP, evidence.kept(FUZZY));
-			assertEquals(1, evidence.lost(FUZZY));
+			assertEquals(2, evidence.droppedStems(FUZZY));
 			assertTrue(evidence.reaches("abaaaaaaaaaaaazz").isEmpty());
+		}
+
+		/** A rejected fuzzy offer cannot change the terms or field views selected by an unrecorded walk. */
+		@Test
+		@DisplayName("Keeps the same exact and fuzzy views when counting rejected stems")
+		void shouldSelectSameExpansionsWhenCountingRejectedStems() {
+			addTypoCompetitors();
+			final String exact = "abaaaaaaaaaaaaaa";
+			add(4, exact);
+			final ExpansionResult result = expandWithEvidence("", false, exact);
+			assertEquals(CAP + 1, result.terms().size());
+			assertEquals(exact, result.terms().getFirst().term());
+			assertEquals(1, result.evidence().droppedStems(FUZZY));
 		}
 
 		/** Skipped legs and legs that ran without finding a term have distinct evidence. */
@@ -211,7 +224,7 @@ class TextMatchesExpansionTest {
 			assertFalse(skipped.ran(PREFIX));
 			assertFalse(skipped.ran(FUZZY));
 			assertEquals(0, skipped.kept(PREFIX));
-			assertEquals(0, skipped.lost(FUZZY));
+			assertEquals(0, skipped.droppedStems(FUZZY));
 			final FulltextExpansionEvidence ran = expandWithEvidence("stem", true, "stem").evidence();
 			assertTrue(ran.ran(PREFIX));
 			assertTrue(ran.ran(FUZZY));

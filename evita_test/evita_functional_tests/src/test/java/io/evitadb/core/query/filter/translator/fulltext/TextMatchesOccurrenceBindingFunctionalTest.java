@@ -34,9 +34,12 @@ import io.evitadb.api.query.filter.ReferenceHaving;
 import io.evitadb.api.query.filter.TextMatches;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
@@ -86,6 +89,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import static io.evitadb.api.query.require.QueryTelemetryTextMatching.DEFAULT_EXPANDED_TERMS_LIMIT;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
@@ -95,6 +99,7 @@ import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation
 import static io.evitadb.core.query.QueryPlanningTestSupport.*;
 import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSITION;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.RANKING;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
 import static io.evitadb.dataType.Scope.ARCHIVED;
 import static io.evitadb.dataType.Scope.LIVE;
@@ -814,6 +819,46 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 	class PreparationEvidence {
 		private static final TextMatchesOccurrenceDemand DETAILS = TextMatchesOccurrenceDemand.of(TEXT_MATCHING);
 
+		/** Ranking uses the same word and place identities with or without the expansion record. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Collects expansion and budget evidence only when text matching is requested")
+		void shouldCollectExpansionEvidenceOnlyWhenTextMatchingIsRequested(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterBy filter = filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("onyx "));
+				final Query ranking = query(collection(OWNER), filter, orderBy(relevanceText()),
+					require(queryTelemetry(textRanking())));
+				final QueryPlanningContext rankingContext = context(evita, CATALOG, session, ranking, null);
+				final QueryPlan rankingPlan = QueryPlanner.planQuery(rankingContext);
+				assertTrue(rankingContext.getTextMatchesOccurrenceDemand().contains(RANKING));
+				assertFalse(rankingContext.getTextMatchesOccurrenceDemand().contains(TEXT_MATCHING));
+				final FulltextPreparationEvidence rankingEvidence =
+					preparationInScope(rankingPlan.getTextMatchesOccurrences(), 0, LIVE).preparations().getFirst();
+
+				final Query both = query(collection(OWNER), filter, orderBy(relevanceText()),
+					require(queryTelemetry(textMatching(), textRanking())));
+				final QueryPlan bothPlan = QueryPlanner.planQuery(context(evita, CATALOG, session, both, null));
+				final FulltextPreparationEvidence bothEvidence =
+					preparationInScope(bothPlan.getTextMatchesOccurrences(), 0, LIVE).preparations().getFirst();
+				assertEquals(List.of(0), rankingEvidence.originalWordByCompactedIndex());
+				assertEquals(bothEvidence.words(), rankingEvidence.words());
+				assertFalse(rankingEvidence.places().isEmpty());
+				assertEquals(bothEvidence.places(), rankingEvidence.places());
+
+				final QueryTelemetry telemetry = bothPlan.execute().getExtraResult(QueryTelemetry.class);
+				assertNotNull(telemetry);
+				assertNotNull(telemetry.getTextMatching());
+				final TextSearch search = telemetry.getTextMatching().searches().getFirst();
+				assertTrue(search.preparation().words().getFirst().groups().getFirst().expansions().stream()
+					.anyMatch(row -> row.term().equals("onyx")));
+				assertEquals(1, search.preparation().budget().size());
+
+				assertNull(
+					rankingEvidence.searchExpansion(), "Ranking alone should not retain expansion or budget evidence"
+				);
+			});
+		}
+
 		/** Alternatives share the memo result and its associated evidence. */
 		@Test
 		@UseDataSet(DATA)
@@ -994,7 +1039,8 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 						occurrences.occurrences(), Map.of(0, List.of(binding)), false, Map.of()
 					);
 					final TextMatchingExplanation record = TextMatchingExplanationFactory.create(
-						TextMatchesIdRegistry.of(incomplete), context.getFilterBy(), Locale.ENGLISH
+						TextMatchesIdRegistry.of(incomplete), context.getFilterBy(), Locale.ENGLISH,
+						DEFAULT_EXPANDED_TERMS_LIMIT
 					);
 					final TextSearch search = record.searches().getFirst();
 					assertEquals(MATCHES_NOTHING, search.outcome());
@@ -1033,10 +1079,20 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 					occurrences.occurrences(), Map.of(0, List.of(empty, mixed)), false, Map.of()
 				);
 				final List<TextSearch> searches = TextMatchingExplanationFactory.create(
-					TextMatchesIdRegistry.of(pairs), context.getFilterBy(), Locale.ENGLISH
+					TextMatchesIdRegistry.of(pairs), context.getFilterBy(), Locale.ENGLISH, DEFAULT_EXPANDED_TERMS_LIMIT
 				).searches();
 				assertEquals(PREPARED, searches.getFirst().outcome());
-				assertEquals(prepared.preparations().getFirst().words(), searches.getFirst().preparation().words());
+				final List<QueryWord> published = searches.getFirst().preparation().words();
+				// Expansion rows come from the expansion evidence; every other word fact comes from the pair verbatim.
+				final List<QueryWord> outcomesOnly = published.stream()
+					.map(word -> new QueryWord(word.word(), word.text(), word.startOffset(), word.endOffset(),
+						word.unfinished(), word.parts(), word.groups().stream().map(group -> new WordInGroup(
+							group.group(), group.outcomes(), List.of(), List.of(), List.of()
+						)).toList()))
+					.toList();
+				assertEquals(prepared.preparations().getFirst().words(), outcomesOnly);
+				assertTrue(published.getFirst().groups().getFirst()
+					.expansions().stream().anyMatch(row -> row.term().equals("amber")));
 				assertNull(searches.getFirst().emptyReason());
 				assertEquals(MATCHES_NOTHING, searches.getLast().outcome());
 				assertEquals(EmptyReason.NO_WORDS, searches.getLast().emptyReason());

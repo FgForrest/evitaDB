@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.algebra.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.FormulaScores;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.MaskedReferenceScores;
@@ -32,7 +33,6 @@ import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextIndex;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;

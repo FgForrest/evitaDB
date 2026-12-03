@@ -601,7 +601,8 @@ public class QueryPlan {
 				final TextMatchesIdRegistry ids =
 					textMatchesIds == null ? TextMatchesIdRegistry.of(this.textMatchesOccurrences) : textMatchesIds;
 				explanation = TextMatchingExplanationFactory.create(
-					ids, this.queryContext.getFilterBy(), this.queryContext.getLocale()
+					ids, this.queryContext.getFilterBy(), this.queryContext.getLocale(),
+					this.queryContext.getTextMatchesOccurrenceDemand().getExpandedTermsLimit()
 				);
 			}
 			this.queryContext.getTelemetryRoot().recordTextMatching(explanation);

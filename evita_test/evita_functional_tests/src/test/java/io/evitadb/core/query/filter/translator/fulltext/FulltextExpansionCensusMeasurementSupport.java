@@ -30,6 +30,7 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.*;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.*;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.schema.*;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;

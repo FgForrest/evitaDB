@@ -23,11 +23,12 @@
 
 package io.evitadb.core.query.filter.translator.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetStop;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextBudgetEvidence.StemRange;
-import io.evitadb.core.query.filter.translator.fulltext.FulltextBudgetEvidence.Stop;
-import io.evitadb.core.query.filter.translator.fulltext.FulltextBudgetEvidence.Unit;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextBudgetEvidence.View;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPostingsBudget.PreparedTerm;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPostingsBudget.TermPreparation;
@@ -36,7 +37,6 @@ import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.ArrayBitmap;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -52,7 +52,7 @@ import java.util.function.Supplier;
 
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.defaultScoringPolicy;
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.rankedScores;
-import static io.evitadb.index.fulltext.FulltextTermExactness.*;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.*;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static org.junit.jupiter.api.Assertions.*;
@@ -276,10 +276,10 @@ class FulltextPostingsBudgetTest {
 			final ExpandedTerm[][][] words = {{{term(0, "wide", PREFIX, 1, 2), term(1, "wide", PREFIX, 3),
 				term(0, "late", FUZZY, 4), term(0, "exact", EXACT, 5, 6)}}};
 			final FulltextBudgetEvidence evidence = retainWithParity(words, 4, null, new int[]{1}).evidence();
-			assertEquals(Unit.POSTINGS, evidence.unit());
+			assertEquals(BudgetUnit.POSTINGS, evidence.unit());
 			assertEquals(4, evidence.limit());
 			assertEquals(2, evidence.reserved());
-			assertEquals(Stop.LIMIT_REACHED, evidence.stop());
+			assertEquals(BudgetStop.LIMIT_REACHED, evidence.stop());
 			assertEquals(new StemRange(0, 0, 0, 2), evidence.firstCut());
 			assertEquals(List.of(true, true, false, true), evidence.views().stream().map(View::priced).toList());
 			assertEquals(0, evidence.views().getFirst().cost());
@@ -302,7 +302,7 @@ class FulltextPostingsBudgetTest {
 
 			final FulltextBudgetEvidence lifted = retainWithParity(words, 1,
 				() -> new TermPreparation[]{lifting()}, new int[]{1}).evidence();
-			assertEquals(Unit.TARGET_AND_OWNER_POSTINGS, lifted.unit());
+			assertEquals(BudgetUnit.TARGET_AND_OWNER_POSTINGS, lifted.unit());
 			assertEquals(4, lifted.reserved());
 			assertNull(lifted.views().getFirst().lift());
 			assertFalse(lifted.views().getFirst().priced());
@@ -310,7 +310,7 @@ class FulltextPostingsBudgetTest {
 			assertSame(exact, lifted.views().getLast().input());
 
 			for (final FulltextBudgetEvidence evidence : List.of(plain, lifted)) {
-				assertEquals(Stop.RESERVATION_OVER_LIMIT, evidence.stop());
+				assertEquals(BudgetStop.RESERVATION_OVER_LIMIT, evidence.stop());
 				assertEquals(new StemRange(0, 0, 0, 1), evidence.firstCut());
 				assertEquals(-1, evidence.views().getFirst().outputIndex());
 				assertTrue(evidence.views().getLast().priced());
@@ -322,7 +322,7 @@ class FulltextPostingsBudgetTest {
 			final FulltextBudgetEvidence liftedExact = retainWithParity(exactOnly, 0,
 				() -> new TermPreparation[]{lifting()}, new int[]{1}).evidence();
 			for (final FulltextBudgetEvidence evidence : List.of(plainExact, liftedExact)) {
-				assertEquals(Stop.RESERVATION_OVER_LIMIT, evidence.stop());
+				assertEquals(BudgetStop.RESERVATION_OVER_LIMIT, evidence.stop());
 				assertNull(evidence.firstCut());
 			}
 		}
@@ -334,7 +334,7 @@ class FulltextPostingsBudgetTest {
 			final ExpandedTerm[][][] words = {{{term(0, "exact", EXACT, 1), term(0, "more", PREFIX, 2)}}};
 			final PassResult result = retainWithParity(words, 2, null, new int[]{1});
 			assertSame(words, result.retained());
-			assertEquals(Stop.WITHIN_LIMIT, result.evidence().stop());
+			assertEquals(BudgetStop.WITHIN_LIMIT, result.evidence().stop());
 			assertNull(result.evidence().firstCut());
 			assertEquals(1, result.evidence().views().getLast().outputIndex());
 		}
@@ -345,16 +345,16 @@ class FulltextPostingsBudgetTest {
 		void shouldKeepInSecondPassWhatFirstPassCut() {
 			final ExpandedTerm[][][] words = {{{term(0, "early", PREFIX, 1, 2)}}, {{term(0, "late", EXACT, 3, 4)}}};
 			final Supplier<TermPreparation[]> lifted = () -> new TermPreparation[]{lifting()};
-			for (final Unit unit : Unit.values()) {
-				final Supplier<TermPreparation[]> preparations = unit == Unit.POSTINGS ? null : lifted;
-				final int limit = unit == Unit.POSTINGS ? 3 : 6;
+			for (final BudgetUnit unit : BudgetUnit.values()) {
+				final Supplier<TermPreparation[]> preparations = unit == BudgetUnit.POSTINGS ? null : lifted;
+				final int limit = unit == BudgetUnit.POSTINGS ? 3 : 6;
 				final PassResult first = retainWithParity(words, limit, preparations, new int[]{1, 1});
 				final PassResult second = retainWithParity(Arrays.copyOf(words, 1), limit, preparations, new int[]{1});
 				assertEquals(unit, first.evidence().unit());
-				assertEquals(Stop.LIMIT_REACHED, first.evidence().stop());
+				assertEquals(BudgetStop.LIMIT_REACHED, first.evidence().stop());
 				assertEquals(-1, first.evidence().views().getFirst().outputIndex());
 				assertEquals(0, second.evidence().reserved());
-				assertEquals(Stop.WITHIN_LIMIT, second.evidence().stop());
+				assertEquals(BudgetStop.WITHIN_LIMIT, second.evidence().stop());
 				assertEquals(0, second.evidence().views().getFirst().outputIndex());
 			}
 		}
@@ -390,7 +390,7 @@ class FulltextPostingsBudgetTest {
 			final ExpandedTerm[][][] words = {{{own}, {term(1, "target", EXACT, 3)}}};
 			final FulltextBudgetEvidence evidence = retainWithParity(words, 4,
 				() -> new TermPreparation[]{null, lifting()}, new int[]{1}).evidence();
-			assertEquals(Unit.TARGET_AND_OWNER_POSTINGS, evidence.unit());
+			assertEquals(BudgetUnit.TARGET_AND_OWNER_POSTINGS, evidence.unit());
 			assertEquals(2, evidence.reserved());
 			final View first = evidence.views().getFirst();
 			assertSame(own, first.input());

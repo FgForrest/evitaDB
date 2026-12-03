@@ -23,6 +23,8 @@
 
 package io.evitadb.core.query.filter.translator.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetStop;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPostingsBudget.PreparedTerm;
 import io.evitadb.utils.Assert;
@@ -40,27 +42,6 @@ import java.util.List;
  */
 @NotThreadSafe
 final class FulltextBudgetEvidence {
-	/** Work unit in which a pass prices views, reserves exact work and compares it with the limit. */
-	enum Unit {
-		/** Summed postings of the field views, the unit of a pass without lifting. */
-		POSTINGS,
-		/**
-		 * Target postings plus the owner postings they fan out to for a lifted view; a view of an own group costs
-		 * its posting count.
-		 */
-		TARGET_AND_OWNER_POSTINGS
-	}
-
-	/** Reason the pass stopped admitting inexact stems, if it stopped. */
-	enum Stop {
-		/** Every inexact stem the pass priced fit the limit. */
-		WITHIN_LIMIT,
-		/** An inexact stem exceeded the remaining limit and was cut together with every later inexact stem. */
-		LIMIT_REACHED,
-		/** The exact reservation alone exceeded the limit, so no inexact stem was admitted. */
-		RESERVATION_OVER_LIMIT
-	}
-
 	/**
 	 * Position of the first cut stem in the pass input.
 	 * @param word compacted word index
@@ -90,13 +71,13 @@ final class FulltextBudgetEvidence {
 	) { }
 
 	/** Work unit of the pass, null until `begin()`, which uses it to refuse a second pass. */
-	@Nullable private Unit unit;
+	@Nullable private BudgetUnit unit;
 	/** Allowance handed to the pass. */
 	private long limit;
 	/** Work of the exact views, reserved before any inexact decision. */
 	private long reserved;
 	/** Why the pass stopped admitting inexact stems. */
-	@Nonnull private Stop stop = Stop.WITHIN_LIMIT;
+	@Nonnull private BudgetStop stop = BudgetStop.WITHIN_LIMIT;
 	/** First stem the pass cut, null while none was cut. */
 	@Nullable private StemRange firstCut;
 	/** Decisions of every input field view, appended stem by stem in input order. */
@@ -113,11 +94,11 @@ final class FulltextBudgetEvidence {
 	 * @param limit allowance supplied to the pass
 	 * @param words input shape, used only to size the lifted preparation staging
 	 */
-	void begin(@Nonnull Unit unit, long limit, @Nonnull ExpandedTerm[][][] words) {
+	void begin(@Nonnull BudgetUnit unit, long limit, @Nonnull ExpandedTerm[][][] words) {
 		Assert.isPremiseValid(this.unit == null, "Fulltext budget evidence can only be used once.");
 		this.unit = unit;
 		this.limit = limit;
-		if (unit == Unit.TARGET_AND_OWNER_POSTINGS) {
+		if (unit == BudgetUnit.TARGET_AND_OWNER_POSTINGS) {
 			this.staged = new Preparation[words.length][][];
 			for (int w = 0; w < words.length; w++) {
 				this.staged[w] = new Preparation[words[w].length][];
@@ -135,7 +116,7 @@ final class FulltextBudgetEvidence {
 	void reserve(long reserved) {
 		this.reserved = reserved;
 		if (reserved > this.limit) {
-			this.stop = Stop.RESERVATION_OVER_LIMIT;
+			this.stop = BudgetStop.RESERVATION_OVER_LIMIT;
 		}
 	}
 
@@ -169,8 +150,8 @@ final class FulltextBudgetEvidence {
 	) {
 		if (output < 0 && this.firstCut == null) {
 			this.firstCut = new StemRange(word, batch, from, to);
-			if (this.stop == Stop.WITHIN_LIMIT) {
-				this.stop = Stop.LIMIT_REACHED;
+			if (this.stop == BudgetStop.WITHIN_LIMIT) {
+				this.stop = BudgetStop.LIMIT_REACHED;
 			}
 		}
 		for (int v = from; v < to; v++) {
@@ -194,7 +175,7 @@ final class FulltextBudgetEvidence {
 		if (preparation != null) {
 			return preparation.cost();
 		}
-		if (this.unit == Unit.POSTINGS && output >= 0) {
+		if (this.unit == BudgetUnit.POSTINGS && output >= 0) {
 			return input.postings().size();
 		}
 		return 0;
@@ -210,7 +191,7 @@ final class FulltextBudgetEvidence {
 	 * @return the unit of the pass, null until the pass begins
 	 */
 	@Nullable
-	Unit unit() {
+	BudgetUnit unit() {
 		return this.unit;
 	}
 
@@ -235,7 +216,7 @@ final class FulltextBudgetEvidence {
 	 * @return stop of the completed pass
 	 */
 	@Nonnull
-	Stop stop() {
+	BudgetStop stop() {
 		return this.stop;
 	}
 

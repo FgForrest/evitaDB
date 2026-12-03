@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.algebra.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.MappedReferenceScores;
 import io.evitadb.index.bitmap.ArrayBitmap;
@@ -30,7 +31,6 @@ import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
 import org.junit.jupiter.api.DisplayName;

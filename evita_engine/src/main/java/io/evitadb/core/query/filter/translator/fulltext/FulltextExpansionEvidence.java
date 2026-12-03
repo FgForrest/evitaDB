@@ -23,9 +23,9 @@
 
 package io.evitadb.core.query.filter.translator.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextTermHeap.Entry;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextTermReach.Kind;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 
@@ -37,6 +37,7 @@ import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Evidence from one word expansion, independent of subsequent changes to the returned field views. One object
@@ -47,9 +48,9 @@ import java.util.Map;
  * it only at a worse distance can be missing when a field-heap eviction erased that reach. Cross-class reaches
  * appear where an exclusion guard saw them. Cap losers carry no reaches in the leg they lost.
  *
- * The field heaps and final selection share one capacity. With one searched field the final selection loses zero
- * terms. Loss is positive only if the union of several fields' survivors exceeds the cap. Field-heap drops are
- * outside these counts.
+ * A bounded leg counts distinct stems offered across all its field heaps. The dropped count is the offered
+ * count less the selected count, including stems rejected or evicted in a single field. The temporary set is
+ * released at the end of each leg.
  */
 @NotThreadSafe
 final class FulltextExpansionEvidence {
@@ -59,12 +60,14 @@ final class FulltextExpansionEvidence {
 		.thenComparing(FulltextTermReach::kind)
 		.thenComparingInt(FulltextTermReach::input);
 
-	/** Kept and lost counts of every leg that ran, absent for a skipped leg. */
+	/** Kept and dropped counts of every leg that ran, absent for a skipped leg. */
 	@Nonnull private final Map<FulltextTermExactness, LegCounts> counts = CollectionUtils.createHashMap(3);
 	/** Reaches of every stem a leg selected, mutable until `finish()` sorts and freezes them. */
 	@Nonnull private final Map<String, List<FulltextTermReach>> selected = CollectionUtils.createHashMap(16);
 	/** Reaches of the current occupant of each field-heap slot in the running leg, cleared when the leg ends. */
 	@Nonnull private final Map<Entry, SlotReaches> slots = new IdentityHashMap<>();
+	/** Distinct immutable stems offered during a bounded leg, null before its first offer and after it ends. */
+	@Nullable private Set<String> offeredStems;
 	/** Set by `begin()`, so the object records a single expansion. */
 	private boolean used;
 
@@ -97,13 +100,13 @@ final class FulltextExpansionEvidence {
 	}
 
 	/**
-	 * Reports how many field survivors lost the leg's final selection.
+	 * Reports how many distinct offered stems the leg did not select.
 	 * @param leg matching class of the leg
-	 * @return union size less selected size, or zero when the leg did not run
+	 * @return offered stem count less selected stem count, or zero when the leg did not run
 	 */
-	int lost(@Nonnull FulltextTermExactness leg) {
+	int droppedStems(@Nonnull FulltextTermExactness leg) {
 		final LegCounts count = this.counts.get(leg);
-		return count == null ? 0 : count.lost();
+		return count == null ? 0 : count.dropped();
 	}
 
 	/**
@@ -159,13 +162,27 @@ final class FulltextExpansionEvidence {
 	}
 
 	/**
-	 * Saves a leg's counts and releases its temporary field-slot state.
+	 * Counts a stem offered to a bounded leg. Cursor characters are borrowed only for this call.
+	 * @param stem offered stem
+	 */
+	void offerStem(@Nonnull CharSequence stem) {
+		if (this.offeredStems == null) {
+			this.offeredStems = CollectionUtils.createHashSet(16);
+		}
+		this.offeredStems.add(stem.toString());
+	}
+
+	/**
+	 * Saves a leg's counts and releases its temporary state.
 	 * @param leg matching class of the leg
 	 * @param kept selected stems
-	 * @param lost stems discarded by final selection
 	 */
-	void finishLeg(@Nonnull FulltextTermExactness leg, int kept, int lost) {
-		this.counts.put(leg, new LegCounts(kept, lost));
+	void finishLeg(@Nonnull FulltextTermExactness leg, int kept) {
+		final int dropped = leg == FulltextTermExactness.EXACT ? 0 :
+			(this.offeredStems == null ? 0 : this.offeredStems.size()) - kept;
+		Assert.isPremiseValid(dropped >= 0, "A fulltext leg selected more stems than it was offered.");
+		this.counts.put(leg, new LegCounts(kept, dropped));
+		this.offeredStems = null;
 		this.slots.clear();
 	}
 
@@ -205,7 +222,7 @@ final class FulltextExpansionEvidence {
 	/**
 	 * Stores the counts from a leg that ran.
 	 * @param kept selected stem count
-	 * @param lost size of the field-survivor union less the selected count
+	 * @param dropped distinct offered stems less the selected count
 	 */
-	private record LegCounts(int kept, int lost) { }
+	private record LegCounts(int kept, int dropped) { }
 }

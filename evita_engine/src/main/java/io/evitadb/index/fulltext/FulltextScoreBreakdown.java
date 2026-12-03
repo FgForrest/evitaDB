@@ -25,6 +25,7 @@ package io.evitadb.index.fulltext;
 
 import com.carrotsearch.hppc.IntArrayList;
 import com.carrotsearch.hppc.IntHashSet;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;

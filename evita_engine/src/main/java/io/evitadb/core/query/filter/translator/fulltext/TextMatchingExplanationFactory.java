@@ -24,27 +24,56 @@
 package io.evitadb.core.query.filter.translator.fulltext;
 
 import io.evitadb.api.query.filter.FilterBy;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetPass;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.CapOutcome;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.FirstCut;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.OmittedTerms;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPlace;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPreparation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermExpansion;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
+import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.filter.FilterConstraintPath;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextBudgetEvidence.StemRange;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextBudgetEvidence.View;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.BudgetRun;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionBatch;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionPosition;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionRow;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.PreparationPlace;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.SearchExpansion;
 import io.evitadb.dataType.Scope;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.fulltext.FulltextFieldKey;
+import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 import io.evitadb.utils.Assert;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 /** Builds the public text matching record from the executed plan's published occurrences. */
+@Slf4j
 public final class TextMatchingExplanationFactory {
+	/** Puts retained inexact stems first, then favors more postings and breaks ties by term. */
+	private static final Comparator<TermExpansion> INEXACT_LISTING_ORDER = Comparator
+		.comparing((TermExpansion row) -> row.fate() != TermFate.KEPT)
+		.thenComparing(Comparator.comparingLong(TermExpansion::documents).reversed())
+		.thenComparing(TermExpansion::term);
 
 	/** Utility class with no instances. */
 	private TextMatchingExplanationFactory() {
@@ -56,13 +85,15 @@ public final class TextMatchingExplanationFactory {
 	 * @param ids registry built from the executed plan's occurrences
 	 * @param filterBy normalized main filter that supplied the occurrence positions, null for a query without a filter
 	 * @param locale locale of the main query, copied unchanged onto every search, or null when the query has none
+	 * @param expandedTermsLimit maximum inexact rows listed per word and execution group
 	 * @return text matching record describing each occurrence in its bound scopes
 	 */
 	@Nonnull
 	public static TextMatchingExplanation create(
 		@Nonnull TextMatchesIdRegistry ids,
 		@Nullable FilterBy filterBy,
-		@Nullable Locale locale
+		@Nullable Locale locale,
+		int expandedTermsLimit
 	) {
 		final TextMatchesOccurrences occurrences = ids.occurrences();
 		final List<TextSearch> searches = new ArrayList<>(occurrences.occurrences().size());
@@ -72,12 +103,15 @@ public final class TextMatchingExplanationFactory {
 			final String path = FilterConstraintPath.describe(filterBy, occurrence.positions());
 			final Map<Scope, SearchOutcome> outcomes = ids.outcomesByScope(occurrence.id());
 			if (emptyIndexSelection || outcomes.isEmpty()) {
-				searches.add(search(occurrence, path, locale, null,
-					emptyIndexSelection ? SearchOutcome.NO_DATA : SearchOutcome.NOT_TRANSLATED, null, ids));
+				searches.add(search(
+					occurrence, path, locale, null,
+					emptyIndexSelection ? SearchOutcome.NO_DATA : SearchOutcome.NOT_TRANSLATED,
+					null, ids, expandedTermsLimit
+				));
 			} else {
 				for (final Map.Entry<Scope, SearchOutcome> entry : outcomes.entrySet()) {
 					searches.add(search(occurrence, path, locale, entry.getKey(), entry.getValue(),
-						ids.representative(occurrence.id(), entry.getKey()), ids));
+						ids.representative(occurrence.id(), entry.getKey()), ids, expandedTermsLimit));
 				}
 			}
 		}
@@ -94,6 +128,7 @@ public final class TextMatchingExplanationFactory {
 	 * @param outcome state of the preparation in that scope
 	 * @param evidence filled evidence of the selected preparation, null when unavailable
 	 * @param ids registry that assigned place ids to the representative preparations of this source
+	 * @param expandedTermsLimit maximum inexact rows listed per word and execution group
 	 * @return search describing the occurrence in the scope
 	 */
 	@Nonnull
@@ -104,7 +139,8 @@ public final class TextMatchingExplanationFactory {
 		@Nullable Scope scope,
 		@Nonnull SearchOutcome outcome,
 		@Nullable FulltextPreparationEvidence evidence,
-		@Nonnull TextMatchesIdRegistry ids
+		@Nonnull TextMatchesIdRegistry ids,
+		int expandedTermsLimit
 	) {
 		final List<SearchGroup> groups = evidence == null ? null : evidence.groups();
 		final SearchPreparation preparation;
@@ -117,12 +153,141 @@ public final class TextMatchingExplanationFactory {
 				places.add(new SearchPlace(ids.placeId(occurrence.id(), place.place()), place.group(), field.kind(),
 					field.referenceName(), field.name(), place.skipped()));
 			}
-			preparation = new SearchPreparation(groups, places, evidence.words());
+			preparation = describeExpansions(groups, places, evidence, ids, occurrence.id(), expandedTermsLimit);
 		}
 		return new TextSearch(
 			occurrence.id(), path, occurrence.constraint().getText(), locale, scope, occurrence.negated(), outcome,
 			evidence != null && outcome == SearchOutcome.MATCHES_NOTHING ? evidence.emptyReason() : null,
 			preparation
 		);
+	}
+
+	/**
+	 * Adds expansion and budget data to the existing preparation detail.
+	 * @param groups execution groups of the search
+	 * @param places resolved place ids of the search
+	 * @param evidence engine preparation detail including all expansion rows
+	 * @param ids registry that assigned ids to this search's places
+	 * @param source source id of this search
+	 * @param limit maximum inexact rows listed per word and group
+	 * @return preparation detail, with just its base facts if expansion evidence is unavailable or inconsistent
+	 */
+	@Nonnull
+	private static SearchPreparation describeExpansions(
+		@Nonnull List<SearchGroup> groups, @Nonnull List<SearchPlace> places,
+		@Nonnull FulltextPreparationEvidence evidence, @Nonnull TextMatchesIdRegistry ids, int source, int limit
+	) {
+		final List<QueryWord> words = evidence.words();
+		final SearchExpansion expansion = evidence.searchExpansion();
+		if (expansion != null) {
+			try {
+				final List<QueryWord> described = new ArrayList<>(words.size());
+				for (final QueryWord word : words) {
+					final List<WordInGroup> inGroups = new ArrayList<>(word.groups().size());
+					for (final WordInGroup group : word.groups()) {
+						inGroups.add(groups.get(group.group()).through() == null ?
+							listExpansions(word.word(), group, expansion, ids, source, limit) : group);
+					}
+					described.add(new QueryWord(word.word(), word.text(), word.startOffset(), word.endOffset(),
+						word.unfinished(), word.parts(), inGroups));
+				}
+				final List<BudgetPass> passes = new ArrayList<>(expansion.budgetRuns().size());
+				for (final BudgetRun run : expansion.budgetRuns()) {
+					passes.add(describeBudget(run, words));
+				}
+				return new SearchPreparation(groups, places, described, passes);
+			} catch (final RuntimeException ex) {
+				log.warn("Could not describe fulltext expansions for source {}.", source, ex);
+			}
+		}
+		return new SearchPreparation(groups, places, words, List.of());
+	}
+
+	/**
+	 * Converts one word and group's expansions into a limited listing and positive omission counts.
+	 * @param word original word id
+	 * @param group group and part outcomes of the word
+	 * @param expansion engine rows, cap counts and place identities
+	 * @param ids registry that assigned this source's place ids
+	 * @param source source id of the search
+	 * @param limit maximum number of inexact rows in the listing
+	 * @return group entry with exact rows, the listed inexact rows and the omission and cap counts
+	 */
+	@Nonnull
+	private static WordInGroup listExpansions(
+		int word, @Nonnull WordInGroup group, @Nonnull SearchExpansion expansion,
+		@Nonnull TextMatchesIdRegistry ids, int source, int limit
+	) {
+		final List<TermExpansion> listed = new ArrayList<>();
+		final List<TermExpansion> inexact = new ArrayList<>();
+		final List<CapOutcome> cap = new ArrayList<>();
+		for (int part = 0; part < group.outcomes().size(); part++) {
+			final ExpansionBatch batch =
+				expansion.expansionBatches().get(new ExpansionPosition(word, group.group(), part));
+			if (batch == null) {
+				continue;
+			}
+			for (final ExpansionRow row : batch.rows()) {
+				final List<Integer> rowPlaces = new ArrayList<>(row.views().size());
+				long documents = 0;
+				for (final ExpandedTerm view : row.views()) {
+					final Place place = expansion.placeIdentities().get(view.fieldId());
+					Assert.isPremiseValid(place != null, "A fulltext expansion view has no place.");
+					final Integer id = ids.placeId(source, place);
+					Assert.isPremiseValid(id != null, "A fulltext expansion place has no source id.");
+					rowPlaces.add(id);
+					documents += view.postings().size();
+				}
+				final ExpandedTerm term = row.views().getFirst();
+				final TermExpansion described = new TermExpansion(part, term.term(), term.exactness(), term.distance(),
+					documents, rowPlaces, row.fate());
+				(term.exactness() == FulltextTermExactness.EXACT ? listed : inexact).add(described);
+			}
+			for (final FulltextTermExactness leg : FulltextTermExactness.values()) {
+				if (leg != FulltextTermExactness.EXACT && batch.counts().ran(leg)) {
+					cap.add(new CapOutcome(part, leg, batch.counts().kept(leg), batch.counts().droppedStems(leg),
+						FulltextTermExpansion.TERMS_PER_LEG));
+				}
+			}
+		}
+		inexact.sort(INEXACT_LISTING_ORDER);
+		final int listedCount = Math.min(limit, inexact.size());
+		listed.addAll(inexact.subList(0, listedCount));
+		final Map<TermFate, Integer> counts = new EnumMap<>(TermFate.class);
+		for (int i = listedCount; i < inexact.size(); i++) {
+			counts.merge(inexact.get(i).fate(), 1, Integer::sum);
+		}
+		final List<OmittedTerms> omitted = new ArrayList<>(counts.size());
+		for (final Map.Entry<TermFate, Integer> count : counts.entrySet()) {
+			omitted.add(new OmittedTerms(count.getKey(), count.getValue()));
+		}
+		return new WordInGroup(group.group(), group.outcomes(), listed, omitted, cap);
+	}
+
+	/**
+	 * Summarizes one pass and translates its first cut to original query coordinates.
+	 * @param run pass evidence and the word map in use for that pass
+	 * @param words words in original split order
+	 * @return public summary with the cut location when the pass cut a stem
+	 */
+	@Nonnull
+	private static BudgetPass describeBudget(@Nonnull BudgetRun run, @Nonnull List<QueryWord> words) {
+		final FulltextBudgetEvidence pass = run.evidence();
+		final BudgetUnit unit = pass.unit();
+		Assert.isPremiseValid(unit != null, "A fulltext budget pass has no unit.");
+		final StemRange range = pass.firstCut();
+		if (range != null) {
+			final int original = run.originalPositions().get(range.word());
+			final int partCount = words.get(original).parts().size() + 1;
+			for (final View view : pass.views()) {
+				if (view.word() == range.word() && view.batch() == range.batch() && view.view() == range.fromView()) {
+					final FirstCut cut = new FirstCut(original, range.batch() / partCount, range.batch() % partCount,
+						view.input().term());
+					return new BudgetPass(unit, pass.limit(), pass.reserved(), pass.stop(), cut);
+				}
+			}
+			throw new GenericEvitaInternalError("The first cut fulltext stem has no view in the budget pass.");
+		}
+		return new BudgetPass(unit, pass.limit(), pass.reserved(), pass.stop(), null);
 	}
 }

@@ -34,10 +34,12 @@ import io.evitadb.api.query.filter.ReferenceIn;
 import io.evitadb.api.query.filter.EntityIn;
 import io.evitadb.api.query.filter.Not;
 import io.evitadb.api.query.filter.TextMatches;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SkipReason;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordPart;
@@ -66,7 +68,12 @@ import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
 import io.evitadb.core.query.filter.VirtualPartitionRows;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.BudgetRun;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionBatch;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionPosition;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.ExpansionRow;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.PreparationPlace;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.SearchExpansion;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.EntityIndex;
@@ -86,13 +93,13 @@ import io.evitadb.index.fulltext.FulltextIndex;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import io.evitadb.index.fulltext.analysis.AnalyzedTermConsumer;
 import io.evitadb.index.fulltext.analysis.CompiledFulltextAnalyzer;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzer;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
+import lombok.extern.slf4j.Slf4j;
 import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
@@ -102,10 +109,12 @@ import java.io.Serial;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -749,18 +758,20 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	 * @param documentCount owner documents, including owners whose only text comes through a reference
 	 * @param preparations per-group projection, null when every group searches own fields
 	 * @param partCounts number of ranges in every word
+	 * @param evidence pass evidence, or null when the preparation is unrecorded
 	 * @return retained owner-space expansion batches
 	 */
 	@Nonnull
 	private static ExpandedTerm[][][] retain(
 		@Nonnull ExpandedTerm[][][] words, int documentCount,
-		@Nullable FulltextPostingsBudget.TermPreparation[] preparations, @Nonnull int[] partCounts
+		@Nullable FulltextPostingsBudget.TermPreparation[] preparations, @Nonnull int[] partCounts,
+		@Nullable FulltextBudgetEvidence evidence
 	) {
 		final long limit = FulltextPostingsBudget.limit(words.length, documentCount);
 		if (preparations != null) {
-			return FulltextPostingsBudget.retainLifted(words, limit, preparations, partCounts, null);
+			return FulltextPostingsBudget.retainLifted(words, limit, preparations, partCounts, evidence);
 		}
-		return FulltextPostingsBudget.retain(words, limit, null);
+		return FulltextPostingsBudget.retain(words, limit, evidence);
 	}
 
 	/**
@@ -1437,7 +1448,9 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	 * @param scoringPolicy schema place weights and coefficient
 	 * @param sourceIdentity structural search origin, excluding the processed scopes used by preparation
 	 * @param evidence empty evidence for this memo miss, filled before every return and carrying the reason when the
-	 *                 result is empty; null when preparation facts are not requested
+	 *                 result is empty; null when preparation facts are not requested. Only when the root demand asks
+	 *                 for the text-matching output does it also receive the expansion rows, the place identities and
+	 *                 each budget pass; otherwise the expansion and the budget run with null sinks
 	 * @return retained union preparation used directly at top level and as the reference matcher's scoring input,
 	 *         or empty when no word survives preparation
 	 */
@@ -1449,8 +1462,10 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		@Nonnull FulltextScoringPolicy scoringPolicy, @Nonnull SourceIdentity sourceIdentity,
 		@Nullable FulltextPreparationEvidence evidence
 	) {
+		final boolean recordExpansionDetails = evidence != null &&
+			context.getRootTextMatchesOccurrenceDemand().contains(TextMatchesOccurrenceDemand.Output.TEXT_MATCHING);
 		final PreparationDetails detail = evidence == null ? null :
-			new PreparationDetails(groups.size(), tokens, unfinished);
+			new PreparationDetails(groups.size(), tokens, unfinished, recordExpansionDetails);
 		final List<int[]> fieldIds = new ArrayList<>(groups.size());
 		boolean composed = false;
 		for (final AnalyzedFieldGroup group : groups) {
@@ -1580,9 +1595,14 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 					if (dropped && !hasFragment) {
 						continue;
 					}
+					final FulltextExpansionEvidence expansionEvidence =
+						recordExpansionDetails ? new FulltextExpansionEvidence() : null;
 					final List<ExpandedTerm> expanded = expansion.expand(
 						groupIndex, fieldIds.get(g), groupWeights, alternatives, group.surfaces()[i][part], fragments,
-						lastUnfinished, null);
+						lastUnfinished, expansionEvidence);
+					if (expansionEvidence != null) {
+						detail.recordExpansion(i, g, part, expanded, expansionEvidence);
+					}
 					if (dropped && !containsCompletion(expanded)) {
 						continue;
 					}
@@ -1624,12 +1644,14 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			if (detail != null) {
 				final EmptyReason reason = fieldIds.stream().anyMatch(ids -> ids.length > 0) ?
 					EmptyReason.ALL_WORDS_DROPPED : EmptyReason.NO_CURRENT_PLACE;
-				detail.fill(evidence, reason);
+				detail.fill(evidence, reason, null, placeIdentities);
 			}
 			return EmptyFormula.INSTANCE;
 		}
 		ExpandedTerm[][][] words = expandedTokens.toArray(ExpandedTerm[][][]::new);
-		ExpandedTerm[][][] retained = retain(words, documentCount, preparations, partCounts);
+		ExpandedTerm[][][] retained = retain(
+			words, documentCount, preparations, partCounts, recordExpansionDetails ? detail.newBudgetRun() : null
+		);
 		if (completionOnly != null) {
 			// The completion gate applies again to the batches whose last completion the cut removed.
 			final int last = words.length - 1;
@@ -1653,7 +1675,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				if (detail != null) {
 					detail.originalWords.removeLast();
 					if (last == 0) {
-						detail.fill(evidence, EmptyReason.FINAL_WORD_WITHDRAWN);
+						detail.fill(evidence, EmptyReason.FINAL_WORD_WITHDRAWN, null, placeIdentities);
 					}
 				}
 				if (last == 0) {
@@ -1661,7 +1683,10 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				}
 				// The word leaves as if it had been closed, so the remaining words are priced for their own count.
 				words = Arrays.copyOf(words, last);
-				retained = retain(words, documentCount, preparations, partCounts);
+				retained = retain(
+					words, documentCount, preparations, partCounts,
+					recordExpansionDetails ? detail.newBudgetRun() : null
+				);
 			} else {
 				retained[last] = finalWord;
 			}
@@ -1669,12 +1694,13 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		final Formula formula = FulltextPostingsBudget.toFormula(
 			retained, Arrays.copyOf(partCounts, words.length), scoringPolicy, placeIdentities, sourceIdentity);
 		if (detail != null) {
-			detail.fill(evidence, null);
+			detail.fill(evidence, null, retained, placeIdentities);
 		}
 		return formula;
 	}
 
 	/** Mutable preparation facts confined to the recorded memo supplier until it fills the shared evidence. */
+	@Slf4j
 	private static final class PreparationDetails {
 		/** Execution groups in expansion order. */
 		private final List<SearchGroup> groups;
@@ -1689,20 +1715,61 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		/** The original word position for each compacted word still admitted. */
 		private final List<Integer> originalWords;
 
+		/** Whether the text-matching output requires expansion and budget evidence. */
+		private final boolean recordExpansionDetails;
+		/** Views selected by each expansion before the completion gate, exact-part removal and the budget. */
+		@Nonnull private final Map<ExpansionPosition, UnbudgetedBatch> expansionBatches;
+		/** Every budget pass, with the original word ids at the time it ran. */
+		@Nonnull private final List<BudgetRun> budgetRuns;
+
 		/**
 		 * Starts collecting evidence for a memo miss.
 		 *
 		 * @param groupCount number of execution groups
 		 * @param tokens shared split in original word order
 		 * @param unfinished whether the final word is unfinished
+		 * @param recordExpansionDetails whether to collect expansion and budget evidence
 		 */
-		private PreparationDetails(int groupCount, @Nonnull QueryToken[] tokens, boolean unfinished) {
+		private PreparationDetails(
+			int groupCount, @Nonnull QueryToken[] tokens, boolean unfinished, boolean recordExpansionDetails
+		) {
 			this.groups = new ArrayList<>(groupCount);
 			this.places = new ArrayList<>(groupCount);
 			this.tokens = tokens;
 			this.unfinished = unfinished;
 			this.outcomes = new WordOutcome[tokens.length][][];
 			this.originalWords = new ArrayList<>(tokens.length);
+			this.recordExpansionDetails = recordExpansionDetails;
+			this.expansionBatches = recordExpansionDetails ?
+				CollectionUtils.createHashMap(tokens.length * groupCount) : Map.of();
+			this.budgetRuns = recordExpansionDetails ? new ArrayList<>(2) : List.of();
+		}
+
+		/**
+		 * Saves the field views before the translator edits the batch.
+		 * @param word original word id
+		 * @param group execution group id
+		 * @param part zero for the original or k for the kth part
+		 * @param views expansions returned by the leg selectors
+		 * @param evidence counts and reaches of this expansion
+		 */
+		private void recordExpansion(
+			int word, int group, int part, @Nonnull List<ExpandedTerm> views,
+			@Nonnull FulltextExpansionEvidence evidence
+		) {
+			this.expansionBatches.put(new ExpansionPosition(word, group, part),
+				new UnbudgetedBatch(List.copyOf(views), evidence));
+		}
+
+		/**
+		 * Captures the current word map before the pass can be followed by a withdrawal.
+		 * @return fresh evidence to pass to retention
+		 */
+		@Nonnull
+		private FulltextBudgetEvidence newBudgetRun() {
+			final FulltextBudgetEvidence evidence = new FulltextBudgetEvidence();
+			this.budgetRuns.add(new BudgetRun(evidence, List.copyOf(this.originalWords)));
+			return evidence;
 		}
 
 		/**
@@ -1710,8 +1777,14 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		 *
 		 * @param evidence shared memo entry to fill
 		 * @param reason reason for an empty formula, null when the preparation produced a formula
+		 * @param retained final terms supplied to the formula, null when the formula is empty because no word was
+		 *                 admitted or the budget withdrew the only admitted word
+		 * @param placeIdentities logical place identities used by the formula
 		 */
-		private void fill(@Nonnull FulltextPreparationEvidence evidence, @Nullable EmptyReason reason) {
+		private void fill(
+			@Nonnull FulltextPreparationEvidence evidence, @Nullable EmptyReason reason,
+			@Nullable ExpandedTerm[][][] retained, @Nonnull Map<Integer, Place> placeIdentities
+		) {
 			final List<QueryWord> words = new ArrayList<>(this.tokens.length);
 			for (int i = 0; i < this.tokens.length; i++) {
 				final QueryToken token = this.tokens[i];
@@ -1724,14 +1797,128 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				final List<WordInGroup> groupsOfWord = new ArrayList<>(inGroups.length);
 				for (int g = 0; g < inGroups.length; g++) {
 					if (inGroups[g] != null) {
-						groupsOfWord.add(new WordInGroup(g, Arrays.asList(inGroups[g])));
+						groupsOfWord.add(new WordInGroup(
+							g, Arrays.asList(inGroups[g]), List.of(), List.of(), List.of()
+						));
 					}
 				}
 				words.add(new QueryWord(i, token.surfaceForm(), wordStartOffset(token), token.endOffset(),
 					this.unfinished && i == this.tokens.length - 1, parts, groupsOfWord));
 			}
-			evidence.fill(reason, this.groups, this.places, words, this.originalWords);
+			evidence.fill(reason, this.groups, this.places, words, this.originalWords,
+				this.recordExpansionDetails ? finishExpansion(retained, placeIdentities) : null);
 		}
+
+		/**
+		 * Reconciles expansion and pass evidence without risking the prepared formula.
+		 * @param retained final terms supplied to the formula, null when the formula is empty because no word was
+		 *                 admitted or the budget withdrew the only admitted word
+		 * @param placeIdentities logical place identities used by the formula
+		 * @return complete expansion data, or null when the evidence could not be reconciled
+		 */
+		@Nullable
+		private SearchExpansion finishExpansion(
+			@Nullable ExpandedTerm[][][] retained, @Nonnull Map<Integer, Place> placeIdentities
+		) {
+			try {
+				return assembleExpansion(retained, placeIdentities);
+			} catch (final RuntimeException ex) {
+				log.warn("Could not reconcile fulltext expansion evidence.", ex);
+				return null;
+			}
+		}
+
+		/**
+		 * Joins each original field view to its most recent pass and final formula membership by identity.
+		 * @param retained final terms supplied to the formula, null when the formula is empty because no word was
+		 *                 admitted or the budget withdrew the only admitted word
+		 * @param placeIdentities logical place identities used by the formula
+		 * @return untruncated expansion data and passes in execution order
+		 */
+		@Nonnull
+		private SearchExpansion assembleExpansion(
+			@Nullable ExpandedTerm[][][] retained, @Nonnull Map<Integer, Place> placeIdentities
+		) {
+			final Set<ExpandedTerm> finalViews = Collections.newSetFromMap(new IdentityHashMap<>());
+			if (retained != null) {
+				for (final ExpandedTerm[][] word : retained) {
+					for (final ExpandedTerm[] batch : word) {
+						Collections.addAll(finalViews, batch);
+					}
+				}
+			}
+			final Map<ExpandedTerm, FulltextBudgetEvidence.View> latestPass = new IdentityHashMap<>();
+			for (final BudgetRun run : this.budgetRuns) {
+				for (final FulltextBudgetEvidence.View view : run.evidence().views()) {
+					latestPass.put(view.input(), view);
+				}
+			}
+			final Map<ExpansionPosition, ExpansionBatch> batches =
+				CollectionUtils.createHashMap(this.expansionBatches.size());
+			for (final Map.Entry<ExpansionPosition, UnbudgetedBatch> entry : this.expansionBatches.entrySet()) {
+				final ExpansionPosition position = entry.getKey();
+				if (this.groups.get(position.group()).through() != null) {
+					continue;
+				}
+				final WordOutcome outcome = this.outcomes[position.word()][position.group()][position.part()];
+				final List<ExpandedTerm> views = entry.getValue().views();
+				final List<ExpansionRow> rows = new ArrayList<>();
+				for (int start = 0; start < views.size();) {
+					final String stem = views.get(start).term();
+					int end = start;
+					TermFate fate = TermFate.EXACT_PART_DROP;
+					while (end < views.size() && views.get(end).term().equals(stem)) {
+						final ExpandedTerm term = views.get(end++);
+						final TermFate candidate = expansionFate(term, outcome, finalViews, latestPass.get(term));
+						if (candidate.ordinal() < fate.ordinal()) {
+							fate = candidate;
+						}
+					}
+					rows.add(new ExpansionRow(List.copyOf(views.subList(start, end)), fate));
+					start = end;
+				}
+				batches.put(position, new ExpansionBatch(List.copyOf(rows), entry.getValue().evidence()));
+			}
+			return new SearchExpansion(Map.copyOf(batches), Map.copyOf(placeIdentities), List.copyOf(this.budgetRuns));
+		}
+
+		/**
+		 * Resolves one view using the final result and the last pass that received that view.
+		 * @param term original expanded field view
+		 * @param outcome the batch's final preparation outcome
+		 * @param finalViews views actually supplied to the formula
+		 * @param decision latest budget decision for the view, null if removed before retention
+		 * @return fate of the field view
+		 */
+		@Nonnull
+		private static TermFate expansionFate(
+			@Nonnull ExpandedTerm term, @Nonnull WordOutcome outcome, @Nonnull Set<ExpandedTerm> finalViews,
+			@Nullable FulltextBudgetEvidence.View decision
+		) {
+			if (finalViews.contains(term)) {
+				return TermFate.KEPT;
+			}
+			if (outcome == WordOutcome.STOP_WORD || outcome == WordOutcome.CHAIN_EMPTY ||
+				(outcome == WordOutcome.WITHDRAWN && decision != null)) {
+				return TermFate.COMPLETION_WITHDRAWN;
+			}
+			Assert.isPremiseValid(term.exactness() != FulltextTermExactness.EXACT,
+				"An exact term disappeared from an admitted fulltext batch.");
+			if (decision == null) {
+				return TermFate.EXACT_PART_DROP;
+			}
+			Assert.isPremiseValid(decision.outputIndex() < 0, "A kept term is missing from the fulltext formula.");
+			return TermFate.CUT_BY_BUDGET;
+		}
+
+		/**
+		 * The expansion's original field views and evidence, independent of edits to the batch.
+		 * @param views selected field views in stem order
+		 * @param evidence counts and reaches from the expansion
+		 */
+		private record UnbudgetedBatch(
+			@Nonnull List<ExpandedTerm> views, @Nonnull FulltextExpansionEvidence evidence
+		) { }
 
 		/**
 		 * Recovers the start of a query token from its NFC slice and the end of that slice.

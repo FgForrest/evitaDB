@@ -343,7 +343,10 @@ textMatching(requireConstraint:expandedTerms?)
 
 The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryTextMatching.java</SourceClass>
 requirement adds a record to the telemetry root that shows how each `textMatches` search was prepared, including
-the searched places, words, variants, expansions and their fates. Use it as a direct child of `queryTelemetry`.
+the searched places, words, expansions and their fates. Each bounded expansion leg reports the number of stems
+it kept and dropped across all its fields. Each search also reports its postings budget passes. Composed groups
+report preparation outcomes and contribute to the budget, with expansion details available for own fields.
+Use it as a direct child of `queryTelemetry`.
 
 ```evitaql-syntax
 expandedTerms(argument:int!)
@@ -358,7 +361,8 @@ expandedTerms(argument:int!)
 </dl>
 
 The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryExpandedTerms.java</SourceClass>
-requirement limits only how many expanded terms the record lists. The search uses every term regardless of the limit.
+requirement limits only how many expanded terms the record lists. The listing limit has no effect on the terms
+the search uses.
 
 </LS>
 

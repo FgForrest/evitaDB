@@ -46,6 +46,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import static io.evitadb.api.query.require.QueryTelemetryTextMatching.DEFAULT_EXPANDED_TERMS_LIMIT;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.textMatches;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.*;
@@ -121,7 +122,9 @@ class TextMatchingExplanationFactoryTest {
 		final TextMatchesOccurrences occurrences = new TextMatchesOccurrences(
 			TextMatchesOccurrence.enumerate(FILTER), Map.of(0, List.of(bindings)), false, Map.of()
 		);
-		return TextMatchingExplanationFactory.create(TextMatchesIdRegistry.of(occurrences), FILTER, Locale.ENGLISH);
+		return TextMatchingExplanationFactory.create(
+			TextMatchesIdRegistry.of(occurrences), FILTER, Locale.ENGLISH, DEFAULT_EXPANDED_TERMS_LIMIT
+		);
 	}
 
 	/** Builds the expected search of the shared occurrence in a scope. */

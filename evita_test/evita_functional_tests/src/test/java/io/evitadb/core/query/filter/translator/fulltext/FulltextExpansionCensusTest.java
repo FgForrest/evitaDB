@@ -24,6 +24,7 @@
 package io.evitadb.core.query.filter.translator.fulltext;
 
 import io.evitadb.api.configuration.FulltextOptions;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextIndex;
@@ -36,7 +37,6 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.io.TempDir;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import io.evitadb.test.fulltext.EditDistances;
 import java.util.*;
 import org.junit.jupiter.api.DisplayName;

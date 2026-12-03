@@ -23,10 +23,18 @@
 
 package io.evitadb.api.requestResponse.extraResult;
 
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetPass;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetStop;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.CapOutcome;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.FirstCut;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.OmittedTerms;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPlace;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPreparation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermExpansion;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome;
@@ -157,14 +165,24 @@ class TextMatchingExplanationTest {
 	@DisplayName("Preparation detail")
 	class PreparationDetail {
 
-		/** The public records own their lists, including parts and analyzer outcomes. */
+		/** The public records own their lists, including parts, analyzer outcomes, expansion rows and passes. */
 		@Test
 		@DisplayName("Copies the preparation lists and compares them by value")
 		void shouldKeepDetailWhenInputListsChange() {
 			final List<String> analyzers = new ArrayList<>(List.of("text"));
 			final List<WordOutcome> outcomes = new ArrayList<>(List.of(SEARCHED, SEARCHED));
 			final List<WordPart> parts = new ArrayList<>(List.of(new WordPart("ab", 0, 2)));
-			final List<WordInGroup> inGroup = new ArrayList<>(List.of(new WordInGroup(0, outcomes)));
+			final List<Integer> termPlaces = new ArrayList<>(List.of(0));
+			final List<TermExpansion> expansions = new ArrayList<>(List.of(
+				new TermExpansion(0, "abcd", FulltextTermExactness.EXACT, 0, 1, termPlaces, TermFate.KEPT)
+			));
+			final List<OmittedTerms> omitted = new ArrayList<>(List.of(new OmittedTerms(TermFate.KEPT, 2)));
+			final List<CapOutcome> cap = new ArrayList<>(List.of(
+				new CapOutcome(0, FulltextTermExactness.FUZZY, 1, 0, 100)
+			));
+			final List<WordInGroup> inGroup = new ArrayList<>(List.of(
+				new WordInGroup(0, outcomes, expansions, omitted, cap)
+			));
 			final List<SearchGroup> groups = new ArrayList<>(List.of(new SearchGroup(0, analyzers, null, null)));
 			final List<SearchPlace> places = new ArrayList<>(List.of(
 				new SearchPlace(0, 0, ATTRIBUTE, null, "title", null)
@@ -172,24 +190,39 @@ class TextMatchingExplanationTest {
 			final List<QueryWord> words = new ArrayList<>(List.of(
 				new QueryWord(0, "abcd", 0, 4, false, parts, inGroup)
 			));
+			final List<BudgetPass> budget = new ArrayList<>(List.of(
+				new BudgetPass(BudgetUnit.POSTINGS, 10, 1, BudgetStop.WITHIN_LIMIT, null)
+			));
 			final TextSearch actual = new TextSearch(
 				0, PATH, "abcd", Locale.ENGLISH, LIVE, false, PREPARED, null,
-				new SearchPreparation(groups, places, words)
+				new SearchPreparation(groups, places, words, budget)
 			);
 			analyzers.clear();
 			outcomes.clear();
 			parts.clear();
+			termPlaces.clear();
+			expansions.clear();
+			omitted.clear();
+			cap.clear();
 			inGroup.clear();
 			groups.clear();
 			places.clear();
 			words.clear();
+			budget.clear();
 
 			final TextSearch expected = new TextSearch(
 				0, PATH, "abcd", Locale.ENGLISH, LIVE, false, PREPARED, null, new SearchPreparation(
 					List.of(new SearchGroup(0, List.of("text"), null, null)),
 					List.of(new SearchPlace(0, 0, ATTRIBUTE, null, "title", null)),
 					List.of(new QueryWord(0, "abcd", 0, 4, false, List.of(new WordPart("ab", 0, 2)),
-						List.of(new WordInGroup(0, List.of(SEARCHED, SEARCHED)))))
+						List.of(new WordInGroup(0, List.of(SEARCHED, SEARCHED),
+							List.of(new TermExpansion(
+								0, "abcd", FulltextTermExactness.EXACT, 0, 1, List.of(0), TermFate.KEPT
+							)),
+							List.of(new OmittedTerms(TermFate.KEPT, 2)),
+							List.of(new CapOutcome(0, FulltextTermExactness.FUZZY, 1, 0, 100))
+						)))),
+					List.of(new BudgetPass(BudgetUnit.POSTINGS, 10, 1, BudgetStop.WITHIN_LIMIT, null))
 				)
 			);
 			assertEquals(expected, actual);
@@ -198,12 +231,18 @@ class TextMatchingExplanationTest {
 			assertThrows(UnsupportedOperationException.class, () -> preparation.groups().clear());
 			assertThrows(UnsupportedOperationException.class, () -> preparation.places().clear());
 			assertThrows(UnsupportedOperationException.class, () -> preparation.words().clear());
+			assertThrows(UnsupportedOperationException.class, () -> preparation.budget().clear());
 			assertThrows(UnsupportedOperationException.class,
 				() -> preparation.groups().getFirst().analyzers().clear());
 			final QueryWord word = preparation.words().getFirst();
 			assertThrows(UnsupportedOperationException.class, () -> word.parts().clear());
 			assertThrows(UnsupportedOperationException.class, () -> word.groups().clear());
-			assertThrows(UnsupportedOperationException.class, () -> word.groups().getFirst().outcomes().clear());
+			final WordInGroup group = word.groups().getFirst();
+			assertThrows(UnsupportedOperationException.class, () -> group.outcomes().clear());
+			assertThrows(UnsupportedOperationException.class, () -> group.expansions().clear());
+			assertThrows(UnsupportedOperationException.class, () -> group.omitted().clear());
+			assertThrows(UnsupportedOperationException.class, () -> group.cap().clear());
+			assertThrows(UnsupportedOperationException.class, () -> group.expansions().getFirst().places().clear());
 		}
 
 		/** All three lists participate in preparation value equality. */
@@ -213,15 +252,16 @@ class TextMatchingExplanationTest {
 			final List<SearchGroup> groups = List.of(new SearchGroup(0, List.of("text"), null, null));
 			final List<SearchPlace> places = List.of(new SearchPlace(0, 0, ATTRIBUTE, null, "title", null));
 			final List<QueryWord> words = List.of(new QueryWord(0, "amber", 0, 5, false, List.of(), List.of()));
-			final SearchPreparation actual = new SearchPreparation(groups, places, words);
+			final SearchPreparation actual = new SearchPreparation(groups, places, words, List.of());
 			final SearchPreparation equal = new SearchPreparation(
-				new ArrayList<>(groups), new ArrayList<>(places), new ArrayList<>(words)
+				new ArrayList<>(groups), new ArrayList<>(places), new ArrayList<>(words),
+				List.of()
 			);
 			assertEquals(equal, actual);
 			assertEquals(equal.hashCode(), actual.hashCode());
-			assertNotEquals(new SearchPreparation(List.of(), places, words), actual);
-			assertNotEquals(new SearchPreparation(groups, List.of(), words), actual);
-			assertNotEquals(new SearchPreparation(groups, places, List.of()), actual);
+			assertNotEquals(new SearchPreparation(List.of(), places, words, List.of()), actual);
+			assertNotEquals(new SearchPreparation(groups, List.of(), words, List.of()), actual);
+			assertNotEquals(new SearchPreparation(groups, places, List.of(), List.of()), actual);
 		}
 
 		/** Pins the ordering and indentation of the place and word blocks. */
@@ -242,13 +282,16 @@ class TextMatchingExplanationTest {
 					),
 					List.of(
 						new QueryWord(0, "kdyz", 0, 4, false, List.of(),
-							List.of(new WordInGroup(0, List.of(STOP_WORD)))),
+							List.of(new WordInGroup(0, List.of(STOP_WORD), List.of(), List.of(), List.of()))),
 						new QueryWord(1, "abc123", 5, 11, false,
 							List.of(new WordPart("abc", 5, 8), new WordPart("123", 8, 11)),
-							List.of(new WordInGroup(0, List.of(SEARCHED, SEARCHED, SEARCHED)))),
+							List.of(new WordInGroup(
+								0, List.of(SEARCHED, SEARCHED, SEARCHED), List.of(), List.of(), List.of()
+							))),
 						new QueryWord(2, "když", 12, 16, true, List.of(),
-							List.of(new WordInGroup(0, List.of(KEPT_FOR_COMPLETION))))
-					)
+							List.of(new WordInGroup(0, List.of(KEPT_FOR_COMPLETION), List.of(), List.of(), List.of())))
+					),
+					List.of()
 				)
 			)));
 			assertEquals("""
@@ -279,7 +322,8 @@ class TextMatchingExplanationTest {
 					new SearchPreparation(
 						List.of(new SearchGroup(0, List.of("text"), null, null)),
 						List.of(new SearchPlace(0, 0, ASSOCIATED_DATA, null, "notes", UNKNOWN_FIELD)),
-						List.of(new QueryWord(0, "amber", 0, 5, false, List.of(), List.of()))
+						List.of(new QueryWord(0, "amber", 0, 5, false, List.of(), List.of())),
+						List.of()
 					)),
 				new TextSearch(2, PATH, "with", Locale.ENGLISH, LIVE, false, MATCHES_NOTHING, FINAL_WORD_WITHDRAWN,
 					new SearchPreparation(
@@ -289,7 +333,8 @@ class TextMatchingExplanationTest {
 							new SearchPlace(1, 0, ASSOCIATED_DATA, null, "notes", null)
 						),
 						List.of(new QueryWord(0, "with", 0, 4, true, List.of(),
-							List.of(new WordInGroup(0, List.of(WITHDRAWN)))))
+							List.of(new WordInGroup(0, List.of(WITHDRAWN), List.of(), List.of(), List.of())))),
+						List.of()
 					))
 			));
 			assertEquals("""
@@ -308,6 +353,57 @@ class TextMatchingExplanationTest {
 				  labels.note, notes (associated data)
 				word 1 "with…": WITHDRAWN
 				  group 0: WITHDRAWN""", record.toString());
+		}
+
+		/** Part rows, caps and cuts carry their part, and the place labels follow the place order. */
+		@Test
+		@DisplayName("Prints part-qualified expansions and caps, omissions by fate and the first cut of a pass")
+		void shouldPrintExpansionAndBudgetLinesWhenDetailIsRecorded() {
+			final TextMatchingExplanation record = new TextMatchingExplanation(List.of(new TextSearch(
+				0, PATH, "abc123", Locale.ENGLISH, LIVE, false, PREPARED, null,
+				new SearchPreparation(
+					List.of(new SearchGroup(0, List.of("text"), null, null)),
+					List.of(
+						new SearchPlace(0, 0, ATTRIBUTE, null, "title", null),
+						new SearchPlace(1, 0, ATTRIBUTE, null, "body", null)
+					),
+					List.of(new QueryWord(0, "abc123", 0, 6, false,
+						List.of(new WordPart("abc", 0, 3), new WordPart("123", 3, 6)),
+						List.of(new WordInGroup(0, List.of(SEARCHED, SEARCHED, SEARCHED),
+							List.of(
+								new TermExpansion(0, "abc123", FulltextTermExactness.EXACT, 0, 2, List.of(0),
+									TermFate.KEPT),
+								new TermExpansion(1, "abd", FulltextTermExactness.FUZZY, 1, 5, List.of(1, 0),
+									TermFate.EXACT_PART_DROP)
+							),
+							List.of(new OmittedTerms(TermFate.KEPT, 3), new OmittedTerms(TermFate.CUT_BY_BUDGET, 2)),
+							List.of(
+								new CapOutcome(1, FulltextTermExactness.FUZZY, 100, 7, 100),
+								new CapOutcome(2, FulltextTermExactness.PREFIX, 4, 0, 100)
+							)
+						)))),
+					List.of(
+						new BudgetPass(BudgetUnit.POSTINGS, 1000, 2, BudgetStop.LIMIT_REACHED,
+							new FirstCut(0, 0, 1, "abe")),
+						new BudgetPass(BudgetUnit.POSTINGS, 1200, 2, BudgetStop.WITHIN_LIMIT, null)
+					)
+				)
+			)));
+			assertEquals("""
+				textMatches('abc123') · source 0 · en · LIVE · PREPARED
+				path: filterBy › textMatches
+				places: 2 in 1 group
+				group 0 · analyzer text · 2 places
+				  title, body
+				word 1 "abc123" · parts "abc", "123"
+				  group 0: SEARCHED · part 1 SEARCHED · part 2 SEARCHED
+				    EXACT abc123 d=0 2 KEPT · title
+				    part 1 · FUZZY abd d=1 5 EXACT_PART_DROP · title, body
+				    not listed: 3 KEPT, 2 CUT_BY_BUDGET
+				    part 1 · FUZZY cap 100 reached (7 dropped)
+				    part 2 · PREFIX cap 100 not reached
+				budget: POSTINGS · limit 1000 · reserved 2 · LIMIT_REACHED · first cut at word 1, group 0, part 1: abe
+				budget: POSTINGS · limit 1200 · reserved 2 · WITHIN_LIMIT""", record.toString());
 		}
 	}
 }

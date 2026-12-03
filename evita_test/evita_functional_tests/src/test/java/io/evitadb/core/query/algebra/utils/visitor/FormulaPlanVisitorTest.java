@@ -44,9 +44,9 @@ import javax.annotation.Nonnull;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static io.evitadb.index.fulltext.FulltextTermExactness.EXACT;
-import static io.evitadb.index.fulltext.FulltextTermExactness.FUZZY;
-import static io.evitadb.index.fulltext.FulltextTermExactness.PREFIX;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.EXACT;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.FUZZY;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.PREFIX;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertEquals;

@@ -25,6 +25,7 @@ package io.evitadb.core.query.filter.translator.fulltext;
 
 import com.sun.management.ThreadMXBean;
 import io.evitadb.api.configuration.FulltextOptions;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.builder.InternalCatalogSchemaBuilder;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
@@ -32,7 +33,6 @@ import io.evitadb.core.query.filter.translator.fulltext.FulltextTermReach.Kind;
 import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextIndex;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import io.evitadb.index.fulltext.analysis.CompiledFulltextAnalyzer;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
 import io.evitadb.index.fulltext.typo.FulltextDictionaryWalker;

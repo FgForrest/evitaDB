@@ -24,6 +24,7 @@
 package io.evitadb.core.query.algebra.fulltext;
 
 import io.evitadb.api.query.require.EntityFetchRequire;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.CollapsedScores;
@@ -44,7 +45,6 @@ import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
 import io.evitadb.index.fulltext.FulltextScoreBreakdown.WordPlaceBreakdown;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;

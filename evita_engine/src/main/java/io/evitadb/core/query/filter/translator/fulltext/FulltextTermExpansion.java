@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.filter.translator.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextTermHeap.Entry;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextTermReach.Kind;
@@ -31,7 +32,6 @@ import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.fulltext.FulltextIndex;
 import io.evitadb.index.fulltext.FulltextIndex.SurfaceFormCursor;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import io.evitadb.index.fulltext.typo.FulltextDictionaryWalker;
 import io.evitadb.index.fulltext.typo.FulltextTypoParameters;
 import io.evitadb.utils.CollectionUtils;
@@ -63,8 +63,9 @@ final class FulltextTermExpansion {
 	 * Per-word, per-profile-group limit of the prefix and typo legs; exact lookups never consume it. The internal
 	 * tuning knob `evita.fulltext.termsPerLeg` is read once per JVM at class initialization for measurement and
 	 * emergencies. It defaults to 100 and is clamped to [1, 10,000] to bound the per-field heaps and union maps.
+	 * Package-private because `TextMatchingExplanationFactory` publishes it as the limit of every cap outcome.
 	 */
-	private static final int TERMS_PER_LEG = resolveTermsPerLeg(Integer.getInteger("evita.fulltext.termsPerLeg"));
+	static final int TERMS_PER_LEG = resolveTermsPerLeg(Integer.getInteger("evita.fulltext.termsPerLeg"));
 	/** Distance ascending, maximum field frequency descending, then term ascending. */
 	private static final Comparator<Candidate> LEG_ORDER = (left, right) -> FulltextTermHeap.compare(
 		left.distance, left.frequency, left.term, right.distance, right.frequency, right.term
@@ -141,7 +142,7 @@ final class FulltextTermExpansion {
 			}
 		}
 		if (evidence != null) {
-			evidence.finishLeg(FulltextTermExactness.EXACT, exact.size(), 0);
+			evidence.finishLeg(FulltextTermExactness.EXACT, exact.size());
 		}
 		final boolean prefixAllowed = expandsUnfinishedWord(fragments, unfinished);
 		final boolean openEnd = prefixAllowed && fragmentLength(fragments) >= this.parameters.openEndedStartLength();
@@ -203,6 +204,7 @@ final class FulltextTermExpansion {
 					return true;
 				} : (term, postings, impacts) -> {
 					if (!exact.containsKey(term)) {
+						evidence.offerStem(term);
 						evidence.attachSlot(heap.offer(term, postings, impacts, 0, postings.size()), reaches);
 					} else {
 						evidence.attachSelected(term, reaches);
@@ -309,6 +311,7 @@ final class FulltextTermExpansion {
 							final List<FulltextTermReach> reach = List.of(
 								new FulltextTermReach(Kind.VARIANT_TYPO, input, distance));
 							if (!exact.containsKey(term) && !prefix.containsKey(term)) {
+								evidence.offerStem(term);
 								evidence.attachSlot(heap.offer(term, postings, impacts, distance, frequency), reach);
 							} else {
 								evidence.attachSelected(term, reach);
@@ -477,7 +480,7 @@ final class FulltextTermExpansion {
 					}
 				}
 			}
-			evidence.finishLeg(exactness, count, ordered.length - count);
+			evidence.finishLeg(exactness, count);
 		}
 		return selected;
 	}
@@ -689,10 +692,12 @@ final class FulltextTermExpansion {
 						if (heaps == null) {
 							evidence.attachSelected(retained, reach);
 						} else {
+							evidence.offerStem(retained);
 							evidence.attachSlot(entry, reach);
 						}
 					}
 				} else if (evidence != null) {
+					evidence.offerStem(this.probe.characters);
 					final Entry entry = heaps[i].find(this.probe.characters);
 					if (entry != null) {
 						evidence.attachSlot(entry, surfaceReach(distance, heaps, input));

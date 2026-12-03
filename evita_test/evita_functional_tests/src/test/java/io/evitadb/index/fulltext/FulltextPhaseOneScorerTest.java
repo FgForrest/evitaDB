@@ -24,6 +24,7 @@
 package io.evitadb.index.fulltext;
 
 import io.evitadb.api.query.filter.TextMatches;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.core.query.algebra.base.OrFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula;

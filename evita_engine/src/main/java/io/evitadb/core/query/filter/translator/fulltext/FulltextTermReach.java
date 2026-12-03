@@ -23,7 +23,7 @@
 
 package io.evitadb.core.query.filter.translator.fulltext;
 
-import io.evitadb.index.fulltext.FulltextTermExactness;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 
 import javax.annotation.Nonnull;
 import javax.annotation.concurrent.Immutable;

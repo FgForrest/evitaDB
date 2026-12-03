@@ -24,6 +24,7 @@
 package io.evitadb.core.query.filter.translator.fulltext;
 
 import io.evitadb.api.configuration.FulltextOptions;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.builder.InternalCatalogSchemaBuilder;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
@@ -35,7 +36,6 @@ import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextIndex;
 import io.evitadb.index.fulltext.FulltextIndex.SurfaceFormCursor;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import io.evitadb.index.fulltext.analysis.*;
 import io.evitadb.index.fulltext.typo.FulltextDictionaryWalker;
 import io.evitadb.index.fulltext.typo.FulltextTypoParameters;
@@ -326,7 +326,7 @@ class FulltextSingleWalkEquivalenceTest {
 						assertEquals(exact, selected(outputs, FulltextTermExactness.EXACT), "Exact terms");
 						assertTrue(evidence.ran(FulltextTermExactness.EXACT));
 						assertEquals(exact.size(), evidence.kept(FulltextTermExactness.EXACT));
-						assertEquals(0, evidence.lost(FulltextTermExactness.EXACT));
+						assertEquals(0, evidence.droppedStems(FulltextTermExactness.EXACT));
 						final Set<String> prefixUnion = union(walked, FulltextTermExactness.PREFIX, exact);
 						final Set<String> prefix = selected(outputs, FulltextTermExactness.PREFIX);
 						assertEquals(prefixAllowed, evidence.ran(FulltextTermExactness.PREFIX), "Prefix leg ran");
@@ -357,10 +357,10 @@ class FulltextSingleWalkEquivalenceTest {
 								.thenComparing(FulltextTermReach::kind).thenComparingInt(FulltextTermReach::input));
 							assertEquals(expected, evidence.reaches(term), "Reaches of " + term);
 						}
-						if (evidence.lost(FulltextTermExactness.PREFIX) > 0) {
+						if (evidence.droppedStems(FulltextTermExactness.PREFIX) > 0) {
 							prefixLosses++;
 						}
-						if (evidence.lost(FulltextTermExactness.FUZZY) > 0) {
+						if (evidence.droppedStems(FulltextTermExactness.FUZZY) > 0) {
 							typoLosses++;
 						}
 					} catch (final RuntimeException | AssertionError failure) {
@@ -741,13 +741,13 @@ class FulltextSingleWalkEquivalenceTest {
 		return selected;
 	}
 
-	/** Below the field cap the union holds every field survivor, so the selection keeps the cap and loses the rest. */
+	/** The leg keeps up to the cap and counts the remainder of the offered stems as dropped. */
 	private static void assertLeg(
 		FulltextExpansionEvidence evidence, FulltextTermExactness leg, Set<String> union, Set<String> selected
 	) {
 		final int kept = Math.min(CAP, union.size());
 		assertEquals(kept, evidence.kept(leg), leg + " kept");
-		assertEquals(union.size() - kept, evidence.lost(leg), leg + " lost");
+		assertEquals(union.size() - kept, evidence.droppedStems(leg), leg + " dropped");
 		assertEquals(kept, selected.size(), leg + " output terms");
 		assertTrue(union.containsAll(selected), leg + " output terms come from the field survivors");
 	}

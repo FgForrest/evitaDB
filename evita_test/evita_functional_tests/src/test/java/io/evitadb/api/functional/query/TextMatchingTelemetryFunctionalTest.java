@@ -32,13 +32,20 @@ import io.evitadb.api.query.require.Require;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetPass;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.CapOutcome;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.OmittedTerms;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchPlace;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermExpansion;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordPart;
@@ -73,6 +80,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
@@ -106,6 +115,8 @@ class TextMatchingTelemetryFunctionalTest {
 	private static final String CATALOG = "testCatalog";
 	private static final String DATA = "textMatchingTelemetry";
 	private static final String PREPARATION_DATA = "textMatchingPreparation";
+	/** One analyzer over two fields, with well-defined exact, prefix and fuzzy stems. */
+	private static final String EXPANSION_RECORD_DATA = "textMatchingExpansions";
 	private static final String ARTICLE = "Article";
 	private static final String CATEGORY = "Category";
 	private static final String CATEGORY_REF = "category";
@@ -123,7 +134,7 @@ class TextMatchingTelemetryFunctionalTest {
 		evita.updateCatalog(CATALOG, session -> {
 			session.getCatalogSchema().openForWrite()
 				.withFulltextLanguage("en", language -> language.wordNumberSplit())
-				.withFulltextResource("accentedStops", wordList("když"))
+				.withFulltextResource("accentedStops", wordList("když", "pásto"))
 				.withFulltextAnalyzer("accentedStop", a -> a.words(lowercase(), stopWords(resource("accentedStops"))))
 				.withFulltextAnalyzer("plain", a -> a.words(lowercase(), asciiFolding()))
 				.updateVia(session);
@@ -148,7 +159,7 @@ class TextMatchingTelemetryFunctionalTest {
 			session.upsertEntity(session.createNewEntity(CATEGORY, 1)
 				.setAttribute("name", Locale.ENGLISH, "canopy"));
 			session.upsertEntity(session.createNewEntity(ARTICLE, 1)
-				.setAttribute("title", Locale.ENGLISH, "když abc123 kdyžkoli amber zircon " +
+				.setAttribute("title", Locale.ENGLISH, "když abc123 kdyžkoli amber zircon pasta " +
 					"zircona zirconb zirconc zircond zircone zirconf zircong zirconh zirconi zirconj zirconk zirconl")
 				.setAttribute("body", Locale.ENGLISH, "sapphire zircon")
 				.setAttribute("legacy", Locale.ENGLISH, "antique")
@@ -164,6 +175,37 @@ class TextMatchingTelemetryFunctionalTest {
 			session.getCatalogSchema().openForWrite()
 				.withFulltextAnalyzer("plain", a -> a.words(lowercase(), asciiFolding(), englishPossessive()))
 				.updateVia(session);
+		});
+	}
+
+	/** Indexes shared and field-specific neighbours, plus exact synonyms and a split word. */
+	@DataSet(EXPANSION_RECORD_DATA)
+	void createExpansionDataSet(@Nonnull Evita evita) {
+		evita.updateCatalog(CATALOG, session -> {
+			session.getCatalogSchema().openForWrite()
+				.withFulltextLanguage("en", language -> language.wordNumberSplit())
+				.withFulltextResource("gemSynonyms", synonymList(synonymGroup("zircon", "quartz", "garnet")))
+				.withFulltextAnalyzer("gems", analyzer ->
+					analyzer.words(lowercase(), synonyms(resource("gemSynonyms"))))
+				.updateVia(session);
+			session.defineEntitySchema(ARTICLE).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("title", String.class, attr -> attr.localized().searchable().analyzer("gems"))
+				.withAttribute("body", String.class, attr -> attr.localized().searchable().analyzer("gems"))
+				.updateVia(session);
+			final StringBuilder prefixes = new StringBuilder(1_100);
+			for (int i = 0; i < 103; i++) {
+				prefixes.append("zircon").append((char) ('a' + i / 26)).append((char) ('a' + i % 26)).append(' ');
+			}
+			final StringBuilder neighbours = new StringBuilder(1_900);
+			for (char first = 'b'; first <= 'l'; first++) {
+				for (char second = 'b'; second <= 'k'; second++) {
+					neighbours.append("ab").append(first).append(second).append("aaaaaaaaaaaa ");
+				}
+			}
+			session.upsertEntity(session.createNewEntity(ARTICLE, 1)
+				.setAttribute("title", Locale.ENGLISH,
+					"zircon quartz garnet abcdefgh abcdefgh_x " + prefixes + neighbours)
+				.setAttribute("body", Locale.ENGLISH, "zircon " + prefixes + "zirconzz"));
 		});
 	}
 
@@ -800,10 +842,10 @@ class TextMatchingTelemetryFunctionalTest {
 					new SearchPlace(5, 3, FulltextFieldKind.ATTRIBUTE, null, "name", null)
 				), search.preparation().places());
 				assertEquals(List.of(
-					new WordInGroup(1, List.of(SEARCHED)),
-					new WordInGroup(2, List.of(SEARCHED)),
-					new WordInGroup(3, List.of(SEARCHED))
-				), search.preparation().words().getFirst().groups());
+					new WordInGroup(1, List.of(SEARCHED), List.of(), List.of(), List.of()),
+					new WordInGroup(2, List.of(SEARCHED), List.of(), List.of(), List.of()),
+					new WordInGroup(3, List.of(SEARCHED), List.of(), List.of(), List.of())
+				), wordOutcomes(search.preparation().words().getFirst().groups()));
 			});
 		}
 
@@ -841,12 +883,15 @@ class TextMatchingTelemetryFunctionalTest {
 					articleSearch(textMatches("když kdyz amber ", inAttribute("title"))))).searches().getFirst();
 				assertEquals(List.of(
 					new QueryWord(0, "když", 0, 4, false, List.of(),
-						List.of(new WordInGroup(0, List.of(CHAIN_EMPTY)))),
+						List.of(new WordInGroup(0, List.of(CHAIN_EMPTY), List.of(), List.of(), List.of()))),
 					new QueryWord(1, "kdyz", 5, 9, false, List.of(),
-						List.of(new WordInGroup(0, List.of(STOP_WORD)))),
+						List.of(new WordInGroup(0, List.of(STOP_WORD), List.of(), List.of(), List.of()))),
 					new QueryWord(2, "amber", 10, 15, false, List.of(),
-						List.of(new WordInGroup(0, List.of(SEARCHED))))
-				), search.preparation().words());
+						List.of(new WordInGroup(0, List.of(SEARCHED), List.of(), List.of(), List.of())))
+				), search.preparation().words().stream().map(word -> new QueryWord(
+					word.word(), word.text(), word.startOffset(), word.endOffset(), word.unfinished(), word.parts(),
+					wordOutcomes(word.groups())
+				)).toList());
 			});
 		}
 
@@ -859,10 +904,10 @@ class TextMatchingTelemetryFunctionalTest {
 				final TextSearch search = explanation(recorded(evita, session,
 					articleSearch(textMatches("the amber ")))).searches().getFirst();
 				assertEquals(List.of(
-					new WordInGroup(1, List.of(CHAIN_EMPTY)),
-					new WordInGroup(2, List.of(SEARCHED)),
-					new WordInGroup(3, List.of(CHAIN_EMPTY))
-				), search.preparation().words().getFirst().groups());
+					new WordInGroup(1, List.of(CHAIN_EMPTY), List.of(), List.of(), List.of()),
+					new WordInGroup(2, List.of(SEARCHED), List.of(), List.of(), List.of()),
+					new WordInGroup(3, List.of(CHAIN_EMPTY), List.of(), List.of(), List.of())
+				), wordOutcomes(search.preparation().words().getFirst().groups()));
 			});
 		}
 
@@ -878,11 +923,15 @@ class TextMatchingTelemetryFunctionalTest {
 					final TextSearch search = explanation(recorded(evita, session,
 						articleSearch(textMatches(raw, inAttribute("title"))))).searches().getFirst();
 					assertEquals(raw, search.text());
+					final QueryWord word = search.preparation().words().get(1);
 					assertEquals(new QueryWord(1, "abc123", start, start + 6, false, List.of(
 						new WordPart("abc", start, start + 3),
 						new WordPart("123", start + 3, start + 6)
-					), List.of(new WordInGroup(0, List.of(SEARCHED, SEARCHED, SEARCHED)))),
-						search.preparation().words().get(1));
+					), List.of(new WordInGroup(
+						0, List.of(SEARCHED, SEARCHED, SEARCHED), List.of(), List.of(), List.of()
+					))),
+						new QueryWord(word.word(), word.text(), word.startOffset(), word.endOffset(),
+							word.unfinished(), word.parts(), wordOutcomes(word.groups())));
 					if (!raw.equals(nfc)) {
 						assertNotEquals(raw.indexOf("abc123"), search.preparation().words().get(1).startOffset());
 					}
@@ -915,7 +964,7 @@ class TextMatchingTelemetryFunctionalTest {
 				assertEquals(List.of(1), keys(response));
 				final QueryWord word = explanation(response).searches().getFirst().preparation().words().get(1);
 				assertTrue(word.unfinished());
-				assertEquals(List.of(new WordInGroup(0, List.of(KEPT_FOR_COMPLETION))), word.groups());
+				assertEquals(List.of(KEPT_FOR_COMPLETION), word.groups().getFirst().outcomes());
 			});
 		}
 
@@ -930,7 +979,7 @@ class TextMatchingTelemetryFunctionalTest {
 				final TextSearch search = record.searches().getFirst();
 				assertEquals(MATCHES_NOTHING, search.outcome());
 				assertEquals(NO_CURRENT_PLACE, search.emptyReason());
-				assertEquals(List.of(), search.preparation().words().getFirst().groups());
+				assertEquals(List.of(), wordOutcomes(search.preparation().words().getFirst().groups()));
 				assertTrue(record.toString().contains("word 1 \"antique\": not searched"));
 			});
 		}
@@ -982,7 +1031,9 @@ class TextMatchingTelemetryFunctionalTest {
 							assertEquals(List.of("the", "and", "of"),
 								search.preparation().words().stream().map(QueryWord::text).toList());
 							assertTrue(search.preparation().words().stream().allMatch(word ->
-								word.groups().equals(List.of(new WordInGroup(0, List.of(CHAIN_EMPTY))))));
+								word.groups().equals(List.of(new WordInGroup(
+									0, List.of(CHAIN_EMPTY), List.of(), List.of(), List.of()
+								)))));
 						} else {
 							assertNull(search.preparation());
 						}
@@ -1031,6 +1082,211 @@ class TextMatchingTelemetryFunctionalTest {
 		}
 	}
 
+	/** Checks listed expansions, their fates and the telemetry impact on execution. */
+	@Nested
+	@DisplayName("Expansion details")
+	class ExpansionDetails {
+		/** A single field offers 103 distinct completions, including the three its heap discards. */
+		@Test
+		@UseDataSet(EXPANSION_RECORD_DATA)
+		@DisplayName("Counts rejected prefix stems in the only field")
+		void shouldRecordDistinctPrefixCapDrops(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final WordInGroup group = expansionGroup(recorded(evita, session,
+					articleSearch(textMatches("zircon", inAttribute("title")))));
+				assertEquals(new CapOutcome(0, FulltextTermExactness.PREFIX, 100, 3, 100), group.cap().getFirst());
+			});
+		}
+
+		/** The second field adds one distinct stem despite repeating every offer of the first field. */
+		@Test
+		@UseDataSet(EXPANSION_RECORD_DATA)
+		@DisplayName("Counts overlapping field offers once and merges the field views")
+		void shouldRecordDistinctPrefixCapDropsAcrossFields(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final WordInGroup group =
+					expansionGroup(recorded(evita, session, articleSearch(textMatches("zircon"))));
+				assertEquals(new CapOutcome(0, FulltextTermExactness.PREFIX, 100, 4, 100), group.cap().getFirst());
+				final TermExpansion shared = group.expansions().stream()
+					.filter(row -> row.term().equals("zirconaa")).findFirst().orElseThrow();
+				assertEquals(2, shared.documents());
+				assertEquals(Set.of(0, 1), Set.copyOf(shared.places()));
+				assertEquals(TermFate.KEPT, shared.fate());
+			});
+		}
+
+		/** Two substitutions provide 110 distinct typo stems in the same field. */
+		@Test
+		@UseDataSet(EXPANSION_RECORD_DATA)
+		@DisplayName("Counts rejected fuzzy stems in the only field")
+		void shouldRecordDistinctFuzzyCapDrops(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final WordInGroup group = expansionGroup(recorded(evita, session,
+					articleSearch(textMatches("abaaaaaaaaaaaaaa ", inAttribute("title")))));
+				assertEquals(List.of(new CapOutcome(0, FulltextTermExactness.FUZZY, 100, 10, 100)), group.cap());
+			});
+		}
+
+		/** The original's typo neighbour remains in its exact part with its own separate row. */
+		@Test
+		@UseDataSet(EXPANSION_RECORD_DATA)
+		@DisplayName("Reports the removal of an original's inexact view matched exactly by a part")
+		void shouldDescribeExactPartDrop(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final WordInGroup group = expansionGroup(recorded(evita, session,
+					articleSearch(textMatches("abcdefgh_x ", inAttribute("title")))));
+				final List<TermExpansion> rows = group.expansions().stream()
+					.filter(row -> row.term().equals("abcdefgh")).toList();
+				assertEquals(2, rows.size());
+				assertEquals(1, rows.getFirst().part());
+				assertEquals(FulltextTermExactness.EXACT, rows.getFirst().kind());
+				assertEquals(TermFate.KEPT, rows.getFirst().fate());
+				assertEquals(0, rows.getLast().part());
+				assertEquals(FulltextTermExactness.FUZZY, rows.getLast().kind());
+				assertEquals(TermFate.EXACT_PART_DROP, rows.getLast().fate());
+			});
+		}
+
+		/** The stop word's typo neighbour survives expansion but cannot admit the unfinished word. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Reports completion withdrawal before any retention pass")
+		void shouldReportCompletionWithdrawalBeforeBudget(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final TextSearch search = explanation(recorded(evita, session,
+					articleSearch(textMatches("pasto", inAttribute("title"))))).searches().getFirst();
+				assertEquals(ALL_WORDS_DROPPED, search.emptyReason());
+				assertEquals(List.of(), search.preparation().budget());
+				final WordInGroup group = search.preparation().words().getFirst().groups().getFirst();
+				assertEquals(List.of(new TermExpansion(0, "pasta", FulltextTermExactness.FUZZY, 1, 1, List.of(0),
+					TermFate.COMPLETION_WITHDRAWN)), group.expansions());
+			});
+		}
+
+		/** Three exact synonyms survive above the public limit and the remaining rows are counted. */
+		@Test
+		@UseDataSet(EXPANSION_RECORD_DATA)
+		@DisplayName("Lists all three exact stems above a limit of two")
+		void shouldListExactRowsAboveExpansionLimit(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = articleSearch(textMatches("zircon", inAttribute("title")));
+				final Query requested = query(shape.getCollection(), shape.getFilterBy(),
+					require(queryTelemetry(textMatching(expandedTerms(2)))));
+				final WordInGroup group = expansionGroup(session.query(requested, EntityReference.class));
+				assertEquals(5, group.expansions().size());
+				assertEquals(Set.of("zircon", "quartz", "garnet"), group.expansions().subList(0, 3).stream()
+					.filter(row -> row.kind() == FulltextTermExactness.EXACT)
+					.map(TermExpansion::term).collect(Collectors.toSet()));
+				assertEquals(List.of(new OmittedTerms(TermFate.KEPT, 98)), group.omitted());
+			});
+		}
+
+		/** Requesting a zero limit retains every exact row and reports the omitted inexact rows. */
+		@Test
+		@UseDataSet(EXPANSION_RECORD_DATA)
+		@DisplayName("Lists exact stems only with a zero limit")
+		void shouldListOnlyExactRowsWhenExpansionLimitIsZero(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = articleSearch(textMatches("zircon", inAttribute("title")));
+				final Query requested = query(shape.getCollection(), shape.getFilterBy(),
+					require(queryTelemetry(textMatching(expandedTerms(0)))));
+				final WordInGroup group = expansionGroup(session.query(requested, EntityReference.class));
+				assertEquals(3, group.expansions().size());
+				assertTrue(group.expansions().stream().allMatch(row -> row.kind() == FulltextTermExactness.EXACT));
+				assertEquals(List.of(new OmittedTerms(TermFate.KEPT, 100)), group.omitted());
+			});
+		}
+
+		/** The listing limit and the request to record expansions leave membership and executed plan hashes alone. */
+		@Test
+		@UseDataSet(EXPANSION_RECORD_DATA)
+		@DisplayName("Changes the listing without changing result keys, count or plan hash")
+		void shouldChangeExpansionListingWithoutChangingResults(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = articleSearch(textMatches("zircon", inAttribute("title")));
+				final Query ordinary =
+					query(shape.getCollection(), shape.getFilterBy(), require(queryTelemetry(plan())));
+				final EvitaResponse<?> baseline = session.query(ordinary, EntityReference.class);
+				for (final int limit : new int[]{1, 20}) {
+					final Query requested = query(shape.getCollection(), shape.getFilterBy(),
+						require(queryTelemetry(plan(), textMatching(expandedTerms(limit)))));
+					final EvitaResponse<?> response = session.query(requested, EntityReference.class);
+					assertEquals(3 + limit, expansionGroup(response).expansions().size());
+					assertEquals(keys(baseline), keys(response));
+					assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount());
+					assertSameFormulaPlan(baseline.getExtraResult(QueryTelemetry.class).getPlan(),
+						response.getExtraResult(QueryTelemetry.class).getPlan(), requested);
+				}
+			});
+		}
+
+		/** A composed group's terms are absent while the search reports its lifted pass. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Reports the composition budget unit with empty composed expansion detail")
+		void shouldReportComposedBudgetWithoutExpansionRows(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<?> response = recorded(evita, session, articleSearch(textMatches("canopy ")));
+				final TextSearch search = explanation(response).searches().getFirst();
+				final int groupId = search.preparation().groups().stream().filter(group -> group.through() != null)
+					.findFirst().orElseThrow().group();
+				final WordInGroup group = search.preparation().words().getFirst().groups().stream()
+					.filter(entry -> entry.group() == groupId).findFirst().orElseThrow();
+				assertEquals(List.of(SEARCHED), group.outcomes());
+				assertTrue(group.expansions().isEmpty());
+				assertTrue(group.omitted().isEmpty());
+				assertTrue(group.cap().isEmpty());
+				final List<BudgetPass> passes = search.preparation().budget();
+				assertEquals(1, passes.size());
+				assertEquals(BudgetUnit.TARGET_AND_OWNER_POSTINGS, passes.getFirst().unit());
+				assertEquals(2, passes.getFirst().reserved());
+			});
+		}
+
+		/** The response includes all expansion-specific text blocks. */
+		@Test
+		@UseDataSet(EXPANSION_RECORD_DATA)
+		@DisplayName("Prints expansions, omitted counts, cap status and the budget")
+		void shouldPrintExpansionAndBudgetDetails(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = articleSearch(textMatches("zircon", inAttribute("title")));
+				final Query requested = query(shape.getCollection(), shape.getFilterBy(),
+					require(queryTelemetry(textMatching(expandedTerms(1)))));
+				final String actual = explanation(session.query(requested, EntityReference.class)).toString();
+				assertEquals("""
+					textMatches('zircon') · source 0 · en · LIVE · PREPARED
+					path: filterBy › textMatches
+					places: 1 place in 1 group
+					group 0 · analyzer gems · 1 place
+					  title
+					word 1 "zircon…"
+					  group 0: SEARCHED
+					    EXACT zircon d=0 1 KEPT · title
+					    EXACT quartz d=0 1 KEPT · title
+					    EXACT garnet d=0 1 KEPT · title
+					    PREFIX zirconaa d=0 1 KEPT · title
+					    not listed: 99 KEPT
+					    PREFIX cap 100 reached (3 dropped)
+					    FUZZY cap 100 not reached
+					budget: POSTINGS · limit 3585064 · reserved 3 · WITHIN_LIMIT""", actual);
+			});
+		}
+	}
+
+	/** Reads the only word and group of a single-group telemetry query. */
+	@Nonnull
+	private static WordInGroup expansionGroup(@Nonnull EvitaResponse<?> response) {
+		return explanation(response).searches().getFirst().preparation().words().getFirst().groups().getFirst();
+	}
+
+	/** Projects the group entries onto the word preparation outcomes used in the preparation checks. */
+	@Nonnull
+	private static List<WordInGroup> wordOutcomes(@Nonnull List<WordInGroup> groups) {
+		return groups.stream()
+			.map(group -> new WordInGroup(group.group(), group.outcomes(), List.of(), List.of(), List.of()))
+			.toList();
+	}
+
 	/** Pins the text written by the public records. */
 	@Nested
 	@DisplayName("Text rendering")
@@ -1050,6 +1306,9 @@ class TextMatchingTelemetryFunctionalTest {
 					  name, singleLabels.note, labels.note
 					word 1 "amber"
 					  group 0: SEARCHED
+					    EXACT amber d=0 7 KEPT · name, singleLabels.note, labels.note
+					    FUZZY cap 100 not reached
+					budget: POSTINGS · limit 3585060 · reserved 7 · WITHIN_LIMIT
 					textMatches('amber\s') · source 0 · en · ARCHIVED · PREPARED
 					path: filterBy › textMatches
 					places: 2 in 1 group
@@ -1057,6 +1316,9 @@ class TextMatchingTelemetryFunctionalTest {
 					  name, labels.note
 					word 1 "amber"
 					  group 0: SEARCHED
+					    EXACT amber d=0 2 KEPT · name, labels.note
+					    FUZZY cap 100 not reached
+					budget: POSTINGS · limit 3585064 · reserved 2 · WITHIN_LIMIT
 					textMatches('green\s') · source 1 · en · LIVE · negated · PREPARED
 					path: filterBy › not › textMatches
 					places: 3 in 1 group
@@ -1064,13 +1326,20 @@ class TextMatchingTelemetryFunctionalTest {
 					  name, singleLabels.note, labels.note
 					word 1 "green"
 					  group 0: SEARCHED
+					    EXACT green d=0 6 KEPT · name, labels.note
+					    FUZZY cap 100 not reached
+					budget: POSTINGS · limit 3585060 · reserved 6 · WITHIN_LIMIT
 					textMatches('green\s') · source 1 · en · ARCHIVED · negated · PREPARED
 					path: filterBy › not › textMatches
 					places: 2 in 1 group
 					group 0 · analyzer text · 2 places
 					  name, labels.note
 					word 1 "green"
-					  group 0: SEARCHED""", explanation(recorded(evita, session, query)).toString());
+					  group 0: SEARCHED
+					    EXACT green d=0 2 KEPT · name, labels.note
+					    FUZZY cap 100 not reached
+					budget: POSTINGS · limit 3585064 · reserved 2 · WITHIN_LIMIT""",
+					explanation(recorded(evita, session, query)).toString());
 				assertEquals("no text searched", explanation(recorded(evita, session, search())).toString());
 			});
 		}
@@ -1333,7 +1602,10 @@ class TextMatchingTelemetryFunctionalTest {
 					\s\s\s\s\sgroup 0 · analyzer text · 1 place
 					\s\s\s\s\s  name
 					\s\s\s\s\sword 1 "onyx"
-					\s\s\s\s\s  group 0: SEARCHED""", printed);
+					\s\s\s\s\s  group 0: SEARCHED
+					\s\s\s\s\s    EXACT onyx d=0 1 KEPT · name
+					\s\s\s\s\s    FUZZY cap 100 not reached
+					\s\s\s\s\sbudget: POSTINGS · limit 3585060 · reserved 1 · WITHIN_LIMIT""", printed);
 			});
 		}
 

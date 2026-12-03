@@ -59,6 +59,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import static io.evitadb.api.query.require.QueryTelemetryTextMatching.DEFAULT_EXPANDED_TERMS_LIMIT;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
@@ -128,7 +129,7 @@ class TextMatchesIdRegistryTest {
 
 				assertNull(readField(registry, "formulaBindings"));
 				final TextMatchingExplanation matching = TextMatchingExplanationFactory.create(
-					registry, query.getFilterBy(), Locale.ENGLISH
+					registry, query.getFilterBy(), Locale.ENGLISH, DEFAULT_EXPANDED_TERMS_LIMIT
 				);
 				assertEquals(1, matching.searches().size());
 				assertNull(readField(registry, "formulaBindings"));
@@ -143,7 +144,9 @@ class TextMatchesIdRegistryTest {
 				assertSame(binding, registry.findBinding(formula));
 				assertSame(index, readField(registry, "formulaBindings"));
 				assertEquals(
-					matching, TextMatchingExplanationFactory.create(registry, query.getFilterBy(), Locale.ENGLISH)
+					matching, TextMatchingExplanationFactory.create(
+						registry, query.getFilterBy(), Locale.ENGLISH, DEFAULT_EXPANDED_TERMS_LIMIT
+					)
 				);
 			});
 		}

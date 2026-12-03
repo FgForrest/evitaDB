@@ -23,6 +23,7 @@
 
 package io.evitadb.index.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.BaseBitmap;
@@ -56,9 +57,9 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.IntStream;
 
-import static io.evitadb.index.fulltext.FulltextTermExactness.EXACT;
-import static io.evitadb.index.fulltext.FulltextTermExactness.FUZZY;
-import static io.evitadb.index.fulltext.FulltextTermExactness.PREFIX;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.EXACT;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.FUZZY;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.PREFIX;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;

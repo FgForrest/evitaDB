@@ -52,7 +52,7 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 	}
 
 	/**
-	 * Renders the header and path of each search, followed by any recorded groups, places and words.
+	 * Renders each search with its recorded preparation, term expansions and budget passes.
 	 *
 	 * @return the search lines, or `no text searched` for an empty record
 	 */
@@ -87,7 +87,10 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 			if (preparation != null) {
 				appendPlaces(result, preparation.groups(), preparation.places());
 				for (final QueryWord word : preparation.words()) {
-					appendWord(result, word);
+					appendWord(result, word, preparation.places());
+				}
+				for (final BudgetPass pass : preparation.budget()) {
+					appendBudget(result, pass);
 				}
 			}
 		}
@@ -169,8 +172,11 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 	 *
 	 * @param result text of the record being built
 	 * @param word word of the shared split
+	 * @param places places whose names the expansion lines use
 	 */
-	private static void appendWord(@Nonnull StringBuilder result, @Nonnull QueryWord word) {
+	private static void appendWord(
+		@Nonnull StringBuilder result, @Nonnull QueryWord word, @Nonnull List<SearchPlace> places
+	) {
 		result.append("\nword ").append(word.word() + 1).append(" \"").append(word.text());
 		if (word.unfinished()) {
 			result.append('…');
@@ -191,6 +197,74 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 			for (int i = 1; i < group.outcomes().size(); i++) {
 				result.append(" · part ").append(i).append(' ').append(group.outcomes().get(i));
 			}
+			appendExpansions(result, group, places);
+		}
+	}
+
+	/**
+	 * Appends the listed terms, omission counts and bounded legs below the word's group line.
+	 * @param result text of the record being built
+	 * @param group expansion rows and counts of this word in one group
+	 * @param places places whose names the expansion lines use
+	 */
+	private static void appendExpansions(
+		@Nonnull StringBuilder result, @Nonnull WordInGroup group, @Nonnull List<SearchPlace> places
+	) {
+		for (final TermExpansion row : group.expansions()) {
+			result.append("\n    ");
+			appendPartPrefix(result, row.part());
+			result.append(row.kind()).append(' ').append(row.term()).append(" d=").append(row.distance())
+				.append(' ').append(row.documents()).append(' ').append(row.fate()).append(" · ");
+			boolean first = true;
+			for (final SearchPlace place : places) {
+				if (place.group() == group.group() && row.places().contains(place.place())) {
+					result.append(first ? "" : ", ").append(placeLabel(place));
+					first = false;
+				}
+			}
+		}
+		for (int i = 0; i < group.omitted().size(); i++) {
+			final OmittedTerms omitted = group.omitted().get(i);
+			result.append(i == 0 ? "\n    not listed: " : ", ").append(omitted.count()).append(' ')
+				.append(omitted.fate());
+		}
+		for (final CapOutcome cap : group.cap()) {
+			result.append("\n    ");
+			appendPartPrefix(result, cap.part());
+			result.append(cap.leg()).append(" cap ").append(cap.limit());
+			if (cap.kept() == cap.limit()) {
+				result.append(" reached (").append(cap.dropped()).append(" dropped)");
+			} else {
+				result.append(" not reached");
+			}
+		}
+	}
+
+	/**
+	 * Prefixes an expansion or cap line of a split word's part with that part's number; the original word's lines
+	 * carry no prefix.
+	 *
+	 * @param result text of the record being built
+	 * @param part zero for the original word or k for its kth part
+	 */
+	private static void appendPartPrefix(@Nonnull StringBuilder result, int part) {
+		if (part > 0) {
+			result.append("part ").append(part).append(" · ");
+		}
+	}
+
+	/**
+	 * Appends the pricing summary and, when present, the location of the first cut.
+	 * @param result text of the record being built
+	 * @param pass budget pass in execution order
+	 */
+	private static void appendBudget(@Nonnull StringBuilder result, @Nonnull BudgetPass pass) {
+		result.append("\nbudget: ").append(pass.unit()).append(" · limit ").append(pass.limit())
+			.append(" · reserved ").append(pass.reserved()).append(" · ").append(pass.stop());
+		final FirstCut cut = pass.firstCut();
+		if (cut != null) {
+			result.append(" · first cut at word ").append(cut.word() + 1).append(", group ").append(cut.group())
+				.append(", part ").append(cut.part()).append(": ").append(cut.term());
 		}
 	}
 
@@ -261,11 +335,13 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 	 * @param groups execution groups in preparation order
 	 * @param places searched and skipped place views in group and field order
 	 * @param words words of the shared split in original order
+	 * @param budget retention passes of the search in execution order
 	 */
 	public record SearchPreparation(
 		@Nonnull List<SearchGroup> groups,
 		@Nonnull List<SearchPlace> places,
-		@Nonnull List<QueryWord> words
+		@Nonnull List<QueryWord> words,
+		@Nonnull List<BudgetPass> budget
 	) implements Serializable {
 
 		/**
@@ -274,11 +350,13 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 		 * @param groups execution groups in preparation order
 		 * @param places searched and skipped place views in group and field order
 		 * @param words words of the shared split in original order
+		 * @param budget retention passes of the search in execution order
 		 */
 		public SearchPreparation {
 			groups = List.copyOf(groups);
 			places = List.copyOf(places);
 			words = List.copyOf(words);
+			budget = List.copyOf(budget);
 		}
 	}
 
@@ -429,21 +507,144 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 	}
 
 	/**
-	 * Outcomes of the original word and its parts in one group with a current place.
+	 * Preparation of the original word and its parts in one group with a current place.
+	 * Expansion rows, omission counts and cap outcomes are empty for composed groups.
 	 *
 	 * @param group zero-based group id within this search
 	 * @param outcomes the original's outcome at index zero and the outcome of part k at index k
+	 * @param expansions all exact rows followed by the listed inexact rows
+	 * @param omitted counts of unlisted inexact rows by fate, in fate declaration order
+	 * @param cap counts for the bounded legs that ran, in part and leg order
 	 */
-	public record WordInGroup(int group, @Nonnull List<WordOutcome> outcomes) implements Serializable {
+	public record WordInGroup(
+		int group, @Nonnull List<WordOutcome> outcomes, @Nonnull List<TermExpansion> expansions,
+		@Nonnull List<OmittedTerms> omitted, @Nonnull List<CapOutcome> cap
+	) implements Serializable {
 
 		/**
-		 * Freezes the original word's and parts' outcomes in this group.
+		 * Freezes the outcomes and expansion lists.
 		 *
 		 * @param group zero-based group id within this search
 		 * @param outcomes original outcome followed by the part outcomes
+		 * @param expansions exact and listed inexact rows
+		 * @param omitted counts of unlisted rows
+		 * @param cap counts for the bounded legs that ran
 		 */
 		public WordInGroup {
 			outcomes = List.copyOf(outcomes);
+			expansions = List.copyOf(expansions);
+			omitted = List.copyOf(omitted);
+			cap = List.copyOf(cap);
 		}
+	}
+
+	/**
+	 * One expanded stem and its field views in a part of a word.
+	 *
+	 * @param part zero for the original word or k for its kth part
+	 * @param term stem selected by an expansion leg
+	 * @param kind exact, prefix or fuzzy match
+	 * @param distance edit distance of the match
+	 * @param documents sum of the views' posting counts, an upper bound on the number of distinct documents
+	 * @param places source-local ids of the views
+	 * @param fate outcome of the stem, kept if any field view reached the formula
+	 */
+	public record TermExpansion(
+		int part, @Nonnull String term, @Nonnull FulltextTermExactness kind, int distance, long documents,
+		@Nonnull List<Integer> places, @Nonnull TermFate fate
+	) implements Serializable {
+
+		/**
+		 * Freezes the source-local place ids.
+		 *
+		 * @param part zero for the original word or k for its kth part
+		 * @param term stem selected by an expansion leg
+		 * @param kind exact, prefix or fuzzy match
+		 * @param distance edit distance of the match
+		 * @param documents sum of the views' posting counts
+		 * @param places source-local ids of the views
+		 * @param fate outcome of the stem
+		 */
+		public TermExpansion {
+			places = List.copyOf(places);
+		}
+	}
+
+	/** What happened to a stem after its expansion leg selected it. */
+	public enum TermFate {
+		/** A view of the stem is present in the final formula. */
+		KEPT,
+		/** The last budget pass to price the word cut the stem. */
+		CUT_BY_BUDGET,
+		/** The batch was removed because it had no qualifying completion. */
+		COMPLETION_WITHDRAWN,
+		/** Every view of the inexact original was matched exactly by a part in the same field. */
+		EXACT_PART_DROP
+	}
+
+	/**
+	 * Count of inexact rows of one fate outside the listing limit.
+	 *
+	 * @param fate outcome of the unlisted stems
+	 * @param count positive number of unlisted stems with that fate
+	 */
+	public record OmittedTerms(@Nonnull TermFate fate, int count) implements Serializable {
+	}
+
+	/**
+	 * Counts from a bounded leg for one part of a word.
+	 *
+	 * @param part zero for the original word or k for its kth part
+	 * @param leg prefix or fuzzy leg
+	 * @param kept number of distinct stems selected by the leg
+	 * @param dropped distinct stems offered to any field heap of this leg less the stems selected by the leg
+	 * @param limit configured cap on distinct stems for this leg
+	 */
+	public record CapOutcome(
+		int part, @Nonnull FulltextTermExactness leg, int kept, int dropped, int limit
+	) implements Serializable {
+	}
+
+	/**
+	 * Summary of one retention pass, including the pass with lifting for composed searches.
+	 *
+	 * @param unit work unit of the pass
+	 * @param limit inclusive work allowance
+	 * @param reserved work reserved for exact terms before pricing any inexact terms
+	 * @param stop why the pass stopped admitting inexact stems, or that it finished within the limit
+	 * @param firstCut first stem the pass cut, or null if none
+	 */
+	public record BudgetPass(
+		@Nonnull BudgetUnit unit, long limit, long reserved, @Nonnull BudgetStop stop, @Nullable FirstCut firstCut
+	) implements Serializable {
+	}
+
+	/**
+	 * Position and identity of the first stem cut by a retention pass.
+	 *
+	 * @param word zero-based original word id in the shared split
+	 * @param group zero-based execution group id
+	 * @param part zero for the original word or k for its kth part
+	 * @param term first stem cut in the pass
+	 */
+	public record FirstCut(int word, int group, int part, @Nonnull String term) implements Serializable {
+	}
+
+	/** Work priced by a retention pass. */
+	public enum BudgetUnit {
+		/** Sum of the posting counts of the field views. */
+		POSTINGS,
+		/** Target reads and owner fan-out for lifted terms, plus posting counts for own terms. */
+		TARGET_AND_OWNER_POSTINGS
+	}
+
+	/** How the budget pass finished admitting inexact stems. */
+	public enum BudgetStop {
+		/** All priced inexact stems fit the remaining allowance. */
+		WITHIN_LIMIT,
+		/** The first unaffordable inexact stem and subsequent inexact stems were cut. */
+		LIMIT_REACHED,
+		/** Exact work alone exceeded the allowance, leaving no room for inexact stems. */
+		RESERVATION_OVER_LIMIT
 	}
 }

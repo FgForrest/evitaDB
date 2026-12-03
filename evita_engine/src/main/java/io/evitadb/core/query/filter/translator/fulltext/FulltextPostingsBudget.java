@@ -23,12 +23,12 @@
 
 package io.evitadb.core.query.filter.translator.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor.SourceIdentity;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
-import io.evitadb.core.query.filter.translator.fulltext.FulltextBudgetEvidence.Unit;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
@@ -95,7 +95,7 @@ final class FulltextPostingsBudget {
 		@Nonnull ExpandedTerm[][][] words, long limit, @Nullable FulltextBudgetEvidence evidence
 	) {
 		if (evidence != null) {
-			evidence.begin(Unit.POSTINGS, limit, words);
+			evidence.begin(BudgetUnit.POSTINGS, limit, words);
 		}
 		long sum = exactPostings(words);
 		if (evidence != null) {
@@ -193,7 +193,7 @@ final class FulltextPostingsBudget {
 		@Nonnull int[] partCounts, @Nullable FulltextBudgetEvidence evidence
 	) {
 		if (evidence != null) {
-			evidence.begin(Unit.TARGET_AND_OWNER_POSTINGS, limit, words);
+			evidence.begin(BudgetUnit.TARGET_AND_OWNER_POSTINGS, limit, words);
 		}
 		final ExpandedTerm[][][] result = new ExpandedTerm[words.length][][];
 		long sum = 0;

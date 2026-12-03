@@ -29,6 +29,9 @@ import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetPass;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.FirstCut;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermExpansion;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.core.Evita;
@@ -63,9 +66,16 @@ import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.lowercase;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.removeCharacters;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetStop.LIMIT_REACHED;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetStop.RESERVATION_OVER_LIMIT;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetStop.WITHIN_LIMIT;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit.POSTINGS;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason.FINAL_WORD_WITHDRAWN;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.MATCHES_NOTHING;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.PREPARED;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate.COMPLETION_WITHDRAWN;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate.CUT_BY_BUDGET;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate.KEPT;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome.KEPT_FOR_COMPLETION;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome.WITHDRAWN;
 import static io.evitadb.core.query.QueryPlanningTestSupport.context;
@@ -80,6 +90,8 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(FULLTEXT)
 @DisplayName("Fulltext postings budget and census integration")
 class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
+	/** Documents of the sole-word fixture: the fewest for which two full views of one word exceed its allowance. */
+	private static final int SOLE_WORD_DOCUMENTS = 909_644;
 	/** Isolated test catalog folders. */
 	private TestPaths paths;
 	/** Real engine that runs every comparison query. */
@@ -203,21 +215,8 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 		@Test
 		@DisplayName("Matches census selection when the real translator cuts split words across profiles")
 		void shouldVisitProfilesBeforeParts() throws Exception {
-			FulltextPostingsBudgetIntegrationTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
-				session.upsertEntity(session.createNewEntity("product", 1)
-					.setAttribute("title", Locale.ENGLISH, "lump"));
-				session.upsertEntity(session.createNewEntity("product", 2)
-					.setAttribute("body", Locale.ENGLISH, "lamp12345"));
-			});
-			final GlobalEntityIndex global = global(Scope.LIVE);
-			final Map<Locale, TransactionalBitmap> byLocale =
-				widenScope(global, Map.of(Locale.ENGLISH, range(1, 2_000_001)), 2_000_001);
-			final FulltextIndex index = global.getFulltextIndex(Locale.ENGLISH);
-			final int title = index.getFieldId(FulltextFieldKey.attribute("title"));
-			final int body = index.getFieldId(FulltextFieldKey.attribute("body"));
-			assertTrue(title < body);
-			loadPostings(index, new int[]{title, body, body}, new String[]{"lump", "lamp", "lamp12345"},
-				range(1, 1_200_001), range(800_001, 2_000_001), range(800_001, 2_000_001));
+			final Map<Locale, TransactionalBitmap> byLocale = loadProfileSplitFixture();
+			final FulltextIndex index = global(Scope.LIVE).getFulltextIndex(Locale.ENGLISH);
 			final List<FulltextExpansionCensusSupport.Word> words = census("lamp123");
 			final int mandatoryWords = (int) words.stream()
 				.map(FulltextExpansionCensusSupport.Word::word).distinct().count();
@@ -276,8 +275,9 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 				final TextSearch search = budgetSearch(response);
 				assertEquals(PREPARED, search.outcome());
 				assertTrue(search.preparation().words().getFirst().unfinished());
-				assertEquals(List.of(new WordInGroup(0, List.of(KEPT_FOR_COMPLETION))),
-					search.preparation().words().getFirst().groups());
+				final WordInGroup group = search.preparation().words().getFirst().groups().getFirst();
+				assertEquals(List.of(KEPT_FOR_COMPLETION), group.outcomes());
+				assertEquals(KEPT, group.expansions().getFirst().fate());
 			});
 		}
 
@@ -300,8 +300,25 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 				final TextSearch search = budgetSearch(response);
 				assertEquals(PREPARED, search.outcome());
 				assertNull(search.emptyReason());
-				assertEquals(List.of(new WordInGroup(0, List.of(WITHDRAWN))),
-					search.preparation().words().get(1).groups());
+				final WordInGroup finalGroup = search.preparation().words().get(1).groups().getFirst();
+				assertEquals(List.of(WITHDRAWN), finalGroup.outcomes());
+				assertEquals("within", finalGroup.expansions().getFirst().term());
+				assertEquals(COMPLETION_WITHDRAWN, finalGroup.expansions().getFirst().fate());
+				assertEquals(List.of(
+					new BudgetPass(POSTINGS, FulltextPostingsBudget.limit(2, 1_000_000), 700_000,
+						LIMIT_REACHED, new FirstCut(1, 0, 0, "within")),
+					new BudgetPass(POSTINGS, FulltextPostingsBudget.limit(1, 1_000_000), 700_000,
+						LIMIT_REACHED, new FirstCut(0, 0, 0, "lump"))
+				), search.preparation().budget());
+				final TermExpansion lump = search.preparation().words().getFirst().groups().getFirst().expansions()
+					.stream().filter(row -> row.term().equals("lump")).findFirst().orElseThrow();
+				assertEquals(CUT_BY_BUDGET, lump.fate());
+				final FulltextPreparationEvidence evidence = binding.preparations().getFirst();
+				final FulltextPreparationEvidence.ExpansionRow cut = evidence.searchExpansion().expansionBatches()
+					.get(new FulltextPreparationEvidence.ExpansionPosition(0, 0, 0)).rows().stream()
+					.filter(row -> row.views().getFirst().term().equals("lump")).findFirst().orElseThrow();
+				assertEquals(CUT_BY_BUDGET, cut.fate());
+				assertEquals(1_000_000, cut.views().getFirst().postings().size());
 			});
 		}
 
@@ -309,25 +326,11 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 		@Test
 		@DisplayName("Explains an empty preparation when the budget cuts the sole word")
 		void shouldReportFinalWordWithdrawnWhenBudgetCutsSoleWord() throws ReflectiveOperationException {
-			final Evita evita = FulltextPostingsBudgetIntegrationTest.this.evita;
-			evita.updateCatalog(TEST_CATALOG, session -> {
-				session.getEntitySchemaOrThrowException("product").openForWrite()
-					.withAttribute("body", String.class, a -> a.localized().nullable().searchable().analyzer("text"))
-					.updateVia(session);
-				session.upsertEntity(session.createNewEntity("product", 1)
-					.setAttribute("title", Locale.ENGLISH, "within")
-					.setAttribute("body", Locale.ENGLISH, "within"));
-			});
-			final int documents = 909_644;
+			final int documents = SOLE_WORD_DOCUMENTS;
 			assertTrue(2L * (documents - 1) <= FulltextPostingsBudget.limit(1, documents - 1));
 			assertTrue(2L * documents > FulltextPostingsBudget.limit(1, documents));
-			final GlobalEntityIndex global = global(Scope.LIVE);
-			widenScope(global, Map.of(Locale.ENGLISH, range(1, documents + 1)), documents + 1);
-			final FulltextIndex index = global.getFulltextIndex(Locale.ENGLISH);
-			final int title = index.getFieldId(FulltextFieldKey.attribute("title"));
-			final int body = index.getFieldId(FulltextFieldKey.attribute("body"));
-			loadPostings(index, new int[]{Math.min(title, body), Math.max(title, body)},
-				new String[]{"within", "within"}, range(1, documents + 1), range(1, documents + 1));
+			loadSoleWordFixture();
+			final Evita evita = FulltextPostingsBudgetIntegrationTest.this.evita;
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final QueryPlan recorded = budgetPlan(session, "with", TextMatchesOccurrenceDemand.of(TEXT_MATCHING));
 				final ScopeBinding binding =
@@ -338,9 +341,113 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 				final TextSearch search = budgetSearch(response);
 				assertEquals(MATCHES_NOTHING, search.outcome());
 				assertEquals(FINAL_WORD_WITHDRAWN, search.emptyReason());
-				assertEquals(List.of(new WordInGroup(0, List.of(WITHDRAWN))),
-					search.preparation().words().getFirst().groups());
+				final WordInGroup group = search.preparation().words().getFirst().groups().getFirst();
+				assertEquals(List.of(WITHDRAWN), group.outcomes());
+				assertEquals(COMPLETION_WITHDRAWN, group.expansions().getFirst().fate());
+				assertEquals(1, search.preparation().budget().size());
+				assertEquals(new FirstCut(0, 0, 0, "within"), search.preparation().budget().getFirst().firstCut());
 			});
+		}
+
+		/** Once the document-cost term saturates, removing a mandatory word frees its fixed setup cost. */
+		@Test
+		@DisplayName("Keeps a stem cut in the first pass after dropping the unfinished word")
+		void shouldReportFirstCutAndRepricedStem() throws ReflectiveOperationException {
+			final Evita evita = FulltextPostingsBudgetIntegrationTest.this.evita;
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.getEntitySchemaOrThrowException("product").openForWrite()
+					.withAttribute("body", String.class,
+						attr -> attr.localized().nullable().searchable().analyzer("text"))
+					.updateVia(session);
+				session.upsertEntity(session.createNewEntity("product", 1)
+					.setAttribute("title", Locale.ENGLISH, "bright lamp within")
+					.setAttribute("body", Locale.ENGLISH, "bright lamp"));
+			});
+			final int documents = 500_000;
+			final GlobalEntityIndex global = global(Scope.LIVE);
+			widenScope(global, Map.of(Locale.ENGLISH, range(1, documents + 1)), documents + 1);
+			final FulltextIndex index = global.getFulltextIndex(Locale.ENGLISH);
+			final int firstField = Math.min(index.getFieldId(FulltextFieldKey.attribute("title")),
+				index.getFieldId(FulltextFieldKey.attribute("body")));
+			final int secondField = Math.max(index.getFieldId(FulltextFieldKey.attribute("title")),
+				index.getFieldId(FulltextFieldKey.attribute("body")));
+			final TransactionalBitmap full = range(1, documents + 1);
+			final TransactionalBitmap fuzzy = range(1, 306_751);
+			loadPostings(index, new int[]{firstField, firstField, firstField, firstField, secondField, secondField,
+				secondField}, new String[]{"bright", "lamp", "lump", "within", "bright", "lamp", "lump"},
+				full, full, fuzzy, range(1, 2), full, full, fuzzy);
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final TextSearch search = budgetSearch(budgetPlan(
+					session, "the lamp bright with", TextMatchesOccurrenceDemand.of(TEXT_MATCHING)
+				).execute());
+				assertEquals(List.of(
+					new BudgetPass(POSTINGS, FulltextPostingsBudget.limit(3, documents), 2_000_000, LIMIT_REACHED,
+						new FirstCut(1, 0, 0, "lump")),
+					new BudgetPass(POSTINGS, FulltextPostingsBudget.limit(2, documents), 2_000_000, WITHIN_LIMIT, null)
+				), search.preparation().budget());
+				final List<TermExpansion> expansions =
+					search.preparation().words().get(1).groups().getFirst().expansions();
+				final TermExpansion lump = expansions.stream()
+					.filter(row -> row.term().equals("lump")).findFirst().orElseThrow();
+				assertEquals(KEPT, lump.fate());
+				assertEquals(613_500, lump.documents());
+				assertEquals(COMPLETION_WITHDRAWN,
+					search.preparation().words().getLast().groups().getFirst().expansions().getFirst().fate());
+			});
+		}
+
+		/** The two exact views of a closed sole word exceed the allowance before any inexact stem is priced. */
+		@Test
+		@DisplayName("Reports a reservation over the limit when exact work alone exceeds the allowance")
+		void shouldReportReservationOverLimitWhenExactWorkExceedsAllowance() throws ReflectiveOperationException {
+			final int documents = SOLE_WORD_DOCUMENTS;
+			assertTrue(2L * documents > FulltextPostingsBudget.limit(1, documents));
+			loadSoleWordFixture();
+			FulltextPostingsBudgetIntegrationTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+				final TextSearch search = budgetSearch(
+					budgetPlan(session, "within ", TextMatchesOccurrenceDemand.of(TEXT_MATCHING)).execute()
+				);
+				assertEquals(PREPARED, search.outcome());
+				assertEquals(List.of(new BudgetPass(POSTINGS, FulltextPostingsBudget.limit(1, documents),
+					2L * documents, RESERVATION_OVER_LIMIT, null)), search.preparation().budget());
+			});
+		}
+
+		/** The split word's batches are numbered group by group, so the cut prefix stem lies in the second group. */
+		@Test
+		@DisplayName("Locates the first cut in a later execution group of a split word")
+		void shouldReportFirstCutInLaterGroupOfSplitWord() throws ReflectiveOperationException {
+			loadProfileSplitFixture();
+			FulltextPostingsBudgetIntegrationTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+				final TextSearch search = budgetSearch(
+					budgetPlan(session, "lamp123", TextMatchesOccurrenceDemand.of(TEXT_MATCHING)).execute()
+				);
+				assertEquals(2, search.preparation().words().getFirst().parts().size());
+				final List<BudgetPass> passes = search.preparation().budget();
+				assertEquals(1, passes.size());
+				assertEquals(LIMIT_REACHED, passes.getFirst().stop());
+				assertEquals(new FirstCut(0, 1, 0, "lamp12345"), passes.getFirst().firstCut());
+			});
+		}
+
+		/** Indexes `within` in two `text` fields of one execution group, each view matching every document. */
+		private void loadSoleWordFixture() throws ReflectiveOperationException {
+			final int documents = SOLE_WORD_DOCUMENTS;
+			FulltextPostingsBudgetIntegrationTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.getEntitySchemaOrThrowException("product").openForWrite()
+					.withAttribute("body", String.class, a -> a.localized().nullable().searchable().analyzer("text"))
+					.updateVia(session);
+				session.upsertEntity(session.createNewEntity("product", 1)
+					.setAttribute("title", Locale.ENGLISH, "within")
+					.setAttribute("body", Locale.ENGLISH, "within"));
+			});
+			final GlobalEntityIndex global = global(Scope.LIVE);
+			widenScope(global, Map.of(Locale.ENGLISH, range(1, documents + 1)), documents + 1);
+			final FulltextIndex index = global.getFulltextIndex(Locale.ENGLISH);
+			final int title = index.getFieldId(FulltextFieldKey.attribute("title"));
+			final int body = index.getFieldId(FulltextFieldKey.attribute("body"));
+			loadPostings(index, new int[]{Math.min(title, body), Math.max(title, body)},
+				new String[]{"within", "within"}, range(1, documents + 1), range(1, documents + 1));
 		}
 
 		/** Loads the two-word fixture where a fuzzy neighbor and a completion together exceed the allowance. */
@@ -378,6 +485,30 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 			assertEquals(1, record.searches().size());
 			return record.searches().getFirst();
 		}
+	}
+
+	/**
+	 * Indexes `lump` in the `text` title and `lamp` with `lamp12345` in the `html-text` body over two million
+	 * documents, so the split word `lamp123` expands in two execution groups and its allowance keeps the first
+	 * group's fuzzy part but cuts the second group's prefix stem.
+	 */
+	private Map<Locale, TransactionalBitmap> loadProfileSplitFixture() throws ReflectiveOperationException {
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.upsertEntity(session.createNewEntity("product", 1)
+				.setAttribute("title", Locale.ENGLISH, "lump"));
+			session.upsertEntity(session.createNewEntity("product", 2)
+				.setAttribute("body", Locale.ENGLISH, "lamp12345"));
+		});
+		final GlobalEntityIndex global = global(Scope.LIVE);
+		final Map<Locale, TransactionalBitmap> byLocale =
+			widenScope(global, Map.of(Locale.ENGLISH, range(1, 2_000_001)), 2_000_001);
+		final FulltextIndex index = global.getFulltextIndex(Locale.ENGLISH);
+		final int title = index.getFieldId(FulltextFieldKey.attribute("title"));
+		final int body = index.getFieldId(FulltextFieldKey.attribute("body"));
+		assertTrue(title < body);
+		loadPostings(index, new int[]{title, body, body}, new String[]{"lump", "lamp", "lamp12345"},
+			range(1, 1_200_001), range(800_001, 2_000_001), range(800_001, 2_000_001));
+		return byLocale;
 	}
 
 	/** Uses the census runner's real schema grouping, including its generation checks. */

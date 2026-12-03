@@ -27,6 +27,8 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyR
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SkipReason;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
+import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 import io.evitadb.utils.Assert;
 
@@ -40,6 +42,10 @@ import java.util.Map;
 /**
  * Facts about one fulltext preparation, shared by every caller of its memoized formula. The planning thread
  * creates and fills this value once. Published bindings borrow it for read-only access.
+ *
+ * A preparation planned for the text-matching output also carries its `SearchExpansion`: the untruncated expansion
+ * rows, the logical place of each field view and every budget pass. The expansion and budget evidence objects it
+ * holds are mutable while the preparation runs and are only read once `fill` has published them.
  */
 @NotThreadSafe
 public final class FulltextPreparationEvidence {
@@ -58,6 +64,12 @@ public final class FulltextPreparationEvidence {
 	@Nonnull private List<QueryWord> words = List.of();
 	/** Original word positions in compacted formula order. */
 	@Nonnull private List<Integer> originalWordByCompactedIndex = List.of();
+
+	/**
+	 * Expansions and passes of this preparation, null when the preparation recorded no expansion detail or its
+	 * evidence could not be reconciled.
+	 */
+	@Nullable private SearchExpansion searchExpansion;
 
 	/** Creates an unfilled value for a memo key. */
 	public FulltextPreparationEvidence() {
@@ -129,6 +141,37 @@ public final class FulltextPreparationEvidence {
 		this.words = List.copyOf(words);
 		this.originalWordByCompactedIndex = List.copyOf(originalWordByCompactedIndex);
 		this.filled = true;
+	}
+
+	/**
+	 * Freezes the preparation facts and the optional expansion detail.
+	 * @param emptyReason reason for an empty formula, or null for a prepared search
+	 * @param groups execution groups in group order
+	 * @param places places in group and field order
+	 * @param words words in original split order
+	 * @param originalWordByCompactedIndex original word position for each retained formula word
+	 * @param searchExpansion expansions and budget passes, or null if unavailable
+	 */
+	void fill(
+		@Nullable EmptyReason emptyReason,
+		@Nonnull List<SearchGroup> groups,
+		@Nonnull List<PreparationPlace> places,
+		@Nonnull List<QueryWord> words,
+		@Nonnull List<Integer> originalWordByCompactedIndex,
+		@Nullable SearchExpansion searchExpansion
+	) {
+		fill(emptyReason, groups, places, words, originalWordByCompactedIndex);
+		this.searchExpansion = searchExpansion;
+	}
+
+	/**
+	 * Returns the expansion facts together with their place and budget metadata.
+	 * @return expansion detail, or null when unavailable
+	 */
+	@Nullable
+	SearchExpansion searchExpansion() {
+		assertFilled();
+		return this.searchExpansion;
 	}
 
 	/**
@@ -209,4 +252,45 @@ public final class FulltextPreparationEvidence {
 	 */
 	public record PreparationPlace(int group, @Nonnull Place place, @Nullable SkipReason skipped) {
 	}
+
+	/**
+	 * One expansion's coordinates in the original shared split.
+	 * @param word original word id
+	 * @param group execution group id
+	 * @param part zero for the original or k for the kth part
+	 */
+	record ExpansionPosition(int word, int group, int part) { }
+
+	/**
+	 * One stem and its original field views, preserving even the postings that the budget cut.
+	 * @param views original field views of the stem
+	 * @param fate furthest stage reached by any of the views
+	 */
+	record ExpansionRow(@Nonnull List<ExpandedTerm> views, @Nonnull TermFate fate) { }
+
+	/**
+	 * Untruncated expansion data of one original word or part in one group.
+	 * @param rows final outcome of each stem selected by an expansion leg
+	 * @param counts expansion evidence with per-leg counts and selected reaches
+	 */
+	record ExpansionBatch(@Nonnull List<ExpansionRow> rows, @Nonnull FulltextExpansionEvidence counts) { }
+
+	/**
+	 * One run of the postings budget and the word positions it received.
+	 * @param evidence decisions in the pass's input order
+	 * @param originalPositions original word id for each compacted word passed to retention
+	 */
+	record BudgetRun(@Nonnull FulltextBudgetEvidence evidence, @Nonnull List<Integer> originalPositions) { }
+
+	/**
+	 * Expansion data shared by occurrences that use the same memoized formula.
+	 * @param expansionBatches capped batches keyed by original word, group and part
+	 * @param placeIdentities logical place of each own field view
+	 * @param budgetRuns passes that ran, in order
+	 */
+	record SearchExpansion(
+		@Nonnull Map<ExpansionPosition, ExpansionBatch> expansionBatches,
+		@Nonnull Map<Integer, Place> placeIdentities,
+		@Nonnull List<BudgetRun> budgetRuns
+	) { }
 }
