@@ -34,6 +34,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.annotation.Nonnull;
 import java.io.IOException;
@@ -685,6 +687,72 @@ class ConflictRingBufferTest {
 			// then the event counts the key in the last slot and the key in the first slot
 			assertEquals(1, events.size());
 			assertEquals(2, events.get(0).getInt("itemsPresent"));
+		}
+
+		/**
+		 * Checks availability immediately after an eviction for replacements on either side of the visibility limit.
+		 * The replacement takes the evicted key's slot: in the first row it lies beyond the limit, so a count that read
+		 * the key the slot held before would report two, and in the second row it is visible and must be counted.
+		 *
+		 * @param effectiveLastVersion the last visible catalog version when the replacement is offered
+		 * @param expectedAvailable the number of retained keys visible after eviction
+		 * @throws IOException if the statistics recording cannot be read
+		 */
+		@ParameterizedTest
+		@CsvSource({"12, 1", "13, 2"})
+		@DisplayName("reports the retained keys visible immediately after an eviction")
+		void shouldReportAvailabilityImmediatelyAfterEviction(long effectiveLastVersion, int expectedAvailable)
+			throws IOException {
+			// given a full two-slot buffer holding versions 11 and 12
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				STATISTICS_CATALOG_NAME, START_VERSION, effectiveLastVersion, 2
+			);
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+
+			// when version 13 replaces version 11 and the buffer emits its statistics
+			buffer.offer(key(13L, 0, 130));
+			final List<RecordedEvent> events = recordStatistics(buffer::emitObservabilityEvents);
+
+			// then versions 12 and 13 are present and those up to the effective-last version are available
+			assertEquals(1, events.size());
+			final RecordedEvent statistics = events.get(0);
+			assertAll(
+				() -> assertEquals(2, statistics.getInt("itemsPresent"), "items present"),
+				() -> assertEquals(expectedAvailable, statistics.getInt("itemsAvailable"), "items available")
+			);
+		}
+
+		/**
+		 * Checks availability immediately after offers that evict nothing, for keys on either side of the visibility
+		 * limit - no eviction, visibility change or trim follows to refresh the count.
+		 *
+		 * @param effectiveLastVersion the last visible catalog version when the keys are offered
+		 * @param expectedAvailable the number of offered keys visible at that version
+		 * @throws IOException if the statistics recording cannot be read
+		 */
+		@ParameterizedTest
+		@CsvSource({"10, 0", "11, 1", "13, 2"})
+		@DisplayName("reports the keys visible immediately after offers that evict nothing")
+		void shouldReportAvailabilityImmediatelyAfterNonEvictingOffer(long effectiveLastVersion, int expectedAvailable)
+			throws IOException {
+			// given a three-slot buffer
+			final ConflictRingBuffer buffer = new ConflictRingBuffer(
+				STATISTICS_CATALOG_NAME, START_VERSION, effectiveLastVersion, 3
+			);
+
+			// when versions 11 and 12 are offered, leaving a slot free, and the buffer emits its statistics
+			buffer.offer(key(11L, 0, 110));
+			buffer.offer(key(12L, 0, 120));
+			final List<RecordedEvent> events = recordStatistics(buffer::emitObservabilityEvents);
+
+			// then both keys are present and those up to the effective-last version are available
+			assertEquals(1, events.size());
+			final RecordedEvent statistics = events.get(0);
+			assertAll(
+				() -> assertEquals(2, statistics.getInt("itemsPresent"), "items present"),
+				() -> assertEquals(expectedAvailable, statistics.getInt("itemsAvailable"), "items available")
+			);
 		}
 
 		@Test
