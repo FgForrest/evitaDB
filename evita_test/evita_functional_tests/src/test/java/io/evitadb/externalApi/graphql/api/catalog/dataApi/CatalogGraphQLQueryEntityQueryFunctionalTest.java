@@ -107,6 +107,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
@@ -10978,11 +10979,12 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 
 	@Test
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should return formula plan in query telemetry")
+	@DisplayName("Should return formula plan in query telemetry when requested by the parts argument")
 	void shouldReturnQueryTelemetryWithFormulaPlan(GraphQLTester tester) {
-		// this API has no field argument for the level - selecting `plan` *is* the opt-in, resolved from the
-		// selection set by `QueryTelemetryResolver`. The plan is flattened exactly as the steps are, and for the
-		// same reason, so it too carries `level` and `childrenCount` in place of a recursive `children` field
+		// the plan is asked for through the `requirements` argument, which is typed from the `QUERY_TELEMETRY`
+		// constraint domain and resolves to `queryTelemetry(plan())` - the same constraint the other APIs send. The
+		// plan is flattened exactly as the steps are, so it too carries `level` and `childrenCount` in place of a
+		// recursive `children` field
 		tester.test(TEST_CATALOG)
 			// two constraints so the formula is a conjunction rather than a single node - an unfiltered query
 			// produces a one-node plan, which cannot show that the flattening carries structure at all
@@ -11000,7 +11002,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 							}
 						}
 						extraResults {
-							queryTelemetry {
+							queryTelemetry(requirements: { plan: true }) {
 								level
 								operation
 								plan {
@@ -11034,12 +11036,94 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 			.body(planPath(0, 1, FormulaPlanNodeDescriptor.LEVEL), equalTo(2));
 	}
 
+	@ParameterizedTest(name = "queryTelemetry{0}")
+	@ValueSource(strings = {"", "(requirements: {})", "(requirements: { plan: false })"})
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should not compute formula plan when not requested by the parts argument")
+	void shouldNotReturnFormulaPlanWhenNotRequested(String arguments, GraphQLTester tester) {
+		// selecting `plan` is not a request for it - the argument is, exactly as in every other API. Without it,
+		// with no parts, or with the part switched off, the query resolves to a bare `queryTelemetry()` and the
+		// engine never renders a plan, so every step reports `null` rather than an empty list
+		tester.test(TEST_CATALOG)
+			.document(
+				"""
+					{
+						queryProduct(
+							filterBy: {
+								entityPrimaryKeyInSet: [1, 2, 3, 4, 5, 6]
+								entityPrimaryKeyGreaterThan: 2
+							}
+						) {
+							recordPage(size: 5) {
+								data {
+									primaryKey
+								}
+							}
+							extraResults {
+								queryTelemetry%s {
+									level
+									operation
+									plan {
+										level
+										description
+									}
+								}
+							}
+						}
+					}
+					""",
+				arguments
+			)
+			.executeAndExpectOkAndThen()
+			.body(telemetryPath(), hasSize(greaterThan(1)))
+			.body(telemetryPath(0, QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
+			.body(telemetryPath() + "." + QueryTelemetryNodeDescriptor.PLAN.name(), everyItem(nullValue()));
+	}
+
 	@Test
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
-	@DisplayName("Should omit formula plan from query telemetry when not selected")
-	void shouldOmitFormulaPlanWhenNotSelected(GraphQLTester tester) {
-		// the zero-cost guarantee stated on the wire: not selecting `plan` must resolve to the timings level, so
-		// the engine never builds a plan at all. The GraphQL half of what `QueryTelemetryResolverTest` unit-pins
+	@DisplayName("Should accept several query telemetry fields requesting the same parts")
+	void shouldAcceptMultipleQueryTelemetryFieldsWithSameParts(GraphQLTester tester) {
+		// the same extra-result field may be selected more than once - under aliases or through fragments - and
+		// occurrences asking for the same parts resolve to one constraint, so both receive the same profile
+		tester.test(TEST_CATALOG)
+			.document("""
+				{
+					queryProduct {
+						recordPage(size: 5) {
+							data {
+								primaryKey
+							}
+						}
+						extraResults {
+							queryTelemetry(requirements: { plan: true }) {
+								operation
+							}
+							otherTelemetry: queryTelemetry(requirements: { plan: true }) {
+								operation
+								plan {
+									level
+								}
+							}
+						}
+					}
+				}
+				""")
+			.executeAndExpectOkAndThen()
+			.body(telemetryPath(0, QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
+			.body(
+				resultPath(PRODUCT_QUERY_PATH, ResponseDescriptor.EXTRA_RESULTS, "otherTelemetry") + "[0]." +
+					QueryTelemetryNodeDescriptor.PLAN.name(),
+				hasSize(greaterThan(0))
+			);
+	}
+
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@DisplayName("Should return error for several query telemetry fields requesting different parts")
+	void shouldReturnErrorForMultipleQueryTelemetryFieldsWithDifferentParts(GraphQLTester tester) {
+		// a query carries a single `queryTelemetry` constraint, so occurrences with different arguments cannot all
+		// be honoured - the same rule the other parametrized extra results (e.g. the price histogram) apply
 		tester.test(TEST_CATALOG)
 			.document("""
 				{
@@ -11051,18 +11135,19 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 						}
 						extraResults {
 							queryTelemetry {
-								level
+								operation
+							}
+							otherTelemetry: queryTelemetry(requirements: { plan: true }) {
 								operation
 							}
 						}
 					}
 				}
 				""")
-			.executeAndExpectOkAndThen()
-			.body(telemetryPath(), hasSize(greaterThan(0)))
-			// the field was not selected, so it cannot appear in the response either way - what this pins is that
-			// the query still succeeds and the profile still arrives, i.e. the plan is genuinely optional
-			.body(telemetryPath(0, QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()));
+			.executeAndThen()
+			.statusCode(200)
+			.body(ERRORS_PATH, hasSize(greaterThan(0)))
+			.body(ERRORS_PATH + "[0].message", containsString("multiple different"));
 	}
 
 	/**
