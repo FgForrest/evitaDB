@@ -127,6 +127,7 @@ public abstract class ExternalApiExceptionHandler extends SimpleDecoratingHttpSe
 		// Client disconnected, or a worker was interrupted because the request was cancelled for a reason other
 		// than a timeout — no point formatting an error, return minimal response
 		if (cancellationCause != null || exception instanceof ClosedStreamException) {
+			ctx.setAttr(HttpMetricDecorator.CLIENT_DISCONNECT_RESPONSE, true);
             return HttpResponse.of(HttpStatus.REQUEST_TIMEOUT);
         }
 
