@@ -23,11 +23,14 @@
 
 package io.evitadb.api.configuration;
 
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.Assert;
 import lombok.ToString;
 
 import javax.annotation.Nonnull;
 import java.util.concurrent.Flow;
+
+import static io.evitadb.api.configuration.EvitaConfiguration.MIN_RING_BUFFER_CAPACITY;
 
 /**
  * Change Data Capture (CDC) options define how the server should capture and publish changes to the database.
@@ -37,9 +40,9 @@ import java.util.concurrent.Flow;
  * @param enabled                Whether CDC is enabled. If true, the server captures all changes to the database
  *                               and makes them available for subscription. If false, CDC is disabled and no changes
  *                               are captured or published.
- * @param recentEventsCacheLimit The maximum number of recent change events to keep in memory. This buffer
- *                               allows subscribers to catch up with recent changes even if they temporarily
- *                               disconnect. Once the buffer is full, older events are discarded.
+ * @param recentEventsCacheLimit The maximum number of recent change events to keep in memory, at least 2.
+ *                               This buffer allows subscribers to catch up with recent changes even if they
+ *                               temporarily disconnect. Once the buffer is full, older events are discarded.
  * @param subscriberBufferSize   The buffer size for each subscriber. This controls how many events can be
  *                               queued for a subscriber before it must process them. If a subscriber cannot
  *                               keep up with the rate of changes, it may miss events once its buffer is full.
@@ -56,9 +59,19 @@ public record ChangeDataCaptureOptions(
 
 	/**
 	 * Validates the options shared by catalog-level and system-level CDC publishers.
+	 *
+	 * @param enabled whether CDC is enabled
+	 * @param recentEventsCacheLimit capacity of the recent events cache, at least 2
+	 * @param subscriberBufferSize positive capacity of the buffer for each subscriber
+	 * @throws EvitaInvalidUsageException if either capacity is below its minimum
 	 */
 	public ChangeDataCaptureOptions {
 		Assert.isTrue(subscriberBufferSize > 0, "CDC subscriber buffer size must be greater than zero.");
+		Assert.isTrue(
+			recentEventsCacheLimit >= MIN_RING_BUFFER_CAPACITY,
+			() -> "recentEventsCacheLimit must be at least " + MIN_RING_BUFFER_CAPACITY +
+				", got " + recentEventsCacheLimit + "."
+		);
 	}
 
 	/**
@@ -107,6 +120,12 @@ public record ChangeDataCaptureOptions(
 			return this;
 		}
 
+		/**
+		 * Sets the capacity of the recent events cache.
+		 *
+		 * @param recentEventsCacheLimit maximum number of recent events to retain, at least 2
+		 * @return this builder
+		 */
 		@Nonnull
 		public ChangeDataCaptureOptions.Builder recentEventsCacheLimit(int recentEventsCacheLimit) {
 			this.recentEventsCacheLimit = recentEventsCacheLimit;

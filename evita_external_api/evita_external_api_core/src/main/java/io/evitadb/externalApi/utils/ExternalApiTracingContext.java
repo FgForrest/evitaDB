@@ -133,10 +133,19 @@ public interface ExternalApiTracingContext<C> {
 	}
 
 	/**
-	 * Method allows to propagate header name settings to the tracing context.
-	 * @param headerOptions header options to be used for tracing
+	 * Creates a tracing context for the supplied header options without changing this context.
+	 *
+	 * Implementations registered with {@link java.util.ServiceLoader} are discovered once, while header names belong
+	 * to an API configuration and one JVM may run several configurations side by side. A context derived per
+	 * configuration keeps one configuration's header names from reaching another's requests, and stays unchanged for
+	 * the request threads that read it. A stateless implementation that ignores headers may return itself.
+	 *
+	 * @param headerOptions header options to use for tracing
+	 * @return the context for the supplied header options
+	 * @throws IllegalArgumentException if a configured header name is invalid for this protocol
 	 */
-	void configureHeaders(@Nonnull HeaderOptions headerOptions);
+	@Nonnull
+	ExternalApiTracingContext<C> withHeaders(@Nonnull HeaderOptions headerOptions);
 
 	/**
 	 * Executes the given lambda within the tracing block. It requires the client ID to be provided by the client and his

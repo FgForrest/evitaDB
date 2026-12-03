@@ -25,6 +25,7 @@ package io.evitadb.core.buffer;
 
 
 import io.evitadb.core.metric.event.system.RingBufferStatisticsEvent;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.ArrayUtils.InsertionPosition;
 import io.evitadb.utils.Assert;
@@ -45,18 +46,25 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.ToIntBiFunction;
 
+import static io.evitadb.api.configuration.EvitaConfiguration.MIN_RING_BUFFER_CAPACITY;
 import static java.util.Optional.empty;
 import static java.util.Optional.ofNullable;
 
 /**
  * A generic ring buffer implementation for storing and retrieving ordered data elements.
  * This buffer maintains a fixed-size circular array, automatically discarding the oldest
- * entries when the buffer becomes full.
+ * entries when the buffer becomes full. The capacity must be at least 2 because eviction
+ * reads the next slot as the new oldest element.
  *
  * The buffer tracks the effective start and end boundaries of the data it contains,
  * allowing clients to query for data starting from a specific watermark position.
  * When the buffer is full and new items are added, the oldest items are removed, and the
  * effective start boundary is updated accordingly.
+ *
+ * The effective start is the lower bound of the buffer's coverage, which is not always the boundary of its oldest
+ * entry: {@link #clearAllUntil(Comparable)} advances it to the requested boundary even when the oldest retained entry
+ * lies later, and {@link #clearAll()} can leave it exclusive, at the newest entry it discarded. A read from a
+ * watermark the buffer does not cover fails with {@link OutsideScopeException}.
  *
  * This implementation uses a {@link ReentrantLock} to ensure thread safety for reading operations.
  * However, writing operations must always be performed from the same thread to maintain consistency.
@@ -102,10 +110,15 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	private boolean wrappedAround;
 
 	/**
-	 * The boundary value of the oldest data element in the buffer.
-	 * This is used to determine if a requested position is within the buffer's scope.
+	 * The lower boundary of the buffer's coverage, which can precede the oldest retained entry after a trim.
+	 * The boundary is exclusive when a full clear discarded the entry at that position.
 	 */
 	@Getter private BOUNDARY effectiveStart;
+
+	/**
+	 * Whether the effective start itself was discarded by a full clear.
+	 */
+	private boolean effectiveStartExclusive;
 
 	/**
 	 * The latest boundary value that defines the upper limit of data visibility.
@@ -158,13 +171,15 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	/**
 	 * Constructs a new ring buffer with the specified initial state and size.
 	 *
+	 * @param catalogName the catalog name for metrics, or `null` for a system-wide buffer
 	 * @param effectiveStart the boundary value of the oldest data element that will be stored in the buffer
 	 * @param effectiveEnd the latest boundary value defining the upper limit of data visibility
-	 * @param bufferSize the size of the ring buffer (maximum number of data elements that can be stored)
+	 * @param bufferSize the maximum number of data elements that can be stored, at least 2
 	 * @param type the class of the data elements to create a properly typed array
 	 * @param boundaryExtractor function to extract boundary values from data elements
 	 * @param boundaryWatermarkComparator comparator to compare boundary values with watermarks
 	 * @param dataWatermarkComparator comparator to compare data elements with watermarks
+	 * @throws GenericEvitaInternalError if the capacity is below the minimum
 	 */
 	protected RingBuffer(
 		@Nullable final String catalogName,
@@ -180,8 +195,9 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 		this.effectiveStart = effectiveStart;
 		this.effectiveEnd = effectiveEnd;
 		Assert.isPremiseValid(
-			bufferSize > 0,
-			"Ring buffer size must be positive number!"
+			bufferSize >= MIN_RING_BUFFER_CAPACITY,
+			"Ring buffer capacity must be at least " + MIN_RING_BUFFER_CAPACITY +
+				" because eviction reads the next slot as the new oldest element."
 		);
 		//noinspection unchecked
 		this.workspace = (DATA[]) Array.newInstance(type, bufferSize);
@@ -233,6 +249,7 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 				final int newStartIndex = (this.startIndex + 1) % this.workspace.length;
 				final DATA startData = Objects.requireNonNull(this.workspace[newStartIndex]);
 				this.effectiveStart = this.boundaryExtractor.apply(startData);
+				this.effectiveStartExclusive = false;
 				this.startIndex = newStartIndex;
 				// update cached gauges
 				recomputeGaugesLocked();
@@ -266,7 +283,7 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 		this.lock.lock();
 		try {
 			// throw exception if the watermark is outside the covered scope
-			if (this.boundaryWatermarkComparator.applyAsInt(this.effectiveStart, watermark) > 0) {
+			if (isOutsideScope(watermark)) {
 				throw new OutsideScopeException(this.effectiveStart);
 			}
 			if (this.startIndex >= this.endIndex && this.wrappedAround) {
@@ -317,7 +334,7 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 		try {
 			// throw exception if the watermark is outside the covered scope
 			final OutsideScopeException exceptionToThrow;
-			if (this.boundaryWatermarkComparator.applyAsInt(this.effectiveStart, watermark) > 0) {
+			if (isOutsideScope(watermark)) {
 				exceptionToThrow = new OutsideScopeException(this.effectiveStart);
 			} else {
 				exceptionToThrow = null;
@@ -354,14 +371,26 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	}
 
 	/**
+	 * Checks whether a watermark precedes the buffer's coverage. The caller must hold the buffer lock.
+	 *
+	 * @param watermark the boundary from which the reader wants to start
+	 * @return whether the watermark is outside the scope of the buffer
+	 */
+	private boolean isOutsideScope(@Nonnull BOUNDARY watermark) {
+		final int comparison = this.boundaryWatermarkComparator.applyAsInt(this.effectiveStart, watermark);
+		return comparison > 0 || (comparison == 0 && this.effectiveStartExclusive);
+	}
+
+	/**
 	 * Clears all entries in the ring buffer up to (but not including) the specified boundary value.
 	 * Entries with boundary values less than the specified boundary are set to null, and the
 	 * starting index of the buffer is updated accordingly. If the buffer is wrapped around, it clears
 	 * entries in two segments: first clearing from the start index to the end of the array, then
 	 * clearing from the beginning of the array to the end index.
 	 *
-	 * The effective start only ever advances: a boundary below the current effective start clears nothing and leaves
-	 * the start where it is, even when the buffer is empty.
+	 * Advances the effective start to the greater of its current value and the requested boundary, even if the
+	 * first retained entry has a later boundary or no entries remain. Only a greater boundary makes the start
+	 * inclusive again: a boundary equal to an exclusive start left by {@link #clearAll()} keeps it exclusive.
 	 *
 	 * This method acquires a lock to ensure thread safety during the operation.
 	 *
@@ -370,22 +399,18 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	public void clearAllUntil(@Nonnull BOUNDARY boundary) {
 		this.lock.lock();
 		try {
-			boolean finished = false;
 			if (this.startIndex >= this.endIndex && this.wrappedAround) {
-				finished = clearSegmentUntil(this.startIndex, this.workspace.length, boundary);
-				if (!finished) {
+				if (!clearSegmentUntil(this.startIndex, this.workspace.length, boundary)) {
 					// we've cleared the entire tail, now we need to clear the head
 					this.startIndex = 0;
-					finished = clearSegmentUntil(0, this.endIndex, boundary);
+					clearSegmentUntil(0, this.endIndex, boundary);
 					this.wrappedAround = false;
 				}
 			} else if (this.startIndex < this.endIndex) {
-				finished = clearSegmentUntil(this.startIndex, this.endIndex, boundary);
+				clearSegmentUntil(this.startIndex, this.endIndex, boundary);
 				this.wrappedAround = false;
 			}
-			if (finished) {
-				this.effectiveStart = this.boundaryExtractor.apply(Objects.requireNonNull(this.workspace[this.startIndex]));
-			} else if (boundary.compareTo(this.effectiveStart) > 0) {
+			if (boundary.compareTo(this.effectiveStart) > 0) {
 				// INVARIANT - the effective start never moves back. Everything between a lower boundary and the
 				// current start has already been cleared, so lowering it would claim coverage of a range the buffer
 				// holds nothing for, and a scan from inside that range would report it as empty instead of throwing
@@ -393,6 +418,7 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 				// lowest version a racy census reports, which can drop below an earlier release - and the conflict
 				// check then skipped its write-ahead log fallback and missed a real conflict.
 				this.effectiveStart = boundary;
+				this.effectiveStartExclusive = false;
 			}
 			// indices and boundaries changed -> recompute gauges
 			recomputeGaugesLocked();
@@ -409,6 +435,10 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	 * index (the newest entries).
 	 *
 	 * Note: This method doesn't physically clear the buffer, it only adjusts the start and end indexes.
+	 *
+	 * When a full clear left an exclusive effective start at or after the boundary, that start belonged to the
+	 * removed suffix: the effective start becomes the boundary itself, inclusive, so the retried entries are served
+	 * from the buffer again while everything discarded below the boundary stays outside its scope.
 	 *
 	 * This method acquires a lock to ensure thread safety during the operation.
 	 *
@@ -433,6 +463,13 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 				// Buffer hasn't wrapped around, clear in a single segment
 				this.endIndex = findFirstEntryAtOrAfter(this.startIndex, this.endIndex, boundary);
 				this.wrappedAround = false;
+			}
+			if (this.effectiveStartExclusive && boundary.compareTo(this.effectiveStart) <= 0) {
+				// the entry a full clear discarded at the exclusive start belongs to the rolled back suffix, so its
+				// position is offered again when the rolled back work is retried; everything discarded below the
+				// rollback boundary stays outside the scope
+				this.effectiveStart = boundary;
+				this.effectiveStartExclusive = false;
 			}
 			// update cached gauges (even if nothing was cleared, indices may have been adjusted)
 			recomputeGaugesLocked();
@@ -508,16 +545,22 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	}
 
 	/**
-	 * Resets the ring buffer by clearing all elements. This method
-	 * sets all positions in the workspace array to null, and
-	 * resets the startIndex and endIndex to zero. The wrappedAround
-	 * flag is also set to false, indicating the buffer is now empty
-	 * and has not wrapped around since being cleared.
+	 * Clears all entries and resets the buffer indices. If the newest discarded entry reaches or exceeds
+	 * the previous effective start, its boundary becomes the new exclusive start. Reads at or below that
+	 * boundary must fall back to another source, even after new entries are offered.
 	 */
 	public void clearAll() {
 		this.lock.lock();
 		try {
-			// clear the workspace
+			if (this.itemsPresentTotal > 0) {
+				// A suffix trim can leave data only at the end of the array.
+				final int newestIndex = this.endIndex == 0 ? this.workspace.length - 1 : this.endIndex - 1;
+				final BOUNDARY newestBoundary = this.boundaryExtractor.apply(this.workspace[newestIndex]);
+				if (newestBoundary.compareTo(this.effectiveStart) >= 0) {
+					this.effectiveStart = newestBoundary;
+					this.effectiveStartExclusive = true;
+				}
+			}
 			Arrays.fill(this.workspace, null);
 			this.startIndex = 0;
 			this.endIndex = 0;
@@ -577,33 +620,29 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	 * Iterates over data elements from a specific range in the buffer and applies the consumer to each of them.
 	 * Only data elements with boundaries less than or equal to the effective end boundary are processed.
 	 * The iteration stops if any of the following conditions are met:
-	 * <ul>
-	 *   <li>A data element with a boundary greater than the effective end boundary is encountered</li>
-	 *   <li>The end of the specified range is reached</li>
-	 *   <li>The end of the workspace array is reached</li>
-	 * </ul>
+	 *
+	 * - A data element with a boundary greater than the effective end boundary is encountered
+	 * - An empty slot is encountered
+	 * - The end of the specified range is reached
+	 *
+	 * The range is tested before every read, so an empty range reads nothing. Slots outside the range may still hold
+	 * elements {@link #clearAllAfter(Comparable)} removed only by moving the end index - the emptied head of a wrapped
+	 * buffer is such an empty range - and reporting one would present a rolled-back element as present.
 	 *
 	 * @param from the starting index in the buffer (inclusive)
-	 * @param to the ending index in the buffer (exclusive)
+	 * @param to the ending index in the buffer (exclusive), never greater than the workspace length
 	 * @param dataConsumer the consumer that will process each data element, must not be null
 	 */
 	private void forEach(int from, int to, @Nonnull Consumer<DATA> dataConsumer) {
-		boolean continueIteration = true;
-		int index = from;
-		DATA currentData;
 		int scannedNow = 0;
-		while (continueIteration) {
-			currentData = this.workspace[index++];
-			final boolean withinEffectiveEnd = this.boundaryExtractor.apply(currentData).compareTo(this.effectiveEnd) <= 0;
-			if (currentData != null && withinEffectiveEnd) {
-				dataConsumer.accept(currentData);
-				scannedNow++;
+		for (int index = from; index < to; index++) {
+			final DATA currentData = this.workspace[index];
+			// stop at an empty slot or at the first data element beyond the effective end boundary
+			if (currentData == null || this.boundaryExtractor.apply(currentData).compareTo(this.effectiveEnd) > 0) {
+				break;
 			}
-			// stop if we reach `to` index or if the data element boundary exceeds the effective end boundary
-			continueIteration = index < to &&
-				currentData != null &&
-				withinEffectiveEnd &&
-				index < this.workspace.length;
+			dataConsumer.accept(currentData);
+			scannedNow++;
 		}
 		// update scanned counter
 		this.itemsScanned += scannedNow;
@@ -668,18 +707,21 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	 * Computes the number of items present in a locked state, considering
 	 * the indices and whether the buffer has wrapped around.
 	 *
-	 * @return the total number of items present. Returns 0 if none are present,
-	 *         the difference between endIndex and startIndex if not wrapped around,
-	 *         the length of the workspace if fully wrapped, or the sum of indices
-	 *         considering the wrap-around logic.
+	 * The segments are told apart the same way the read paths tell them apart: a start index below the end index
+	 * means a single segment, even when the buffer has wrapped around - a full buffer whose newest element sits in
+	 * the last slot of the array starts at index 0 and ends at the array end with the wrap-around flag still set.
+	 *
+	 * @return the total number of items present: the difference between endIndex and startIndex when the data occupy
+	 *         a single segment, the length of the workspace when a wrapped buffer is full, the sum of both segments
+	 *         when the data wrap around the array end, and 0 when the buffer is empty
 	 */
 	private int computeItemsPresentLocked() {
-		if (!this.wrappedAround) {
-			return Math.max(0, this.endIndex - this.startIndex);
-		} else if (this.endIndex == this.startIndex) {
-			return this.workspace.length;
-		} else {
+		if (this.startIndex < this.endIndex) {
+			return this.endIndex - this.startIndex;
+		} else if (this.wrappedAround) {
 			return (this.workspace.length - this.startIndex) + this.endIndex;
+		} else {
+			return 0;
 		}
 	}
 
@@ -703,10 +745,10 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 	/**
 	 * Exception thrown when a requested operation operates outside the scope of the ring buffer.
 	 *
-	 * This exception is thrown by the {@link #copyTo(Comparable, Queue)} method when the requested
-	 * watermark refers to data that is no longer in the buffer (it has been discarded due to
-	 * buffer overflow). Clients should handle this exception by requesting data from a different
-	 * source, such as persistent storage or a write-ahead log.
+	 * This exception is thrown by {@link #copyTo(Comparable, Queue)} and {@link #forEachSince(Comparable, Consumer)}
+	 * when the requested watermark precedes the buffer's coverage - it lies before the effective start, or at an
+	 * exclusive one - so the data from the watermark on may not all be in the buffer. Clients should handle this
+	 * exception by requesting data from a different source, such as persistent storage or a write-ahead log.
 	 */
 	public static class OutsideScopeException extends Exception {
 		/**
@@ -714,7 +756,8 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 		 */
 		@Serial private static final long serialVersionUID = -7914519281407020017L;
 		/**
-		 * The effective start boundary of the buffer when the exception was thrown.
+		 * The effective start boundary of the buffer when the exception was thrown. It is exclusive when a full clear
+		 * discarded the entry at it, which the exception does not record.
 		 */
 		private final Serializable effectiveStart;
 
@@ -723,7 +766,9 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 		}
 
 		/**
-		 * Retrieves the effective start boundary of the buffer when the exception was thrown.
+		 * Retrieves the effective start boundary of the buffer when the exception was thrown. The buffer covers the
+		 * data after this boundary, and the data at it unless {@link #clearAll()} discarded the entry there - the
+		 * exception does not say which.
 		 *
 		 * @param <BOUNDARY> the type of the boundary, which extends {@link Comparable}.
 		 * @return the effective start boundary, cast to the specified type.

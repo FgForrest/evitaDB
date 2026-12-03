@@ -76,14 +76,24 @@ public class ModifyAttributeSchemaTypeMutation
 	@Nonnull @Getter private final Class<? extends Serializable> type;
 	@Getter private final int indexedDecimalPlaces;
 
+	/**
+	 * Creates a mutation that changes an attribute's type and indexed decimal places.
+	 *
+	 * @param name the attribute name
+	 * @param type the requested attribute type
+	 * @param indexedDecimalPlaces the number of decimal places to index
+	 * @throws InvalidSchemaMutationException when the requested type is unsupported
+	 */
 	public ModifyAttributeSchemaTypeMutation(
 		@Nonnull String name,
 		@Nonnull Class<? extends Serializable> type,
 		int indexedDecimalPlaces
 	) {
 		super(name);
-		if (!EvitaDataTypes.isSupportedTypeOrItsArray(type)) {
-			throw new InvalidSchemaMutationException("The type `" + type + "` is not allowed in attributes!");
+		if (!EvitaDataTypes.isSupportedAttributeType(type)) {
+			throw new InvalidSchemaMutationException(
+				"For attribute `" + name + "`, `" + type.getSimpleName() + "` is not a supported attribute type!"
+			);
 		}
 		this.type = type;
 		this.indexedDecimalPlaces = indexedDecimalPlaces;

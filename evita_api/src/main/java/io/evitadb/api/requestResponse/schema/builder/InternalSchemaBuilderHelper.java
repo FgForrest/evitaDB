@@ -35,7 +35,7 @@ import io.evitadb.api.requestResponse.schema.NamedSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
-import io.evitadb.api.requestResponse.schema.builder.InternalEntitySchemaBuilder.AttributeNamingConventionConflict;
+import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaValidator;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.AssociatedDataSchemaMutation;
@@ -65,6 +65,7 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.SetReferenceSche
 import io.evitadb.dataType.Scope;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.NamingConvention;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -415,75 +416,78 @@ public interface InternalSchemaBuilderHelper {
 	}
 
 	/**
-	 * Method checks that the attribute schema has all its possible variants for all {@link io.evitadb.utils.NamingConvention}
-	 * unique among all other attribute schemas on the same level of the parent schema.
+	 * Compares each candidate's variants with those of the new schema in the same naming convention. Every schema
+	 * the stream yields is compared, so the caller leaves out the schema the new one replaces, if any - otherwise a
+	 * schema keeping its own name would conflict with itself.
+	 *
+	 * @param otherSchemas the other schemas in the same naming namespace, without the one being replaced
+	 * @param newSchema the schema whose name variants are being checked
+	 * @param conflictException creates the error for the first conflicting schema and variant
+	 * @param <T> the type of the other schemas
+	 * @throws RuntimeException the exception `conflictException` creates for the first schema with a variant equal
+	 * to the new schema's variant in the same naming convention
+	 */
+	static <T extends NamedSchemaContract> void checkNamesAreUniqueInAllNamingConventions(
+		@Nonnull Stream<T> otherSchemas,
+		@Nonnull NamedSchemaContract newSchema,
+		@Nonnull BiFunction<T, Map.Entry<NamingConvention, String>, ? extends RuntimeException> conflictException
+	) {
+		otherSchemas.forEach(existing -> {
+			for (final Map.Entry<NamingConvention, String> variant : existing.getNameVariants().entrySet()) {
+				if (variant.getValue().equals(newSchema.getNameVariant(variant.getKey()))) {
+					throw conflictException.apply(existing, variant);
+				}
+			}
+		});
+	}
+
+	/**
+	 * Checks that an attribute or compound has unique variants across the attributes and compounds of its owner.
+	 * A schema of the same kind and the same name is the one being redefined and is skipped. A schema of the other
+	 * kind is compared even under the same name, because attributes and compounds share one namespace.
+	 *
+	 * @param attributeSchemas the attributes of the owner
+	 * @param compoundSchemas the compounds of the owner
+	 * @param newSchema the attribute or compound being defined
+	 * @throws AttributeAlreadyPresentInEntitySchemaException when a naming variant conflicts
+	 * @throws IllegalStateException when `newSchema` is neither an attribute nor a sortable attribute compound
 	 */
 	default void checkNamesAreUniqueInAllNamingConventions(
 		@Nonnull Collection<? extends AttributeSchemaContract> attributeSchemas,
 		@Nonnull Collection<? extends SortableAttributeCompoundSchemaContract> compoundSchemas,
 		@Nonnull NamedSchemaContract newSchema
 	) {
-		Stream.concat(
-				attributeSchemas
-					.stream()
-					.filter(it -> !(Objects.equals(it.getName(), newSchema.getName()) && newSchema instanceof AttributeSchemaContract))
-					.flatMap(it -> it.getNameVariants()
-						.entrySet()
-						.stream()
-						.filter(nameVariant -> nameVariant.getValue().equals(newSchema.getNameVariant(nameVariant.getKey())))
-						.map(
-							nameVariant -> new AttributeNamingConventionConflict(
-								it, null, nameVariant.getKey(), nameVariant.getValue()
-							)
-						)
-					),
-				compoundSchemas
-					.stream()
-					.filter(it -> !(Objects.equals(it.getName(), newSchema.getName()) && newSchema instanceof SortableAttributeCompoundSchemaContract))
-					.flatMap(it -> it.getNameVariants()
-						.entrySet()
-						.stream()
-						.filter(nameVariant -> nameVariant.getValue().equals(newSchema.getNameVariant(nameVariant.getKey())))
-						.map(
-							nameVariant -> new AttributeNamingConventionConflict(
-								null, it, nameVariant.getKey(), nameVariant.getValue()
-							)
-						)
-					)
-			)
-			.forEach(conflict -> {
-				if (newSchema instanceof AttributeSchemaContract newAttributeSchema) {
-					if (conflict.conflictingAttributeSchema() == null) {
-						throw new AttributeAlreadyPresentInEntitySchemaException(
-							Objects.requireNonNull(conflict.conflictingCompoundSchema()),
-							newAttributeSchema,
-							conflict.convention(), conflict.conflictingName()
-						);
-					} else {
-						throw new AttributeAlreadyPresentInEntitySchemaException(
-							conflict.conflictingAttributeSchema(),
-							newAttributeSchema,
-							conflict.convention(), conflict.conflictingName()
-						);
-					}
-				} else if (newSchema instanceof SortableAttributeCompoundSchemaContract newCompoundSchema) {
-					if (conflict.conflictingAttributeSchema() == null) {
-						throw new AttributeAlreadyPresentInEntitySchemaException(
-							Objects.requireNonNull(conflict.conflictingCompoundSchema()),
-							newCompoundSchema,
-							conflict.convention(), conflict.conflictingName()
-						);
-					} else {
-						throw new AttributeAlreadyPresentInEntitySchemaException(
-							conflict.conflictingAttributeSchema(),
-							newCompoundSchema,
-							conflict.convention(), conflict.conflictingName()
-						);
-					}
-				} else {
-					throw new IllegalStateException("Should not be possible");
-				}
-			});
+		if (newSchema instanceof AttributeSchemaContract attribute) {
+			checkNamesAreUniqueInAllNamingConventions(
+				attributeSchemas.stream().filter(it -> !it.getName().equals(attribute.getName())),
+				attribute,
+				(it, variant) -> new AttributeAlreadyPresentInEntitySchemaException(
+					it, attribute, variant.getKey(), variant.getValue()
+				)
+			);
+			checkNamesAreUniqueInAllNamingConventions(
+				compoundSchemas.stream(), attribute,
+				(it, variant) -> new AttributeAlreadyPresentInEntitySchemaException(
+					it, attribute, variant.getKey(), variant.getValue()
+				)
+			);
+		} else if (newSchema instanceof SortableAttributeCompoundSchemaContract compound) {
+			checkNamesAreUniqueInAllNamingConventions(
+				attributeSchemas.stream(), compound,
+				(it, variant) -> new AttributeAlreadyPresentInEntitySchemaException(
+					it, compound, variant.getKey(), variant.getValue()
+				)
+			);
+			checkNamesAreUniqueInAllNamingConventions(
+				compoundSchemas.stream().filter(it -> !it.getName().equals(compound.getName())),
+				compound,
+				(it, variant) -> new AttributeAlreadyPresentInEntitySchemaException(
+					it, compound, variant.getKey(), variant.getValue()
+				)
+			);
+		} else {
+			throw new IllegalStateException("Expected an attribute or a sortable attribute compound");
+		}
 	}
 
 	/**
@@ -533,13 +537,20 @@ public interface InternalSchemaBuilderHelper {
 	}
 
 	/**
-	 * Method checks whether the sortable attribute is not an array type. It's not possible to sort entities that would
-	 * provide multiple values to sort by.
+	 * Verifies that every compound element exists and meets the requested sort type checks.
+	 *
+	 * @param compoundSchemaName the name of the compound
+	 * @param compoundSchemaContract the compound to validate
+	 * @param attributeSchemas the attributes available to the compound
+	 * @param checkElementComparability whether to require comparable element types
+	 * @throws SortableAttributeCompoundSchemaException when an element is missing or cannot be compared
+	 * @throws InvalidSchemaMutationException when an element is an array
 	 */
 	default void checkSortableTraits(
 		@Nonnull String compoundSchemaName,
 		@Nonnull SortableAttributeCompoundSchemaContract compoundSchemaContract,
-		@Nonnull Map<String, ? extends AttributeSchemaContract> attributeSchemas
+		@Nonnull Map<String, ? extends AttributeSchemaContract> attributeSchemas,
+		boolean checkElementComparability
 	) {
 		for (AttributeElement attributeElement : compoundSchemaContract.getAttributeElements()) {
 			final AttributeSchemaContract attributeSchema = attributeSchemas.get(attributeElement.attributeName());
@@ -558,6 +569,11 @@ public interface InternalSchemaBuilderHelper {
 							attributeSchema.getType() + "!"
 					)
 				);
+				if (checkElementComparability) {
+					SortableAttributeCompoundSchemaValidator.checkElementType(
+						compoundSchemaContract, attributeElement.attributeName(), attributeSchema.getType()
+					);
+				}
 			}
 		}
 	}
@@ -577,6 +593,9 @@ public interface InternalSchemaBuilderHelper {
 	 * @param attributeElements   the attribute elements of the compound
 	 * @param whichIs             optional consumer to further configure the compound
 	 * @return the updated mutation impact
+	 * @throws AttributeAlreadyPresentInEntitySchemaException when an existing compound is declared with other elements
+	 * @throws SortableAttributeCompoundSchemaException when the compound definition fails validation
+	 * @throws InvalidSchemaMutationException when a compound element is an array
 	 */
 	default MutationImpact addSortableAttributeCompoundToReference(
 		@Nonnull CatalogSchemaContract catalogSchema,
@@ -620,7 +639,7 @@ public interface InternalSchemaBuilderHelper {
 		final SortableAttributeCompoundSchemaContract compoundSchema = schemaBuilder.toInstance();
 		validateSortableAttributeCompound(
 			compoundName, compoundSchema, referenceSchema.getAttributes(),
-			referenceSchema.getSortableAttributeCompounds().values()
+			referenceSchema.getSortableAttributeCompounds().values(), existingCompound.isEmpty()
 		);
 
 		if (existingCompound.map(it -> !it.equals(compoundSchema)).orElse(true)) {
@@ -777,13 +796,16 @@ public interface InternalSchemaBuilderHelper {
 	 * @param compoundSchema the compound schema to validate
 	 * @param attributes     available attribute schemas (used for sortable trait checks)
 	 * @param compounds      existing compound schemas (used for naming uniqueness checks)
-	 * @throws SortableAttributeCompoundSchemaException if any validation fails
+	 * @param checkElementComparability whether to require comparable element types
+	 * @throws SortableAttributeCompoundSchemaException when the compound definition fails validation
+	 * @throws InvalidSchemaMutationException when a compound element is an array
 	 */
 	default void validateSortableAttributeCompound(
 		@Nonnull String compoundName,
 		@Nonnull SortableAttributeCompoundSchemaContract compoundSchema,
 		@Nonnull Map<String, ? extends AttributeSchemaContract> attributes,
-		@Nonnull Collection<? extends SortableAttributeCompoundSchemaContract> compounds
+		@Nonnull Collection<? extends SortableAttributeCompoundSchemaContract> compounds,
+		boolean checkElementComparability
 	) {
 		Assert.isTrue(
 			compoundSchema.getAttributeElements().size() > 1,
@@ -804,7 +826,7 @@ public interface InternalSchemaBuilderHelper {
 				compoundSchema
 			)
 		);
-		checkSortableTraits(compoundName, compoundSchema, attributes);
+		checkSortableTraits(compoundName, compoundSchema, attributes, checkElementComparability);
 		checkNamesAreUniqueInAllNamingConventions(
 			attributes.values(), compounds, compoundSchema
 		);

@@ -92,6 +92,10 @@ import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation.CatalogSchemaWithImpactOnEntitySchemas;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.GlobalAttributeSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaTypeMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.RemoveAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.CreateEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
@@ -4145,7 +4149,8 @@ public final class Catalog
 	 * Every collection is preflighted against the state before the batch, while the real pass applies the batch in
 	 * order. Each collection therefore learns which entity types the mutations before its own create, remove, rename
 	 * or modify, so that it raises a refusal depending on another collection's state only when nothing earlier in
-	 * the batch changed that state.
+	 * the batch changed that state. Earlier global attribute changes are also tracked so a compound preflight can
+	 * recognize affected cascades and attachments.
 	 *
 	 * Before that dry run, every indexing expression the batch carries is checked against the reads its slot admits
 	 * ({@link IndexingExpressionInputValidator}). The check reads the mutation payloads only - it needs no schema and
@@ -4155,7 +4160,8 @@ public final class Catalog
 	 * and buffered the schema; in a warming-up catalog that refusal raises the unpublishable barrier.
 	 *
 	 * @param schemaMutations the batch about to be applied
-	 * @throws io.evitadb.api.exception.InvalidSchemaMutationException when any affected collection refuses its share
+	 * @throws io.evitadb.api.exception.InvalidSchemaMutationException when an accelerator or inheritance is refused
+	 * @throws io.evitadb.api.exception.SortableAttributeCompoundSchemaException when a compound element is refused
 	 */
 	private void verifyEntitySchemaMutationsApplicable(
 		@Nonnull LocalCatalogSchemaMutation[] schemaMutations
@@ -4167,13 +4173,15 @@ public final class Catalog
 		}
 		final CatalogSchema currentCatalogSchema = getInternalSchema();
 		final Set<String> entityTypesChangedEarlier = new HashSet<>(schemaMutations.length);
+		final Set<String> globalAttributesChangedEarlier = new LazyHashSet<>(schemaMutations.length);
 		for (final LocalCatalogSchemaMutation theMutation : schemaMutations) {
 			if (theMutation instanceof ModifyEntitySchemaMutation modifyEntitySchemaMutation) {
 				final EntityCollection entityCollection =
 					this.entityCollections.get(modifyEntitySchemaMutation.getName());
 				if (entityCollection != null) {
 					entityCollection.verifySchemaMutationsApplicable(
-						currentCatalogSchema, entityTypesChangedEarlier, modifyEntitySchemaMutation.getSchemaMutations()
+						currentCatalogSchema, entityTypesChangedEarlier, globalAttributesChangedEarlier,
+						modifyEntitySchemaMutation.getSchemaMutations()
 					);
 				}
 				entityTypesChangedEarlier.add(modifyEntitySchemaMutation.getName());
@@ -4184,6 +4192,14 @@ public final class Catalog
 			} else if (theMutation instanceof ModifyEntitySchemaNameMutation renameEntitySchemaMutation) {
 				entityTypesChangedEarlier.add(renameEntitySchemaMutation.getName());
 				entityTypesChangedEarlier.add(renameEntitySchemaMutation.getNewName());
+			} else if (theMutation instanceof GlobalAttributeSchemaMutation globalAttributeMutation &&
+				(theMutation instanceof ModifyAttributeSchemaTypeMutation ||
+					theMutation instanceof ModifyAttributeSchemaNameMutation ||
+					theMutation instanceof RemoveAttributeSchemaMutation)) {
+				globalAttributesChangedEarlier.add(globalAttributeMutation.getName());
+				if (globalAttributeMutation instanceof ModifyAttributeSchemaNameMutation renameAttribute) {
+					globalAttributesChangedEarlier.add(renameAttribute.getNewName());
+				}
 			}
 		}
 	}

@@ -28,10 +28,12 @@ import com.google.protobuf.Int32Value;
 import com.google.protobuf.Int64Value;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.api.CommitProgress.CommitVersions;
+import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaContract;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.SessionTraits;
 import io.evitadb.api.SessionTraits.SessionFlags;
+import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureCriteria;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureRequest;
 import io.evitadb.api.requestResponse.mutation.EngineMutation;
@@ -75,6 +77,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.IntConsumer;
 
 import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toCaptureContent;
+import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toCommitBehavior;
 import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toGrpcCatalogState;
 import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.toGrpcCommitBehavior;
 import static java.util.Optional.ofNullable;
@@ -184,25 +187,39 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 	}
 
 	/**
-	 * Method is used to create read only session by calling {@link Evita#createSession(SessionTraits)}.
+	 * Creates a read-only session with the requested traits.
 	 *
-	 * @param request          request containing session type and session id
-	 * @param responseObserver observer on which errors might be thrown and result returned
+	 * An explicit commit behaviour in the request - the zero value `WAIT_FOR_CONFLICT_RESOLUTION` included - is applied
+	 * and echoed; an absent one, or any for a warming-up catalog, gets the server default `WAIT_FOR_CHANGES_VISIBLE`,
+	 * and an unknown one is refused with `INVALID_ARGUMENT`.
+	 *
+	 * @param request the catalog and session options
+	 * @param responseObserver observer receiving the created session or a gRPC error
 	 */
 	@Override
-	public void createReadOnlySession(GrpcEvitaSessionRequest request, StreamObserver<GrpcEvitaSessionResponse> responseObserver) {
-		createSessionAndBuildResponse(responseObserver, request.getCatalogName(), GrpcSessionType.READ_ONLY, request.getDryRun());
+	public void createReadOnlySession(
+		@Nonnull GrpcEvitaSessionRequest request,
+		@Nonnull StreamObserver<GrpcEvitaSessionResponse> responseObserver
+	) {
+		createSessionAndBuildResponse(responseObserver, request, GrpcSessionType.READ_ONLY);
 	}
 
 	/**
-	 * Method is used to create read-write session by calling {@link Evita#createSession(SessionTraits)}.
+	 * Creates a read-write session with the requested traits.
 	 *
-	 * @param request          request containing session type and session id
-	 * @param responseObserver observer on which errors might be thrown and result returned
+	 * An explicit commit behaviour in the request - the zero value `WAIT_FOR_CONFLICT_RESOLUTION` included - is applied
+	 * and echoed; an absent one, or any for a warming-up catalog, gets the server default `WAIT_FOR_CHANGES_VISIBLE`,
+	 * and an unknown one is refused with `INVALID_ARGUMENT`.
+	 *
+	 * @param request the catalog and session options
+	 * @param responseObserver observer receiving the created session or a gRPC error
 	 */
 	@Override
-	public void createReadWriteSession(GrpcEvitaSessionRequest request, StreamObserver<GrpcEvitaSessionResponse> responseObserver) {
-		createSessionAndBuildResponse(responseObserver, request.getCatalogName(), GrpcSessionType.READ_WRITE, request.getDryRun());
+	public void createReadWriteSession(
+		@Nonnull GrpcEvitaSessionRequest request,
+		@Nonnull StreamObserver<GrpcEvitaSessionResponse> responseObserver
+	) {
+		createSessionAndBuildResponse(responseObserver, request, GrpcSessionType.READ_WRITE);
 	}
 
 	/**
@@ -546,23 +563,41 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 	}
 
 	/**
-	 * This method is used to create session and build a {@link GrpcEvitaSessionResponse} object.
+	 * Creates a session and returns its effective traits. The requested commit behaviour is applied unless it is
+	 * absent or the catalog is {@link CatalogState#WARMING_UP warming up} - then the server default
+	 * {@link CommitBehavior#WAIT_FOR_CHANGES_VISIBLE} is used and echoed. An unknown commit behaviour is reported to
+	 * the observer as an invalid argument in every catalog state.
 	 *
-	 * @param responseObserver     observer on which errors might be thrown and result returned
-	 * @param catalogName          name of the catalog on which should be session created
-	 * @param sessionType          type of the session
-	 * @param rollbackTransactions if true, all transaction will be rolled back on session close
+	 * @param responseObserver observer receiving the created session or a gRPC error
+	 * @param request the catalog and session options
+	 * @param sessionType type of session to create
 	 */
 	private void createSessionAndBuildResponse(
 		@Nonnull StreamObserver<GrpcEvitaSessionResponse> responseObserver,
-		@Nonnull String catalogName,
-		@Nonnull GrpcSessionType sessionType,
-		boolean rollbackTransactions
+		@Nonnull GrpcEvitaSessionRequest request,
+		@Nonnull GrpcSessionType sessionType
 	) {
 		executeWithClientContext(
 			() -> {
-				final SessionFlags[] flags = getSessionFlags(sessionType, rollbackTransactions);
-				final EvitaSessionContract session = this.evita.createSession(new SessionTraits(catalogName, flags));
+				final GrpcCommitBehavior requestedBehavior = request.getCommitBehavior();
+				if (requestedBehavior == GrpcCommitBehavior.UNRECOGNIZED) {
+					throw new EvitaInvalidUsageException(
+						"Unrecognized remote commit behavior: " + request.getCommitBehaviorValue()
+					);
+				}
+				final String catalogName = request.getCatalogName();
+				// a warming-up catalog completes every commit phase of a session close at once, so the requested
+				// behaviour changes nothing there, while echoing it would make a client that adopts the echo wait
+				// after go-live for a phase its go-live never reports; a catalog that goes live between this read
+				// and the session creation just gets the default
+				final boolean requestedBehaviorApplies = request.hasCommitBehavior() &&
+					this.evita.getCatalogState(catalogName).orElse(null) != CatalogState.WARMING_UP;
+				final CommitBehavior commitBehavior =
+					requestedBehaviorApplies ? toCommitBehavior(requestedBehavior) : null;
+				final SessionFlags[] flags = getSessionFlags(sessionType, request.getDryRun());
+				final EvitaSessionContract session = this.evita.createSession(
+					new SessionTraits(catalogName, commitBehavior, flags)
+				);
 				responseObserver.onNext(GrpcEvitaSessionResponse.newBuilder()
 					.setCatalogId(session.getCatalogId().toString())
 					.setSessionId(session.getId().toString())

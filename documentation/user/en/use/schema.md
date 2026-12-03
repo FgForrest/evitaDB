@@ -461,10 +461,6 @@ because a rename moves no data, the new name may still hold the values of an att
 or removed. Starting the index over them would make every write of the attribute and the next load of the catalog
 fail, so such a rename is refused until issue #409 moves the stored data along with it.
 
-A rename is refused when another attribute already holds the new name, when the attribute is part of a
-[sortable attribute compound](#sortable-attribute-compounds), and when a reflected reference inherits the attribute
-from its original reference - rename it there.
-
 Rename an attribute before the first entity is inserted. For a catalog that already holds the data, the route is the
 same as for [filter accelerators](#you-cannot-switch-this-accelerator-on-for-data-you-already-have): create a new
 catalog with the renamed attribute, load the data into it, and replace the original catalog with it. Versions before
@@ -683,6 +679,7 @@ you to specify the order of the "pre-sorting" behavior (ascending/descending) fo
 the behavior for NULL values (first/last) if the attribute is completely missing in the entity. The sortable attribute
 compound is then used in the `orderBy` clause of the query instead of specifying the multiple individual attributes to
 achieve the expected sorting behavior while maintaining the speed of the "pre-sorted" indexes.
+Attributes of type `Predecessor` or `ReferencedEntityPredecessor` cannot be compound elements.
 
 A sortable attribute compound is only created if at least one of its attributes is present in the entity. This fact is 
 crucial for the standard sorting mechanism of evitaDB, where such entities are passed to the next sorter defined in 

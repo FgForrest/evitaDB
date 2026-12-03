@@ -35,6 +35,7 @@ import io.evitadb.api.exception.InvalidMutationException;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.exception.SchemaAlteringException;
 import io.evitadb.api.exception.SchemaNotFoundException;
+import io.evitadb.api.exception.SortableAttributeCompoundSchemaException;
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
@@ -80,11 +81,16 @@ import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.EntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.ReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.associatedData.ModifyAssociatedDataSchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.UseGlobalAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
-import io.evitadb.api.requestResponse.schema.mutation.entity.SetEntitySchemaWithHierarchyMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceAttributeSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSortableAttributeCompoundSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReflectedReferenceAttributeInheritanceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.sortableAttributeCompound.*;
 import io.evitadb.api.statistics.*;
 import io.evitadb.api.statistics.CollectionIndexSummary.IndexTypeCount;
 import io.evitadb.core.buffer.DataStoreChanges;
@@ -229,6 +235,20 @@ public final class EntityCollection implements
 		"The values the stored entities hold for it, and the indexes built from them, stay under the old name, so " +
 			"filtering and sorting by the new name miss those entities. Index the entities again (a full reindex) to " +
 			"move their values to the new name.";
+
+	/**
+	 * Explains the missing sort index entries after a sortable attribute compound rename.
+	 */
+	private static final String RENAMED_COMPOUND_CONSEQUENCE =
+		"Ordering by the new name covers only entities written after the rename. " +
+			"A full reindex is needed to populate the new sort index for stored entities.";
+
+	/**
+	 * Explains the stored value keys after an associated-data rename.
+	 */
+	private static final String RENAMED_ASSOCIATED_DATA_CONSEQUENCE =
+		"Stored values stay under the old name. Load the entities again (a full reindex) with their values " +
+			"under the new name.";
 
 	@Getter private final long id = TransactionalObjectVersion.SEQUENCE.nextId();
 	/**
@@ -1093,6 +1113,16 @@ public final class EntityCollection implements
 		applyMutationInternal(session, entityMutation, createLocalMutationExecutorCollector());
 	}
 
+	/**
+	 * Applies the full entity mutation before validating and exchanging its schema.
+	 * Initializes hierarchy roots when the finished schema enables hierarchy on a non-hierarchical collection.
+	 *
+	 * @param sessionId the originating session, or null during replay
+	 * @param catalogSchema the catalog schema at this mutation's position in the batch
+	 * @param schemaMutation the child mutations to apply in order
+	 * @return the resulting entity schema
+	 * @throws SchemaAlteringException when the schema update is refused
+	 */
 	@Nonnull
 	@Override
 	public SealedEntitySchema updateSchema(
@@ -1107,13 +1137,6 @@ public final class EntityCollection implements
 			final Set<String> updatedReferenceSchemas = CollectionUtils.createHashSet(originalSchema.getReferences().size());
 			for (EntitySchemaMutation theMutation : schemaMutation) {
 				updatedSchema = (EntitySchema) theMutation.mutate(catalogSchema, updatedSchema);
-				/* TOBEDONE #409 JNO - this should be diverted to separate class and handle all necessary DDL operations */
-				if (theMutation instanceof SetEntitySchemaWithHierarchyMutation setHierarchy) {
-					if (!originalSchema.isWithHierarchy() && setHierarchy.isWithHierarchy()) {
-						getGlobalIndexIfExists()
-							.ifPresent(it -> it.initRootNodes(it.getAllPrimaryKeys()));
-					}
-				}
 				if (theMutation instanceof ReferenceSchemaMutation referenceSchemaMutation) {
 					updatedReferenceSchemas.add(referenceSchemaMutation.getName());
 				}
@@ -1122,12 +1145,22 @@ public final class EntityCollection implements
 			Assert.isPremiseValid(updatedSchema != null, "Entity collection cannot be dropped by updating schema!");
 			Assert.isPremiseValid(updatedSchema instanceof EntitySchema, "Mutation is expected to produce EntitySchema instance!");
 
+			// checked before refreshing reflected references, which can exchange the schemas of other collections, so
+			// that a refused update has not changed any other collection's schema yet
+			SortableAttributeCompoundSchemaValidator.checkChangedCompounds(
+				originalSchema, updatedSchema, schemaMutation
+			);
+			verifyReferenceCompoundRenames(catalogSchema, updatedSchema, schemaMutation);
 			updatedSchema = refreshReflectedSchemas(originalSchema, updatedSchema, updatedReferenceSchemas);
 
 			verifyNoAcceleratorAddedToNonEmptyCollection(originalSchema, updatedSchema);
 			warnAboutReferenceIndexesMissingStoredEntities(originalSchema, updatedSchema);
-			warnAboutRenamedAttributesOfStoredEntities(originalSchema, updatedSchema, schemaMutation);
+			warnAboutSchemaRenamesOverStoredEntities(originalSchema, schemaMutation);
 
+			/* TOBEDONE #409 JNO - this should be diverted to separate class and handle all necessary DDL operations */
+			if (!originalSchema.isWithHierarchy() && updatedSchema.isWithHierarchy()) {
+				getGlobalIndexIfExists().ifPresent(it -> it.initRootNodes(it.getAllPrimaryKeys()));
+			}
 			if (updatedSchema.version() > originalSchema.version()) {
 				exchangeSchema(originalSchema, updatedSchema);
 			}
@@ -2830,9 +2863,8 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Dry-runs the given mutations against this collection's current schema and raises two refusals **without
-	 * exchanging anything**: the accelerator-on-populated-collection refusal and the reflected reference inheritance
-	 * refusal.
+	 * Dry-runs the given mutations against this collection's current schema to catch accelerator, reflected
+	 * reference inheritance and compound element refusals before any collection exchanges its schema.
 	 *
 	 * The first is raised here because a catalog-level change to a global attribute fans out into one
 	 * {@link io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation} per consuming
@@ -2858,20 +2890,23 @@ public final class EntityCollection implements
 	 * - The other refusals the mutations raise themselves - wrong data type, accelerator on a reference attribute -
 	 *   depend only on the attribute, which a cascade sends identically to every consuming collection. They therefore
 	 *   fire on the *first* collection visited, before anything has been exchanged, and need no preflight to be atomic.
-	 * - Among the rules a cascade can trigger, the non-empty-collection refusal is the one whose verdict differs
-	 *   *per collection*, which is exactly what lets it accept collection A and then refuse collection B, so all
-	 *   affected collections must be checked.
 	 *
-	 * @param catalogSchema             the catalog schema the mutations are applied against
-	 * @param entityTypesChangedEarlier entity types that mutations preceding these in the same batch create, remove,
-	 *                                  rename or modify
-	 * @param schemaMutation            the mutations that are about to be applied
+	 * Compound validation runs after the accelerator check. It uses the dry run for compounds whose inputs are
+	 * current and follows names through the same renames as the ordered pass. The ordered pass handles compounds
+	 * that depend on earlier changes to this entity, a reflected source, or a global attribute.
+	 *
+	 * @param catalogSchema                  the catalog schema the mutations are applied against
+	 * @param entityTypesChangedEarlier      entity types earlier mutations create, remove, rename or modify
+	 * @param globalAttributesChangedEarlier global attribute names earlier mutations change
+	 * @param schemaMutation                 the mutations that are about to be applied
 	 * @throws InvalidSchemaMutationException when an accelerator would be added to this non-empty collection or
 	 *                                       inheritance would replace a reflected reference's local declaration
+	 * @throws SortableAttributeCompoundSchemaException when an affected compound has an unsupported element type
 	 */
 	public void verifySchemaMutationsApplicable(
 		@Nonnull CatalogSchemaContract catalogSchema,
 		@Nonnull Set<String> entityTypesChangedEarlier,
+		@Nonnull Set<String> globalAttributesChangedEarlier,
 		@Nonnull LocalEntitySchemaMutation... schemaMutation
 	) {
 		final EntitySchema originalSchema = getInternalSchema();
@@ -2901,6 +2936,49 @@ public final class EntityCollection implements
 			}
 		}
 		verifyNoAcceleratorAddedToNonEmptyCollection(originalSchema, updatedSchema);
+		if (!entityTypesChangedEarlier.contains(getEntityType())) {
+			SortableAttributeCompoundSchemaValidator.checkChangedCompounds(
+				originalSchema, updatedSchema,
+				getStaleAttributeNames(originalSchema, globalAttributesChangedEarlier, schemaMutation),
+				entityTypesChangedEarlier,
+				schemaMutation
+			);
+		}
+	}
+
+	/**
+	 * Identifies attributes affected by a global mutation earlier in the catalog batch.
+	 *
+	 * @param schema the collection schema before the batch
+	 * @param globalAttributesChangedEarlier global attribute names changed earlier in the batch
+	 * @param mutations the child mutations being preflighted
+	 * @return names of stale attributes, including attachment and rename destinations
+	 */
+	@Nonnull
+	private static Set<String> getStaleAttributeNames(
+		@Nonnull EntitySchema schema,
+		@Nonnull Set<String> globalAttributesChangedEarlier,
+		@Nonnull LocalEntitySchemaMutation[] mutations
+	) {
+		if (globalAttributesChangedEarlier.isEmpty()) {
+			return Set.of();
+		}
+		final Set<String> staleAttributes = CollectionUtils.createHashSet(globalAttributesChangedEarlier.size());
+		for (final String name : globalAttributesChangedEarlier) {
+			if (schema.getAttributes().get(name) instanceof GlobalAttributeSchemaContract) {
+				staleAttributes.add(name);
+			}
+		}
+		for (final LocalEntitySchemaMutation mutation : mutations) {
+			if (mutation instanceof UseGlobalAttributeSchemaMutation attach &&
+				globalAttributesChangedEarlier.contains(attach.getName())) {
+				staleAttributes.add(attach.getName());
+			} else if (mutation instanceof ModifyAttributeSchemaNameMutation rename &&
+				staleAttributes.contains(rename.getName())) {
+				staleAttributes.add(rename.getNewName());
+			}
+		}
+		return staleAttributes;
 	}
 
 	/**
@@ -2932,9 +3010,10 @@ public final class EntityCollection implements
 	 * indexes built from them stay under the old name. To this check the new name is an attribute that newly declares
 	 * the accelerator. A rename to a name that never held values would in fact be harmless - its shared value tree is
 	 * created empty on the first write, and the attribute then behaves as a renamed one without an accelerator, which
-	 * is accepted with the warning of {@link #warnAboutRenamedAttributesOfStoredEntities(EntitySchema, EntitySchema,
-	 * LocalEntitySchemaMutation[])}. But the new name may still hold a populated tree left behind by an attribute that
-	 * was renamed away from it or removed, and the attach then fails exactly as described above. The schema does not
+	 * is accepted with the warning of
+	 * {@link #warnAboutSchemaRenamesOverStoredEntities(EntitySchema, LocalEntitySchemaMutation[])}. The new name
+	 * may still hold a populated tree left behind by an attribute renamed away from it or removed. The attach then
+	 * fails exactly as described above. The schema does not
 	 * say which of the two cases a rename is, so the refusal stays for both; renaming a plain attribute is unaffected.
 	 * `AttributeFilterAcceleratorRefusalTest.UnrelatedChanges` pins the refused and the accepted rename.
 	 *
@@ -3053,54 +3132,80 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Logs one warning for every attribute of the entity or of one of its references the schema change renames while
-	 * the collection holds entities.
+	 * Logs one warning for every attribute, sortable attribute compound or associated data of the entity or of one of
+	 * its references the schema change renames while the collection holds entities.
 	 *
-	 * A rename moves the attribute to its new name in the schema, but nothing moves the data: the values the stored
-	 * entities hold for the attribute, and the indexes built from them, stay under the old name. Filtering and
-	 * sorting by the new name therefore miss every entity stored before the rename, until the entities are indexed
-	 * again. Like the gained indexing
+	 * A rename moves the definition to its new name in the schema, but nothing moves the data: the values the stored
+	 * entities hold for an attribute or associated data, and the indexes built from them - including the sort index
+	 * of a compound - stay under the old name. Filtering, sorting and fetching by the new name therefore miss every
+	 * entity stored before the rename, until the entities are indexed again. Like the gained indexing
 	 * {@link #warnAboutReferenceIndexesMissingStoredEntities(EntitySchema, EntitySchema)} reports, the change is
 	 * accepted rather than refused. A rename of a global attribute reaches the collection as the rename of the
 	 * attribute in the entity, so it is reported here too.
 	 *
-	 * A rename to the name the attribute already has moves nothing and is not reported. An attribute the same update
+	 * A rename to the name the definition already has moves nothing and is not reported. An attribute the same update
 	 * creates holds no stored values, so only an attribute the original schema declares is reported - for a reflected
-	 * reference, one it declares itself (see {@link #isAttributeDeclared(EntitySchema, String, String)}).
-	 * {@link #isEmpty()} is consulted only when there is such a rename, because it is a storage read.
+	 * reference, one it declares itself (see {@link #isAttributeDeclared(EntitySchema, String, String)}). Compound and
+	 * associated-data renames are reported without that check. {@link #isEmpty()} is consulted only when there is such
+	 * a rename, because it is a storage read.
 	 *
 	 * @param originalSchema the schema as it stood before the mutations were applied
-	 * @param updatedSchema  the schema the mutations produced
 	 * @param mutations      the mutations that were applied
 	 */
-	private void warnAboutRenamedAttributesOfStoredEntities(
+	private void warnAboutSchemaRenamesOverStoredEntities(
 		@Nonnull EntitySchema originalSchema,
-		@Nonnull EntitySchema updatedSchema,
 		@Nonnull LocalEntitySchemaMutation[] mutations
 	) {
-		// the storage read is made once, at the first rename of a stored attribute
 		boolean emptinessChecked = false;
 		for (final LocalEntitySchemaMutation mutation : mutations) {
 			final String referenceName;
-			final ModifyAttributeSchemaNameMutation rename;
-			if (mutation instanceof ModifyAttributeSchemaNameMutation entityAttributeRename) {
+			final String oldName;
+			final String newName;
+			final String kind;
+			final String consequence;
+			if (mutation instanceof ModifyAttributeSchemaNameMutation rename) {
 				referenceName = null;
-				rename = entityAttributeRename;
-			} else if (
-				mutation instanceof ModifyReferenceAttributeSchemaMutation referenceAttributeMutation &&
-					referenceAttributeMutation.getAttributeSchemaMutation()
-						instanceof ModifyAttributeSchemaNameMutation referenceAttributeRename
-			) {
-				referenceName = referenceAttributeMutation.getName();
-				rename = referenceAttributeRename;
+				oldName = rename.getName();
+				newName = rename.getNewName();
+				kind = "Attribute";
+				consequence = RENAMED_ATTRIBUTE_CONSEQUENCE;
+				if (!isAttributeDeclared(originalSchema, null, oldName)) {
+					continue;
+				}
+			} else if (mutation instanceof ModifyReferenceAttributeSchemaMutation wrapper &&
+				wrapper.getAttributeSchemaMutation() instanceof ModifyAttributeSchemaNameMutation rename) {
+				referenceName = wrapper.getName();
+				oldName = rename.getName();
+				newName = rename.getNewName();
+				kind = "Attribute";
+				consequence = RENAMED_ATTRIBUTE_CONSEQUENCE;
+				if (!isAttributeDeclared(originalSchema, referenceName, oldName)) {
+					continue;
+				}
+			} else if (mutation instanceof ModifySortableAttributeCompoundSchemaNameMutation rename) {
+				referenceName = null;
+				oldName = rename.getName();
+				newName = rename.getNewName();
+				kind = "Sortable attribute compound";
+				consequence = RENAMED_COMPOUND_CONSEQUENCE;
+			} else if (mutation instanceof ModifyReferenceSortableAttributeCompoundSchemaMutation wrapper &&
+				wrapper.getSortableAttributeCompoundSchemaMutation()
+					instanceof ModifySortableAttributeCompoundSchemaNameMutation rename) {
+				referenceName = wrapper.getName();
+				oldName = rename.getName();
+				newName = rename.getNewName();
+				kind = "Sortable attribute compound";
+				consequence = RENAMED_COMPOUND_CONSEQUENCE;
+			} else if (mutation instanceof ModifyAssociatedDataSchemaNameMutation rename) {
+				referenceName = null;
+				oldName = rename.getName();
+				newName = rename.getNewName();
+				kind = "Associated data";
+				consequence = RENAMED_ASSOCIATED_DATA_CONSEQUENCE;
 			} else {
 				continue;
 			}
-			if (rename.getName().equals(rename.getNewName())) {
-				// a rename to the name the attribute already has leaves the schema and the stored values as they are
-				continue;
-			}
-			if (!isAttributeDeclared(originalSchema, referenceName, rename.getName())) {
+			if (oldName.equals(newName)) {
 				continue;
 			}
 			if (!emptinessChecked) {
@@ -3111,15 +3216,14 @@ public final class EntityCollection implements
 			}
 			if (referenceName == null) {
 				log.warn(
-					"Attribute `{}` of entity `{}` was renamed to `{}` while the collection already contains " +
-						"entities! " + RENAMED_ATTRIBUTE_CONSEQUENCE,
-					rename.getName(), updatedSchema.getName(), rename.getNewName()
+					"{} `{}` of entity `{}` was renamed to `{}` while the collection already contains entities! {}",
+					kind, oldName, originalSchema.getName(), newName, consequence
 				);
 			} else {
 				log.warn(
-					"Attribute `{}` of reference `{}` of entity `{}` was renamed to `{}` while the collection " +
-						"already contains entities! " + RENAMED_ATTRIBUTE_CONSEQUENCE,
-					rename.getName(), referenceName, updatedSchema.getName(), rename.getNewName()
+					"{} `{}` of reference `{}` of entity `{}` was renamed to `{}` while the collection already " +
+						"contains entities! {}",
+					kind, oldName, referenceName, originalSchema.getName(), newName, consequence
 				);
 			}
 		}
@@ -3301,6 +3405,86 @@ public final class EntityCollection implements
 				}
 			}
 		}
+	}
+
+	/**
+	 * Checks surviving source compound rename destinations against the reflections that inherit them.
+	 * This runs on the finished working schema before reflection refresh can exchange another collection's schema.
+	 *
+	 * @param catalogSchema the schemas of other entities at this point in the update
+	 * @param updatedSchema the finished working schema of the entity being modified
+	 * @param mutations the child mutations applied in order
+	 * @throws InvalidSchemaMutationException when a rename would cause a collision on a reflection
+	 */
+	private static void verifyReferenceCompoundRenames(
+		@Nonnull CatalogSchemaContract catalogSchema,
+		@Nonnull EntitySchema updatedSchema,
+		@Nonnull LocalEntitySchemaMutation[] mutations
+	) {
+		final Map<String, Set<String>> destinations = getReferenceCompoundRenameDestinations(mutations);
+		destinations.forEach((referenceName, names) -> {
+			final ReferenceSchemaContract reference = updatedSchema.getReferences().get(referenceName);
+			if (names.isEmpty() || reference == null || reference instanceof ReflectedReferenceSchema ||
+				!reference.isReferencedEntityTypeManaged()) {
+				return;
+			}
+			final EntitySchemaContract otherEnd = reference.getReferencedEntityType().equals(updatedSchema.getName()) ?
+				updatedSchema : catalogSchema.getEntitySchema(reference.getReferencedEntityType()).orElse(null);
+			if (otherEnd == null) {
+				return;
+			}
+			for (final ReferenceSchemaContract candidate : otherEnd.getReferences().values()) {
+				if (candidate instanceof ReflectedReferenceSchema reflection &&
+					updatedSchema.getName().equals(reflection.getReferencedEntityType()) &&
+					referenceName.equals(reflection.getReflectedReferenceName())) {
+					for (final String name : names) {
+						reflection.verifyCompoundRenameAgainstInheritance(
+							reference, reference.getSortableAttributeCompounds().get(name)
+						);
+					}
+				}
+			}
+		});
+	}
+
+	/**
+	 * Tracks the surviving rename destinations as compounds or their owning references are renamed or removed.
+	 *
+	 * @param mutations the child mutations applied in order
+	 * @return rename destinations by final reference name
+	 */
+	@Nonnull
+	private static Map<String, Set<String>> getReferenceCompoundRenameDestinations(
+		@Nonnull LocalEntitySchemaMutation[] mutations
+	) {
+		final Map<String, Set<String>> destinations = CollectionUtils.createHashMap(0);
+		for (final LocalEntitySchemaMutation mutation : mutations) {
+			if (mutation instanceof ModifyReferenceSortableAttributeCompoundSchemaMutation wrapper) {
+				if (wrapper.getSortableAttributeCompoundSchemaMutation()
+					instanceof ModifySortableAttributeCompoundSchemaNameMutation rename &&
+					!rename.getName().equals(rename.getNewName())) {
+					final Set<String> names = destinations.computeIfAbsent(
+						wrapper.getName(), key -> CollectionUtils.createHashSet(1)
+					);
+					names.remove(rename.getName());
+					names.add(rename.getNewName());
+				} else if (wrapper.getSortableAttributeCompoundSchemaMutation()
+					instanceof RemoveSortableAttributeCompoundSchemaMutation remove) {
+					final Set<String> names = destinations.get(wrapper.getName());
+					if (names != null) {
+						names.remove(remove.getName());
+					}
+				}
+			} else if (mutation instanceof ModifyReferenceSchemaNameMutation rename) {
+				final Set<String> names = destinations.remove(rename.getName());
+				if (names != null) {
+					destinations.put(rename.getNewName(), names);
+				}
+			} else if (mutation instanceof RemoveReferenceSchemaMutation remove) {
+				destinations.remove(remove.getName());
+			}
+		}
+		return destinations;
 	}
 
 	/**

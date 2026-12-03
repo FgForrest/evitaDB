@@ -392,6 +392,43 @@ class TransactionManagerConflictWindowTest {
 	}
 
 	/**
+	 * A transaction rejected after registering some of its conflict keys must leave none of them behind, also when
+	 * the rollback empties the start of the conflict ring buffer's array the buffer wrapped to. A two-slot buffer takes
+	 * the commits of versions 11 and 12. The transaction reserving version 13 registers its write of entity #42 into
+	 * the first slot - the buffer wraps - and is then rejected for its out-of-range delta, so the stage rolls version
+	 * 13 back. Version 13 goes to a transaction producing no conflict keys. A transaction from snapshot 11 writing
+	 * entity #42 is concurrent with versions 12 and 13, neither of which wrote #42, so it must be accepted.
+	 */
+	@Test
+	@DisplayName("rollback emptying the wrapped start of the ring buffer must leave no rejected write conflicting")
+	void shouldNotConflictWithRolledBackKeyWhenRollbackEmptiesWrappedHead() {
+		this.transactionManager = createTransactionManager(2);
+		acceptTransaction(INITIAL_VERSION, new EntityConflictKey(ENTITY_TYPE, 1));
+		acceptTransaction(11L, new EntityConflictKey(ENTITY_TYPE, 2));
+
+		// the key of #42 is registered under version 13 before the delta overflows `[0, 100]` and rejects the commit,
+		// which the stage answers by rolling back every key registered under the reserved version
+		assertThrows(
+			ConflictingCatalogCommutativeMutationException.class,
+			() -> this.transactionManager.identifyConflicts(
+				12L, 13L, OffsetDateTime.now(),
+				keys(new EntityConflictKey(ENTITY_TYPE, 42), quantityDelta(200))
+			)
+		);
+		this.transactionManager.rollbackConflictKeys(13L);
+
+		// the released version 13 is taken by a commit that produced no conflict keys
+		assertEquals(13L, acceptTransaction(12L));
+
+		// snapshot 11 < commits 12 and 13, but neither of them wrote #42 → the write must pass the check
+		assertDoesNotThrow(
+			() -> this.transactionManager.identifyConflicts(
+				11L, 14L, OffsetDateTime.now(), keys(new EntityConflictKey(ENTITY_TYPE, 42))
+			)
+		);
+	}
+
+	/**
 	 * Drives {@link TransactionManager#identifyConflicts} through the historical recompute path
 	 * ({@code identifyConflictsInOldCommittedTransactions}) rather than the conflict ring buffer: the
 	 * committing transaction's snapshot version is older than the ring buffer's effective start (seeded

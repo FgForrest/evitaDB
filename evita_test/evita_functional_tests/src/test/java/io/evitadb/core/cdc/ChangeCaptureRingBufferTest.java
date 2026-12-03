@@ -27,7 +27,9 @@ import io.evitadb.api.requestResponse.cdc.CaptureArea;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.core.buffer.RingBuffer.OutsideScopeException;
+import io.evitadb.exception.GenericEvitaInternalError;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -55,7 +57,9 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static io.evitadb.test.TestTags.ENGINE;
@@ -78,6 +82,42 @@ class ChangeCaptureRingBufferTest {
         assertEquals(i, capture.index());
         assertEquals("entity" + i, capture.entityType());
     };
+
+	/**
+	 * Tests the capacity required to advance the oldest-element boundary on eviction.
+	 */
+	@Nested
+	@DisplayName("Construction")
+	class Construction {
+
+		/**
+		 * Verifies that a single-slot buffer fails the capacity premise.
+		 */
+		@Test
+		@DisplayName("rejects a single-slot buffer")
+		void shouldRejectSingleSlotBuffer() {
+			final GenericEvitaInternalError exception = assertThrows(
+				GenericEvitaInternalError.class,
+				() -> new ChangeCaptureRingBuffer<>(null, 1L, 0, 10L, 1, ChangeCatalogCapture.class)
+			);
+			assertEquals(
+				"Ring buffer capacity must be at least 2 because eviction reads the next slot as the " +
+					"new oldest element.",
+				exception.getMessage()
+			);
+		}
+
+		/**
+		 * Verifies that the buffer accepts the minimum capacity.
+		 */
+		@Test
+		@DisplayName("accepts a two-slot buffer")
+		void shouldAcceptTwoSlotBuffer() {
+			assertDoesNotThrow(
+				() -> new ChangeCaptureRingBuffer<>(null, 1L, 0, 10L, 2, ChangeCatalogCapture.class)
+			);
+		}
+	}
 
     /**
      * Tests a half-empty buffer scenario where the buffer is not yet full.
@@ -926,6 +966,39 @@ class ChangeCaptureRingBufferTest {
 		buffer.offer(newCapture);
 		final Queue<ChangeCatalogCapture> copied = new ArrayDeque<>();
 		assertEquals(Optional.of(newCapture), buffer.copyTo(new WalPointer(5L, 0), copied));
+		assertEquals(List.of(newCapture), List.copyOf(copied));
+	}
+
+	/**
+	 * Verifies that after a full clear a copy from the newest discarded capture, or from before it, is refused also
+	 * once new captures were offered, while a copy from the position right after it is served from the buffer.
+	 */
+	@Test
+	@DisplayName("refuse a copy from a capture clearAll discarded and serve the captures offered afterwards")
+	void shouldRefuseCopyFromDiscardedCaptureWhenBufferWasCleared() throws OutsideScopeException {
+		// given a buffer holding two captures of version 1 and one of version 2
+		final ChangeCaptureRingBuffer<ChangeCatalogCapture> buffer = new ChangeCaptureRingBuffer<>(
+			null, 1L, 0, 10L, 5, ChangeCatalogCapture.class
+		);
+		buffer.offer(createCapture(1L, 0, "entity0"));
+		buffer.offer(createCapture(1L, 1, "entity1"));
+		buffer.offer(createCapture(2L, 0, "entity2"));
+
+		// when clearing everything and then offering a capture of version 3
+		buffer.clearAll();
+		final ChangeCatalogCapture newCapture = createCapture(3L, 0, "entity3");
+		buffer.offer(newCapture);
+
+		// then the newest discarded capture is the start of the buffer, which a copy from it or from before it must
+		// read from another source ...
+		assertEquals(2L, buffer.getEffectiveStartCatalogVersion());
+		assertEquals(0, buffer.getEffectiveStartIndex());
+		assertThrows(OutsideScopeException.class, () -> buffer.copyTo(new WalPointer(2L, 0), new ArrayDeque<>()));
+		assertThrows(OutsideScopeException.class, () -> buffer.copyTo(new WalPointer(1L, 1), new ArrayDeque<>()));
+
+		// ... while a copy from the position right after it delivers the capture offered after the clear
+		final Queue<ChangeCatalogCapture> copied = new ArrayDeque<>();
+		assertEquals(Optional.of(newCapture), buffer.copyTo(new WalPointer(2L, 1), copied));
 		assertEquals(List.of(newCapture), List.copyOf(copied));
 	}
 
