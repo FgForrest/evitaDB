@@ -90,6 +90,7 @@ import io.evitadb.core.query.filter.SplitTargetPartitions;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.filter.translator.reference.HavingTranslatorHelper;
 import io.evitadb.core.query.policy.BitmapFavouringNoCachePolicy;
@@ -97,6 +98,7 @@ import io.evitadb.core.query.policy.DefaultPolicy;
 import io.evitadb.core.query.policy.PlanningPolicy;
 import io.evitadb.core.query.policy.PlanningPolicy.PrefetchPolicy;
 import io.evitadb.core.session.EvitaSession;
+import io.evitadb.core.query.sort.fulltext.OrderingOccurrences;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.*;
@@ -446,6 +448,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	@Nullable private TextMatchesOccurrenceDemand textMatchesOccurrenceDemand;
 	/** Lazily shared enumeration for the candidates of an opted-in root query. */
 	@Nullable private List<TextMatchesOccurrence> textMatchesOccurrenceEnumeration;
+	/** Query-level ordering positions and segment text ids, created only for eligible root candidates. */
+	@Nullable private OrderingOccurrences orderingOccurrenceEnumeration;
 
 	/**
 	 * Creates the context of a **top level** query - the one that produces the response handed back to the client.
@@ -1831,6 +1835,14 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		 */
 		@Nonnull
 		List<TextMatchesOccurrence> getTextMatchesOccurrenceEnumeration();
+
+		/**
+		 * Returns the root query's ordering positions when ranking was requested.
+		 *
+		 * @return the shared query enumeration
+		 */
+		@Nonnull
+		OrderingOccurrences getOrderingOccurrenceEnumeration();
 	}
 
 	/**
@@ -1861,6 +1873,25 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 			this.textMatchesOccurrenceEnumeration = TextMatchesOccurrence.enumerate(getFilterBy());
 		}
 		return this.textMatchesOccurrenceEnumeration;
+	}
+
+	/**
+	 * Lazily shares ordering positions and segment text ids between eligible root plan candidates.
+	 *
+	 * @return query positions in document order
+	 */
+	@Nonnull
+	public OrderingOccurrences getOrderingOccurrenceEnumeration() {
+		Assert.isPremiseValid(
+			this.parentContext == null && getTextMatchesOccurrenceDemand().contains(Output.RANKING),
+			"Only root planning with ranking demand enumerates relevance orderings!"
+		);
+		if (this.orderingOccurrenceEnumeration == null) {
+			this.orderingOccurrenceEnumeration = OrderingOccurrences.enumerateOrderings(
+				getOrderBy(), getTextMatchesOccurrenceEnumeration().size()
+			);
+		}
+		return this.orderingOccurrenceEnumeration;
 	}
 
 	/**

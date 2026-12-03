@@ -28,10 +28,16 @@ import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.TextMatches;
 import io.evitadb.core.query.algebra.Formula;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor;
+import io.evitadb.core.query.algebra.fulltext.ReferenceFulltextScoreAccessor;
+import io.evitadb.core.query.algebra.fulltext.ReferenceOwnerFulltextScoreAccessor;
+import io.evitadb.core.query.filter.ReferencedFulltextPlace;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.Binding;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.NestedBinding;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScorerBinding;
 import io.evitadb.dataType.Scope;
+import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 
@@ -40,38 +46,70 @@ import javax.annotation.Nullable;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Deque;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.ObjIntConsumer;
 
-/** Associates prepared formulas with positions while one candidate's main filter is translated. */
+/**
+ * Associates prepared formulas with positions while one candidate's filter is translated. That filter is the main
+ * filter of a root plan candidate, or the own filter of a nested target or a segment predicate, whose occurrence ids
+ * are then relative to that filter.
+ */
 public final class TextMatchesOccurrenceBinder {
 	/** Shared frame of every visit outside the occurrence tree; it has no children, so nothing below it binds. */
 	private static final CursorFrame OFF_TREE = new CursorFrame(null, new int[0]);
 
-	/** Main filter whose own visit opens the occurrence tree; any other outermost visit is off-tree. */
+	/** Filter whose own visit opens the occurrence tree; any other outermost visit is off-tree. */
 	@Nullable private final FilterBy filterBy;
-	/** Shared enumeration of the main filter in id order. */
+	/** Shared enumeration of the translated filter in id order. */
 	private final List<TextMatchesOccurrence> occurrences;
 	/** One frame per active visit, innermost first. */
 	private final Deque<CursorFrame> cursor = new ArrayDeque<>();
 	/** Bindings collected so far, keyed by occurrence id. */
 	private final Map<Integer, List<Binding>> bindings;
+	/** Reference scorer provenance, allocated only when ranking was requested. */
+	@Nullable private final RankingScorerBindings rankingScorers;
 	/** Snapshot published by {@link #freeze()}; once set, every further binding fails. */
 	@Nullable private TextMatchesOccurrences frozen;
 
 	/**
-	 * Starts tracking one candidate over the shared query enumeration.
+	 * Starts tracking one candidate over the shared enumeration of its filter.
 	 *
-	 * @param filterBy original main filter
+	 * @param filterBy original filter of this candidate
 	 * @param occurrences occurrences in id order
 	 */
 	public TextMatchesOccurrenceBinder(
 		@Nullable FilterBy filterBy, @Nonnull List<TextMatchesOccurrence> occurrences
 	) {
+		this(filterBy, occurrences, false);
+	}
+
+	/**
+	 * Starts tracking one candidate over the shared enumeration of its filter.
+	 *
+	 * @param filterBy original filter of this candidate
+	 * @param occurrences occurrences in id order
+	 * @param ranking whether the binder also tracks scorer identities through optimization and registration
+	 */
+	public TextMatchesOccurrenceBinder(
+		@Nullable FilterBy filterBy, @Nonnull List<TextMatchesOccurrence> occurrences, boolean ranking
+	) {
 		this.filterBy = filterBy;
 		this.occurrences = List.copyOf(occurrences);
 		this.bindings = CollectionUtils.createHashMap(occurrences.size());
+		this.rankingScorers = ranking ? new RankingScorerBindings() : null;
+	}
+
+	/**
+	 * Reports whether this binder tracks scorer identities as well as filter membership.
+	 *
+	 * @return true when planning ranking metadata
+	 */
+	public boolean tracksRankingScorers() {
+		return this.rankingScorers != null;
 	}
 
 	/**
@@ -138,6 +176,103 @@ public final class TextMatchesOccurrenceBinder {
 	}
 
 	/**
+	 * Associates a position that contributed owner mask entries with the retained direct scorer.
+	 * Contribution follows the reference-body mask. The occurrence keeps its query-wide polarity.
+	 *
+	 * @param place retained reference slot key
+	 * @param scope scope in which the scorer was registered
+	 * @param scorer retained accessor whose mask receives this registration's owners
+	 */
+	public void bindDirectScorer(
+		@Nonnull ReferencedFulltextPlace place, @Nonnull Scope scope, @Nonnull ReferenceFulltextScoreAccessor scorer
+	) {
+		final RankingScorerBindings ranking = this.rankingScorers;
+		if (ranking != null) {
+			final TextMatchesOccurrence occurrence = currentOccurrence();
+			if (occurrence != null) {
+				addScorerBinding(ranking, scorer, new ScorerBinding(occurrence.id(), scope, place));
+			}
+		}
+	}
+
+	/**
+	 * Links surviving scorer positions of the registered target formula to the original having subtree.
+	 * Relative text ordinals are preserved when preparing the target filter, even when it adds an AND or scope frame.
+	 * A position contributes only in scopes shared by its registration and the retained scorer.
+	 *
+	 * @param place retained reference slot key with the original having container
+	 * @param origin original having container of this registration, tested by identity
+	 * @param ownerScopes scopes captured by the incoming registration
+	 * @param scorer retained accessor sourcing scores from the target formula
+	 * @param targetScorerIds target-local ids linked to the retained target formula
+	 * @param newlyRetained whether the incoming registration supplied the retained accessor
+	 */
+	public void bindMappedScorers(
+		@Nonnull ReferencedFulltextPlace place, @Nonnull FilterConstraint origin, @Nonnull Scope[] ownerScopes,
+		@Nonnull ReferenceOwnerFulltextScoreAccessor scorer, @Nonnull BitSet targetScorerIds, boolean newlyRetained
+	) {
+		assertMutable();
+		final RankingScorerBindings ranking = this.rankingScorers;
+		Assert.isPremiseValid(ranking != null, "Mapped scorer scopes require ranking bindings!");
+		if (newlyRetained) {
+			if (ranking.mappedScorerScopes == null) {
+				ranking.mappedScorerScopes = new IdentityHashMap<>();
+			}
+			ranking.mappedScorerScopes.put(scorer, ownerScopes);
+		}
+		final Scope[] retainedOwnerScopes = ranking.mappedScorerScopes == null ?
+			null : ranking.mappedScorerScopes.get(scorer);
+		Assert.isPremiseValid(retainedOwnerScopes != null, "A retained mapped scorer must have captured owner scopes!");
+		final CursorFrame current = this.cursor.peek();
+		if (current != null && current != OFF_TREE) {
+			visitNestedOccurrences(current.node, current.path, origin, null, (occurrence, relativeId) -> {
+				if (targetScorerIds.get(relativeId)) {
+					for (final Scope scope : ownerScopes) {
+						if (ArrayUtils.contains(retainedOwnerScopes, scope)) {
+							addScorerBinding(ranking, scorer, new ScorerBinding(occurrence.id(), scope, place));
+						}
+					}
+				}
+			});
+		}
+	}
+
+	/**
+	 * Finds the occurrence bound at the current positional cursor.
+	 *
+	 * @return current text occurrence, null outside the enumerated text positions
+	 */
+	@Nullable
+	private TextMatchesOccurrence currentOccurrence() {
+		final CursorFrame current = this.cursor.peek();
+		if (current != null && current != OFF_TREE) {
+			for (final TextMatchesOccurrence occurrence : this.occurrences) {
+				if (occurrence.isAt(current.path)) {
+					return occurrence;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Adds a scorer registration, coalescing repeats of the same retained accessor in its owner scope.
+	 *
+	 * @param ranking active provenance tables
+	 * @param scorer exact retained accessor used by the sorter
+	 * @param binding registered occurrence and owner scope
+	 */
+	private void addScorerBinding(
+		@Nonnull RankingScorerBindings ranking, @Nonnull FulltextScoreAccessor scorer, @Nonnull ScorerBinding binding
+	) {
+		assertMutable();
+		final List<ScorerBinding> entries = ranking.bindings.computeIfAbsent(scorer, ignored -> new ArrayList<>());
+		if (!entries.contains(binding)) {
+			entries.add(binding);
+		}
+	}
+
+	/**
 	 * Associates the combined membership of a having expression with its enumerated text descendants. Does nothing
 	 * when the current position is off-tree or does not lead to the origin, and fails with a premise error once
 	 * {@link #freeze()} has published the snapshot.
@@ -149,7 +284,7 @@ public final class TextMatchesOccurrenceBinder {
 		assertMutable();
 		final CursorFrame current = this.cursor.peek();
 		if (current != null && current != OFF_TREE) {
-			bindNested(current.node, current.path, origin, association);
+			visitNestedOccurrences(current.node, current.path, origin, association, null);
 		}
 	}
 
@@ -161,7 +296,8 @@ public final class TextMatchesOccurrenceBinder {
 	@Nonnull
 	public TextMatchesOccurrences freeze() {
 		if (this.frozen == null) {
-			this.frozen = new TextMatchesOccurrences(this.occurrences, this.bindings, false);
+			this.frozen = new TextMatchesOccurrences(this.occurrences, this.bindings, false,
+				this.rankingScorers == null ? Map.of() : this.rankingScorers.bindings);
 		}
 		return this.frozen;
 	}
@@ -183,27 +319,34 @@ public final class TextMatchesOccurrenceBinder {
 	}
 
 	/**
-	 * Finds the original having position and attaches the association to its enumerated descendants.
+	 * Visits the enumerated descendants of the original having position in relative id order.
 	 *
 	 * @param node original constraint being searched
 	 * @param path child slots from the filter root to the node
 	 * @param origin original having container, tested by identity
-	 * @param association the combined membership to attach
+	 * @param association optional membership binding added to each descendant
+	 * @param visitor optional callback receiving each occurrence and its ordinal within the having expression
 	 */
-	private void bindNested(
+	private void visitNestedOccurrences(
 		@Nonnull FilterConstraint node, @Nonnull int[] path,
-		@Nonnull FilterConstraint origin, @Nonnull NestedBinding association
+		@Nonnull FilterConstraint origin, @Nullable NestedBinding association,
+		@Nullable ObjIntConsumer<TextMatchesOccurrence> visitor
 	) {
 		if (node == origin) {
+			int relativeId = 0;
 			for (final TextMatchesOccurrence occurrence : this.occurrences) {
 				if (occurrence.isBelow(path)) {
-					addNested(bindingsOf(occurrence), association);
+					if (association != null) {
+						addNested(bindingsOf(occurrence), association);
+					} else if (visitor != null) {
+						visitor.accept(occurrence, relativeId++);
+					}
 				}
 			}
 		} else if (!TextMatchesOccurrence.excludesSubtree(node)) {
 			final FilterConstraint[] children = childrenOf(node);
 			for (int i = 0; i < children.length; i++) {
-				bindNested(children[i], childPath(path, i), origin, association);
+				visitNestedOccurrences(children[i], childPath(path, i), origin, association, visitor);
 			}
 		}
 	}
@@ -299,6 +442,18 @@ public final class TextMatchesOccurrenceBinder {
 			return (FilterConstraint[]) container.getChildren();
 		}
 		return FilterConstraint.EMPTY_ARRAY;
+	}
+
+	/** Holds the identity tables used only while binding scorer provenance. */
+	private static final class RankingScorerBindings {
+		/** Occurrences linked to retained reference accessors. */
+		@Nonnull private final Map<FulltextScoreAccessor, List<ScorerBinding>> bindings = new IdentityHashMap<>();
+		/** Owner scopes captured by retained mapped accessors. */
+		@Nullable private Map<ReferenceOwnerFulltextScoreAccessor, Scope[]> mappedScorerScopes;
+
+		/** Starts with no reference scorer registrations. */
+		private RankingScorerBindings() {
+		}
 	}
 
 	/** One active visit to a logical query position, with independent child-slot consumption. */

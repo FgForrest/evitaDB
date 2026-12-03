@@ -139,6 +139,8 @@ public final class TextMatchesOccurrenceDemand {
 		/** Query occurrences and the formulas prepared in each candidate. */
 		OCCURRENCE_FORMULAS,
 		/** Record of each `textMatches` of the main filter, requested by {@link QueryTelemetryTextMatching}. */
-		TEXT_MATCHING
+		TEXT_MATCHING,
+		/** Executed plan orderings, the occurrences feeding their slots, and each execution's ranking capture. */
+		RANKING
 	}
 }

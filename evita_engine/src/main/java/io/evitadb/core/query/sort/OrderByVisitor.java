@@ -47,6 +47,7 @@ import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter.MergeM
 import io.evitadb.core.query.sort.attribute.translator.AttributeNaturalTranslator;
 import io.evitadb.core.query.sort.attribute.translator.AttributeSetExactTranslator;
 import io.evitadb.core.query.sort.attribute.translator.AttributeSetInFilterTranslator;
+import io.evitadb.core.query.sort.fulltext.OrderingOccurrenceRegistry;
 import io.evitadb.core.query.sort.fulltext.translator.PlaceWeightTranslator;
 import io.evitadb.core.query.sort.fulltext.translator.RelevanceTextTranslator;
 import io.evitadb.core.query.sort.price.translator.PriceDiscountTranslator;
@@ -144,6 +145,8 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 * Filter by visitor used for creating filtering formula.
 	 */
 	private final FilterByVisitor filterByVisitor;
+	/** Candidate-local ranking registration, set by the root planner when requested. */
+	@Nullable private OrderingOccurrenceRegistry orderingOccurrenceRegistry;
 	/**
 	 * Contains filtering formula tree that was used to produce results so that computed sub-results can be used for
 	 * sorting.
@@ -288,16 +291,30 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 		);
 	}
 
+	/**
+	 * Creates the sorter visitor for a main plan candidate and registers its root deque when capture is active.
+	 *
+	 * @param queryContext context of the planned query
+	 * @param targetIndexes index selections available during sorter planning
+	 * @param filterByVisitor visitor that planned the candidate's main filter
+	 * @param filteringFormula candidate's optimized main filter
+	 * @param orderingOccurrenceRegistry candidate ranking metadata, null when inactive
+	 */
 	public OrderByVisitor(
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<? extends TargetIndexes<?>> targetIndexes,
 		@Nonnull FilterByVisitor filterByVisitor,
-		@Nonnull Formula filteringFormula
+		@Nonnull Formula filteringFormula,
+		@Nullable OrderingOccurrenceRegistry orderingOccurrenceRegistry
 	) {
 		this(
 			queryContext, targetIndexes, filterByVisitor, filteringFormula,
 			new AttributeSchemaAccessor(queryContext)
 		);
+		this.orderingOccurrenceRegistry = orderingOccurrenceRegistry;
+		if (orderingOccurrenceRegistry != null) {
+			orderingOccurrenceRegistry.trackSorterDeque(getProcessingScope().sorters());
+		}
 	}
 
 	public OrderByVisitor(
@@ -335,6 +352,16 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 				null
 			)
 		);
+	}
+
+	/**
+	 * Returns the registry available to relevance and segment translators.
+	 *
+	 * @return the current candidate's registry, null when inactive
+	 */
+	@Nullable
+	public OrderingOccurrenceRegistry getOrderingOccurrenceRegistry() {
+		return this.orderingOccurrenceRegistry;
 	}
 
 	/**
@@ -745,14 +772,65 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 		final ProcessingScope processingScope = getProcessingScope();
 		final Deque<Sorter> sortersQueue = processingScope.sorters();
 		if (processingScope.referenceSchema() == null) {
-			currentSorters.forEach(sortersQueue::add);
+			if (this.orderingOccurrenceRegistry == null) {
+				currentSorters.forEach(sortersQueue::add);
+			} else {
+				appendRecordedRootSorters(this.orderingOccurrenceRegistry, sortersQueue, currentSorters, orderConstraint);
+			}
 		} else {
 			// restrict each child independently, preserving the block for its following child orderings
 			final Bitmap scopeRecords = getRecordsOfNarrowedScopes();
-			currentSorters.forEach(
-				sorter -> sortersQueue.add(scopeRecords == null ? sorter : new ScopedSorter(scopeRecords, sorter))
-			);
+			if (this.orderingOccurrenceRegistry == null) {
+				currentSorters.forEach(
+					sorter -> sortersQueue.add(scopeRecords == null ? sorter : new ScopedSorter(scopeRecords, sorter))
+				);
+			} else {
+				appendRecordedReferenceSorters(this.orderingOccurrenceRegistry, sortersQueue, currentSorters,
+					orderConstraint, processingScope.referenceSchema().getName(), scopeRecords);
+			}
 		}
+	}
+
+	/**
+	 * Appends sorters emitted in a processing scope without a reference schema and records their origins, with no
+	 * inline reference marker, as the translator emits them.
+	 *
+	 * @param registry recording state of the candidate
+	 * @param queue destination deque of the current scope
+	 * @param sorters sorters emitted by the translator
+	 * @param origin constraint that emitted the sorters
+	 */
+	private static void appendRecordedRootSorters(
+		@Nonnull OrderingOccurrenceRegistry registry, @Nonnull Deque<Sorter> queue,
+		@Nonnull Stream<Sorter> sorters, @Nonnull OrderConstraint origin
+	) {
+		sorters.forEach(sorter -> {
+			queue.add(sorter);
+			registry.recordSorterOrigin(queue, sorter, origin, null);
+		});
+	}
+
+	/**
+	 * Appends each reference sorter with its scope restriction and records the actual deque element.
+	 *
+	 * @param registry recording state of the candidate
+	 * @param queue destination deque, possibly shared with the enclosing ordering
+	 * @param sorters sorters emitted by the translator
+	 * @param origin constraint that emitted the sorters
+	 * @param referenceName reference of the enclosing reference ordering, recorded as the inline marker when the
+	 * queue is tracked
+	 * @param scopeRecords owners in the narrowed scope, null for unrestricted input
+	 */
+	private static void appendRecordedReferenceSorters(
+		@Nonnull OrderingOccurrenceRegistry registry, @Nonnull Deque<Sorter> queue,
+		@Nonnull Stream<Sorter> sorters, @Nonnull OrderConstraint origin, @Nonnull String referenceName,
+		@Nullable Bitmap scopeRecords
+	) {
+		sorters.forEach(sorter -> {
+			final Sorter added = scopeRecords == null ? sorter : new ScopedSorter(scopeRecords, sorter);
+			queue.add(added);
+			registry.recordSorterOrigin(queue, added, origin, referenceName);
+		});
 	}
 
 	/**

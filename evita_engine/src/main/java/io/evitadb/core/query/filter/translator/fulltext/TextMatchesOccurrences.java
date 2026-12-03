@@ -24,17 +24,29 @@
 package io.evitadb.core.query.filter.translator.fulltext;
 
 import io.evitadb.core.query.algebra.Formula;
+import io.evitadb.core.query.algebra.fulltext.FulltextFormula;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor;
+import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
+import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder;
+import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder.LookUp;
+import io.evitadb.core.query.filter.ReferencedFulltextPlace;
 import io.evitadb.dataType.Scope;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 
 import javax.annotation.Nonnull;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Structurally immutable occurrence metadata and formula associations of one plan candidate.
+ * Structurally immutable occurrence metadata and formula associations of one plan candidate. Ids count the
+ * occurrences of the translated filter: the main filter of a root candidate, or - for an instance held by a scored
+ * segment predicate or produced by a nested target plan - that filter's own root.
  *
  * Planning confines each binder and visitor to its candidate's sequential translation. The published collections,
  * positions and routes can be read concurrently. The formulas are borrowed for the query plan's execution lifetime
@@ -44,12 +56,14 @@ import java.util.Set;
 public final class TextMatchesOccurrences {
 
 	/** Shared result of planning with collection disabled. */
-	public static final TextMatchesOccurrences EMPTY = new TextMatchesOccurrences(List.of(), Map.of(), false);
+	public static final TextMatchesOccurrences EMPTY = new TextMatchesOccurrences(List.of(), Map.of(), false, Map.of());
 
-	/** Occurrences of the main filter in id order. */
+	/** Occurrences of the translated filter in id order. */
 	private final List<TextMatchesOccurrence> occurrences;
 	/** Immutable binding lists keyed by occurrence id; an occurrence with nothing bound has no key. */
 	private final Map<Integer, List<Binding>> bindings;
+	/** Registrations keyed by retained reference scorer identity. */
+	private final Map<FulltextScoreAccessor, List<ScorerBinding>> scorerBindings;
 	/** True when index selection proved the query empty; the enumeration is then published without bindings. */
 	private final boolean emptyIndexSelection;
 
@@ -59,11 +73,13 @@ public final class TextMatchesOccurrences {
 	 * @param occurrences occurrences in id order
 	 * @param bindings lists of bindings keyed by occurrence id
 	 * @param emptyIndexSelection whether index selection returned no candidates
+	 * @param scorerBindings reference scorer registrations keyed by identity
 	 */
 	TextMatchesOccurrences(
 		@Nonnull List<TextMatchesOccurrence> occurrences,
 		@Nonnull Map<Integer, List<Binding>> bindings,
-		boolean emptyIndexSelection
+		boolean emptyIndexSelection,
+		@Nonnull Map<FulltextScoreAccessor, List<ScorerBinding>> scorerBindings
 	) {
 		this.occurrences = List.copyOf(occurrences);
 		if (bindings.isEmpty()) {
@@ -74,6 +90,13 @@ public final class TextMatchesOccurrences {
 			this.bindings = Map.copyOf(detached);
 		}
 		this.emptyIndexSelection = emptyIndexSelection;
+		if (scorerBindings.isEmpty()) {
+			this.scorerBindings = Map.of();
+		} else {
+			final Map<FulltextScoreAccessor, List<ScorerBinding>> detached = new IdentityHashMap<>(scorerBindings.size());
+			scorerBindings.forEach((scorer, entries) -> detached.put(scorer, List.copyOf(entries)));
+			this.scorerBindings = Collections.unmodifiableMap(detached);
+		}
 	}
 
 	/**
@@ -84,7 +107,7 @@ public final class TextMatchesOccurrences {
 	 */
 	@Nonnull
 	public static TextMatchesOccurrences forEmptyIndexSelection(@Nonnull List<TextMatchesOccurrence> occurrences) {
-		return new TextMatchesOccurrences(occurrences, Map.of(), true);
+		return new TextMatchesOccurrences(occurrences, Map.of(), true, Map.of());
 	}
 
 	/**
@@ -107,6 +130,79 @@ public final class TextMatchesOccurrences {
 	public List<Binding> bindings(int id) {
 		return this.bindings.getOrDefault(id, List.of());
 	}
+
+	/**
+	 * Links formula-tree scorers to the positions that produced them, using the original preparation's identity.
+	 * Equal searches that share a prepared scorer in one scope all receive credit when that instance survives,
+	 * even if optimization removed some paths that led to it. A ranking explanation presents these IDs as
+	 * positions sharing one scorer and leaves individual branch survival and independent contributions unspecified.
+	 *
+	 * @param filter live optimized filter whose scorers are being attributed
+	 * @return identity-keyed side table of surviving preparations and their source positions
+	 */
+	@Nonnull
+	public Map<FulltextFormula, List<ScoringOccurrence>> findScoringOccurrences(@Nonnull Formula filter) {
+		final Map<FulltextFormula, List<ScoringOccurrence>> surviving = new IdentityHashMap<>();
+		collectScorers(filter, surviving);
+		for (final Map.Entry<Integer, List<Binding>> entry : this.bindings.entrySet()) {
+			for (final Binding binding : entry.getValue()) {
+				if (binding instanceof ScopeBinding scoped) {
+					for (final Formula formula : scoped.formulas()) {
+						final List<ScoringOccurrence> positions = surviving.get(formula);
+						if (positions != null) {
+							positions.add(new ScoringOccurrence(entry.getKey(), scoped.scope()));
+						}
+					}
+				}
+			}
+		}
+		return surviving;
+	}
+
+	/**
+	 * Finds the prepared leaves of the live shallow scoring paths, including prefetch selections' delegates.
+	 *
+	 * @param filter tree to search from its scoring root
+	 * @param destination identity table seeded with each reachable preparation
+	 */
+	private static void collectScorers(
+		@Nonnull Formula filter, @Nonnull Map<FulltextFormula, List<ScoringOccurrence>> destination
+	) {
+		for (final FulltextScoreAccessor scorer : FormulaFinder.find(filter, FulltextScoreAccessor.class, LookUp.SHALLOW)) {
+			if (scorer instanceof FulltextFormula prepared) {
+				destination.computeIfAbsent(prepared, ignored -> new ArrayList<>());
+			} else if (scorer instanceof SelectionFormula selection && selection.providesFulltextScores()) {
+				collectScorers(selection.getDelegate(), destination);
+			}
+		}
+	}
+
+	/**
+	 * Returns the position registrations grouped by the retained reference accessor.
+	 *
+	 * @return immutable groups, empty when no accessor was registered
+	 */
+	@Nonnull
+	public Collection<List<ScorerBinding>> scorerBindings() {
+		return this.scorerBindings.values();
+	}
+
+	/**
+	 * A filter position that produced a prepared scorer.
+	 *
+	 * @param id filter-local occurrence id
+	 * @param scope scope in which the scorer was prepared
+	 */
+	public record ScoringOccurrence(int id, @Nonnull Scope scope) { }
+
+	/**
+	 * A position registered against a retained reference accessor.
+	 *
+	 * @param id filter-local occurrence id
+	 * @param scope owner scope of this registration
+	 * @param place production slot key of the retained accessor
+	 */
+	public record ScorerBinding(int id, @Nonnull Scope scope, @Nonnull ReferencedFulltextPlace place) { }
 
 	/**
 	 * Reports whether the plan short-circuited at index selection.

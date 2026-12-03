@@ -24,8 +24,10 @@
 package io.evitadb.core.query.sort.fulltext.translator;
 
 import io.evitadb.api.query.order.RelevanceText;
+import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor.SourceIdentity;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreCombiner;
 import io.evitadb.core.query.algebra.fulltext.ScoredFilterFormula;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder.LookUp;
@@ -34,12 +36,17 @@ import io.evitadb.core.query.sort.OrderByVisitor;
 import io.evitadb.core.query.sort.OrderByVisitor.ProcessingScope;
 import io.evitadb.core.query.sort.ReferenceOrderByVisitor;
 import io.evitadb.core.query.sort.Sorter;
+import io.evitadb.core.query.sort.fulltext.OrderingOccurrenceRegistry;
 import io.evitadb.core.query.sort.fulltext.RelevanceTextSorter;
 import io.evitadb.core.query.sort.translator.OrderingConstraintTranslator;
 import io.evitadb.core.query.sort.translator.ReferenceOrderingConstraintTranslator;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.EntityIndex;
+import io.evitadb.index.fulltext.FulltextScoringPolicy;
+import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
+import io.evitadb.utils.Assert;
+import io.evitadb.utils.CollectionUtils;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -47,6 +54,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -114,7 +122,14 @@ public class RelevanceTextTranslator
 		);
 	}
 
-	/** Collects the main filter and current segment's independent sources with this ordering's validated weights. */
+	/**
+	 * Collects the main filter and current segment's independent sources with this ordering's validated weights.
+	 *
+	 * @param relevanceText original relevance ordering
+	 * @param orderByVisitor candidate visitor owning the filter inputs and any active segment
+	 * @return the relevance sorter, empty when there is no scoring source; an active registry records the ordering
+	 *         even then
+	 */
 	@Nonnull
 	@Override
 	public Stream<Sorter> createSorter(@Nonnull RelevanceText relevanceText, @Nonnull OrderByVisitor orderByVisitor) {
@@ -127,16 +142,21 @@ public class RelevanceTextTranslator
 			throw misplaced(relevanceText);
 		}
 
-		final Map<Object, FulltextScoreAccessor> accessors = new LinkedHashMap<>(
-			FulltextScoreCombiner.findSources(orderByVisitor.getFilteringFormula())
-		);
-		FulltextScoreCombiner.mergeSources(
-			accessors, orderByVisitor.getFilterByVisitor().getAdditionalFulltextScoreSources()
-		);
+		final Map<SourceIdentity, FulltextScoreAccessor> mainSources =
+			FulltextScoreCombiner.findSources(orderByVisitor.getFilteringFormula());
+		final Map<Object, FulltextScoreAccessor> accessors = new LinkedHashMap<>(mainSources);
+		final Map<?, FulltextScoreAccessor> mainReferenceSources =
+			orderByVisitor.getFilterByVisitor().getAdditionalFulltextScoreSources();
+		FulltextScoreCombiner.mergeSources(accessors, mainReferenceSources);
 		final Formula segmentPredicate = orderByVisitor.getSegmentFilteringFormula();
 		if (segmentPredicate instanceof ScoredFilterFormula scored) {
 			FulltextScoreCombiner.mergeSources(accessors, scored.getFulltextScoreSources());
 			FulltextScoreCombiner.mergeSources(accessors, scored.getAdditionalFulltextScoreSources());
+		}
+		final OrderingOccurrenceRegistry registry = orderByVisitor.getOrderingOccurrenceRegistry();
+		if (registry != null) {
+			return createRecordedSorter(relevanceText, orderByVisitor, processingScope, registry,
+				accessors, mainSources.keySet(), mainReferenceSources.keySet(), segmentPredicate);
 		}
 		if (accessors.isEmpty()) {
 			// no fulltext filter - nothing to sort by, every entity passes on to the next sorter
@@ -148,9 +168,63 @@ public class RelevanceTextTranslator
 				accessors.values().toArray(FulltextScoreAccessor[]::new),
 				resolveScopeIndexes(orderByVisitor, processingScope),
 				orderByVisitor.getQueryContext().getFulltextScoringPolicy(),
-				orderByVisitor.getQueryContext().getFulltextWeights(relevanceText)
+				orderByVisitor.getQueryContext().getFulltextWeights(relevanceText),
+				-1
 			)
 		);
+	}
+
+	/**
+	 * Records the actual merged slots and the filters that contributed them before emitting the sorter.
+	 *
+	 * @param relevanceText original constraint at the current ordering position
+	 * @param visitor ordering visitor for this candidate
+	 * @param processingScope scopes of this ordering
+	 * @param registry active registry of this candidate
+	 * @param accessors merged scoring sources in sorter slot order
+	 * @param mainSources formula-tree source keys of the main filter
+	 * @param mainReferenceSources additional reference source keys of the main filter
+	 * @param segmentPredicate current segment predicate or null outside a scored predicate
+	 * @return the relevance sorter, or an empty stream for a source-free ordering
+	 */
+	@Nonnull
+	private static Stream<Sorter> createRecordedSorter(
+		@Nonnull RelevanceText relevanceText, @Nonnull OrderByVisitor visitor,
+		@Nonnull ProcessingScope processingScope, @Nonnull OrderingOccurrenceRegistry registry,
+		@Nonnull Map<Object, FulltextScoreAccessor> accessors, @Nonnull Set<?> mainSources,
+		@Nonnull Set<?> mainReferenceSources, @Nullable Formula segmentPredicate
+	) {
+		final Set<Object> mainKeys = union(mainSources, mainReferenceSources);
+		final Set<?> segmentKeys = segmentPredicate instanceof ScoredFilterFormula scored ?
+			union(scored.getFulltextScoreSources().keySet(), scored.getAdditionalFulltextScoreSources().keySet()) :
+			Set.of();
+		final FulltextScoreAccessor[] slots = accessors.values().toArray(FulltextScoreAccessor[]::new);
+		final EntityIndex[] scopeIndexes = resolveScopeIndexes(visitor, processingScope);
+		final QueryPlanningContext context = visitor.getQueryContext();
+		final boolean collectionKnown = context.isEntityTypeKnown();
+		final FulltextScoringPolicy policy = collectionKnown ? context.getFulltextScoringPolicy() : null;
+		final Map<Place, Float> weights = collectionKnown ?
+			Map.copyOf(context.getFulltextWeights(relevanceText)) : Map.of();
+		Assert.isPremiseValid(policy != null || slots.length == 0, "A relevance sorter needs a scoring policy!");
+		final int id = registry.recordOrdering(relevanceText, scopeIndexes == null ? null : processingScope.getScopes(),
+			weights, policy, slots, accessors.keySet().toArray(), mainKeys, segmentKeys);
+		return slots.length == 0 ? Stream.empty() :
+			Stream.of(new RelevanceTextSorter(slots, scopeIndexes, Objects.requireNonNull(policy), weights, id));
+	}
+
+	/**
+	 * Unites the formula-tree and reference source keys of one filter into a set sized for both.
+	 *
+	 * @param sources source keys found in the filter's formula tree
+	 * @param referenceSources source keys the filter's visitor registered outside the tree
+	 * @return a new set holding the keys of both kinds
+	 */
+	@Nonnull
+	private static Set<Object> union(@Nonnull Set<?> sources, @Nonnull Set<?> referenceSources) {
+		final Set<Object> keys = CollectionUtils.createHashSet(sources.size() + referenceSources.size());
+		keys.addAll(sources);
+		keys.addAll(referenceSources);
+		return keys;
 	}
 
 	@Override

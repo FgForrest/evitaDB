@@ -68,9 +68,11 @@ import io.evitadb.core.query.policy.PrefetchFavouringNoCachePolicy;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.OrderByVisitor;
 import io.evitadb.core.query.sort.Sorter;
+import io.evitadb.core.query.sort.fulltext.OrderingOccurrenceRegistry;
 import io.evitadb.core.query.sort.primaryKey.sorter.TranslatedPrimaryKeySorter;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.Index;
@@ -154,14 +156,16 @@ public class QueryPlanner {
 	 * A query the index selection proves to match nothing is answered by an empty plan, but its phases 1, 2 and 4
 	 * are still planned over empty indexes and thrown away - see {@link #planOverEmptyIndexes}.
 	 *
-	 * Both the occurrence formulas and text matching outputs use the main filter's enumeration and bindings.
+	 * The occurrence formulas, text matching and ranking outputs all use the main filter's enumeration and bindings.
+	 * Ranking also makes the binder track scorer identities and gives the sorter an ordering occurrence registry.
 	 *
 	 * With no output requested, occurrence collection performs no per-request allocation, enumeration, binding or
 	 * retention of query-specific occurrence data. A constant number of null checks, field loads and the existing
 	 * constructor delegation are allowed. The two shared marker stores are constant-time.
-	 * A {@link QueryPlanningContext} created without an explicit demand resolves it to
-	 * {@link TextMatchesOccurrenceDemand#NONE}.
-	 * Each {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either construction path.
+	 * A root {@link QueryPlanningContext} created without an explicit demand resolves it from the request: a
+	 * `textMatching` part of `queryTelemetry` gives {@link TextMatchesOccurrenceDemand.Output#TEXT_MATCHING}, anything
+	 * else {@link TextMatchesOccurrenceDemand#NONE}. With the {@link TextMatchesOccurrenceDemand#NONE} demand, each
+	 * {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either construction path.
 	 *
 	 * @param context planning context of the query, also the collector of the planning telemetry
 	 * @return plan ready to be executed, possibly an empty one when the filter cannot match anything
@@ -188,9 +192,11 @@ public class QueryPlanner {
 			// determine the indexes that should be used for filtering
 			final IndexSelectionResult<?> indexSelectionResult = selectIndexes(context);
 			final TextMatchesOccurrenceDemand demand = context.getTextMatchesOccurrenceDemand();
+			final boolean rankingRequested = demand != TextMatchesOccurrenceDemand.NONE && demand.contains(Output.RANKING);
 			final List<TextMatchesOccurrence> occurrences =
 				demand != TextMatchesOccurrenceDemand.NONE &&
-					(demand.contains(Output.OCCURRENCE_FORMULAS) || demand.contains(Output.TEXT_MATCHING)) ?
+					(rankingRequested || demand.contains(Output.OCCURRENCE_FORMULAS) ||
+						demand.contains(Output.TEXT_MATCHING)) ?
 					context.getTextMatchesOccurrenceEnumeration() : null;
 
 			// if we found empty target index, we may quickly return empty result - one key condition is not fulfilled
@@ -206,7 +212,7 @@ public class QueryPlanner {
 			// create filtering formula and pick the formula with the least estimated costs
 			// this should be pretty fast - no computation is done yet
 			final List<QueryPlanBuilder> queryPlanBuilders = createFilterFormula(
-				context, indexSelectionResult.targetIndexes(), context.getFilterBy(), occurrences
+				context, indexSelectionResult.targetIndexes(), context.getFilterBy(), occurrences, rankingRequested
 			);
 
 			// verify there is at least one plan
@@ -219,7 +225,7 @@ public class QueryPlanner {
 			final List<? extends TargetIndexes<?>> targetIndexes = indexSelectionResult.targetIndexes();
 			if (context.isDebugModeEnabled(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS) || context.isDebugModeEnabled(DebugMode.VERIFY_POSSIBLE_CACHING_TREES)) {
 				// create sorter and computers for all plans
-				createSorter(context, targetIndexes, queryPlanBuilders);
+				createSorter(context, targetIndexes, queryPlanBuilders, rankingRequested);
 				createExtraResultProducers(context, queryPlanBuilders);
 				createSlicer(context, queryPlanBuilders);
 				// and verify consistent results
@@ -227,7 +233,7 @@ public class QueryPlanner {
 			} else {
 				// create sorter and computers only for preferred plan
 				final List<QueryPlanBuilder> preferredPlanBuilderCollection = Collections.singletonList(preferredPlan);
-				createSorter(context, targetIndexes, preferredPlanBuilderCollection);
+				createSorter(context, targetIndexes, preferredPlanBuilderCollection, rankingRequested);
 				createSlicer(context, queryPlanBuilders);
 				createExtraResultProducers(context, preferredPlanBuilderCollection);
 			}
@@ -271,6 +277,23 @@ public class QueryPlanner {
 		@Nonnull QueryPlanningContext context,
 		@Nonnull Supplier<String> nestedQueryDescription
 	) {
+		return planNestedQuery(context, nestedQueryDescription, false);
+	}
+
+	/**
+	 * Plans a nested filter and optionally records its local preparations for the enclosing mapped scorer.
+	 *
+	 * @param context planning context of the nested query
+	 * @param nestedQueryDescription description recorded by query telemetry
+	 * @param rankTarget whether the enclosing filter requires provenance for this target's mapped scorers
+	 * @return executable nested plan with its optimized filter
+	 */
+	@Nonnull
+	public static QueryPlan planNestedQuery(
+		@Nonnull QueryPlanningContext context,
+		@Nonnull Supplier<String> nestedQueryDescription,
+		boolean rankTarget
+	) {
 		context.pushStep(QueryPhase.PLANNING_NESTED_QUERY, nestedQueryDescription);
 		try {
 			validateFulltextOrderings(context);
@@ -287,8 +310,10 @@ public class QueryPlanner {
 
 			// create filtering formula and pick the formula with the least estimated costs
 			// this should be pretty fast - no computation is done yet
+			final FilterBy filterBy = context.getFilterBy();
 			final List<QueryPlanBuilder> queryPlanBuilders = createFilterFormula(
-				context, indexSelectionResult.targetIndexes()
+				context, indexSelectionResult.targetIndexes(), filterBy,
+				rankTarget ? TextMatchesOccurrence.enumerate(filterBy) : null, false
 			);
 
 			// verify there is at least one plan
@@ -301,11 +326,11 @@ public class QueryPlanner {
 			final List<? extends TargetIndexes<?>> targetIndexes = indexSelectionResult.targetIndexes();
 			if (context.isDebugModeEnabled(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS) || context.isDebugModeEnabled(DebugMode.VERIFY_POSSIBLE_CACHING_TREES)) {
 				// create sorters for all possible plans
-				createSorter(context, targetIndexes, queryPlanBuilders);
+				createSorter(context, targetIndexes, queryPlanBuilders, false);
 				verifyConsistentResultsInAllPlans(context, targetIndexes, queryPlanBuilders, preferredPlan);
 			} else {
 				// create sorter only for preferred plan
-				createSorter(context, targetIndexes, Collections.singletonList(preferredPlan));
+				createSorter(context, targetIndexes, Collections.singletonList(preferredPlan), false);
 			}
 
 			// return the preferred plan
@@ -314,6 +339,64 @@ public class QueryPlanner {
 		} finally {
 			context.popStep();
 		}
+	}
+
+	/**
+	 * Binds the text occurrences of a nested filter whose formula an earlier visit planned and memoized without
+	 * bindings. Translating the filter again serves every text preparation from the shared formula memo, so the
+	 * bindings name the very scorers the memoized formula holds. Only index selection and the translation of one
+	 * candidate are repeated, because the nested query has been planned once already: it gets no planning step of its
+	 * own, its formula is not analysed for the cache, no plan is built and no index records a query. The exception is
+	 * a having inside the filter whose target has a scope without an index - its constraint check runs again, as on
+	 * every translation of that having.
+	 *
+	 * @param context planning context of the nested query, discarded afterwards
+	 * @return bindings of the nested filter's text occurrences, empty when index selection finds the query empty
+	 */
+	@Nonnull
+	public static TextMatchesOccurrences bindNestedQuery(@Nonnull QueryPlanningContext context) {
+		final FilterBy filterBy = context.getFilterBy();
+		Assert.isPremiseValid(filterBy != null, "A nested query always carries a filter!");
+		final IndexSelectionVisitor indexSelectionVisitor = new IndexSelectionVisitor(context);
+		indexSelectionVisitor.visit(filterBy);
+		//noinspection rawtypes,unchecked
+		final IndexSelectionResult<?> indexSelectionResult =
+			new IndexSelectionResult<>((List) indexSelectionVisitor.getTargetIndexes());
+		if (indexSelectionResult.isEmpty()) {
+			// the planner answers such a query with an empty plan, whose formula holds no scorer to bind
+			return TextMatchesOccurrences.EMPTY;
+		}
+		return bindFirstEligibleCandidate(context, indexSelectionResult.targetIndexes(), filterBy);
+	}
+
+	/**
+	 * Translates the filter over the first candidate eligible for a plan of its own, collecting only its text
+	 * bindings. Text preparations are memoized per global index and constraint whichever candidate translates them,
+	 * so the first eligible candidate binds the same scorers as the cheapest one the planner preferred.
+	 *
+	 * @param <T> index type of the candidate sets
+	 * @param context planning context of the nested query
+	 * @param targetIndexes candidate index sets found by index selection
+	 * @param filterBy nested filter to translate
+	 * @return bindings of the filter's text occurrences
+	 */
+	@Nonnull
+	private static <T extends Index<?>> TextMatchesOccurrences bindFirstEligibleCandidate(
+		@Nonnull QueryPlanningContext context,
+		@Nonnull List<TargetIndexes<T>> targetIndexes,
+		@Nonnull FilterBy filterBy
+	) {
+		for (final TargetIndexes<T> targetIndex : targetIndexes) {
+			if (targetIndex.isEligibleForSeparateQueryPlan()) {
+				final FilterByVisitor filterByVisitor = new FilterByVisitor(
+					context, targetIndexes, targetIndex,
+					new TextMatchesOccurrenceBinder(filterBy, TextMatchesOccurrence.enumerate(filterBy))
+				);
+				filterByVisitor.visit(filterBy);
+				return filterByVisitor.getTextMatchesOccurrences();
+			}
+		}
+		throw new GenericEvitaInternalError("Unexpectedly, no index set can answer the nested query!");
 	}
 
 	/**
@@ -367,7 +450,7 @@ public class QueryPlanner {
 				new TargetIndexes<>(CONSTRAINT_CHECK_INDEX_DESCRIPTION, GlobalEntityIndex.class, emptyIndexes)
 			);
 			final List<QueryPlanBuilder> builders = createFilterFormula(context, targetIndexes);
-			createSorter(context, targetIndexes, builders);
+			createSorter(context, targetIndexes, builders, false);
 			if (withExtraResults) {
 				createExtraResultProducers(context, builders);
 			}
@@ -434,7 +517,7 @@ public class QueryPlanner {
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<TargetIndexes<T>> targetIndexes
 	) {
-		return createFilterFormula(queryContext, targetIndexes, queryContext.getFilterBy(), null);
+		return createFilterFormula(queryContext, targetIndexes, queryContext.getFilterBy(), null, false);
 	}
 
 	/**
@@ -457,7 +540,8 @@ public class QueryPlanner {
 	 * @param queryContext  planning context of the query
 	 * @param targetIndexes candidate index sets to build a formula for
 	 * @param filterBy      filter to translate into a formula tree, NULL when the query has none
-	 * @param occurrences main filter enumeration when tracking is active, null for an inactive visitor
+	 * @param occurrences filter enumeration when tracking is active, null for an inactive visitor
+	 * @param rankScorers whether to tag the formula-tree scorers and record reference registrations
 	 * @return plan builders ordered cheapest first - a single element unless a debug mode asked for all of them
 	 */
 	@Nonnull
@@ -465,7 +549,8 @@ public class QueryPlanner {
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<TargetIndexes<T>> targetIndexes,
 		@Nullable FilterBy filterBy,
-		@Nullable List<TextMatchesOccurrence> occurrences
+		@Nullable List<TextMatchesOccurrence> occurrences,
+		boolean rankScorers
 	) {
 		final LinkedList<QueryPlanBuilder> result = new LinkedList<>();
 		queryContext.pushStep(QueryPhase.PLANNING_FILTER);
@@ -475,9 +560,16 @@ public class QueryPlanner {
 				if (targetIndex.isEligibleForSeparateQueryPlan()) {
 					Formula adeptFormula = null;
 					try {
+						final TextMatchesOccurrenceBinder occurrenceBinder;
+						if (occurrences == null) {
+							occurrenceBinder = null;
+						} else if (rankScorers) {
+							occurrenceBinder = new TextMatchesOccurrenceBinder(filterBy, occurrences, true);
+						} else {
+							occurrenceBinder = new TextMatchesOccurrenceBinder(filterBy, occurrences);
+						}
 						final FilterByVisitor filterByVisitor = new FilterByVisitor(
-							queryContext, targetIndexes, targetIndex,
-							occurrences == null ? null : new TextMatchesOccurrenceBinder(filterBy, occurrences)
+							queryContext, targetIndexes, targetIndex, occurrenceBinder
 						);
 
 						final PrefetchFormulaVisitor prefetchFormulaVisitor = new PrefetchFormulaVisitor(queryContext, targetIndex);
@@ -579,7 +671,7 @@ public class QueryPlanner {
 			}
 			//noinspection rawtypes,unchecked
 			final List<QueryPlanBuilder> builders = createFilterFormula(
-				queryContext, (List) indexSelectionResult.targetIndexes(), filterBy, null
+				queryContext, (List) indexSelectionResult.targetIndexes(), filterBy, null, false
 			);
 			if (builders.isEmpty()) {
 				return EmptyFormula.INSTANCE;
@@ -652,7 +744,7 @@ public class QueryPlanner {
 						);
 						// create sorter and computers for the plan
 						final List<QueryPlanBuilder> alternativeBuilderInList = Collections.singletonList(alternativeBuilder);
-						createSorter(queryContext, targetIndexes, alternativeBuilderInList);
+						createSorter(queryContext, targetIndexes, alternativeBuilderInList, false);
 						createExtraResultProducers(queryContext, alternativeBuilderInList);
 						ofNullable(sourcePlan.getSlicer()).ifPresent(alternativeBuilder::setSlicer);
 						return alternativeBuilder;
@@ -677,11 +769,13 @@ public class QueryPlanner {
 	 * @param queryContext  planning context of the query
 	 * @param targetIndexes candidate index sets the sorters may take advantage of
 	 * @param builders      plans to be equipped with sorters, mutated in place
+	 * @param rankingRequested whether each candidate should register relevance ordering occurrences
 	 */
 	private static void createSorter(
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<? extends TargetIndexes<?>> targetIndexes,
-		@Nonnull List<QueryPlanBuilder> builders
+		@Nonnull List<QueryPlanBuilder> builders,
+		boolean rankingRequested
 	) {
 		queryContext.pushStep(QueryPhase.PLANNING_SORT);
 		try {
@@ -691,13 +785,15 @@ public class QueryPlanner {
 					queryContext.pushStep(QueryPhase.PLANNING_SORT_ALTERNATIVE, builder::getDescription);
 				}
 				try {
+					final OrderingOccurrenceRegistry registry = rankingRequested ?
+						new OrderingOccurrenceRegistry(queryContext.getOrderingOccurrenceEnumeration()) : null;
 					final OrderByVisitor orderByVisitor = new OrderByVisitor(
 						queryContext, targetIndexes,
 						builder.getFilterByVisitor(),
-						builder.getFilterFormula()
+						builder.getFilterFormula(), registry
 					);
 					ofNullable(queryContext.getOrderBy()).ifPresent(orderByVisitor::visit);
-					builder.setSorters(replaceNoSorterIfNecessary(queryContext, orderByVisitor.getSorters()));
+					builder.setSorters(replaceNoSorterIfNecessary(queryContext, orderByVisitor.getSorters()), registry);
 				} finally {
 					if (multipleAlternatives) {
 						queryContext.popStep();

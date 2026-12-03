@@ -93,6 +93,7 @@ import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TRE
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.MATCHES_NOTHING;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.PREPARED;
 import static io.evitadb.core.query.QueryPlanningTestSupport.*;
+import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSITION;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
 import static io.evitadb.dataType.Scope.ARCHIVED;
@@ -990,7 +991,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 					new ScopeBinding(LIVE, formulas, List.of())
 				)) {
 					final TextMatchesOccurrences incomplete = new TextMatchesOccurrences(
-						occurrences.occurrences(), Map.of(0, List.of(binding)), false
+						occurrences.occurrences(), Map.of(0, List.of(binding)), false, Map.of()
 					);
 					final TextMatchingExplanation record = TextMatchingExplanationFactory.create(
 						incomplete, context.getFilterBy(), Locale.ENGLISH
@@ -1029,7 +1030,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 					ARCHIVED, List.of(EmptyFormula.INSTANCE, EmptyFormula.INSTANCE), List.of(first, second)
 				);
 				final TextMatchesOccurrences pairs = new TextMatchesOccurrences(
-					occurrences.occurrences(), Map.of(0, List.of(empty, mixed)), false
+					occurrences.occurrences(), Map.of(0, List.of(empty, mixed)), false, Map.of()
 				);
 				final List<TextSearch> searches = TextMatchingExplanationFactory.create(
 					pairs, context.getFilterBy(), Locale.ENGLISH

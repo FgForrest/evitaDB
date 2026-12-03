@@ -119,7 +119,7 @@ class TextMatchingExplanationFactoryTest {
 	@Nonnull
 	private static TextMatchingExplanation create(@Nonnull Binding... bindings) {
 		final TextMatchesOccurrences occurrences = new TextMatchesOccurrences(
-			TextMatchesOccurrence.enumerate(FILTER), Map.of(0, List.of(bindings)), false
+			TextMatchesOccurrence.enumerate(FILTER), Map.of(0, List.of(bindings)), false, Map.of()
 		);
 		return TextMatchingExplanationFactory.create(occurrences, FILTER, Locale.ENGLISH);
 	}

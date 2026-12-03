@@ -24,6 +24,7 @@
 package io.evitadb.core.query.algebra.fulltext;
 
 import io.evitadb.core.query.algebra.Formula;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.MappedReferenceScores;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder.LookUp;
 import io.evitadb.index.bitmap.Bitmap;
@@ -163,6 +164,49 @@ public class ReferenceOwnerFulltextScoreAccessor implements FulltextScoreAccesso
 		@Nonnull Map<Place, Float> weights
 	) {
 		final long[] composites = new long[candidates.length];
+		final long postingsWalked = mergeOwnerScores(candidates, composites);
+		int matched = 0;
+		for (int i = 0; i < composites.length; i++) {
+			if (composites[i] != 0) {
+				matched++;
+				composites[i] = applyReferenceFactor(composites[i], FulltextScoringPolicy.strength(composites[i]));
+			}
+		}
+		return new Result(candidates, composites, matched, postingsWalked);
+	}
+
+	/**
+	 * Scores the targets with their schema defaults, as {@link #getFulltextScores(int[], Map)} does. Unlike scoring,
+	 * an empty key array returns empty evidence without computing the target filter or scoring any target.
+	 *
+	 * @param keys ascending, distinct owner keys to explain
+	 * @param weights overrides of the requesting ordering, never applied to the targets
+	 * @return the owners' mapped scores with each best target strength before the reference factor
+	 */
+	@Nonnull
+	@Override
+	public MappedReferenceScores explainFulltextScores(@Nonnull int[] keys, @Nonnull Map<Place, Float> weights) {
+		final long[] composites = new long[keys.length];
+		final int[] strengthBeforeFactor = new int[keys.length];
+		if (keys.length > 0) {
+			mergeOwnerScores(keys, composites);
+			for (int i = 0; i < composites.length; i++) {
+				final int strength = FulltextScoringPolicy.strength(composites[i]);
+				strengthBeforeFactor[i] = strength;
+				composites[i] = applyReferenceFactor(composites[i], strength);
+			}
+		}
+		return new MappedReferenceScores(this, keys, composites, strengthBeforeFactor);
+	}
+
+	/**
+	 * Scores targets with schema weights and merges their best quality and strength into the owners' scores.
+	 *
+	 * @param candidates sorted, distinct owner primary keys
+	 * @param composites zero-initialized destination aligned with the candidate keys
+	 * @return the target scorer's postings count
+	 */
+	private long mergeOwnerScores(@Nonnull int[] candidates, @Nonnull long[] composites) {
 		final int[] targets = this.targetFilter.compute().getArray();
 		final Result targetScores = FulltextScoreCombiner.combine(
 			targets, this.targetAccessors, this.scoringPolicy, Map.of()
@@ -174,25 +218,26 @@ public class ReferenceOwnerFulltextScoreAccessor implements FulltextScoreAccesso
 			}
 			final OfInt owners = this.ownerLookup.apply(targets[i]).iterator();
 			while (owners.hasNext()) {
+				// Each owner is looked up independently in the signed candidate array.
 				final int index = Arrays.binarySearch(candidates, owners.nextInt());
 				if (index >= 0) {
 					composites[index] = FulltextScoreCombiner.mergeBest(composite, composites[index]);
 				}
 			}
 		}
-		int matched = 0;
-		for (int i = 0; i < composites.length; i++) {
-			if (composites[i] != 0) {
-				matched++;
-				// Multiplication by the engine default 0.5, rounded half up in fixed-point units.
-				final int strength = FulltextScoringPolicy.weightReferenceStrength(
-					FulltextScoringPolicy.strength(composites[i])
-				);
-				composites[i] = (composites[i] & FulltextScoringPolicy.QUALITY_MASK) |
-					((long) strength << FulltextScoringPolicy.STRENGTH_SHIFT);
-			}
-		}
-		return new Result(candidates, composites, matched, targetScores.postingsWalked());
+		return targetScores.postingsWalked();
+	}
+
+	/**
+	 * Preserves the winning quality and applies the reference factor to the winning strength.
+	 *
+	 * @param composite the merged target score for the owner
+	 * @param strength the fixed-point strength before applying the factor
+	 * @return the weighted owner score
+	 */
+	private static long applyReferenceFactor(long composite, int strength) {
+		return (composite & FulltextScoringPolicy.QUALITY_MASK) |
+			((long) FulltextScoringPolicy.weightReferenceStrength(strength) << FulltextScoringPolicy.STRENGTH_SHIFT);
 	}
 
 	@Nonnull

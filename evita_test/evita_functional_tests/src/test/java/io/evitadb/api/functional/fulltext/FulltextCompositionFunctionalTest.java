@@ -210,7 +210,7 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 			session.upsertEntity(session.createNewEntity(type, 4)
 				.setAttribute("a", Locale.ENGLISH, "plain").setReference("blocks", 101));
 			defineOneLevelFixture(session);
-			definePlaceIdentityFixture(session);
+			FulltextRankingFixtures.definePlaceIdentity(session);
 			session.goLiveAndClose();
 		});
 	}
@@ -961,37 +961,6 @@ class FulltextCompositionFunctionalTest implements EvitaTestSupport {
 				assertArrayEquals(sorted(oracle("leather winter", BOTH)),
 					ids(session, PRODUCT, textMatches("leather winter "), BOTH));
 			});
-		}
-	}
-
-	/** Creates colliding own/target ids and deliberately different target ids across scopes. */
-	private static void definePlaceIdentityFixture(EvitaSessionContract session) {
-		session.defineEntitySchema("PlaceTarget").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-			.withAttribute("filler", String.class, a -> a.localized().nullable().searchableInScope(Scope.ARCHIVED))
-			.withAttribute("text", String[].class,
-				a -> a.localized().nullable().searchableInScope(BOTH).lengthPivot(100))
-			.updateVia(session);
-		session.defineEntitySchema("PlaceOwner").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-			.withAttribute("text", String[].class, a -> a.localized().searchableInScope(BOTH).lengthPivot(100))
-			.withReferenceToEntity("blocks", "PlaceTarget", Cardinality.ZERO_OR_MORE,
-				r -> r.indexedForFilteringInScope(BOTH).searchableThroughInScope(COMPOSITION, valueOf(1), BOTH))
-			.updateVia(session);
-		session.upsertEntity(session.createNewEntity("PlaceTarget", 4).setScope(Scope.ARCHIVED)
-			.setAttribute("filler", Locale.ENGLISH, "unrelated"));
-		session.upsertEntity(session.createNewEntity("PlaceTarget", 1)
-			.setAttribute("text", Locale.ENGLISH, new String[]{"violet"}));
-		session.upsertEntity(session.createNewEntity("PlaceTarget", 2)
-			.setAttribute("text", Locale.ENGLISH, new String[]{"silver", "violet"}));
-		session.upsertEntity(session.createNewEntity("PlaceTarget", 3).setScope(Scope.ARCHIVED)
-			.setAttribute("text", Locale.ENGLISH, new String[]{"silver"}));
-		for (int id = 1; id <= 3; id++) {
-			final EntityBuilder owner = session.createNewEntity("PlaceOwner", id)
-				.setAttribute("text", Locale.ENGLISH, new String[]{id == 1 ? "silver" : "unrelated"})
-				.setReference("blocks", id == 2 ? 2 : 1);
-			if (id == 3) {
-				owner.setReference("blocks", 3);
-			}
-			session.upsertEntity(owner);
 		}
 	}
 

@@ -26,6 +26,9 @@ package io.evitadb.core.query.algebra.fulltext;
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.NonCacheableFormula;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.FormulaScores;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.PlaceWeight;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.WeightOrigin;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
@@ -35,6 +38,7 @@ import io.evitadb.index.fulltext.FulltextIndex;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Expansion;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
+import io.evitadb.index.fulltext.FulltextScoreBreakdown;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 import io.evitadb.index.fulltext.FulltextTermExactness;
@@ -45,8 +49,11 @@ import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * The formula a fulltext condition translates into: it computes the entities matching every token of the query, and
@@ -275,6 +282,75 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 			Map.copyOf(weights), it -> toExpansions(this.tokens, it)
 		);
 		return FulltextPhaseOneScorer.scoreAll(candidates, expansions, this.partEnds, this.scoringPolicy);
+	}
+
+	/**
+	 * Explains the formula's production scores and replays the place and word fold over the same expansions.
+	 *
+	 * @param keys ascending, distinct keys to explain
+	 * @param weights overrides of the requesting relevance ordering
+	 * @return scores and breakdown aligned with the explained keys
+	 */
+	@Nonnull
+	@Override
+	public FormulaScores explainFulltextScores(@Nonnull int[] keys, @Nonnull Map<Place, Float> weights) {
+		final Map<Place, Float> overrides = Map.copyOf(weights);
+		final Expansion[][] memoized = this.memoizedExpansions.get(overrides);
+		final Expansion[][] expansions = memoized == null ? toExpansions(this.tokens, overrides) : memoized;
+		final long[] composites = FulltextPhaseOneScorer.scoreAll(
+			keys, expansions, this.partEnds, this.scoringPolicy
+		).composites();
+		final FulltextScoreBreakdown breakdown = FulltextScoreBreakdown.compute(
+			keys, expansions, this.partEnds, this.scoringPolicy
+		);
+		final int[] placeIds = breakdown.placeIds();
+		final Place[] alignedPlaces = new Place[placeIds.length];
+		for (int i = 0; i < placeIds.length; i++) {
+			alignedPlaces[i] = this.places.get(placeIds[i]);
+		}
+		return new FormulaScores(this, keys, composites, breakdown, alignedPlaces);
+	}
+
+	/**
+	 * Describes the ordering's effective weights for all searched places. As in the scorer, the first expansion
+	 * of each place in token order determines the weight for that place.
+	 *
+	 * @param weights overrides of the requesting relevance ordering
+	 * @return place weights in ascending place id, including places without retained terms
+	 */
+	@Nonnull
+	public List<PlaceWeight> describePlaces(@Nonnull Map<Place, Float> weights) {
+		final Map<Integer, Float> retainedWeights = new TreeMap<>();
+		for (final ExpandedTerm[] token : this.tokens) {
+			for (final ExpandedTerm term : token) {
+				final Place place = this.places.get(term.placeId());
+				final float weight = place == null ? term.weight() : weights.getOrDefault(place, term.weight());
+				retainedWeights.putIfAbsent(term.placeId(), weight);
+			}
+		}
+		for (final int placeId : this.places.keySet()) {
+			retainedWeights.putIfAbsent(placeId, null);
+		}
+		final List<PlaceWeight> result = new ArrayList<>(retainedWeights.size());
+		for (final Map.Entry<Integer, Float> entry : retainedWeights.entrySet()) {
+			final Place place = this.places.get(entry.getKey());
+			final boolean overridden = place != null && weights.containsKey(place);
+			// a null value marks a place without retained expansions
+			final Float retainedWeight = entry.getValue();
+			final boolean retained = retainedWeight != null;
+			final Float weight;
+			if (retained) {
+				weight = retainedWeight;
+			} else if (overridden) {
+				weight = weights.get(place);
+			} else {
+				weight = null;
+			}
+			result.add(new PlaceWeight(
+				place, weight, overridden ? WeightOrigin.QUERY : WeightOrigin.SCHEMA, retained
+			));
+		}
+		return List.copyOf(result);
 	}
 
 	@Nonnull

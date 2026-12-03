@@ -46,6 +46,7 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.prefetch.PrefetchOrder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaPlanVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchingExplanationFactory;
@@ -53,6 +54,12 @@ import io.evitadb.core.query.response.TransactionalDataRelatedStructure;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.Sorter.SortingContext;
+import io.evitadb.core.query.sort.fulltext.OrderingOccurrence;
+import io.evitadb.core.query.sort.fulltext.RankingCollector;
+import io.evitadb.core.query.sort.fulltext.RankingPlanData;
+import io.evitadb.core.query.sort.fulltext.SegmentOccurrence;
+import io.evitadb.core.query.sort.fulltext.SorterInvocation;
+import io.evitadb.core.query.sort.fulltext.SorterOrigin;
 import io.evitadb.dataType.DataChunk;
 import io.evitadb.dataType.PaginatedList;
 import io.evitadb.dataType.StripList;
@@ -147,6 +154,8 @@ public class QueryPlan {
 	private final Collection<ExtraResultProducer> extraResultProducers;
 	/** Fulltext occurrences collected by the candidate that produced this plan. */
 	@Nonnull private final TextMatchesOccurrences textMatchesOccurrences;
+	/** Shared read-only ranking metadata, empty when capture is inactive. */
+	@Nonnull private final RankingPlanData rankingPlanData;
 
 	/**
 	 * Contains the total count of entities found when the query plan was executed - i.e. the size of the filtering
@@ -200,6 +209,11 @@ public class QueryPlan {
 				0,
 				0
 			);
+			final RankingCollector collector = queryContext.getRankingCollector();
+			if (collector != null) {
+				sortAndSliceRecorded(sortingContext, result, sorters, collector);
+				return result;
+			}
 			for (Sorter sorter : sorters) {
 				sortingContext = sorter.sortAndSlice(sortingContext, result, null);
 				if (sortingContext.peak() == result.length) {
@@ -215,6 +229,35 @@ public class QueryPlan {
 	}
 
 	/**
+	 * Sorts the page while recording the deltas from each top-level sorter that runs.
+	 *
+	 * @param context initial sorting context of the page
+	 * @param result page array receiving the sorted keys
+	 * @param sorters top-level sorters in execution order
+	 * @param collector ranking capture of this execution
+	 */
+	private static void sortAndSliceRecorded(
+		@Nonnull SortingContext context, @Nonnull int[] result, @Nonnull Collection<Sorter> sorters,
+		@Nonnull RankingCollector collector
+	) {
+		collector.setRankingPageLength(result.length);
+		SortingContext current = context;
+		int index = 0;
+		for (final Sorter sorter : sorters) {
+			final SortingContext after = sorter.sortAndSlice(current, result, null);
+			collector.record(SorterInvocation.between(index++, current, after));
+			current = after;
+			if (current.peak() == result.length) {
+				break;
+			}
+		}
+		if (current.peak() < result.length) {
+			final SortingContext after = NoSorter.INSTANCE.sortAndSlice(current, result, null);
+			collector.record(SorterInvocation.between(collector.getFallbackSorterIndex(), current, after));
+		}
+	}
+
+	/**
 	 * Returns the structurally immutable bindings captured by the candidate's planning-confined visitor.
 	 * Their formula references are borrowed for this plan's query execution lifetime. Formula initialization and
 	 * evaluation remain under the planner's and plan's sequential execution ownership. Concurrent consumers
@@ -225,6 +268,36 @@ public class QueryPlan {
 	@Nonnull
 	public TextMatchesOccurrences getTextMatchesOccurrences() {
 		return this.textMatchesOccurrences;
+	}
+
+	/**
+	 * Returns the plan's relevance orderings and their scorer slots.
+	 *
+	 * @return immutable list in query id order, empty when absent or capture is inactive
+	 */
+	@Nonnull
+	public List<OrderingOccurrence> getOrderingOccurrences() {
+		return this.rankingPlanData.orderings();
+	}
+
+	/**
+	 * Returns the numbered segments of the plan.
+	 *
+	 * @return shared read-only list in ordinal order, empty when absent or capture is inactive
+	 */
+	@Nonnull
+	public List<SegmentOccurrence> getSegmentOccurrences() {
+		return this.rankingPlanData.segmentOccurrences();
+	}
+
+	/**
+	 * Returns the origins aligned with the top-level sorter list and its implicit fallback.
+	 *
+	 * @return shared read-only origins with the fallback last, empty when capture is inactive or the plan is empty
+	 */
+	@Nonnull
+	public List<SorterOrigin> getSorterOrigins() {
+		return this.rankingPlanData.sorterOrigins();
 	}
 
 	/**
@@ -277,6 +350,13 @@ public class QueryPlan {
 				frozenRandom
 			)
 		) {
+			final TextMatchesOccurrenceDemand demand = this.queryContext.getTextMatchesOccurrenceDemand();
+			if (demand != TextMatchesOccurrenceDemand.NONE && demand.contains(Output.RANKING) &&
+				!executionContext.isDryRun()) {
+				executionContext.setRankingCollector(new RankingCollector(
+					getOrderingOccurrences(), getSorterOrigins(), getSegmentOccurrences()
+				));
+			}
 			// de-duplicate storage record reads for the whole execution - the catalog version is pinned here, so
 			// a record read twice under the same key is guaranteed to be the same record
 			executionContext.openStorageAccessScope();

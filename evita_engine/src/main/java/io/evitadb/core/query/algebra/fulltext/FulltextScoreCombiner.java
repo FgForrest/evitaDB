@@ -25,6 +25,8 @@ package io.evitadb.core.query.algebra.fulltext;
 
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor.SourceIdentity;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.CollapsedScores;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.CombinedScores;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder.LookUp;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
@@ -33,7 +35,10 @@ import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Combines complete, candidate-aligned source vectors before any page selection. */
@@ -128,6 +133,81 @@ public final class FulltextScoreCombiner {
 	}
 
 	/**
+	 * Explains the quality and strength fold performed by one relevance ordering.
+	 *
+	 * @param keys ascending, distinct keys to explain, shared by every node
+	 * @param accessors the independent score sources of the ordering, in slot order
+	 * @param policy the same effective tie breaker used during ordering
+	 * @param weights the override map of the ordering
+	 * @return the ordered slots and the candidate-aligned evidence of their combination
+	 */
+	@Nonnull
+	public static CombinedScores explain(
+		@Nonnull int[] keys, @Nonnull FulltextScoreAccessor[] accessors, @Nonnull FulltextScoringPolicy policy,
+		@Nonnull Map<Place, Float> weights
+	) {
+		final int[] qualitySlot = new int[keys.length];
+		final int[] strengthSlot = new int[keys.length];
+		final int[] best = new int[keys.length];
+		final long[] sums = new long[keys.length];
+		final long[] requestedBonus = new long[keys.length];
+		final int[] creditedBonus = new int[keys.length];
+		Arrays.fill(qualitySlot, -1);
+		Arrays.fill(strengthSlot, -1);
+		if (accessors.length == 1) {
+			final FulltextScoreExplanation child = accessors[0].explainFulltextScores(keys, weights);
+			final long[] composites = child.composites();
+			for (int i = 0; i < keys.length; i++) {
+				if (composites[i] != 0) {
+					qualitySlot[i] = 0;
+					strengthSlot[i] = 0;
+					best[i] = FulltextScoringPolicy.strength(composites[i]);
+					sums[i] = best[i];
+				}
+			}
+			return new CombinedScores(keys, composites, List.of(child), qualitySlot, strengthSlot, best, sums,
+				requestedBonus, creditedBonus);
+		}
+
+		final long[] composites = new long[keys.length];
+		final List<FulltextScoreExplanation> slots = new ArrayList<>(accessors.length);
+		for (int slot = 0; slot < accessors.length; slot++) {
+			final FulltextScoreExplanation child = accessors[slot].explainFulltextScores(keys, weights);
+			slots.add(child);
+			final long[] scores = child.composites();
+			Assert.isPremiseValid(scores.length == keys.length, "Fulltext source scores must align with every key!");
+			for (int i = 0; i < keys.length; i++) {
+				final long composite = scores[i];
+				final long quality = composite & FulltextScoringPolicy.QUALITY_MASK;
+				if (Long.compareUnsigned(quality, composites[i]) > 0) {
+					composites[i] = quality;
+					qualitySlot[i] = slot;
+				}
+				final int strength = FulltextScoringPolicy.strength(composite);
+				if (composite != 0 && (strengthSlot[i] == -1 || strength > best[i])) {
+					best[i] = strength;
+					strengthSlot[i] = slot;
+				}
+				sums[i] += strength;
+			}
+		}
+		for (int i = 0; i < keys.length; i++) {
+			if (composites[i] != 0) {
+				final int strength = policy.combine(best[i], sums[i]);
+				composites[i] |= (long) strength << FulltextScoringPolicy.STRENGTH_SHIFT;
+				requestedBonus[i] = policy.bonus(sums[i] - best[i]);
+				creditedBonus[i] = strength - best[i];
+			} else {
+				strengthSlot[i] = -1;
+				best[i] = 0;
+				sums[i] = 0;
+			}
+		}
+		return new CombinedScores(keys, composites, List.copyOf(slots), qualitySlot, strengthSlot, best, sums,
+			requestedBonus, creditedBonus);
+	}
+
+	/**
 	 * Collapses copies of one structurally identified search into best quality and best strength, never their sum.
 	 * Formula-tree callers group by query origin, collection, locale and reference context; mapped-reference callers
 	 * retain their existing reference, mapping-kind and origin keys. Each copy applies its own place weights once.
@@ -201,6 +281,40 @@ public final class FulltextScoreCombiner {
 				matched += composite == 0 ? 0 : 1;
 			}
 			return new Result(candidates, composites, matched, walked);
+		}
+
+		@Nonnull
+		@Override
+		public CollapsedScores explainFulltextScores(@Nonnull int[] keys, @Nonnull Map<Place, Float> weights) {
+			final long[] composites = new long[keys.length];
+			final int[] qualityCopy = new int[keys.length];
+			final int[] strengthCopy = new int[keys.length];
+			Arrays.fill(qualityCopy, -1);
+			Arrays.fill(strengthCopy, -1);
+			final List<FulltextScoreExplanation> copies = new ArrayList<>(this.accessors.length);
+			for (int copy = 0; copy < this.accessors.length; copy++) {
+				final FulltextScoreExplanation child = this.accessors[copy].explainFulltextScores(keys, weights);
+				copies.add(child);
+				final long[] scores = child.composites();
+				for (int i = 0; i < keys.length; i++) {
+					final long score = scores[i];
+					if (score == 0) {
+						continue;
+					}
+					final long previous = composites[i];
+					final long merged = mergeBest(score, previous);
+					if (qualityCopy[i] == -1 ||
+						(merged & FulltextScoringPolicy.QUALITY_MASK) != (previous & FulltextScoringPolicy.QUALITY_MASK)) {
+						qualityCopy[i] = copy;
+					}
+					if (strengthCopy[i] == -1 ||
+						FulltextScoringPolicy.strength(merged) > FulltextScoringPolicy.strength(previous)) {
+						strengthCopy[i] = copy;
+					}
+					composites[i] = merged;
+				}
+			}
+			return new CollapsedScores(keys, composites, List.copyOf(copies), qualityCopy, strengthCopy);
 		}
 	}
 

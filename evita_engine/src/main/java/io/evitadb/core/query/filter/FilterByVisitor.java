@@ -94,6 +94,7 @@ import io.evitadb.core.query.filter.translator.fulltext.AttributeInTranslator;
 import io.evitadb.core.query.filter.translator.fulltext.AssociatedDataInTranslator;
 import io.evitadb.core.query.filter.translator.fulltext.ReferenceInTranslator;
 import io.evitadb.core.query.filter.translator.fulltext.EntityInTranslator;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceBinder;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesTranslator;
@@ -511,7 +512,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	) {
 		return createFormulaForTheFilter(
 			queryContext, indexType, indexesToUse, filterBy, rootFilterBy, entitySchema,
-			stepDescriptionSupplier, constraintCheckOnly, false
+			stepDescriptionSupplier, constraintCheckOnly, false, false
 		);
 	}
 
@@ -524,6 +525,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * @param rootFilterBy the filter of the enclosing query, NULL when there is none
 	 * @param entityType the entity type the predicate selects
 	 * @param description the message supplier for the query telemetry
+	 * @param bindTextOccurrences whether to retain relative-path text bindings in the scored predicate
 	 * @return the predicate's membership formula, retaining the score sources its translation found; an empty
 	 *         formula when no global index of the scopes exists
 	 */
@@ -531,17 +533,18 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	public static Formula createFormulaForScoredFilter(
 		@Nonnull QueryPlanningContext queryContext, @Nonnull Set<Scope> scopes,
 		@Nonnull FilterBy filterBy, @Nullable FilterBy rootFilterBy, @Nonnull String entityType,
-		@Nonnull Supplier<String> description
+		@Nonnull Supplier<String> description, boolean bindTextOccurrences
 	) {
 		return createFormulaForTheFilter(
 			queryContext, GlobalEntityIndex.class, getGlobalIndexesOrEmpty(queryContext, scopes, entityType),
-			filterBy, rootFilterBy, queryContext.getSchema(entityType), description, false, true
+			filterBy, rootFilterBy, queryContext.getSchema(entityType), description, false, true, bindTextOccurrences
 		);
 	}
 
 	/**
 	 * Translates membership and optionally retains all scoring sources inside the memoized formula.
 	 *
+	 * @param <T> kind of index that supplies filter membership
 	 * @param queryContext used for accessing global index, global cache and recording query telemetry
 	 * @param indexType the type of the indexes to use
 	 * @param indexesToUse the indexes the filter is translated over
@@ -553,6 +556,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * @param retainScores true to wrap the translated membership in a {@link ScoredFilterFormula}, so that the
 	 *                     reference score sources the visitor registered outside the formula tree survive the
 	 *                     visitor and later memo hits; false to return the bare membership formula
+	 * @param bindTextOccurrences whether to bind text to this filter's relative paths
 	 * @return output {@link Formula} that is able to produce the matching entity primary keys
 	 */
 	@Nonnull
@@ -560,7 +564,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		@Nonnull QueryPlanningContext queryContext, @Nonnull Class<T> indexType,
 		@Nonnull List<T> indexesToUse, @Nonnull FilterBy filterBy, @Nullable FilterBy rootFilterBy,
 		@Nullable EntitySchemaContract entitySchema, @Nonnull Supplier<String> stepDescriptionSupplier,
-		boolean constraintCheckOnly, boolean retainScores
+		boolean constraintCheckOnly, boolean retainScores, boolean bindTextOccurrences
 	) {
 		final QueryPlanningContext localeContext = queryContext.getContextInLocale(
 			queryContext.getEntityType(), filterBy, QueryUtils.resolveLocale(filterBy), queryContext.getScopes(),
@@ -579,7 +583,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 				Collections.emptyList(),
 				TargetIndexes.EMPTY,
 				constraintCheckOnly,
-				null
+				bindTextOccurrences ?
+					new TextMatchesOccurrenceBinder(filterBy, TextMatchesOccurrence.enumerate(filterBy), true) : null
 			);
 
 			// now analyze the filter by in a nested context with exchanged primary entity index
@@ -619,7 +624,9 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 								// get the result and clear the visitor internal structures
 								final Formula membership = theFilterByVisitor.getFormulaAndClear();
 								return retainScores ? new ScoredFilterFormula(
-									membership, theFilterByVisitor.getAdditionalFulltextScoreSources()
+									membership, theFilterByVisitor.getAdditionalFulltextScoreSources(),
+									theFilterByVisitor.textMatchesOccurrenceBinder == null ?
+										TextMatchesOccurrences.EMPTY : theFilterByVisitor.getTextMatchesOccurrences()
 								) : membership;
 							}
 						)
@@ -824,27 +831,46 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * translated once per reduced index is recorded once. Other target filters of the same place are kept and
 	 * collapse to their best scores when the sources are requested.
 	 *
+	 * When this candidate tracks ranking provenance, a dropped repetition still credits its target-local scorer
+	 * positions to the retained accessor - but only in the owner scopes both its own lookup and the retained
+	 * accessor's lookup visit, because the retained accessor cannot supply scores anywhere else.
+	 *
 	 * @param referenceName name of the reference the owners reach the targets through
 	 * @param mappingKind whether the target keys denote referenced entities or groups
 	 * @param origin the originating nested filter constraint, compared by structural equality
 	 * @param accessor the score source in the owner primary-key space
+	 * @param ownerScopes owner scopes this registration's lookup visits, the scope array the accessor captured
+	 * @param targetScorerIds target-local ids supplied by the actual target scorers, null without ranking provenance
 	 */
 	public void registerReferencedFulltextScores(
 		@Nonnull String referenceName,
 		@Nonnull EntityIndexType mappingKind,
 		@Nonnull FilterConstraint origin,
-		@Nonnull ReferenceOwnerFulltextScoreAccessor accessor
+		@Nonnull ReferenceOwnerFulltextScoreAccessor accessor,
+		@Nonnull Scope[] ownerScopes,
+		@Nullable BitSet targetScorerIds
 	) {
 		final ReferencedFulltextPlace place = new ReferencedFulltextPlace(
 			referenceName, ReferenceTextPlaceKind.NESTED_REFERENCE_TEXT, mappingKind, origin);
+		final boolean bindScorers = this.textMatchesOccurrenceBinder != null && targetScorerIds != null;
 		for (final ReferencedFulltextScores registered : this.referencedFulltextScores) {
 			if (registered.accessor() instanceof ReferenceOwnerFulltextScoreAccessor nested &&
 				nested.getTargetFilter() == accessor.getTargetFilter() &&
 				registered.place().equals(place)) {
+				if (bindScorers) {
+					this.textMatchesOccurrenceBinder.bindMappedScorers(
+						registered.place(), origin, ownerScopes, nested, targetScorerIds, false
+					);
+				}
 				return;
 			}
 		}
 		this.referencedFulltextScores.add(new ReferencedFulltextScores(place, null, accessor));
+		if (bindScorers) {
+			this.textMatchesOccurrenceBinder.bindMappedScorers(
+				place, origin, ownerScopes, accessor, targetScorerIds, true
+			);
+		}
 	}
 
 	/**
@@ -853,22 +879,31 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * @param origin direct text constraint compared by structural equality
 	 * @param scope owner scope of the union impacts and matched rows
 	 * @param accessor masked reference-attribute score source with its own search weights
+	 * @param contributesOwners whether this registration supplied mask entries when tracking rankings
 	 */
 	public void registerOwnerFulltextScores(
-		@Nonnull TextMatches origin, @Nonnull Scope scope, @Nonnull ReferenceFulltextScoreAccessor accessor
+		@Nonnull TextMatches origin, @Nonnull Scope scope, @Nonnull ReferenceFulltextScoreAccessor accessor,
+		boolean contributesOwners
 	) {
 		final ReferenceSchemaContract reference = getProcessingScope().getReferenceSchema();
 		Assert.isPremiseValid(reference != null, "Owner reference text scores require a reference scope!");
 		final ReferencedFulltextPlace place = new ReferencedFulltextPlace(
 			reference.getName(), ReferenceTextPlaceKind.DIRECT_REFERENCE_TEXT, null, origin);
+		final boolean bindScorer = contributesOwners && this.textMatchesOccurrenceBinder != null;
 		for (final ReferencedFulltextScores registered : this.referencedFulltextScores) {
 			if (registered.place().equals(place) && registered.scope() == scope &&
 				registered.accessor() instanceof ReferenceFulltextScoreAccessor direct) {
 				direct.merge(accessor);
+				if (bindScorer) {
+					this.textMatchesOccurrenceBinder.bindDirectScorer(registered.place(), scope, direct);
+				}
 				return;
 			}
 		}
 		this.referencedFulltextScores.add(new ReferencedFulltextScores(place, scope, accessor));
+		if (bindScorer) {
+			this.textMatchesOccurrenceBinder.bindDirectScorer(place, scope, accessor);
+		}
 	}
 
 	/**
@@ -2449,19 +2484,6 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		final FormulaDeduplicator deduplicator = new FormulaDeduplicator(finalFormula);
 		deduplicator.visit(finalFormula);
 		return deduplicator.getPostProcessedFormula();
-	}
-
-	/**
-	 * Structural key of one reference text place, independent of scope and membership memoization.
-	 * @param referenceName name of the reference
-	 * @param textKind direct reference attributes or a nested target query
-	 * @param mappingKind original entity/group mapping kind, null for direct text
-	 * @param origin originating filter constraint, compared by structural equality
-	 */
-	private record ReferencedFulltextPlace(
-		@Nonnull String referenceName, @Nonnull ReferenceTextPlaceKind textKind,
-		@Nullable EntityIndexType mappingKind, @Nonnull FilterConstraint origin
-	) {
 	}
 
 	/**

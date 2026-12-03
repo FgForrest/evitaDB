@@ -98,10 +98,12 @@ import net.openhft.hashing.LongHashFunction;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import java.io.Serial;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -432,7 +434,8 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			occurrenceBinder.bindFormulas(formulasByScope, evidenceByScope);
 		}
 		if (referenceSchema != null) {
-			return resolveReferenceText(filterByVisitor, textMatches, formulasByScope);
+			return resolveReferenceText(filterByVisitor, textMatches, formulasByScope,
+				occurrenceBinder != null && occurrenceBinder.tracksRankingScorers());
 		}
 		return filterByVisitor.applyOnIndexes(
 			entityIndex -> resolveFromIndex(entityIndex, formulasByScope)
@@ -820,15 +823,19 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	 * @param visitor visitor that owns this plan's score registrations
 	 * @param origin structural identity of the direct text place
 	 * @param formulas membership formulas per owner scope
+	 * @param trackScorers whether to record scopes where a registration adds owners to its score mask
 	 * @return tagged materialized leaves or partition-key leaves
 	 */
 	@Nonnull
 	private static Formula resolveReferenceText(
-		@Nonnull FilterByVisitor visitor, @Nonnull TextMatches origin, @Nonnull Map<Scope, Formula> formulas
+		@Nonnull FilterByVisitor visitor, @Nonnull TextMatches origin, @Nonnull Map<Scope, Formula> formulas,
+		boolean trackScorers
 	) {
-		final Map<Scope, ReferenceFulltextScoreAccessor> scores = new EnumMap<>(Scope.class);
 		final VirtualPartitionRows rows = visitor.getProcessingScope().getVirtualPartitionRows();
 		final boolean positive = isUnderEvenNegation(visitor);
+		// The same body polarity controls mask writes and attribution.
+		final Map<Scope, ReferenceFulltextScoreAccessor> scores = trackScorers && positive ?
+			new DirectScorerRegistrations() : new EnumMap<>(Scope.class);
 		final Formula result = visitor.applyOnIndexes(entityIndex -> {
 			final Scope scope = entityIndex.getIndexKey().scope();
 			if (!(formulas.get(scope) instanceof ReferenceFulltextFormula membership)) {
@@ -837,7 +844,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			if (rows != null) {
 				final ReferenceFulltextScoreAccessor accessor = scores.computeIfAbsent(scope,
 					ignored -> new ReferenceFulltextScoreAccessor(membership));
-				return rows.select(row -> {
+				final Formula selected = rows.select(row -> {
 					final int owner = rows.getOwnerPrimaryKey(row);
 					final boolean matched = membership.matches(rows.getTargetPrimaryKey(row), owner);
 					if (matched && positive) {
@@ -845,6 +852,10 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 					}
 					return matched;
 				});
+				if (scores instanceof DirectScorerRegistrations tracked && selected != EmptyFormula.INSTANCE) {
+					tracked.contributingScopes.add(scope);
+				}
+				return selected;
 			}
 			if (entityIndex instanceof ReferencedTypeEntityIndex) {
 				return constant(membership.getMatchingPartitions());
@@ -859,12 +870,32 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			if (positive) {
 				accessor.include(matched);
 			}
-			return constant(matched);
+			final Formula selected = constant(matched);
+			if (scores instanceof DirectScorerRegistrations tracked && selected != EmptyFormula.INSTANCE) {
+				tracked.contributingScopes.add(scope);
+			}
+			return selected;
 		});
 		for (final Map.Entry<Scope, ReferenceFulltextScoreAccessor> score : scores.entrySet()) {
-			visitor.registerOwnerFulltextScores(origin, score.getKey(), score.getValue());
+			final Scope scope = score.getKey();
+			visitor.registerOwnerFulltextScores(
+				origin, scope, score.getValue(),
+				scores instanceof DirectScorerRegistrations tracked && tracked.contributingScopes.contains(scope)
+			);
 		}
 		return result;
+	}
+
+	/** Carries the mask contributions only when ranking tracks the existing scope registrations. */
+	private static final class DirectScorerRegistrations extends EnumMap<Scope, ReferenceFulltextScoreAccessor> {
+		@Serial private static final long serialVersionUID = 1L;
+		/** Scopes in which this position added at least one owner to a score mask. */
+		@Nonnull private final EnumSet<Scope> contributingScopes = EnumSet.noneOf(Scope.class);
+
+		/** Starts collecting the scorer and mask contributions for one positive reference-body occurrence. */
+		private DirectScorerRegistrations() {
+			super(Scope.class);
+		}
 	}
 
 	/**
