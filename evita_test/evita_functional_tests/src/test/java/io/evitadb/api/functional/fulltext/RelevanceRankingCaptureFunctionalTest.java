@@ -28,6 +28,7 @@ import io.evitadb.api.functional.fulltext.RankingProbe.SortInvocation;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.OrderConstraint;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.EntityHaving;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.TextMatches;
@@ -37,6 +38,7 @@ import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.order.RelevanceText;
 import io.evitadb.api.query.order.Segment;
 import io.evitadb.api.query.order.Segments;
+import io.evitadb.api.query.require.QueryTelemetryRequireConstraint;
 import io.evitadb.api.query.require.Require;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponse;
@@ -1980,21 +1982,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Preserves ranking across the fulltext fixture queries")
 		void shouldPreserveRankingAcrossFixtureQueries(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
-				final FilterConstraint quartz = textMatches("quartz ");
-				final FilterConstraint direct = referenceHaving("r", textMatches("quartz ", inAttribute("text")));
-				final FilterConstraint mapped = referenceHaving("r", entityHaving(quartz));
-				final List<Query> queries = List.of(
-					query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), quartz),
-						orderBy(relevanceText()), require(page(1, 3))),
-					query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(direct, mapped)),
-						orderBy(relevanceText()), require(page(1, 4))),
-					query(collection("Scopes"), filterBy(scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), quartz),
-						orderBy(inScope(ARCHIVED, relevanceText()), relevanceText()), require(page(1, 4))),
-					query(collection("PlaceOwner"), filterBy(entityLocaleEquals(Locale.ENGLISH), quartz),
-						orderBy(relevanceText()), require(page(1, 4))),
-					segmentPage(require(strip(2, 1)))
-				);
-				for (final Query query : queries) {
+				for (final Query query : rankingFixtureQueries()) {
 					assertRankingDemandParity(evita, session, query);
 				}
 			});
@@ -2315,6 +2303,13 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 					rankingContext(evita, session, segmentPage(require(queryTelemetry(plan()))), null), "telemetry plan"
 				);
 				assertRankingInactive(
+					rankingContext(evita, session, segmentPage(require(textRanking())), null), "standalone ranking"
+				);
+				assertRankingInactive(
+					rankingContext(evita, session, segmentPage(require(queryTelemetry(), textRanking())), null),
+					"ranking beside telemetry"
+				);
+				assertRankingInactive(
 					rankingContext(evita, session, segmentPage(require(page(1, 5))),
 						TextMatchesOccurrenceDemand.of(OCCURRENCE_FORMULAS)),
 					"occurrence-only demand"
@@ -2322,6 +2317,173 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 			});
 		}
 
+	}
+
+	/** Exercises ranking capture through the request resolved by root planning. */
+	@Nested
+	@DisplayName("Asked for in the query")
+	class AskedForInTheQuery {
+
+		/**
+		 * Compares request-driven capture with injected demand and compares execution with ordinary telemetry.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@Tag(REFERENCE)
+		@UseDataSet(DATASET)
+		@DisplayName("Captures the same ranking for public requests as for injected demand")
+		void shouldCaptureRankingWhenQueryAsksForTextRanking(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				for (final Query shape : rankingFixtureQueries()) {
+					final QueryPlan injected = rankingPlan(evita, session, shape);
+					final List<SortInvocation> injectedSorts = new ArrayList<>();
+					probeRankingPlan(injected, injectedSorts);
+					final EvitaResponse<EntityReference> injectedResponse = injected.execute();
+					final List<OrderingInvocation> expected = capturedRankingInvocations(injectedSorts, shape);
+					// The composition fixture has no quartz hits and skips sorting.
+					assertEquals(injectedResponse.getTotalRecordCount() == 0, expected.isEmpty(), shape::toString);
+					final Query ordinaryQuery = withRankingFixtureTelemetry(shape);
+					for (final Query requested : List.of(
+						withRankingFixtureTelemetry(shape, textRanking()),
+						withRankingFixtureTelemetry(shape, textMatching(), textRanking())
+					)) {
+						final QueryPlan ranked = QueryPlanner.planQuery(
+							rankingContext(evita, session, requested, null)
+						);
+						assertSameOrderingOccurrences(injected, ranked);
+						final QueryPlan ordinary = QueryPlanner.planQuery(
+							rankingContext(evita, session, ordinaryQuery, null)
+						);
+						final List<SortInvocation> rankedSorts = assertRankingDemandParity(ordinary, ranked);
+						assertEquals(injectedSorts.size(), rankedSorts.size(), requested::toString);
+						final List<OrderingInvocation> actual = capturedRankingInvocations(rankedSorts, requested);
+						assertEquals(expected.size(), actual.size(), requested::toString);
+						for (int i = 0; i < expected.size(); i++) {
+							final OrderingInvocation before = expected.get(i);
+							final OrderingInvocation after = actual.get(i);
+							assertArrayEquals(before.keys(), after.keys(), requested::toString);
+							assertEquals(before.localSkipped(), after.localSkipped(), requested::toString);
+							assertEquals(before.written(), after.written(), requested::toString);
+						}
+					}
+				}
+			});
+		}
+
+		/**
+		 * Checks that ranking on its own prepares the evidence needed to describe text sources.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Collects preparation evidence for ranking even without text matching telemetry")
+		void shouldCollectPreparationEvidenceWhenOnlyRankingIsRequested(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query own = rankingFixtureQueries().getFirst();
+				final QueryPlanningContext ranking = rankingContext(
+					evita, session, withRankingFixtureTelemetry(own, textRanking()), null
+				);
+				QueryPlanner.planQuery(ranking);
+				final Map<?, ?> evidence = readField(
+					QueryPlanningContext.class, ranking, "fulltextPreparationEvidence"
+				);
+				assertNotNull(evidence);
+				assertFalse(evidence.isEmpty());
+
+				final QueryPlanningContext ordinary = rankingContext(
+					evita, session, withRankingFixtureTelemetry(own), null
+				);
+				QueryPlanner.planQuery(ordinary);
+				assertNull(readField(QueryPlanningContext.class, ordinary, "fulltextPreparationEvidence"));
+			});
+		}
+	}
+
+	/**
+	 * Supplies own, direct and mapped reference, scoped, composed and segmented ranking queries.
+	 *
+	 * @return the five ranking fixture queries with their page requirements
+	 */
+	@Nonnull
+	private static List<Query> rankingFixtureQueries() {
+		final FilterConstraint quartz = textMatches("quartz ");
+		final FilterConstraint direct = referenceHaving("r", textMatches("quartz ", inAttribute("text")));
+		final FilterConstraint mapped = referenceHaving("r", entityHaving(quartz));
+		return List.of(
+			query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), quartz),
+				orderBy(relevanceText()), require(page(1, 3))),
+			query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(direct, mapped)),
+				orderBy(relevanceText()), require(page(1, 4))),
+			query(collection("Scopes"), filterBy(scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), quartz),
+				orderBy(inScope(ARCHIVED, relevanceText()), relevanceText()), require(page(1, 4))),
+			query(collection("PlaceOwner"), filterBy(entityLocaleEquals(Locale.ENGLISH), quartz),
+				orderBy(relevanceText()), require(page(1, 4))),
+			segmentPage(require(strip(2, 1)))
+		);
+	}
+
+	/**
+	 * Appends telemetry to a fixture query while retaining its page or strip.
+	 *
+	 * @param query fixture query with a require container
+	 * @param parts direct parts of the telemetry request
+	 * @return the same fixture query with the telemetry request appended
+	 */
+	@Nonnull
+	private static Query withRankingFixtureTelemetry(
+		@Nonnull Query query, @Nonnull QueryTelemetryRequireConstraint... parts
+	) {
+		final RequireConstraint[] existing = query.getRequire().getChildren();
+		final RequireConstraint[] requirements = Arrays.copyOf(existing, existing.length + 1);
+		requirements[existing.length] = queryTelemetry(parts);
+		return query(query.getCollection(), query.getFilterBy(), query.getOrderBy(), require(requirements));
+	}
+
+	/**
+	 * Compares ordering ids, paths, segment and scope assignments, overrides and slot bindings across plans.
+	 *
+	 * @param injected plan produced with explicit ranking demand
+	 * @param ranked plan produced from the public ranking request
+	 */
+	private static void assertSameOrderingOccurrences(@Nonnull QueryPlan injected, @Nonnull QueryPlan ranked) {
+		final Query query = ranked.getSourceQuery();
+		final List<OrderingOccurrence> expected = injected.getOrderingOccurrences();
+		final List<OrderingOccurrence> actual = ranked.getOrderingOccurrences();
+		assertEquals(expected.size(), actual.size(), query::toString);
+		for (int i = 0; i < expected.size(); i++) {
+			final OrderingOccurrence before = expected.get(i);
+			final OrderingOccurrence after = actual.get(i);
+			assertEquals(before.id(), after.id(), query::toString);
+			assertArrayEquals(before.positions(), after.positions(), query::toString);
+			assertEquals(before.segment(), after.segment(), query::toString);
+			assertEquals(before.scopes(), after.scopes(), query::toString);
+			assertEquals(before.weights(), after.weights(), query::toString);
+			assertArrayEquals(before.slotOccurrenceIds(), after.slotOccurrenceIds(), query::toString);
+		}
+	}
+
+	/**
+	 * Checks that every observed sorter invocation has the collector of the executed query.
+	 *
+	 * @param observed sorter invocations recorded during execution
+	 * @param query query executed by the probe
+	 * @return the captured ordering invocations, empty when the query skipped sorting
+	 */
+	@Nonnull
+	private static List<OrderingInvocation> capturedRankingInvocations(
+		@Nonnull List<SortInvocation> observed, @Nonnull Query query
+	) {
+		if (observed.isEmpty()) {
+			return List.of();
+		}
+		final RankingCollector collector = observed.getFirst().context().queryContext().getRankingCollector();
+		assertNotNull(collector, query::toString);
+		for (final SortInvocation invocation : observed) {
+			assertSame(collector, invocation.context().queryContext().getRankingCollector(), query::toString);
+		}
+		return collector.getInvocations();
 	}
 
 	/**
@@ -2397,6 +2559,21 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 	) {
 		final QueryPlan ordinary = QueryPlanner.planQuery(rankingContext(evita, session, query, null));
 		final QueryPlan ranked = rankingPlan(evita, session, query);
+		assertRankingDemandParity(ordinary, ranked);
+	}
+
+	/**
+	 * Executes and compares the filter, page and scored candidate vectors of two planned queries.
+	 *
+	 * @param ordinary plan without ranking capture
+	 * @param ranked plan with ranking capture
+	 * @return the observed sorter invocations in the ranked plan
+	 */
+	@Nonnull
+	private static List<SortInvocation> assertRankingDemandParity(
+		@Nonnull QueryPlan ordinary, @Nonnull QueryPlan ranked
+	) {
+		final Query query = ranked.getSourceQuery();
 		final List<SortInvocation> ordinarySorts = new ArrayList<>();
 		final List<SortInvocation> rankedSorts = new ArrayList<>();
 		probeRankingPlan(ordinary, ordinarySorts);
@@ -2416,6 +2593,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 			assertArrayEquals(before.written(), after.written());
 			assertArrayEquals(scoreProbe(before), scoreProbe(after));
 		}
+		return rankedSorts;
 	}
 
 	/**

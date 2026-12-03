@@ -33,6 +33,7 @@ import io.evitadb.api.query.require.QueryTelemetry;
 import io.evitadb.api.query.require.QueryTelemetryExpandedTerms;
 import io.evitadb.api.query.require.QueryTelemetryPlan;
 import io.evitadb.api.query.require.QueryTelemetryTextMatching;
+import io.evitadb.api.query.require.QueryTelemetryTextRanking;
 import io.evitadb.api.query.require.Require;
 import io.evitadb.externalApi.exception.ExternalApiInternalError;
 import org.junit.jupiter.api.DisplayName;
@@ -193,6 +194,9 @@ class ConstraintProcessingUtilsTest {
 
 			assertFalse(ConstraintProcessingUtils.isContainerWithOptionalChildren(creator));
 			assertFalse(ConstraintProcessingUtils.isContainerWithOptionalChildren(expandedTerms));
+			assertFalse(ConstraintProcessingUtils.isContainerWithOptionalChildren(
+				ConstraintDescriptorProvider.getConstraint(QueryTelemetryTextRanking.class).creator()
+			));
 		}
 	}
 

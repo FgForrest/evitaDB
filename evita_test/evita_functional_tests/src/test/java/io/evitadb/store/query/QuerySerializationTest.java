@@ -46,6 +46,7 @@ import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.query.require.QueryTelemetry;
 import io.evitadb.api.query.require.QueryTelemetryExpandedTerms;
 import io.evitadb.api.query.require.QueryTelemetryTextMatching;
+import io.evitadb.api.query.require.QueryTelemetryTextRanking;
 import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.query.require.StatisticsBase;
 import io.evitadb.api.query.require.StatisticsType;
@@ -113,6 +114,7 @@ public class QuerySerializationTest {
 		assertEquals(1468, this.kryo.getRegistration(io.evitadb.api.query.order.EntityWeight.class).getId());
 		assertEquals(1469, this.kryo.getRegistration(QueryTelemetryTextMatching.class).getId());
 		assertEquals(1470, this.kryo.getRegistration(QueryTelemetryExpandedTerms.class).getId());
+		assertEquals(1471, this.kryo.getRegistration(QueryTelemetryTextRanking.class).getId());
 	}
 
 	/**
@@ -1512,6 +1514,36 @@ public class QuerySerializationTest {
 				try (final Input input = new Input(bytes.toByteArray())) {
 					assertEquals(textMatching(), QuerySerializationTest.this.kryo.readClassAndObject(input));
 					assertEquals(expandedTerms(5), QuerySerializationTest.this.kryo.readClassAndObject(input));
+					assertEquals(page(2, 10), QuerySerializationTest.this.kryo.readClassAndObject(input));
+				}
+			}
+		}
+
+		/** Checks round trips and payload boundaries for ranking telemetry. */
+		@Nested
+		@DisplayName("Text-ranking telemetry")
+		class TextRankingTelemetry {
+
+			/** A ranking part survives alone, next to other parts and inside the require wrapper. */
+			@Test
+			@DisplayName("Round-trips ranking in a telemetry container")
+			void shouldPreserveRankingWhenTelemetryIsSerialized() {
+				assertSerializationRound(queryTelemetry(textRanking()));
+				assertSerializationRound(queryTelemetry(plan(), textMatching(expandedTerms(5)), textRanking()));
+				assertSerializationRound(require(queryTelemetry(textRanking())));
+			}
+
+			/** The ranking leaf consumes only its class marker and leaves the next object readable. */
+			@Test
+			@DisplayName("Reads the following page after a standalone ranking leaf")
+			void shouldReadFollowingConstraintWhenRankingIsSerializedOnItsOwn() {
+				final ByteArrayOutputStream bytes = new ByteArrayOutputStream(64);
+				try (final Output output = new Output(bytes, 64)) {
+					QuerySerializationTest.this.kryo.writeClassAndObject(output, textRanking());
+					QuerySerializationTest.this.kryo.writeClassAndObject(output, page(2, 10));
+				}
+				try (final Input input = new Input(bytes.toByteArray())) {
+					assertEquals(textRanking(), QuerySerializationTest.this.kryo.readClassAndObject(input));
 					assertEquals(page(2, 10), QuerySerializationTest.this.kryo.readClassAndObject(input));
 				}
 			}

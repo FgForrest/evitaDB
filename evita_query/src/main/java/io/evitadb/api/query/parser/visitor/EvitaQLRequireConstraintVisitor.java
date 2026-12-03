@@ -2284,6 +2284,20 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 	}
 
 	/**
+	 * Parses a request for the ranking record.
+	 *
+	 * @param ctx parsed ranking clause
+	 * @return the ranking telemetry part
+	 */
+	@Nonnull
+	@Override
+	public RequireConstraint visitQueryTelemetryTextRankingConstraint(
+		@Nonnull QueryTelemetryTextRankingConstraintContext ctx
+	) {
+		return parse(ctx, QueryConstraints::textRanking);
+	}
+
+	/**
 	 * Resolves the optional leading {@link HierarchyParentsBehaviour} argument of `hierarchyContent`, falling back to
 	 * {@link HierarchyContent#DEFAULT_PARENTS_BEHAVIOUR} when the caller omitted it.
 	 *

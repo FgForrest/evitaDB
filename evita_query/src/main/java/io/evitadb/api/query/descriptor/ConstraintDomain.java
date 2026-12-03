@@ -301,6 +301,7 @@ public enum ConstraintDomain {
 	 * - `plan` (adds the formula plan to the query profile)
 	 * - `textMatching` (adds the text-matching record to the query profile)
 	 * - `expandedTerms` (sets the listing limit inside `textMatching`)
+	 * - `textRanking` (adds the ranking record to the query profile)
 	 *
 	 * **Context:**
 	 * Entered through the child parameters of `queryTelemetry` and `textMatching`. The parts have their own domain

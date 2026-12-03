@@ -236,6 +236,8 @@ public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
 		// textMatching and its expandedTerms listing option
 		kryo.register(QueryTelemetryTextMatching.class, new QueryTelemetryTextMatchingSerializer(), index++);
 		kryo.register(QueryTelemetryExpandedTerms.class, new QueryTelemetryExpandedTermsSerializer(), index++);
+		// textRanking is appended so all previous registration ids stay in place
+		kryo.register(QueryTelemetryTextRanking.class, new QueryTelemetryTextRankingSerializer(), index++);
 
 		Assert.isPremiseValid(index < 2000, "Index count overflow.");
 	}

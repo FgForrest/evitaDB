@@ -42,6 +42,7 @@ import io.evitadb.api.query.RequireConstraint;
  * Concrete implementations:
  * - {@link QueryTelemetryPlan} — adds the formula plan the query engine built
  * - {@link QueryTelemetryTextMatching} — adds the text-matching record
+ * - {@link QueryTelemetryTextRanking} — adds the ranking record
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */

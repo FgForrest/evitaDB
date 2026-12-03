@@ -4950,6 +4950,29 @@ class EvitaQLRequireConstraintVisitorTest {
 		assertEquals(plan(), parseRequireConstraint("plan ( )"));
 	}
 
+	/** Exercises the text-ranking leaf and its use as a telemetry part. */
+	@Nested
+	@DisplayName("Text-ranking telemetry")
+	class TextRankingTelemetry {
+
+		/** The parser accepts both a standalone leaf and a direct child in a profile. */
+		@Test
+		@DisplayName("Parses ranking alone and alongside other telemetry parts")
+		void shouldParseTextRankingWhenSyntaxIsValid() {
+			assertEquals(textRanking(), parseRequireConstraint("textRanking()"));
+			assertEquals(textRanking(), parseRequireConstraint("textRanking ( )"));
+			assertEquals(queryTelemetry(textRanking()), parseRequireConstraint("queryTelemetry(textRanking())"));
+			assertEquals(
+				Query.query(collection("product"), require(textRanking())),
+				DefaultQueryParser.getInstance().parseQuery("query(collection(?),require(textRanking()))", "product")
+			);
+			assertEquals(
+				queryTelemetry(plan(), textMatching(expandedTerms(5)), textRanking()),
+				parseRequireConstraintUnsafe("queryTelemetry(plan(),textMatching(expandedTerms(5)),textRanking())")
+			);
+		}
+	}
+
 	/** Exercises the text-matching request syntax and child validation. */
 	@Nested
 	@DisplayName("Text-matching telemetry")
@@ -4997,9 +5020,11 @@ class EvitaQLRequireConstraintVisitorTest {
 		@ValueSource(strings = {
 			"queryTelemetry(expandedTerms(5))", "textMatching(plan())",
 			"textMatching(expandedTerms(1),expandedTerms(2))", "queryTelemetry(textMatching(),textMatching())",
-			"expandedTerms(-1)", "expandedTerms(3000000000)", "expandedTerms('a')", "expandedTerms()", "textMatching"
+			"expandedTerms(-1)", "expandedTerms(3000000000)", "expandedTerms('a')", "expandedTerms()", "textMatching",
+			"textRanking(plan())", "textRanking(1)", "textRanking('a')", "textRanking",
+			"queryTelemetry(textRanking(),textRanking())", "textMatching(textRanking())"
 		})
-		@DisplayName("Rejects malformed text-matching requests and options")
+		@DisplayName("Rejects malformed text-matching and ranking requests")
 		void shouldRejectSyntaxWhenPlacementOrArgumentsAreInvalid(@Nonnull String input) {
 			assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraintUnsafe(input));
 		}

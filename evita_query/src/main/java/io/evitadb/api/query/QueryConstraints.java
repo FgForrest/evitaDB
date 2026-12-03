@@ -15008,6 +15008,23 @@ public interface QueryConstraints {
 	}
 
 	/**
+	 * Requests the ranking record as a part of query telemetry.
+	 *
+	 * ```evitaql
+	 * queryTelemetry(textRanking())
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#text-ranking)
+	 *
+	 * @return the ranking telemetry part
+	 * @see QueryTelemetryTextRanking
+	 */
+	@Nonnull
+	static QueryTelemetryTextRanking textRanking() {
+		return new QueryTelemetryTextRanking();
+	}
+
+	/**
 	 * This `debug` require is targeted for internal purposes only and is not exposed in public evitaDB API.
 	*/
 	@Nullable

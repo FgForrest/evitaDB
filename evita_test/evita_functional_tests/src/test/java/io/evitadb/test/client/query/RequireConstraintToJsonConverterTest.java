@@ -153,6 +153,24 @@ class RequireConstraintToJsonConverterTest extends AbstractConstraintToJsonConve
 		}
 	}
 
+	/** Checks the JSON request generated for the ranking leaf. */
+	@Nested
+	@DisplayName("Text-ranking telemetry")
+	class TextRankingTelemetry {
+
+		/** The request uses a Boolean value inside the telemetry object. */
+		@Test
+		@DisplayName("Serializes the ranking part as Boolean true")
+		void shouldConvertRankingWhenTelemetryIsSerializedToJson() {
+			final GenericDataLocator locator = new GenericDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT));
+			final ObjectNode expected = jsonNodeFactory.objectNode().put("textRanking", true);
+			assertEquals(new JsonConstraint("queryTelemetry", expected),
+				RequireConstraintToJsonConverterTest.this.baseConverter.convert(
+					locator, queryTelemetry(textRanking())
+				).orElseThrow());
+		}
+	}
+
 	@Test
 	void shouldConvertRequireConstraintWithAdditionalChildConstraint() {
 		final ObjectNode stopAt = jsonNodeFactory.objectNode();

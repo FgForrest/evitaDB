@@ -66,6 +66,7 @@ import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -84,6 +85,7 @@ import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.core.query.QueryPlanningTestSupport.*;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.NONE;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.RANKING;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
 import static io.evitadb.dataType.Scope.ARCHIVED;
 import static io.evitadb.dataType.Scope.LIVE;
@@ -489,6 +491,57 @@ class TextMatchingTelemetryFunctionalTest {
 		}
 
 		/**
+		 * Resolves the occurrence demand from the two optional parts and keeps the ordinary demand shared.
+		 *
+		 * @param evita the Evita instance with the shared fulltext dataset
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Resolves ranking and text-matching demand independently of sibling order")
+		void shouldResolveRankingDemandFromRequest(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query ranking = query(collection(OWNER), require(queryTelemetry(textRanking())));
+				final TextMatchesOccurrenceDemand rankingOnly = context(evita, CATALOG, session, ranking, null)
+					.getTextMatchesOccurrenceDemand();
+				assertTrue(rankingOnly.contains(RANKING));
+				assertFalse(rankingOnly.contains(TEXT_MATCHING));
+				assertTrue(rankingOnly.needsPreparationEvidence());
+
+				for (final Require requirements : List.of(
+					require(queryTelemetry(textMatching(expandedTerms(5)), textRanking())),
+					require(queryTelemetry(textRanking(), plan(), textMatching(expandedTerms(5))))
+				)) {
+					final Query query = query(collection(OWNER), requirements);
+					final TextMatchesOccurrenceDemand both = context(evita, CATALOG, session, query, null)
+						.getTextMatchesOccurrenceDemand();
+					assertTrue(both.contains(RANKING), query::toString);
+					assertTrue(both.contains(TEXT_MATCHING), query::toString);
+					assertEquals(5, both.getExpandedTermsLimit(), query::toString);
+					assertTrue(both.needsPreparationEvidence(), query::toString);
+				}
+
+				final Query matching = query(collection(OWNER), require(queryTelemetry(textMatching())));
+				final TextMatchesOccurrenceDemand matchingOnly = context(evita, CATALOG, session, matching, null)
+					.getTextMatchesOccurrenceDemand();
+				assertTrue(matchingOnly.contains(TEXT_MATCHING));
+				assertFalse(matchingOnly.contains(RANKING));
+				assertEquals(20, matchingOnly.getExpandedTermsLimit());
+				assertTrue(matchingOnly.needsPreparationEvidence());
+
+				for (final Query query : List.of(
+					query(collection(OWNER)),
+					query(collection(OWNER), require(queryTelemetry())),
+					query(collection(OWNER), require(queryTelemetry(plan()))),
+					query(collection(OWNER), require(textRanking())),
+					query(collection(OWNER), require(queryTelemetry(), textRanking()))
+				)) {
+					assertSame(NONE, context(evita, CATALOG, session, query, null).getTextMatchesOccurrenceDemand(),
+						query::toString);
+				}
+			});
+		}
+
+		/**
 		 * The public request produces the same complete record as explicit demand on both detail shapes.
 		 *
 		 * @param evita the Evita instance with the preparation detail dataset
@@ -551,7 +604,9 @@ class TextMatchingTelemetryFunctionalTest {
 					() -> session.query(query(filter), EntityReference.class));
 				assertTrue(expected.getMessage().contains("`textMatches`"), expected::getMessage);
 				for (final Require requirements : List.of(
-					require(queryTelemetry()), require(queryTelemetry(textMatching()))
+					require(queryTelemetry()), require(queryTelemetry(textMatching())),
+					require(queryTelemetry(textRanking())),
+					require(queryTelemetry(textMatching(), textRanking()))
 				)) {
 					final Query query = query(filter, requirements);
 					final EvitaInvalidUsageException actual = assertThrows(EvitaInvalidUsageException.class,
@@ -574,20 +629,7 @@ class TextMatchingTelemetryFunctionalTest {
 			evita.queryCatalog(CATALOG, session -> {
 				// Fulltext hashes include impact view identity. Single-record postings share their impact views
 				// across plans, so these searches let the test compare raw hashes of prepared formulas.
-				final FilterConstraint text = textMatches("onyx ");
-				final FilterConstraint targetText = textMatches("copper ");
-				final FilterConstraint branch = and(text, entityPrimaryKeyInSet(1, 2));
-				final Query scopedTarget = query(collection(TARGET),
-					filterBy(entityLocaleEquals(Locale.ENGLISH), scope(LIVE, ARCHIVED), targetText));
-				final List<Query> queries = List.of(
-					scopedTarget,
-					search(and(text, not(text))),
-					search(referenceHaving(LABELS, text)),
-					search(referenceHaving(LABELS, entityHaving(targetText))),
-					query(scopedTarget.getCollection(), scopedTarget.getFilterBy(), orderBy(relevanceText())),
-					search(or(branch, branch))
-				);
-				for (final Query shape : queries) {
+				for (final Query shape : singleRecordPostingQueries()) {
 					final Query baselineQuery = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
 						require(queryTelemetry(plan())));
 					final EvitaResponse<?> baseline = session.query(baselineQuery, EntityReference.class);
@@ -607,6 +649,120 @@ class TextMatchingTelemetryFunctionalTest {
 				}
 			});
 		}
+
+		/**
+		 * Compares executed plans, results and the text-matching record with and without ranking capture.
+		 *
+		 * @param evita the Evita instance with single-record postings for the parity queries
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Preserves results, plan hashes and the text-matching record when ranking is requested")
+		void shouldReturnSameResultWhenTextRankingIsRecorded(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				// Single-record postings share impact views across plans, so their raw formula hashes compare.
+				final Query mappedFilter = search(referenceHaving(LABELS, entityHaving(textMatches("copper "))));
+				final Query mapped = query(mappedFilter.getCollection(), mappedFilter.getFilterBy(),
+					orderBy(relevanceText()));
+				final Query own = search(textMatches("onyx "));
+				final Query segmented = query(own.getCollection(), own.getFilterBy(), orderBy(segments(
+					segment(entityHaving(textMatches("onyx ")), orderBy(relevanceText()), limit(1)),
+					segment(orderBy(relevanceText()))
+				)));
+				for (final Query shape : List.of(mapped, segmented)) {
+					final Query requested = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
+						require(queryTelemetry(textRanking())));
+					final QueryPlan planned = QueryPlanner.planQuery(context(evita, CATALOG, session, requested, null));
+					assertFalse(planned.getOrderingOccurrences().isEmpty(), requested::toString);
+					assertTrue(planned.getOrderingOccurrences().stream().anyMatch(
+						ordering -> Arrays.stream(ordering.slotOccurrenceIds()).anyMatch(slot -> slot.length > 0)
+					), requested::toString);
+				}
+
+				final List<Query> shapes = new ArrayList<>(singleRecordPostingQueries());
+				shapes.add(mapped);
+				shapes.add(segmented);
+				for (final Query shape : shapes) {
+					final Query baselineQuery = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
+						require(queryTelemetry(plan())));
+					final EvitaResponse<?> baseline = session.query(baselineQuery, EntityReference.class);
+					final Query matchingQuery = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
+						require(queryTelemetry(plan(), textMatching())));
+					final TextMatchingExplanation matching = explanation(
+						session.query(matchingQuery, EntityReference.class)
+					);
+					for (final io.evitadb.api.query.require.QueryTelemetry request : List.of(
+						queryTelemetry(plan(), textRanking()),
+						queryTelemetry(plan(), textMatching(), textRanking())
+					)) {
+						final Query query = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
+							require(request));
+						final EvitaResponse<?> response = session.query(query, EntityReference.class);
+						assertEquals(keys(baseline), keys(response), query::toString);
+						assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount(), query::toString);
+						final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
+						assertNotNull(telemetry, query::toString);
+						assertSameFormulaPlan(baseline.getExtraResult(QueryTelemetry.class).getPlan(),
+							telemetry.getPlan(), query);
+						assertEquals(request.getTextMatching() == null ? null : matching, telemetry.getTextMatching(),
+							query::toString);
+					}
+				}
+			});
+		}
+
+		/**
+		 * Executes ranking requests on queries with nothing to rank and checks that telemetry is still returned.
+		 *
+		 * @param evita the Evita instance with the shared fulltext dataset
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Returns telemetry for ranking requests without a scored result")
+		void shouldReturnSameResultWhenRankingHasNothingToCapture(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query empty = search(textMatches("amber "), referenceHaving(LABELS, entityPrimaryKeyInSet(999)));
+				for (final Query shape : List.of(
+					query(collection(OWNER)),
+					search(textMatches("onyx ")),
+					query(empty.getCollection(), empty.getFilterBy(), orderBy(relevanceText()))
+				)) {
+					final Query plainQuery = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
+						require(queryTelemetry()));
+					final Query rankingQuery = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
+						require(queryTelemetry(textRanking())));
+					final EvitaResponse<?> plain = session.query(plainQuery, EntityReference.class);
+					final EvitaResponse<?> ranking = session.query(rankingQuery, EntityReference.class);
+					assertEquals(keys(plain), keys(ranking), rankingQuery::toString);
+					assertEquals(plain.getTotalRecordCount(), ranking.getTotalRecordCount(), rankingQuery::toString);
+					final QueryTelemetry telemetry = ranking.getExtraResult(QueryTelemetry.class);
+					assertNotNull(telemetry, rankingQuery::toString);
+					assertNull(telemetry.getTextMatching(), rankingQuery::toString);
+				}
+			});
+		}
+	}
+
+	/**
+	 * Provides parity queries whose fulltext postings share their impact views across plans.
+	 *
+	 * @return the six filter and ordering shapes used for the raw formula hash comparisons
+	 */
+	@Nonnull
+	private static List<Query> singleRecordPostingQueries() {
+		final FilterConstraint text = textMatches("onyx ");
+		final FilterConstraint targetText = textMatches("copper ");
+		final FilterConstraint branch = and(text, entityPrimaryKeyInSet(1, 2));
+		final Query scopedTarget = query(collection(TARGET),
+			filterBy(entityLocaleEquals(Locale.ENGLISH), scope(LIVE, ARCHIVED), targetText));
+		return List.of(
+			scopedTarget,
+			search(and(text, not(text))),
+			search(referenceHaving(LABELS, text)),
+			search(referenceHaving(LABELS, entityHaving(targetText))),
+			query(scopedTarget.getCollection(), scopedTarget.getFilterBy(), orderBy(relevanceText())),
+			search(or(branch, branch))
+		);
 	}
 
 	/** Verifies the execution groups, fields and analysis of the published preparation. */

@@ -166,6 +166,7 @@ class ConstraintRegistry {
 		QueryTelemetryPlan.class,
 		QueryTelemetryTextMatching.class,
 		QueryTelemetryExpandedTerms.class,
+		QueryTelemetryTextRanking.class,
 		RequireInScope.class,
 		// spacing,
 		Spacing.class,

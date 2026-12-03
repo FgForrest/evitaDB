@@ -82,6 +82,8 @@ import java.io.Serializable;
  *   prepared - the searched places, words, variants and expansions. Its {@link QueryTelemetryExpandedTerms}
  *   option (`expandedTerms(n)`) limits only how many expanded terms the record lists, never which terms the search
  *   uses.
+ * - {@link QueryTelemetryTextRanking} (`textRanking()`) adds the ranking record for the query's relevance
+ *   orderings.
  *
  * The parts are constraints rather than values of one enumerated level, so that a part can carry parameters of its
  * own and parts combine freely. A container without children is still applicable - it asks for the timings, which
@@ -93,6 +95,7 @@ import java.io.Serializable;
  * queryTelemetry()
  * queryTelemetry(plan())
  * queryTelemetry(textMatching())
+ * queryTelemetry(textMatching(), textRanking())
  * queryTelemetry(plan(), textMatching(expandedTerms(100)))
  * ```
  *
@@ -197,6 +200,20 @@ public class QueryTelemetry extends AbstractRequireConstraintContainer implement
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Checks whether a direct child asks for the ranking record.
+	 *
+	 * @return true when the ranking record was requested
+	 */
+	public boolean isTextRankingRequested() {
+		for (final RequireConstraint child : getChildren()) {
+			if (child instanceof QueryTelemetryTextRanking) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

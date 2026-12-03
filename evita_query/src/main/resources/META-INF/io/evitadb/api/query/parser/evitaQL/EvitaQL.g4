@@ -245,6 +245,8 @@ requireConstraint
         # queryTelemetryTextMatchingConstraint
     | 'expandedTerms'                       (args = valueArgs | argsOpening 'null' argsClosing)
         # queryTelemetryExpandedTermsConstraint
+    | 'textRanking'                         emptyArgs
+        # queryTelemetryTextRankingConstraint
     | 'inScope'                             args = inScopeRequireArgs                                       # requireInScopeConstraint
     ;
 

@@ -24,6 +24,7 @@
 package io.evitadb.core.query.filter.translator.fulltext;
 
 import io.evitadb.api.query.require.QueryTelemetryTextMatching;
+import io.evitadb.api.query.require.QueryTelemetryTextRanking;
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.utils.Assert;
@@ -38,9 +39,11 @@ import java.util.Set;
  * With no output requested, occurrence collection performs no per-request allocation, enumeration, binding or
  * retention of query-specific occurrence data. A constant number of null checks, field loads and the existing
  * constructor delegation are allowed. The two shared marker stores are constant-time.
- * A root {@link QueryPlanningContext} without an explicit demand resolves a `textMatching` part of
- * `queryTelemetry` to {@link Output#TEXT_MATCHING} with its listing limit, and otherwise uses {@link #NONE}.
- * Each {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either construction path.
+ * A root {@link QueryPlanningContext} without an explicit demand resolves `textMatching` to
+ * {@link Output#TEXT_MATCHING} with its listing limit and `textRanking` to {@link Output#RANKING}. Both are parts
+ * of `queryTelemetry`. A request with neither part uses {@link #NONE}.
+ * With {@link #NONE}, each {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either construction
+ * path.
  */
 public final class TextMatchesOccurrenceDemand {
 
@@ -126,12 +129,13 @@ public final class TextMatchesOccurrenceDemand {
 
 	/**
 	 * Checks whether the request needs preparation evidence. Every output whose record names words, groups
-	 * or places joins this predicate.
+	 * or places joins this predicate. Ranking needs the evidence to map places and token indexes to the place
+	 * and word ids used by text matching.
 	 *
 	 * @return true when a requested output needs preparation evidence
 	 */
 	public boolean needsPreparationEvidence() {
-		return this != NONE && contains(Output.TEXT_MATCHING);
+		return this != NONE && (contains(Output.TEXT_MATCHING) || contains(Output.RANKING));
 	}
 
 	/** Data the engine can collect for a request. */
@@ -140,7 +144,10 @@ public final class TextMatchesOccurrenceDemand {
 		OCCURRENCE_FORMULAS,
 		/** Record of each `textMatches` of the main filter, requested by {@link QueryTelemetryTextMatching}. */
 		TEXT_MATCHING,
-		/** Executed plan orderings, the occurrences feeding their slots, and each execution's ranking capture. */
+		/**
+		 * Executed plan orderings, slot occurrences and ranking capture, requested by
+		 * {@link QueryTelemetryTextRanking}.
+		 */
 		RANKING
 	}
 }

@@ -149,12 +149,13 @@ public class EvitaRequest {
 	@Nullable private Boolean queryTelemetryRequested;
 	@Nullable private Boolean queryTelemetryPlanRequested;
 	/**
-	 * Cached listing limit for this query's text-matching record. Derived requests with a rebuilt query do not
-	 * copy it, since their query omits `queryTelemetry`.
+	 * Telemetry container found once in this request's own query. No constructor copies it: a copy sharing the
+	 * query finds the same container again, and a copy that rebuilds its query without `queryTelemetry` reports
+	 * neither the text-matching limit nor ranking, whatever presence and plan flags it copied.
 	 */
-	@Nullable private Integer queryTelemetryExpandedTermsLimit;
-	/** Whether the potentially absent listing limit has been examined. */
-	private boolean queryTelemetryExpandedTermsLimitExamined;
+	@Nullable private QueryTelemetry queryTelemetryContainer;
+	/** Whether this request's own query has been searched for the telemetry container. */
+	private boolean queryTelemetryContainerExamined;
 	@Nullable private Boolean priceHistogramRequested;
 	@Nullable private EnumSet<DebugMode> debugModes;
 	/**
@@ -1477,11 +1478,12 @@ public class EvitaRequest {
 	 * Returns TRUE if requirement {@link QueryTelemetry} is present in
 	 * the query. Accessor method caches the found result so that
 	 * consecutive calls of this method are pretty fast.
+	 *
+	 * @return true when telemetry is enabled for this request
 	 */
 	public boolean isQueryTelemetryRequested() {
 		if (this.queryTelemetryRequested == null) {
-			this.queryTelemetryRequested =
-				QueryUtils.findRequire(this.query, QueryTelemetry.class) != null;
+			this.queryTelemetryRequested = getQueryTelemetryConstraint() != null;
 		}
 		return this.queryTelemetryRequested;
 	}
@@ -1493,10 +1495,12 @@ public class EvitaRequest {
 	 *
 	 * This is the single guard that keeps plan rendering off every query that did not ask for it - a plain
 	 * `queryTelemetry()` gets its timings and builds no plan structure whatsoever.
+	 *
+	 * @return true when the formula plan is requested
 	 */
 	public boolean isQueryTelemetryPlanRequested() {
 		if (this.queryTelemetryPlanRequested == null) {
-			final QueryTelemetry telemetry = QueryUtils.findRequire(this.query, QueryTelemetry.class);
+			final QueryTelemetry telemetry = getQueryTelemetryConstraint();
 			this.queryTelemetryPlanRequested = telemetry != null && telemetry.isPlanRequested();
 		}
 		return this.queryTelemetryPlanRequested;
@@ -1514,13 +1518,37 @@ public class EvitaRequest {
 		if (!isQueryTelemetryRequested()) {
 			return null;
 		}
-		if (!this.queryTelemetryExpandedTermsLimitExamined) {
-			final QueryTelemetry telemetry = QueryUtils.findRequire(this.query, QueryTelemetry.class);
-			final QueryTelemetryTextMatching textMatching = telemetry == null ? null : telemetry.getTextMatching();
-			this.queryTelemetryExpandedTermsLimit = textMatching == null ? null : textMatching.getExpandedTermsLimit();
-			this.queryTelemetryExpandedTermsLimitExamined = true;
+		final QueryTelemetry telemetry = getQueryTelemetryConstraint();
+		final QueryTelemetryTextMatching textMatching = telemetry == null ? null : telemetry.getTextMatching();
+		return textMatching == null ? null : textMatching.getExpandedTermsLimit();
+	}
+
+	/**
+	 * Checks whether `textRanking()` is a direct child of `queryTelemetry` in this query.
+	 * Ordinary queries return immediately after the cached telemetry check.
+	 *
+	 * @return true when this query asks for ranking telemetry
+	 */
+	public boolean isQueryTelemetryRankingRequested() {
+		if (!isQueryTelemetryRequested()) {
+			return false;
 		}
-		return this.queryTelemetryExpandedTermsLimit;
+		final QueryTelemetry telemetry = getQueryTelemetryConstraint();
+		return telemetry != null && telemetry.isTextRankingRequested();
+	}
+
+	/**
+	 * Resolves the telemetry container once from the query owned by this request.
+	 *
+	 * @return this query's telemetry container, or null when absent
+	 */
+	@Nullable
+	private QueryTelemetry getQueryTelemetryConstraint() {
+		if (!this.queryTelemetryContainerExamined) {
+			this.queryTelemetryContainer = QueryUtils.findRequire(this.query, QueryTelemetry.class);
+			this.queryTelemetryContainerExamined = true;
+		}
+		return this.queryTelemetryContainer;
 	}
 
 	/**

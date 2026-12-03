@@ -47,6 +47,7 @@ import static io.evitadb.api.query.QueryConstraints.plan;
 import static io.evitadb.api.query.QueryConstraints.queryTelemetry;
 import static io.evitadb.api.query.QueryConstraints.require;
 import static io.evitadb.api.query.QueryConstraints.textMatching;
+import static io.evitadb.api.query.QueryConstraints.textRanking;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.REQUIRE;
 import static org.junit.jupiter.api.Assertions.*;
@@ -170,6 +171,38 @@ class QueryTelemetryTest {
 			assertThrows(EvitaInvalidUsageException.class, () -> queryTelemetry(textMatching(), textMatching()));
 			assertThrows(EvitaInvalidUsageException.class, () -> queryTelemetry().getCopyWithNewChildren(
 				new RequireConstraint[]{expandedTerms(5)}, new Constraint<?>[0]
+			));
+		}
+	}
+
+	/** Checks ranking as a direct, unique telemetry part. */
+	@Nested
+	@DisplayName("Text ranking")
+	class TextRankingPart {
+
+		/** Direct child lookup is independent of the order of the parts. */
+		@Test
+		@DisplayName("Finds ranking only as a direct telemetry part")
+		void shouldRequestRankingWhenRankingIsADirectChild() {
+			assertFalse(queryTelemetry().isTextRankingRequested());
+			assertFalse(queryTelemetry(plan()).isTextRankingRequested());
+			assertFalse(queryTelemetry(textMatching()).isTextRankingRequested());
+			assertTrue(queryTelemetry(textRanking()).isTextRankingRequested());
+			assertTrue(queryTelemetry(plan(), textRanking()).isTextRankingRequested());
+			assertTrue(queryTelemetry(textRanking(), plan()).isTextRankingRequested());
+			assertTrue(queryTelemetry(textMatching(expandedTerms(5)), textRanking()).isTextRankingRequested());
+			assertTrue(queryTelemetry(textRanking(), textMatching(expandedTerms(5))).isTextRankingRequested());
+			assertTrue(queryTelemetry(plan(), textMatching(expandedTerms(5)), textRanking()).isTextRankingRequested());
+			assertTrue(queryTelemetry(textRanking(), textMatching(expandedTerms(5)), plan()).isTextRankingRequested());
+		}
+
+		/** The telemetry container accepts one ranking part and text matching accepts only its own options. */
+		@Test
+		@DisplayName("Rejects repeated ranking parts and ranking under text matching")
+		void shouldRejectRankingWhenDuplicatedOrMisplaced() {
+			assertThrows(EvitaInvalidUsageException.class, () -> queryTelemetry(textRanking(), textRanking()));
+			assertThrows(EvitaInvalidUsageException.class, () -> textMatching().getCopyWithNewChildren(
+				new RequireConstraint[]{textRanking()}, new Constraint<?>[0]
 			));
 		}
 	}

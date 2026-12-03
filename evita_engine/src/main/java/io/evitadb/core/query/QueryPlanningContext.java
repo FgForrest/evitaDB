@@ -1896,17 +1896,21 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 
 	/**
 	 * Resolves the request parts that need occurrence data once per root without an explicit demand.
-	 * The text-matching record is the only request part that currently needs occurrence data.
+	 * The `textMatching` part supplies the expanded terms limit and `textRanking` asks for ranking capture.
 	 *
-	 * @return demand for the requested record, or the shared {@link TextMatchesOccurrenceDemand#NONE} otherwise
+	 * @return demand for the requested parts, or {@link TextMatchesOccurrenceDemand#NONE} by identity without either
 	 */
 	@Nonnull
 	private TextMatchesOccurrenceDemand resolveTextMatchesOccurrenceDemand() {
 		final Integer expandedTermsLimit = this.evitaRequest.getQueryTelemetryExpandedTermsLimit();
-		return expandedTermsLimit == null ?
-			TextMatchesOccurrenceDemand.NONE :
-			TextMatchesOccurrenceDemand.of(TextMatchesOccurrenceDemand.Output.TEXT_MATCHING)
-				.withExpandedTermsLimit(expandedTermsLimit);
+		final boolean rankingRequested = this.evitaRequest.isQueryTelemetryRankingRequested();
+		if (expandedTermsLimit == null) {
+			return rankingRequested ? TextMatchesOccurrenceDemand.of(Output.RANKING) : TextMatchesOccurrenceDemand.NONE;
+		}
+		final TextMatchesOccurrenceDemand demand = rankingRequested ?
+			TextMatchesOccurrenceDemand.of(Output.TEXT_MATCHING, Output.RANKING) :
+			TextMatchesOccurrenceDemand.of(Output.TEXT_MATCHING);
+		return demand.withExpandedTermsLimit(expandedTermsLimit);
 	}
 
 	/**

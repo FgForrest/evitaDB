@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.NONE;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.RANKING;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.of;
 import static io.evitadb.test.TestTags.ENGINE;
@@ -44,6 +45,31 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(QUERY)
 @Tag(FULLTEXT)
 class TextMatchesOccurrenceDemandTest {
+
+	/** Checks ranking evidence and its interaction with the text-matching limit. */
+	@Nested
+	@DisplayName("Ranking")
+	class Ranking {
+
+		/** Either request carrying ranking needs the preparation evidence. */
+		@Test
+		@DisplayName("Collects preparation evidence for ranking alone and with text matching")
+		void shouldNeedPreparationEvidenceWhenRankingIsRequested() {
+			assertTrue(of(RANKING).needsPreparationEvidence());
+			assertTrue(of(TEXT_MATCHING, RANKING).needsPreparationEvidence());
+		}
+
+		/** The text-matching output owns its limit even when ranking is requested too. */
+		@Test
+		@DisplayName("Applies a zero listing limit only when text matching is also requested")
+		void shouldKeepBothOutputsWhenListingLimitIsOverridden() {
+			final TextMatchesOccurrenceDemand limited = of(TEXT_MATCHING, RANKING).withExpandedTermsLimit(0);
+			assertTrue(limited.contains(TEXT_MATCHING));
+			assertTrue(limited.contains(RANKING));
+			assertEquals(0, limited.getExpandedTermsLimit());
+			assertThrows(GenericEvitaInternalError.class, () -> of(RANKING).withExpandedTermsLimit(5));
+		}
+	}
 
 	/** Checks the default and how it can be overridden. */
 	@Nested

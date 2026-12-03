@@ -146,6 +146,37 @@ class RequireConstraintResolverTest extends AbstractConstraintResolverTest {
 		}
 	}
 
+	/** Checks the REST Boolean form of the ranking telemetry leaf. */
+	@Nested
+	@DisplayName("Text-ranking telemetry")
+	class TextRankingTelemetry {
+
+		/** A true value adds the part on its own or beside text matching with a limit. */
+		@Test
+		@DisplayName("Resolves ranking alone and alongside limited text matching")
+		void shouldResolveRankingWhenEnabled() {
+			assertEquals(queryTelemetry(textRanking()), RequireConstraintResolverTest.this.resolver.resolve(
+				Entities.PRODUCT, "queryTelemetry", map().e("textRanking", true).build()
+			));
+			assertEquals(queryTelemetry(textMatching(expandedTerms(5)), textRanking()),
+				RequireConstraintResolverTest.this.resolver.resolve(
+					Entities.PRODUCT, "queryTelemetry", map()
+						.e("textMatching", map().e("expandedTerms", 5).build())
+						.e("textRanking", true)
+						.build()
+				));
+		}
+
+		/** A false value leaves the telemetry container in place without the ranking part. */
+		@Test
+		@DisplayName("Omits the ranking part when disabled")
+		void shouldKeepBareTelemetryWhenRankingIsDisabled() {
+			assertEquals(queryTelemetry(), RequireConstraintResolverTest.this.resolver.resolve(
+				Entities.PRODUCT, "queryTelemetry", map().e("textRanking", false).build()
+			));
+		}
+	}
+
 	@Test
 	void shouldResolveRequireConstraintWithAdditionalChildConstraint() {
 		assertEquals(

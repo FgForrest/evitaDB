@@ -28,7 +28,8 @@ queryTelemetry(
 		`plan()` additionally returns the formula plan the query engine built — see
 		<LS to="j,e,r">[the formula plan](#the-formula-plan)</LS><LS to="c">the formula plan</LS> below. The parts
 		are constraints of their own so that later parts can carry parameters and parts can be combined.
-		<LS to="e,j">`textMatching()` adds the [text-matching record](#text-matching).</LS>
+		<LS to="e,j">`textMatching()` adds the [text-matching record](#text-matching).
+		`textRanking()` adds the [ranking record](#text-ranking).</LS>
 	</dd>
 </dl>
 
@@ -287,6 +288,22 @@ expandedTerms(argument:int!)
 
 The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryExpandedTerms.java</SourceClass>
 requirement limits only how many expanded terms the record lists. The search uses every term regardless of the limit.
+
+</LS>
+
+<LS to="e,j">
+
+## Text ranking
+
+```evitaql-syntax
+textRanking()
+```
+
+The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryTextRanking.java</SourceClass>
+requirement adds the ranking record to the query telemetry. It explains how the query's `relevanceText` orderings
+ranked the entities they placed on the page. Asking for it leaves the returned entities and their order unchanged.
+Only queries that ask for it pay the cost. Use `textRanking()` as a direct child of `queryTelemetry`, where it can be
+combined with `textMatching()`. Elsewhere it is ignored.
 
 </LS>
 

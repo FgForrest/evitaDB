@@ -156,6 +156,21 @@ class QueryPurifierVisitorTest {
 		}
 	}
 
+	/** Checks purification of the no-argument ranking part. */
+	@Nested
+	@DisplayName("Text-ranking telemetry")
+	class TextRankingTelemetry {
+
+		/** The leaf remains applicable by itself and alongside text matching. */
+		@Test
+		@DisplayName("Keeps ranking alone and beside text matching")
+		void shouldPreserveRankingWhenTelemetryIsPurified() {
+			assertEquals(queryTelemetry(textRanking()), QueryPurifierVisitor.purify(queryTelemetry(textRanking())));
+			assertEquals(queryTelemetry(textMatching(), textRanking()),
+				QueryPurifierVisitor.purify(queryTelemetry(textMatching(), textRanking())));
+		}
+	}
+
 	@Nested
 	@DisplayName("Custom translation")
 	class CustomTranslationTest {

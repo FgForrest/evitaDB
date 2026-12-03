@@ -5658,6 +5658,49 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()));
 	}
 
+	/**
+	 * Checks the Boolean ranking part in every served query telemetry require schema.
+	 *
+	 * @param tester running REST endpoint
+	 * @throws IOException if the OpenAPI document cannot be read
+	 */
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Publishes text ranking as a Boolean part of query telemetry")
+	void shouldPublishRankingWhenQueryTelemetrySchemaIsServed(@Nonnull RestTester tester) throws IOException {
+		final JsonNode document = RestOpenApiAssertions.fetchDocument(tester, TEST_CATALOG);
+		final List<JsonNode> telemetry = document.path("components").path("schemas")
+			.findValues(ExtraResultsDescriptor.QUERY_TELEMETRY.name()).stream()
+			.filter(property -> property.has("anyOf"))
+			.toList();
+		assertFalse(telemetry.isEmpty(), "The require container must offer queryTelemetry.");
+		for (final JsonNode property : telemetry) {
+			final JsonNode container = document.at(property.path("anyOf").get(0).path("$ref").asText().substring(1));
+			final JsonNode ranking = container.path("properties").path("textRanking");
+			assertTrue(declaresBooleanType(ranking), container::toString);
+		}
+	}
+
+	/**
+	 * Executes a ranking request through REST and verifies that the response carries the telemetry root.
+	 *
+	 * @param tester running REST endpoint
+	 */
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Returns the telemetry root for a text-ranking request")
+	void shouldReturnQueryTelemetryWhenRankingIsRequested(@Nonnull RestTester tester) {
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/PRODUCT/query")
+			.httpMethod(Request.METHOD_POST)
+			.requestBody("""
+				{"require": {"queryTelemetry": {"textRanking": true}}}
+				""")
+			.executeAndThen()
+			.statusCode(200)
+			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()));
+	}
+
 	/** The served endpoint rejects a listing option placed directly under query telemetry. */
 	@Test
 	@UseDataSet(REST_THOUSAND_PRODUCTS)

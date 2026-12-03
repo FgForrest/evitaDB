@@ -106,6 +106,7 @@ import static io.evitadb.api.query.QueryConstraints.referenceSummaryWithHistogra
 import static io.evitadb.api.query.QueryConstraints.require;
 import static io.evitadb.api.query.QueryConstraints.scope;
 import static io.evitadb.api.query.QueryConstraints.textMatching;
+import static io.evitadb.api.query.QueryConstraints.textRanking;
 import static io.evitadb.api.query.QueryConstraints.userFilter;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
@@ -301,6 +302,31 @@ class QueryConverterTest {
 			(queryString, positionalArguments, namedArguments, error) -> fail(error)
 		);
 		assertEquals(original, parsed.parsedQuery());
+	}
+
+	/** Checks the gRPC query text round trip for the ranking request. */
+	@Nested
+	@DisplayName("Text-ranking telemetry")
+	class TextRankingTelemetry {
+
+		/** The ranking request travels in the EvitaQL text and survives parsing on the receiving side. */
+		@Test
+		@DisplayName("Round-trips the ranking request in the gRPC query text")
+		void shouldPreserveRankingWhenQueryTravelsThroughGrpc() {
+			final Query original = query(
+				collection("product"), require(queryTelemetry(textRanking()))
+			).normalizeQuery();
+			final StringWithParameters extracted = original.toStringWithParameterExtraction();
+			assertTrue(extracted.query().contains("queryTelemetry(textRanking())"), extracted::query);
+			final List<GrpcQueryParam> encoded = extracted.parameters().stream()
+				.map(QueryConverter::convertQueryParam)
+				.toList();
+			final QueryWithParameters parsed = QueryUtil.parseQuery(
+				extracted.query(), encoded, Map.of(), null,
+				(queryString, positionalArguments, namedArguments, error) -> fail(error)
+			);
+			assertEquals(original, parsed.parsedQuery());
+		}
 	}
 
 	/** Checks the query text and parameter round trip of text-matching requests. */
