@@ -70,9 +70,8 @@ import java.util.stream.Stream;
  * reading from the Write-Ahead Log (WAL) when requested changes are no longer in the buffer. It uses a shared
  * predicate to filter mutations that are relevant to the subscribers based on the provided criteria.
  *
- * This implementation optimizes memory usage by tracking the number of subscribers for each catalog version,
- * allowing it to clean up data that is no longer needed. It also provides thread-safe access to the change
- * catalog captures.
+ * The cleaner uses per-version subscriber counts to release visible captures older than the lowest
+ * version any subscriber still tracks.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
@@ -85,8 +84,8 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 	private final AtomicBoolean closed = new AtomicBoolean(false);
 
 	/**
-	 * Lock for synchronizing close and subscription operations. This ensures that no new subscriptions
-	 * are added when publisher is closed.
+	 * Serializes registration, publisher retirement, the lazy creation of the ring buffer and the cleaner's trim of
+	 * it against each other.
 	 */
 	private final ReentrantLock lock = new ReentrantLock();
 
@@ -315,7 +314,7 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 	}
 
 	/**
-	 * Checks whether there is any subscriber left. If there are no subscribers, it closes the publisher.
+	 * Closes an empty publisher or releases visible captures older than any remaining subscriber needs.
 	 */
 	public void checkSubscribersLeft() {
 		// if no subscriber is left, close this publisher
@@ -874,43 +873,34 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 	}
 
 	/**
-	 * Clears unused data from the ring buffer and updates subscription statistics.
-	 *
-	 * This method ensures memory efficiency by removing old data from the ring buffer
-	 * or cleaning up outdated entries in the subscription version counts. The operation
-	 * determines whether there is unnecessary data in the ring buffer by comparing the
-	 * lowest available catalog version recorded in the ring buffer with the lowest catalog
-	 * version still actively used by subscribers. If data in the ring buffer is no longer
-	 * needed by any subscriber, it is cleared. If all necessary data in the ring buffer is
-	 * still being actively used, the subscription statistics of versions no subscriber tracks any more are
-	 * removed - the counts of subscribers lagging behind the ring buffer are kept, because they are what the
-	 * lagging-subscriber metric reports.
-	 *
-	 * Thread safety is ensured through the encapsulating context of this method's usage, so
-	 * it is assumed that this method runs in a controlled synchronized context or with
-	 * appropriate locks.
+	 * Sweeps zero counts behind the ring while keeping the counts that report lagging WAL readers.
+	 * Releases visible captures before the first version with a positive count, skipping stale zero counts.
+	 * If there is no tracked version, the cleaner leaves the ring buffer in place.
 	 */
 	private void clearUnusedDataInRingBuffer() {
-		if (this.lastCaptures != null) {
-			// clear unused data from the ring buffer / statistics
-			final long lowestAvailableCatalogVersion = this.lastCaptures.getEffectiveStartCatalogVersion();
-			// firstEntry() returns null on an empty map atomically, unlike firstKey() which throws
-			// NoSuchElementException
-			final Entry<Long, Integer> lowestUsedEntry = this.versionSubscribersCount.firstEntry();
-			if (lowestUsedEntry != null) {
-				// if the lowest available catalog version is lower than the lowest used catalog version
-				if (lowestAvailableCatalogVersion < lowestUsedEntry.getKey()) {
-					// it means that we keep unnecessary data in the ring buffer and we may strip it
-					this.lastCaptures.clearAllUntil(lowestAvailableCatalogVersion);
-				} else {
-					// otherwise we may sweep the statistics of versions nobody tracks any more - but only those: a
-					// count above zero belongs to a subscriber that lags behind the ring buffer and is reading the WAL,
-					// which is exactly what `getLaggingSubscribersCount` has to report
-					for (Long version : this.versionSubscribersCount.headMap(lowestAvailableCatalogVersion).keySet()) {
-						this.versionSubscribersCount.remove(version, 0);
-					}
-				}
+		this.lock.lock();
+		try {
+			if (this.lastCaptures == null) {
+				return;
 			}
+			final long lowestAvailableVersion = this.lastCaptures.getEffectiveStartCatalogVersion();
+			for (final Long version : this.versionSubscribersCount.headMap(lowestAvailableVersion).keySet()) {
+				this.versionSubscribersCount.remove(version, 0);
+			}
+			for (final Entry<Long, Integer> entry : this.versionSubscribersCount.entrySet()) {
+				if (entry.getValue() <= 0) {
+					continue;
+				}
+				// Captures can already be in the buffer before their version is visible.
+				final long firstUnpublishedVersion = this.lastCaptures.getEffectiveLastCatalogVersion() + 1L;
+				final long trimBeforeVersion = Math.min(entry.getKey(), firstUnpublishedVersion);
+				if (trimBeforeVersion > lowestAvailableVersion) {
+					this.lastCaptures.clearAllUntil(trimBeforeVersion);
+				}
+				break;
+			}
+		} finally {
+			this.lock.unlock();
 		}
 	}
 
@@ -996,24 +986,21 @@ public class ChangeCatalogCaptureSharedPublisher implements Flow.Publisher<Chang
 	}
 
 	/**
-	 * Updates the subscription version counts by decrementing the count for the previous version
-	 * and incrementing the count for the next version. If the subscriber count for the previous
-	 * version reaches zero, it is removed from the version subscription count map.
+	 * Moves the subscriber count forward, leaving a zero count for cleanup if this was the last subscriber
+	 * at the previous version.
 	 *
 	 * @param previousVersion the catalog version from which a subscriber is moving; must be a positive long value
 	 * @param nextVersion     the catalog version to which a subscriber is moving; must be a positive long value
 	 */
 	private void moveTrackedVersionsInCache(long previousVersion, long nextVersion) {
-		// Decrement the subscriber count for the previous version
-		// If this was the last subscriber for this version, remove it from the map
-		this.versionSubscribersCount.compute(
-			previousVersion,
-			(version, count) -> count == null ? null : count - 1
-		);
-		// Increment the subscriber count for the new version
+		// Publish the new count first so the cleaner's ascending scan can follow a subscriber moving forward.
 		this.versionSubscribersCount.compute(
 			nextVersion,
 			(version, count) -> count == null ? 1 : count + 1
+		);
+		this.versionSubscribersCount.compute(
+			previousVersion,
+			(version, count) -> count == null ? null : count - 1
 		);
 	}
 
