@@ -26,6 +26,7 @@ package io.evitadb.externalApi.graphql.exception;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxy;
 import ch.qos.logback.core.read.ListAppender;
 import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
@@ -38,8 +39,9 @@ import graphql.GraphQLError;
 import graphql.schema.idl.RuntimeWiring;
 import graphql.schema.idl.SchemaGenerator;
 import graphql.schema.idl.SchemaParser;
+import io.evitadb.api.exception.InterruptedSessionCallException;
 import io.evitadb.api.observability.trace.DefaultTracingBlockReference;
-import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.exception.NotMonitored;
 import io.evitadb.externalApi.event.ResponseStatus;
 import io.evitadb.externalApi.graphql.api.catalog.GraphQLContextKey;
 import io.evitadb.externalApi.graphql.io.GraphQLInstanceType;
@@ -132,6 +134,22 @@ class EvitaDataFetcherExceptionHandlerTest {
 		}
 
 		/**
+		 * A session call interrupt of a timed-out request is a request timeout, not an internal error.
+		 *
+		 * @throws Exception if the context fails to publish the timeout
+		 */
+		@Test
+		@DisplayName("Reports a request timeout for a session call interrupt after Armeria times out")
+		void shouldReportTimeoutWhenSessionCallInterruptedAfterTimeout() throws Exception {
+			assertFetchFailure(
+				timedOutContext(),
+				new InterruptedSessionCallException("query", new InterruptedException("Thread interrupted")),
+				"REQUEST_TIMEOUT",
+				ResponseStatus.TIMEOUT
+			);
+		}
+
+		/**
 		 * Armeria's timeout exception reaching the fetcher is classified by its own type.
 		 */
 		@Test
@@ -149,7 +167,7 @@ class EvitaDataFetcherExceptionHandlerTest {
 	class ClientCancellation {
 
 		/**
-		 * An interrupt the engine reported as an internal error inside an asynchronous failure is still a client
+		 * A session call interrupt inside an asynchronous failure is a client
 		 * cancellation after disconnect.
 		 *
 		 * @throws Exception if the context fails to publish the disconnect
@@ -159,9 +177,9 @@ class EvitaDataFetcherExceptionHandlerTest {
 		void shouldReportCancellationWhenClientDisconnected() throws Exception {
 			assertFetchFailure(
 				disconnectedContext(),
-				new CompletionException(new GenericEvitaInternalError(
-					"Unexpected internal Evita error occurred.", new InterruptedException("Thread interrupted")
-				)),
+				new CompletionException(
+					new InterruptedSessionCallException("query", new InterruptedException("Thread interrupted"))
+				),
 				"CLIENT_CANCELLED",
 				ResponseStatus.CANCELLED
 			);
@@ -193,6 +211,20 @@ class EvitaDataFetcherExceptionHandlerTest {
 			assertFetchFailure(
 				liveContext(), new InterruptedException("Thread interrupted"),
 				null, ResponseStatus.ERROR
+			);
+		}
+
+		/**
+		 * A live request logs and records a monitored GraphQL error caused by the session interrupt.
+		 */
+		@Test
+		@DisplayName("Wraps and logs the session interrupt at ERROR while the request is live")
+		void shouldWrapAndLogSessionInterruptWhenRequestIsLive() {
+			assertFetchFailure(
+				liveContext(),
+				new InterruptedSessionCallException("query", new InterruptedException("Thread interrupted")),
+				null,
+				ResponseStatus.ERROR
 			);
 		}
 
@@ -272,16 +304,32 @@ class EvitaDataFetcherExceptionHandlerTest {
 			() -> {
 				if (errorCode == null) {
 					assertNotNull(recordedErrors);
+					assertEquals(1, recordedErrors.size(), "Traffic recording exceptions");
 					final GraphQLInternalError internalError =
 						assertInstanceOf(GraphQLInternalError.class, recordedErrors.getFirst());
 					assertEquals(internalError.getErrorCode(), error.getExtensions().get("errorCode"));
+					assertEquals(internalError.getPublicMessage(), error.getMessage());
 				} else {
 					assertEquals(errorCode, error.getExtensions().get("errorCode"), "GraphQL error code");
 					assertNull(recordedErrors, "Traffic recording contains an exception");
 				}
 			},
 			() -> assertEquals(status.name(), event.getResponseStatus(), "GraphQL request metric status"),
-			() -> assertEquals(List.of(expectedLevel), appender.list.stream().map(ILoggingEvent::getLevel).toList())
+			() -> {
+				assertEquals(
+					List.of(expectedLevel), appender.list.stream().map(ILoggingEvent::getLevel).toList(),
+					"GraphQL handler log levels"
+				);
+				if (status == ResponseStatus.ERROR && failure instanceof InterruptedSessionCallException) {
+					final ThrowableProxy logged =
+						assertInstanceOf(ThrowableProxy.class, appender.list.getFirst().getThrowableProxy());
+					final GraphQLInternalError wrapper =
+						assertInstanceOf(GraphQLInternalError.class, logged.getThrowable());
+					assertFalse(wrapper.getClass().isAnnotationPresent(NotMonitored.class));
+					assertSame(failure, wrapper.getCause());
+					assertSame(wrapper, recordedErrors.getFirst());
+				}
+			}
 		);
 	}
 }

@@ -30,7 +30,7 @@ import com.linecorp.armeria.server.RequestTimeoutException;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.core.executor.CancellableRunnable;
 import io.evitadb.core.executor.ObservableExecutorServiceWithCancellationSupport;
-import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.api.exception.InterruptedSessionCallException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -609,7 +609,7 @@ class CancellationSupportTest {
 		void shouldReturnDisconnectCauseWhenInterruptIsNested() throws Exception {
 			final ServiceRequestContext ctx = disconnectedContext();
 			final CompletionException failure = new CompletionException(
-				new GenericEvitaInternalError("Unexpected internal Evita error occurred.", new InterruptedException())
+				new InterruptedSessionCallException("query", new InterruptedException())
 			);
 
 			assertInstanceOf(
