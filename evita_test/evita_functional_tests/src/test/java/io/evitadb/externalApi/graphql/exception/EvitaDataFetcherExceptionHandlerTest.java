@@ -38,28 +38,40 @@ import graphql.GraphQLError;
 import graphql.schema.idl.RuntimeWiring;
 import graphql.schema.idl.SchemaGenerator;
 import graphql.schema.idl.SchemaParser;
+import io.evitadb.api.EvitaContract;
+import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.exception.TransactionTimedOutException;
 import io.evitadb.api.observability.trace.DefaultTracingBlockReference;
+import io.evitadb.api.requestResponse.schema.mutation.engine.CreateCatalogSchemaMutation;
+import io.evitadb.core.Evita;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.event.ResponseStatus;
 import io.evitadb.externalApi.graphql.api.catalog.GraphQLContextKey;
 import io.evitadb.externalApi.graphql.io.GraphQLInstanceType;
 import io.evitadb.externalApi.graphql.metric.event.request.ExecutedEvent;
+import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.evitadb.test.TestTags.GRAPHQL;
 import static io.evitadb.test.TestTags.QUERY;
+import static io.evitadb.test.TestTags.TRANSACTION;
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -70,7 +82,137 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("GraphQL data fetcher interruption")
 @Tag(GRAPHQL)
 @Tag(QUERY)
-class EvitaDataFetcherExceptionHandlerTest {
+class EvitaDataFetcherExceptionHandlerTest implements EvitaTestSupport {
+
+	/**
+	 * Competing mutations enter the real engine state lock and deliver its interruption to the GraphQL handler.
+	 *
+	 * @author Jan Novotný, FG Forrest a.s. (c) 2026
+	 */
+	@Nested
+	@DisplayName("Engine state lock")
+	@Tag(TRANSACTION)
+	class EngineStateLock {
+
+		/**
+		 * Cancelling a waiting mutation preserves the lock's interrupt and the GraphQL cancellation result.
+		 *
+		 * @param timeout whether Armeria times out the request or the client disconnects
+		 * @throws Exception if the context or a worker does not finish within the wait limit
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Classifies a cancelled request waiting for the engine state lock")
+		void shouldClassifyCancellationWhenMutationWaitIsInterrupted(boolean timeout) throws Exception {
+			final TestPaths paths = createTestPaths("engine-mutation-interruption");
+			final LockHoldingMutation holder = new LockHoldingMutation();
+			try (final Evita evita = new Evita(newTestEvitaConfigurationBuilder(paths)
+				.server(ServerOptions.builder().transactionTimeoutInMilliseconds(60_000).build())
+				.build())) {
+				final CompletableFuture<Void> holderResult = CompletableFuture.runAsync(() -> assertSame(
+					holder.released,
+					assertThrows(IllegalStateException.class, () -> evita.applyMutation(holder, null))
+				));
+				final CompletableFuture<TransactionTimedOutException> failure = new CompletableFuture<>();
+				final AtomicBoolean interruptRestored = new AtomicBoolean();
+				final Thread waiter = newWaiter(evita, failure, interruptRestored);
+				try {
+					holder.lockHeld.get(30, SECONDS);
+					waiter.start();
+					await().atMost(30, SECONDS).until(() -> waiter.getState() == Thread.State.TIMED_WAITING);
+					final ServiceRequestContext ctx = timeout ? timedOutContext() : disconnectedContext();
+					waiter.interrupt();
+					final TransactionTimedOutException exception = failure.get(30, SECONDS);
+					assertAll(
+						() -> assertInstanceOf(
+							InterruptedException.class, exception.getCause(), "Engine mutation interrupt cause"
+						),
+						() -> assertTrue(interruptRestored.get(), "Engine mutation interrupt flag"),
+						() -> assertFetchFailure(
+							ctx, exception, timeout ? "REQUEST_TIMEOUT" : "CLIENT_CANCELLED",
+							timeout ? ResponseStatus.TIMEOUT : ResponseStatus.CANCELLED
+						)
+					);
+				} finally {
+					waiter.interrupt();
+					holder.releaseLock.complete(null);
+					assertTrue(waiter.join(Duration.ofSeconds(30)), "Engine mutation waiter did not finish");
+					holderResult.get(30, SECONDS);
+				}
+			} finally {
+				cleanupTestPaths(paths);
+			}
+		}
+
+		/**
+		 * Creates an unstarted thread that applies a competing mutation and reports how it failed.
+		 *
+		 * @param evita engine whose state lock the mutation waits for
+		 * @param failure completed with the mutation's timeout failure, or exceptionally with any other outcome
+		 * @param interruptRestored set to whether the thread's interrupt flag is set after the failure
+		 * @return the unstarted waiter thread
+		 */
+		@Nonnull
+		private static Thread newWaiter(
+			@Nonnull Evita evita,
+			@Nonnull CompletableFuture<TransactionTimedOutException> failure,
+			@Nonnull AtomicBoolean interruptRestored
+		) {
+			return Thread.ofPlatform().daemon().unstarted(() -> {
+				try {
+					final TransactionTimedOutException exception = assertThrows(
+						TransactionTimedOutException.class,
+						() -> evita.applyMutation(new CreateCatalogSchemaMutation("waiter"), null)
+					);
+					interruptRestored.set(Thread.currentThread().isInterrupted());
+					failure.complete(exception);
+				} catch (Throwable unexpected) {
+					failure.completeExceptionally(unexpected);
+				}
+			});
+		}
+
+		/**
+		 * A catalog creation that holds the engine state lock in its applicability check until the test releases
+		 * it, and then fails, so that no catalog is created.
+		 *
+		 * @author Jan Novotný, FG Forrest a.s. (c) 2026
+		 */
+		private static class LockHoldingMutation extends CreateCatalogSchemaMutation {
+			/**
+			 * Completed once the mutation holds the engine state lock.
+			 */
+			private final CompletableFuture<Void> lockHeld = new CompletableFuture<>();
+			/**
+			 * Completed by the test to let the mutation release the engine state lock.
+			 */
+			private final CompletableFuture<Void> releaseLock = new CompletableFuture<>();
+			/**
+			 * The failure the mutation ends with once released.
+			 */
+			private final IllegalStateException released = new IllegalStateException("Release the test lock");
+
+			/**
+			 * Creates the mutation for a catalog that is never created.
+			 */
+			private LockHoldingMutation() {
+				super("holder");
+			}
+
+			/**
+			 * Holds the engine lock during the mutation's applicability check.
+			 *
+			 * @param engine engine performing the mutation
+			 * @throws IllegalStateException when the test releases the lock
+			 */
+			@Override
+			public void verifyApplicability(@Nonnull EvitaContract engine) {
+				this.lockHeld.complete(null);
+				this.releaseLock.join();
+				throw this.released;
+			}
+		}
+	}
 
 	/**
 	 * Builds a request context timed out by Armeria.
