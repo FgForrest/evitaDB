@@ -23,6 +23,8 @@
 
 package io.evitadb.index.fulltext.analysis;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
+
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.List;

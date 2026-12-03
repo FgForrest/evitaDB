@@ -24,6 +24,7 @@
 
 package io.evitadb.index.fulltext.analysis;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
 import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
 import io.evitadb.api.requestResponse.schema.CatalogEvolutionMode;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;

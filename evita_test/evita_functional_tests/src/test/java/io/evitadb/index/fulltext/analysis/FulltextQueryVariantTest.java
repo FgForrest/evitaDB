@@ -23,6 +23,7 @@
 
 package io.evitadb.index.fulltext.analysis;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;

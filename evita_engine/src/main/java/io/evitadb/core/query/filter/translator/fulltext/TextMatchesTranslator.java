@@ -35,14 +35,17 @@ import io.evitadb.api.query.filter.EntityIn;
 import io.evitadb.api.query.filter.Not;
 import io.evitadb.api.query.filter.TextMatches;
 import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
+import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SkipReason;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.VariantLane;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordPart;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordVariant;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
@@ -98,6 +101,8 @@ import io.evitadb.index.fulltext.analysis.AnalyzedTermConsumer;
 import io.evitadb.index.fulltext.analysis.CompiledFulltextAnalyzer;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzer;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
+import io.evitadb.index.fulltext.analysis.FulltextQueryVariant;
+import io.evitadb.index.fulltext.analysis.FulltextQueryVariants;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -374,6 +379,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		final TextMatchesOccurrenceBinder occurrenceBinder = filterByVisitor.getTextMatchesOccurrenceBinder();
 		final Map<Scope, FulltextPreparationEvidence> evidenceByScope =
 			needsEvidence && occurrenceBinder != null ? new EnumMap<>(Scope.class) : null;
+		final boolean expansionTextSplit = commonText;
 		for (final Map.Entry<Scope, FulltextFieldDefinition[]> entry : fieldsByScope.entrySet()) {
 			final Scope scope = entry.getKey();
 			final GlobalEntityIndex globalIndex = queryContext
@@ -416,7 +422,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 						searchTokens, unfinished, expansion,
 						globalIndex.getRecordsWithLanguageFormula(locale).getEstimatedCardinality(),
 						scoringPolicy, new SourceIdentity(textMatches, entityType, locale,
-							referenceSchema == null ? null : referenceSchema.getName()), null
+							referenceSchema == null ? null : referenceSchema.getName()), null, false
 					);
 					return referenceSchema != null && prepared instanceof FulltextFormula union ?
 						createReferenceFormula(fulltextIndex, union, queryContext, entitySchema,
@@ -427,7 +433,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 						searchTokens, unfinished, expansion,
 						globalIndex.getRecordsWithLanguageFormula(locale).getEstimatedCardinality(),
 						scoringPolicy, new SourceIdentity(textMatches, entityType, locale,
-							referenceSchema == null ? null : referenceSchema.getName()), evidence
+							referenceSchema == null ? null : referenceSchema.getName()), evidence, expansionTextSplit
 					);
 					return referenceSchema != null && prepared instanceof FulltextFormula union ?
 						createReferenceFormula(fulltextIndex, union, queryContext, entitySchema,
@@ -1452,6 +1458,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	 *                 result is empty; null when preparation facts are not requested. Only when the root demand asks
 	 *                 for the text-matching output does it also receive the expansion rows with the place of each
 	 *                 field view and each budget pass; otherwise the expansion and the budget run with null sinks
+	 * @param expansionTextSplit whether the shared split applied query text analysis, used only when recording
 	 * @return retained union preparation used directly at top level and as the reference matcher's scoring input,
 	 *         or empty when no word survives preparation
 	 */
@@ -1461,7 +1468,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		@Nonnull Locale locale, @Nullable FulltextIndex ownIndex, @Nonnull List<AnalyzedFieldGroup> groups,
 		@Nonnull QueryToken[] tokens, boolean unfinished, @Nonnull FulltextTermExpansion expansion, int documentCount,
 		@Nonnull FulltextScoringPolicy scoringPolicy, @Nonnull SourceIdentity sourceIdentity,
-		@Nullable FulltextPreparationEvidence evidence
+		@Nullable FulltextPreparationEvidence evidence, boolean expansionTextSplit
 	) {
 		final boolean recordExpansionDetails = evidence != null &&
 			context.getRootTextMatchesOccurrenceDemand().contains(TextMatchesOccurrenceDemand.Output.TEXT_MATCHING);
@@ -1603,7 +1610,11 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 						lastUnfinished, expansionEvidence);
 					if (expansionEvidence != null) {
 						detail.recordExpansion(
-							i, g, part, expanded, expansionEvidence, groupIndex, fieldIds.get(g), group.source());
+							new PreparationDetails.UnbudgetedBatch(new ExpansionPosition(i, g, part),
+								List.copyOf(expanded), expansionEvidence, alternatives,
+								group.surfaces()[i][part], fragments),
+							groupIndex, fieldIds.get(g), group, context, locale, expansionTextSplit
+						);
 					}
 					if (dropped && !containsCompletion(expanded)) {
 						continue;
@@ -1747,23 +1758,24 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		}
 
 		/**
-		 * Saves the field views before the translator edits the batch.
-		 * @param word original word id
-		 * @param group execution group id
-		 * @param part zero for the original or k for the kth part
-		 * @param views expansions returned by the leg selectors
-		 * @param evidence counts and reaches of this expansion
+		 * Saves a batch and the analysis details shared by its group.
+		 * @param batch field views and the inputs that reached them
 		 * @param index index walked by the expansion
 		 * @param fields current field ids of this group in the searched index
-		 * @param source target of a composing reference, null for a group searching own fields
+		 * @param group analyzer, fields and source of the expansion
+		 * @param context planning context holding the analyzer registry and catalog schema
+		 * @param locale query locale
+		 * @param expansionTextSplit whether the shared split applied the query text phase
 		 */
 		private void recordExpansion(
-			int word, int group, int part, @Nonnull List<ExpandedTerm> views,
-			@Nonnull FulltextExpansionEvidence evidence, @Nonnull FulltextIndex index, @Nonnull int[] fields,
-			@Nullable SearchableSource source
+			@Nonnull UnbudgetedBatch batch, @Nonnull FulltextIndex index, @Nonnull int[] fields,
+			@Nonnull AnalyzedFieldGroup group, @Nonnull QueryPlanningContext context, @Nonnull Locale locale,
+			boolean expansionTextSplit
 		) {
-			UnbudgetedGroup recorded = this.expansionGroups.get(group);
+			final int groupId = batch.position().group();
+			UnbudgetedGroup recorded = this.expansionGroups.get(groupId);
 			if (recorded == null) {
+				final SearchableSource source = group.source();
 				final Map<Integer, Integer> targetPlaces;
 				if (source == null) {
 					targetPlaces = null;
@@ -1773,11 +1785,32 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 						targetPlaces.put(field, source.places().get(index.getFieldKey(field)));
 					}
 				}
-				recorded = new UnbudgetedGroup(targetPlaces, new ArrayList<>(this.tokens.length));
-				this.expansionGroups.put(group, recorded);
+				final String analyzerName = group.fields()[0].analyzer();
+				recorded = new UnbudgetedGroup(targetPlaces, new ArrayList<>(this.tokens.length),
+					group.analyzer(), expansionTextSplit, () -> compileVariantOrigins(context, analyzerName, locale));
+				this.expansionGroups.put(groupId, recorded);
 			}
-			recorded.batches().add(new UnbudgetedBatch(new ExpansionPosition(word, group, part),
-				List.copyOf(views), evidence));
+			recorded.batches().add(batch);
+		}
+
+		/**
+		 * Compiles the caller-owned diagnostic word chains, keeping expansion records if compilation fails.
+		 * @param context planning context holding the analyzer registry and catalog schema
+		 * @param analyzerName analyzer name of the group's first field
+		 * @param locale query locale
+		 * @return the diagnostic holder, or null when the analyzer's origins are unavailable
+		 */
+		@Nullable
+		private static FulltextQueryVariants compileVariantOrigins(
+			@Nonnull QueryPlanningContext context, @Nonnull String analyzerName, @Nonnull Locale locale
+		) {
+			try {
+				return context.getFulltextAnalyzerRegistry()
+					.compileQueryVariants(context.getCatalogSchema(), analyzerName, locale);
+			} catch (final RuntimeException | AssertionError | LinkageError ex) {
+				log.warn("Could not compile fulltext variant origins for analyzer {}.", analyzerName, ex);
+				return null;
+			}
 		}
 
 		/**
@@ -1874,10 +1907,20 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			}
 			final Map<ExpansionPosition, ExpansionBatch> batches =
 				CollectionUtils.createHashMap(this.expansionGroups.size() * this.tokens.length);
+			final Map<CompiledFulltextAnalyzer, List<UnbudgetedGroup>> groupsByAnalyzer =
+				CollectionUtils.createHashMap(this.expansionGroups.size());
 			for (final UnbudgetedGroup group : this.expansionGroups.values()) {
-				for (final UnbudgetedBatch batch : group.batches()) {
-					batches.put(batch.position(),
-						assembleExpansionBatch(batch, group.targetPlaces(), placeIdentities, finalViews, latestPass));
+				groupsByAnalyzer.computeIfAbsent(group.analyzer(), ignored -> new ArrayList<>(1)).add(group);
+			}
+			for (final List<UnbudgetedGroup> groupsUsingAnalyzer : groupsByAnalyzer.values()) {
+				try (final FulltextQueryVariants holder = groupsUsingAnalyzer.getFirst().variantCompiler().get()) {
+					for (final UnbudgetedGroup group : groupsUsingAnalyzer) {
+						for (final UnbudgetedBatch batch : group.batches()) {
+							final List<WordVariant> variants = describeBatchVariants(batch, group, holder);
+							batches.put(batch.position(), assembleExpansionBatch(
+								batch, group.targetPlaces(), placeIdentities, finalViews, latestPass, variants));
+						}
+					}
 				}
 			}
 			return new SearchExpansion(Map.copyOf(batches), List.copyOf(this.budgetRuns));
@@ -1890,13 +1933,14 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		 * @param placeIdentities logical place identities used by the formula
 		 * @param finalViews views actually supplied to the formula
 		 * @param latestPass last retention decision by original input view identity
-		 * @return the batch's merged rows and cap evidence
+		 * @param variants inputs to the batch, in the order received by each lane
+		 * @return the batch's merged rows, variants and cap evidence
 		 */
 		@Nonnull
 		private ExpansionBatch assembleExpansionBatch(
 			@Nonnull UnbudgetedBatch batch, @Nullable Map<Integer, Integer> targetPlaces,
 			@Nonnull Map<Integer, Place> placeIdentities, @Nonnull Set<ExpandedTerm> finalViews,
-			@Nonnull Map<ExpandedTerm, FulltextBudgetEvidence.View> latestPass
+			@Nonnull Map<ExpandedTerm, FulltextBudgetEvidence.View> latestPass, @Nonnull List<WordVariant> variants
 		) {
 			final ExpansionPosition position = batch.position();
 			final WordOutcome outcome = this.outcomes[position.word()][position.group()][position.part()];
@@ -1921,10 +1965,131 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 					Assert.isPremiseValid(place != null, "A fulltext expansion view has no place.");
 					fieldViews.add(new ExpansionFieldView(term, place, composed ? decision : null));
 				}
-				rows.add(new ExpansionRow(List.copyOf(fieldViews), fate));
+				rows.add(new ExpansionRow(List.copyOf(fieldViews), fate,
+					selectVariantWitness(batch, views.get(start), variants)));
 				start = end;
 			}
-			return new ExpansionBatch(List.copyOf(rows), batch.evidence());
+			return new ExpansionBatch(List.copyOf(rows), batch.evidence(), variants);
+		}
+
+		/**
+		 * Labels the expansion's array entries without changing their positional relationship with reaches.
+		 * @param batch the original arrays passed to expansion
+		 * @param group analyzer and text split used for the expansion
+		 * @param holder the analyzer's diagnostic chains, null when compilation failed
+		 * @return immutable query variants in expansion lane and array order
+		 */
+		@Nonnull
+		private List<WordVariant> describeBatchVariants(
+			@Nonnull UnbudgetedBatch batch, @Nonnull UnbudgetedGroup group, @Nullable FulltextQueryVariants holder
+		) {
+			final ExpansionPosition position = batch.position();
+			final String[] terms = this.tokens[position.word()].wordAt(position.part()).terms();
+			final List<WordVariant> variants = new ArrayList<>(
+				batch.analyzedInputs().length + batch.surfaceInputs().length + batch.fragmentInputs().length);
+			appendLaneVariants(variants, position.part(), VariantLane.ANALYZED, batch.analyzedInputs(),
+				terms, group, holder);
+			appendLaneVariants(variants, position.part(), VariantLane.SURFACE_FORM, batch.surfaceInputs(),
+				terms, group, holder);
+			appendLaneVariants(variants, position.part(), VariantLane.FRAGMENT, batch.fragmentInputs(),
+				terms, group, holder);
+			return List.copyOf(variants);
+		}
+
+		/**
+		 * Joins diagnostic origins to production inputs by term. A divergent diagnostic lane has unknown origins.
+		 * @param variants destination in expansion array order
+		 * @param part position of the original word or part
+		 * @param lane which expansion input array to describe
+		 * @param inputs terms actually passed to the expansion
+		 * @param terms source terms of the shared split
+		 * @param group analyzer and text split used for the expansion
+		 * @param holder caller-owned diagnostic chains, null when compilation failed
+		 */
+		private static void appendLaneVariants(
+			@Nonnull List<WordVariant> variants, int part, @Nonnull VariantLane lane, @Nonnull String[] inputs,
+			@Nonnull String[] terms, @Nonnull UnbudgetedGroup group, @Nullable FulltextQueryVariants holder
+		) {
+			if (inputs.length == 0) {
+				return;
+			}
+			final Map<String, FulltextQueryVariant> origins = CollectionUtils.createHashMap(inputs.length);
+			if (holder != null) {
+				final CompiledFulltextAnalyzer analyzer = group.analyzer();
+				final boolean textSplit = group.textSplit();
+				try {
+					final List<FulltextQueryVariant> diagnosed = switch (lane) {
+						case ANALYZED -> holder.ofWord(terms, textSplit);
+						case SURFACE_FORM -> FulltextQueryVariants.ofUnstemmed(
+							textSplit ? analyzer.textSplitSurface() : analyzer.surface(), terms);
+						case FRAGMENT -> FulltextQueryVariants.ofUnstemmed(
+							textSplit ? analyzer.textSplitFragment() : analyzer.fragment(), terms);
+					};
+					if (diagnosed.size() == inputs.length) {
+						for (final FulltextQueryVariant variant : diagnosed) {
+							origins.put(variant.term(), variant);
+						}
+						for (final String input : inputs) {
+							if (!origins.containsKey(input)) {
+								origins.clear();
+								break;
+							}
+						}
+					}
+				} catch (final RuntimeException | AssertionError | LinkageError ex) {
+					log.warn("Could not read fulltext variant origins in lane {}.", lane, ex);
+					origins.clear();
+				}
+			}
+			for (final String input : inputs) {
+				final FulltextQueryVariant origin = origins.get(input);
+				variants.add(origin == null ? new WordVariant(part, lane, input, null, null, List.of()) :
+					new WordVariant(part, lane, input, origin.from(), origin.unchanged(), origin.synonymSpellings()));
+			}
+		}
+
+		/**
+		 * Picks the first ordinary, unknown or synonym reach, in that preference order. Only the winning class
+		 * and distance qualify because a field heap may have evicted reaches at worse distances.
+		 * @param batch expansion that collected the selected stem's reaches
+		 * @param term one field view carrying the selected stem's winning class and distance
+		 * @param variants inputs in lane and array order
+		 * @return the witnessing variant's index in the batch
+		 */
+		private static int selectVariantWitness(
+			@Nonnull UnbudgetedBatch batch, @Nonnull ExpandedTerm term, @Nonnull List<WordVariant> variants
+		) {
+			int witness = -1;
+			int priority = 3;
+			for (final FulltextTermReach reach : batch.evidence().reaches(term.term())) {
+				if (reach.kind().exactness() != term.exactness() || reach.distance() != term.distance()) {
+					continue;
+				}
+				final int laneOffset = switch (reach.kind().lane()) {
+					case ANALYZED -> 0;
+					case SURFACE_FORM -> batch.analyzedInputs().length;
+					case FRAGMENT -> batch.analyzedInputs().length + batch.surfaceInputs().length;
+				};
+				final int input = laneOffset + reach.input();
+				final WordVariant variant = variants.get(input);
+				Assert.isPremiseValid(variant.lane() == reach.kind().lane(), "A fulltext reach has the wrong lane.");
+				final FulltextVariantOrigin origin = variant.from();
+				final int candidate;
+				if (origin == null) {
+					candidate = 1;
+				} else {
+					candidate = switch (origin) {
+						case WORD, STEM -> 0;
+						case SYNONYM -> 2;
+					};
+				}
+				if (candidate < priority) {
+					witness = input;
+					priority = candidate;
+				}
+			}
+			Assert.isPremiseValid(witness >= 0, "A fulltext expansion row has no reach at its winning distance.");
+			return witness;
 		}
 
 		/**
@@ -1967,9 +2132,14 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		 * Batches and the shared place map created when a group first records an expansion.
 		 * @param targetPlaces formula place id by current target field id, null for own fields
 		 * @param batches expansions already recorded for the group
+		 * @param analyzer cached production analyzer shared by groups with the same compiled analysis
+		 * @param textSplit whether the shared split applied the query text phase
+		 * @param variantCompiler compiles a diagnostic holder at assembly, returning null if unavailable
 		 */
 		private record UnbudgetedGroup(
-			@Nullable Map<Integer, Integer> targetPlaces, @Nonnull List<UnbudgetedBatch> batches
+			@Nullable Map<Integer, Integer> targetPlaces, @Nonnull List<UnbudgetedBatch> batches,
+			@Nonnull CompiledFulltextAnalyzer analyzer, boolean textSplit,
+			@Nonnull Supplier<FulltextQueryVariants> variantCompiler
 		) { }
 
 		/**
@@ -1977,10 +2147,14 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		 * @param position original word, group and part of the expansion
 		 * @param views selected field views in stem order
 		 * @param evidence counts and reaches from the expansion
+		 * @param analyzedInputs original analyzed input array passed to expansion
+		 * @param surfaceInputs original surface input array passed to expansion
+		 * @param fragmentInputs original unfinished fragment array passed to expansion
 		 */
 		private record UnbudgetedBatch(
 			@Nonnull ExpansionPosition position, @Nonnull List<ExpandedTerm> views,
-			@Nonnull FulltextExpansionEvidence evidence
+			@Nonnull FulltextExpansionEvidence evidence, @Nonnull String[] analyzedInputs,
+			@Nonnull String[] surfaceInputs, @Nonnull String[] fragmentInputs
 		) { }
 
 		/**

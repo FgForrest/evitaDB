@@ -26,6 +26,7 @@ package io.evitadb.api.requestResponse.extraResult;
 import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.Scope;
+import io.evitadb.exception.EvitaInvalidUsageException;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -197,8 +198,52 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 			for (int i = 1; i < group.outcomes().size(); i++) {
 				result.append(" · part ").append(i).append(' ').append(group.outcomes().get(i));
 			}
+			appendVariants(result, group.variants());
 			appendExpansions(result, group, places);
 		}
+	}
+
+	/**
+	 * Appends one variant line for each expanded part of a word in a group.
+	 * @param result text of the record being built
+	 * @param variants variants in part order and then lane order
+	 */
+	private static void appendVariants(@Nonnull StringBuilder result, @Nonnull List<WordVariant> variants) {
+		int previousPart = -1;
+		for (final WordVariant variant : variants) {
+			if (variant.part() != previousPart) {
+				result.append("\n    ");
+				appendPartPrefix(result, variant.part());
+				result.append("variants: ");
+				previousPart = variant.part();
+			} else {
+				result.append(", ");
+			}
+			appendVariantTerm(result, variant);
+			result.append(' ').append(variant.from() == null ? "?" : variant.from().name());
+			if (Boolean.TRUE.equals(variant.unchanged())) {
+				result.append(" unchanged");
+			}
+			if (variant.lane() == VariantLane.FRAGMENT) {
+				result.append(" (not stemmed)");
+			}
+			if (!variant.synonymSpellings().isEmpty()) {
+				result.append(" (").append(String.join(", ", variant.synonymSpellings())).append(')');
+			}
+		}
+	}
+
+	/**
+	 * Appends a query term, preceded by its lane label where the term was used as a surface or fragment.
+	 * @param result text of the record being built
+	 * @param variant query input to print
+	 */
+	private static void appendVariantTerm(@Nonnull StringBuilder result, @Nonnull WordVariant variant) {
+		result.append(switch (variant.lane()) {
+			case ANALYZED -> "";
+			case SURFACE_FORM -> "surface ";
+			case FRAGMENT -> "fragment ";
+		}).append(variant.term());
 	}
 
 	/**
@@ -213,7 +258,13 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 		for (final TermExpansion row : group.expansions()) {
 			result.append("\n    ");
 			appendPartPrefix(result, row.part());
-			result.append(row.kind()).append(' ').append(row.term()).append(" d=").append(row.distance())
+			result.append(row.kind()).append(' ').append(row.term());
+			final WordVariant witness = group.variants().get(row.variant());
+			if (witness.lane() != VariantLane.ANALYZED || !row.term().equals(witness.term())) {
+				result.append(" ← ");
+				appendVariantTerm(result, witness);
+			}
+			result.append(" d=").append(row.distance())
 				.append(' ').append(row.documents()).append(' ').append(row.fate()).append(" · ");
 			boolean first = true;
 			for (final SearchPlace place : places) {
@@ -533,30 +584,100 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 	 *
 	 * @param group zero-based group id within this search
 	 * @param outcomes the original's outcome at index zero and the outcome of part k at index k
-	 * @param expansions all exact rows followed by the listed inexact rows
+	 * @param variants query inputs from expanded parts, in part order and then lane order
+	 * @param expansions all exact rows followed by the listed inexact rows, each naming its witness in `variants`
 	 * @param omitted counts of unlisted inexact rows by fate, in fate declaration order
 	 * @param cap counts for the bounded legs that ran, in part and leg order
 	 */
 	public record WordInGroup(
-		int group, @Nonnull List<WordOutcome> outcomes, @Nonnull List<TermExpansion> expansions,
-		@Nonnull List<OmittedTerms> omitted, @Nonnull List<CapOutcome> cap
+		int group, @Nonnull List<WordOutcome> outcomes, @Nonnull List<WordVariant> variants,
+		@Nonnull List<TermExpansion> expansions, @Nonnull List<OmittedTerms> omitted, @Nonnull List<CapOutcome> cap
 	) implements Serializable {
 
 		/**
-		 * Freezes the outcomes and expansion lists.
+		 * Freezes the outcomes, variants and expansion lists, refusing a row whose witness is not one of the variants.
 		 *
 		 * @param group zero-based group id within this search
 		 * @param outcomes original outcome followed by the part outcomes
+		 * @param variants query inputs in part order and then lane order
 		 * @param expansions exact and listed inexact rows
 		 * @param omitted counts of unlisted rows
 		 * @param cap counts for the bounded legs that ran
+		 * @throws EvitaInvalidUsageException when a row's `variant` is not an index into `variants`
 		 */
 		public WordInGroup {
 			outcomes = List.copyOf(outcomes);
+			variants = List.copyOf(variants);
 			expansions = List.copyOf(expansions);
 			omitted = List.copyOf(omitted);
 			cap = List.copyOf(cap);
+			// the text form prints each row's witness, so a row naming no listed variant would fail only there
+			for (int i = 0; i < expansions.size(); i++) {
+				final TermExpansion row = expansions.get(i);
+				if (row.variant() < 0 || row.variant() >= variants.size()) {
+					throw new EvitaInvalidUsageException(
+						"Expansion row `" + row.term() + "` in group " + group + " names variant " + row.variant() +
+							", but the group lists " + variants.size() + " variants."
+					);
+				}
+			}
 		}
+
+		/**
+		 * Constructs an entry that lists no variants, as the word outcomes do before any expansion evidence is attached.
+		 * With no variant to name as a witness, it accepts no expansion rows.
+		 * @param group zero-based group id within this search
+		 * @param outcomes original outcome followed by the part outcomes
+		 * @param expansions empty term listing
+		 * @param omitted counts of unlisted rows
+		 * @param cap counts for the bounded legs that ran
+		 * @throws EvitaInvalidUsageException when `expansions` is not empty
+		 */
+		public WordInGroup(
+			int group, @Nonnull List<WordOutcome> outcomes, @Nonnull List<TermExpansion> expansions,
+			@Nonnull List<OmittedTerms> omitted, @Nonnull List<CapOutcome> cap
+		) {
+			this(group, outcomes, List.of(), expansions, omitted, cap);
+		}
+	}
+
+	/**
+	 * One input to the expansion of a typed word or part.
+	 *
+	 * @param part zero for the original word or k for its kth part
+	 * @param lane which query analysis supplied the input to expansion
+	 * @param term query-side term passed to the walk
+	 * @param from how the input was produced, null when its origin is unavailable
+	 * @param unchanged whether a stem equals its normalized input, null when inapplicable or unavailable
+	 * @param synonymSpellings spellings marked at synonym emission, empty outside analyzed variants
+	 */
+	public record WordVariant(
+		int part, @Nonnull VariantLane lane, @Nonnull String term, @Nullable FulltextVariantOrigin from,
+		@Nullable Boolean unchanged, @Nonnull List<String> synonymSpellings
+	) implements Serializable {
+
+		/**
+		 * Freezes the synonym spellings.
+		 * @param part zero for the original word or k for its kth part
+		 * @param lane expansion input lane
+		 * @param term query-side term passed to the walk
+		 * @param from origin of the input, null when unavailable
+		 * @param unchanged whether a stem equals its normalized input, null when inapplicable or unavailable
+		 * @param synonymSpellings spellings marked at synonym emission, empty outside analyzed variants
+		 */
+		public WordVariant {
+			synonymSpellings = List.copyOf(synonymSpellings);
+		}
+	}
+
+	/** The three kinds of query input supplied to expansion. */
+	public enum VariantLane {
+		/** A term from the query word chain. */
+		ANALYZED,
+		/** A query surface form used to search the surface-form lane. */
+		SURFACE_FORM,
+		/** An unstemmed fragment of the unfinished word or part. */
+		FRAGMENT
 	}
 
 	/**
@@ -571,10 +692,11 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 	 * @param places source-local ids of the views
 	 * @param fate outcome of the stem, kept if any field view reached the formula
 	 * @param lift owner cardinality and charge of a composed row, null for an own row
+	 * @param variant index of the input witnessing the row's class and distance in the group's variants
 	 */
 	public record TermExpansion(
 		int part, @Nonnull String term, @Nonnull FulltextTermExactness kind, int distance, long documents,
-		@Nonnull List<Integer> places, @Nonnull TermFate fate, @Nullable TermLift lift
+		@Nonnull List<Integer> places, @Nonnull TermFate fate, @Nullable TermLift lift, int variant
 	) implements Serializable {
 
 		/**
@@ -589,6 +711,7 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 		 * @param places source-local ids of the views
 		 * @param fate outcome of the stem
 		 * @param lift owner cardinality and charge of a composed row, null for an own row
+		 * @param variant index of the witnessing query input in the group's variants
 		 */
 		public TermExpansion {
 			places = List.copyOf(places);

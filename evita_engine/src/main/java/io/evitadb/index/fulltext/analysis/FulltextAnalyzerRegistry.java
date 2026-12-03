@@ -279,8 +279,8 @@ public class FulltextAnalyzerRegistry implements Closeable {
 	 * Compiles caller-owned query chains that track where analyzed variants came from. The result owns the word chain
 	 * for raw input and, when the analyzer has query text steps, a second one for input that already passed them;
 	 * closing the result releases both. If compiling the second chain fails, the first is closed before the failure
-	 * propagates. The caller should compile once per query preparation and close the holder after use. The registry
-	 * does not retain or publish these chains.
+	 * propagates. The caller should compile once per analyzer and query preparation and close the holder after use. The
+	 * registry does not retain or publish these chains.
 	 *
 	 * @param schema the current catalog schema
 	 * @param analyzer the analyzer name

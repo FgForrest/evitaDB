@@ -28,6 +28,7 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryW
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SkipReason;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordVariant;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 import io.evitadb.utils.Assert;
@@ -275,15 +276,19 @@ public final class FulltextPreparationEvidence {
 	 * One stem and its field views, preserving even the original postings that the budget cut.
 	 * @param views original field views of the stem
 	 * @param fate furthest stage reached by any of the views
+	 * @param witnessIndex index of the witnessing input in the batch's variants
 	 */
-	record ExpansionRow(@Nonnull List<ExpansionFieldView> views, @Nonnull TermFate fate) { }
+	record ExpansionRow(@Nonnull List<ExpansionFieldView> views, @Nonnull TermFate fate, int witnessIndex) { }
 
 	/**
 	 * Untruncated expansion data of one original word or part in one group.
 	 * @param rows final outcome of each stem selected by an expansion leg
 	 * @param counts expansion evidence with per-leg counts and selected reaches
+	 * @param variants inputs in the order each lane received them
 	 */
-	record ExpansionBatch(@Nonnull List<ExpansionRow> rows, @Nonnull FulltextExpansionEvidence counts) { }
+	record ExpansionBatch(
+		@Nonnull List<ExpansionRow> rows, @Nonnull FulltextExpansionEvidence counts, @Nonnull List<WordVariant> variants
+	) { }
 
 	/**
 	 * One run of the postings budget and the word positions it received.

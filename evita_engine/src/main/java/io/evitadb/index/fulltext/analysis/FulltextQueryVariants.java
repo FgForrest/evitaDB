@@ -23,6 +23,7 @@
 
 package io.evitadb.index.fulltext.analysis;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
 import io.evitadb.utils.CollectionUtils;
 
 import javax.annotation.Nonnull;
@@ -34,8 +35,8 @@ import java.util.Set;
 
 /**
  * Owns the diagnostic query chains used to label terms in one query preparation.
- * {@link FulltextAnalyzerRegistry#compileQueryVariants} creates a holder per query preparation; the caller owns it and
- * closes it after use.
+ * {@link FulltextAnalyzerRegistry#compileQueryVariants} creates a holder for one analyzer and query preparation; the
+ * caller owns it and closes it after use.
  */
 public final class FulltextQueryVariants implements AutoCloseable {
 	/** Diagnostic word chain that includes the query text phase. */

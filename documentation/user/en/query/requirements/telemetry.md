@@ -347,6 +347,8 @@ the searched places, words, expansions and their fates. Each bounded expansion l
 it kept and dropped across all its fields. Each search also reports its postings budget passes. Composed rows
 count postings in the target index and report the lifted owner count and budget charge when available. Budget
 passes for composed searches report lifting work, including how many lifts reused earlier results.
+Each expanded word lists every input its expansion used, with its origin: the analyzed variants, the surface
+forms and, for an unfinished last word, the unstemmed fragments. Each expanded term names the input that reached it.
 Use it as a direct child of `queryTelemetry`.
 
 ```evitaql-syntax

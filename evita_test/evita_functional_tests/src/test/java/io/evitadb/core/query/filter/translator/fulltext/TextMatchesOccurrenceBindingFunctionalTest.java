@@ -855,6 +855,8 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 						preparationInScope(bothPlan.getTextMatchesOccurrences(), 0, LIVE).preparations().getFirst();
 					assertEquals(List.of(0), rankingEvidence.originalWordByCompactedIndex());
 					assertEquals(bothEvidence.words(), rankingEvidence.words());
+					assertTrue(rankingEvidence.words().stream().flatMap(word -> word.groups().stream())
+						.allMatch(group -> group.variants().isEmpty()));
 					assertFalse(rankingEvidence.places().isEmpty());
 					assertEquals(bothEvidence.places(), rankingEvidence.places());
 
@@ -864,6 +866,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 					final TextSearch search = telemetry.getTextMatching().searches().getFirst();
 					assertTrue(search.preparation().words().getFirst().groups().getFirst().expansions().stream()
 						.anyMatch(row -> row.term().equals(searchTerm.getValue())));
+					assertFalse(search.preparation().words().getFirst().groups().getFirst().variants().isEmpty());
 					assertEquals(1, search.preparation().budget().size());
 					if (OWNER.equals(searchTerm.getKey())) {
 						assertNull(search.preparation().budget().getFirst().lifting(), searchTerm.getKey());
@@ -1106,7 +1109,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 				final List<QueryWord> outcomesOnly = published.stream()
 					.map(word -> new QueryWord(word.word(), word.text(), word.startOffset(), word.endOffset(),
 						word.unfinished(), word.parts(), word.groups().stream().map(group -> new WordInGroup(
-							group.group(), group.outcomes(), List.of(), List.of(), List.of()
+							group.group(), group.outcomes(), List.of(), List.of(), List.of(), List.of()
 						)).toList()))
 					.toList();
 				assertEquals(prepared.preparations().getFirst().words(), outcomesOnly);

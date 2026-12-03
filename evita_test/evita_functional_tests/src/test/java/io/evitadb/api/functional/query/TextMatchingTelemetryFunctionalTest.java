@@ -24,6 +24,7 @@
 package io.evitadb.api.functional.query;
 
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.functional.query.VariantOriginFaultStep.Fault;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
@@ -33,6 +34,7 @@ import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
+import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit;
@@ -49,8 +51,10 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermEx
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermLift;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.VariantLane;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordPart;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordVariant;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.core.Evita;
@@ -119,6 +123,11 @@ class TextMatchingTelemetryFunctionalTest {
 	private static final String PREPARATION_DATA = "textMatchingPreparation";
 	/** One analyzer over two fields, with well-defined exact, prefix and fuzzy stems. */
 	private static final String EXPANSION_RECORD_DATA = "textMatchingExpansions";
+	/**
+	 * Matching fixtures whose query synonym runs on either side of the English stemmer, a German field whose synonyms
+	 * reach surface forms, and a field whose diagnostic analysis a test can make fail or diverge.
+	 */
+	private static final String VARIANT_ORIGIN_DATA = "textMatchingVariantOrigin";
 	/** Shared stems in both target scopes with overlapping and unreferenced targets. */
 	private static final String COMPOSED_RECORD_DATA = "textMatchingComposition";
 	private static final String ARTICLE = "Article";
@@ -873,9 +882,9 @@ class TextMatchingTelemetryFunctionalTest {
 					new SearchPlace(5, 3, FulltextFieldKind.ATTRIBUTE, null, "name", null)
 				), search.preparation().places());
 				assertEquals(List.of(
-					new WordInGroup(1, List.of(SEARCHED), List.of(), List.of(), List.of()),
-					new WordInGroup(2, List.of(SEARCHED), List.of(), List.of(), List.of()),
-					new WordInGroup(3, List.of(SEARCHED), List.of(), List.of(), List.of())
+					new WordInGroup(1, List.of(SEARCHED), List.of(), List.of(), List.of(), List.of()),
+					new WordInGroup(2, List.of(SEARCHED), List.of(), List.of(), List.of(), List.of()),
+					new WordInGroup(3, List.of(SEARCHED), List.of(), List.of(), List.of(), List.of())
 				), wordOutcomes(search.preparation().words().getFirst().groups()));
 			});
 		}
@@ -914,11 +923,11 @@ class TextMatchingTelemetryFunctionalTest {
 					articleSearch(textMatches("když kdyz amber ", inAttribute("title"))))).searches().getFirst();
 				assertEquals(List.of(
 					new QueryWord(0, "když", 0, 4, false, List.of(),
-						List.of(new WordInGroup(0, List.of(CHAIN_EMPTY), List.of(), List.of(), List.of()))),
+						List.of(new WordInGroup(0, List.of(CHAIN_EMPTY), List.of(), List.of(), List.of(), List.of()))),
 					new QueryWord(1, "kdyz", 5, 9, false, List.of(),
-						List.of(new WordInGroup(0, List.of(STOP_WORD), List.of(), List.of(), List.of()))),
+						List.of(new WordInGroup(0, List.of(STOP_WORD), List.of(), List.of(), List.of(), List.of()))),
 					new QueryWord(2, "amber", 10, 15, false, List.of(),
-						List.of(new WordInGroup(0, List.of(SEARCHED), List.of(), List.of(), List.of())))
+						List.of(new WordInGroup(0, List.of(SEARCHED), List.of(), List.of(), List.of(), List.of())))
 				), search.preparation().words().stream().map(word -> new QueryWord(
 					word.word(), word.text(), word.startOffset(), word.endOffset(), word.unfinished(), word.parts(),
 					wordOutcomes(word.groups())
@@ -935,9 +944,9 @@ class TextMatchingTelemetryFunctionalTest {
 				final TextSearch search = explanation(recorded(evita, session,
 					articleSearch(textMatches("the amber ")))).searches().getFirst();
 				assertEquals(List.of(
-					new WordInGroup(1, List.of(CHAIN_EMPTY), List.of(), List.of(), List.of()),
-					new WordInGroup(2, List.of(SEARCHED), List.of(), List.of(), List.of()),
-					new WordInGroup(3, List.of(CHAIN_EMPTY), List.of(), List.of(), List.of())
+					new WordInGroup(1, List.of(CHAIN_EMPTY), List.of(), List.of(), List.of(), List.of()),
+					new WordInGroup(2, List.of(SEARCHED), List.of(), List.of(), List.of(), List.of()),
+					new WordInGroup(3, List.of(CHAIN_EMPTY), List.of(), List.of(), List.of(), List.of())
 				), wordOutcomes(search.preparation().words().getFirst().groups()));
 			});
 		}
@@ -959,7 +968,7 @@ class TextMatchingTelemetryFunctionalTest {
 						new WordPart("abc", start, start + 3),
 						new WordPart("123", start + 3, start + 6)
 					), List.of(new WordInGroup(
-						0, List.of(SEARCHED, SEARCHED, SEARCHED), List.of(), List.of(), List.of()
+						0, List.of(SEARCHED, SEARCHED, SEARCHED), List.of(), List.of(), List.of(), List.of()
 					))),
 						new QueryWord(word.word(), word.text(), word.startOffset(), word.endOffset(),
 							word.unfinished(), word.parts(), wordOutcomes(word.groups())));
@@ -1063,7 +1072,7 @@ class TextMatchingTelemetryFunctionalTest {
 								search.preparation().words().stream().map(QueryWord::text).toList());
 							assertTrue(search.preparation().words().stream().allMatch(word ->
 								word.groups().equals(List.of(new WordInGroup(
-									0, List.of(CHAIN_EMPTY), List.of(), List.of(), List.of()
+									0, List.of(CHAIN_EMPTY), List.of(), List.of(), List.of(), List.of()
 								)))));
 						} else {
 							assertNull(search.preparation());
@@ -1111,6 +1120,326 @@ class TextMatchingTelemetryFunctionalTest {
 					actual.searches().getFirst().preparation().words().stream().map(QueryWord::text).toList());
 			});
 		}
+	}
+
+	/**
+	 * Indexes the same terms with the synonym step before and after English stemming, and again under an analyzer
+	 * carrying {@link VariantOriginFaultStep}. A German-stemmed field whose stemmer protects a synonym serves the
+	 * surface-lane cases.
+	 * @param evita engine in which to create the catalog fixture
+	 */
+	@DataSet(VARIANT_ORIGIN_DATA)
+	void createVariantOriginDataSet(@Nonnull Evita evita) {
+		evita.updateCatalog(CATALOG, session -> {
+			session.getCatalogSchema().openForWrite()
+				.withFulltextLanguage("en", language -> language.wordNumberSplit())
+				.withFulltextResource("coatSynonyms", synonymList(
+					synonymGroup("jackets", "coats"), synonymGroup("cast", "coat")))
+				.withFulltextResource("surfaceSynonyms", synonymList(
+					synonymGroup("jäcken", "jack"), synonymGroup("mäntel", "jäcken")))
+				.withFulltextResource("protectedSynonym", wordList("coats"))
+				.withFulltextResource("protectedSurface", wordList("jäcken"))
+				.withFulltextAnalyzer("synonymsFirst", a ->
+					a.words(lowercase(), synonyms(resource("coatSynonyms")), englishStemming()))
+				.withFulltextAnalyzer("stemmerFirst", a ->
+					a.words(lowercase(), englishStemming(protectedWords(resource("protectedSynonym"))),
+						synonyms(resource("coatSynonyms"))))
+				.withFulltextAnalyzer("surfaceOrigins", a ->
+					a.words(lowercase(), synonyms(resource("surfaceSynonyms")),
+						germanStemming(protectedWords(resource("protectedSurface")))))
+				.withFulltextAnalyzer("faultOrigins", a ->
+					a.words(lowercase(), englishStemming(), wordsStep(VariantOriginFaultStep.NAME)))
+				.updateVia(session);
+			session.defineEntitySchema(ARTICLE).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("before", String.class, attr -> attr.localized().searchable().analyzer("synonymsFirst"))
+				.withAttribute("after", String.class, attr -> attr.localized().searchable().analyzer("stemmerFirst"))
+				.withAttribute("surface", String.class,
+					attr -> attr.localized().searchable().analyzer("surfaceOrigins"))
+				.withAttribute("fault", String.class, attr -> attr.localized().searchable().analyzer("faultOrigins"))
+				.updateVia(session);
+			final List<String> terms = List.of("jacket", "coat", "cost");
+			for (int i = 0; i < terms.size(); i++) {
+				final String term = terms.get(i);
+				session.upsertEntity(session.createNewEntity(ARTICLE, i + 1)
+					.setAttribute("before", Locale.ENGLISH, term).setAttribute("after", Locale.ENGLISH, term)
+					.setAttribute("surface", Locale.ENGLISH, "jacken").setAttribute("fault", Locale.ENGLISH, term));
+			}
+			session.upsertEntity(session.createNewEntity(ARTICLE, 4)
+				.setAttribute("before", Locale.ENGLISH, "women")
+				.setAttribute("after", Locale.ENGLISH, "women")
+				.setAttribute("surface", Locale.ENGLISH, "women")
+				.setAttribute("fault", Locale.ENGLISH, "women"));
+		});
+	}
+
+	/**
+	 * The diagnostic chain stems the configured synonym along with the typed word.
+	 * @param evita engine with the synonym fixture
+	 */
+	@Test
+	@UseDataSet(VARIANT_ORIGIN_DATA)
+	@DisplayName("Prints a stemmed synonym and the fuzzy term it reached")
+	void shouldPrintVariantsWithSynonymsBeforeStemming(@Nonnull Evita evita) {
+		final WordInGroup group = assertVariantGolden(evita, "before", """
+			\s\s\s\svariants: jacket STEM, coat SYNONYM (coats), surface jackets WORD, surface coats SYNONYM
+			\s\s\s\sEXACT jacket d=0 1 KEPT · before
+			\s\s\s\sEXACT coat d=0 1 KEPT · before
+			\s\s\s\sFUZZY cost ← coat d=1 1 KEPT · before""");
+		assertEquals(List.of(
+			new WordVariant(0, VariantLane.ANALYZED, "jacket", FulltextVariantOrigin.STEM, false, List.of()),
+			new WordVariant(0, VariantLane.ANALYZED, "coat", FulltextVariantOrigin.SYNONYM, null, List.of("coats")),
+			new WordVariant(0, VariantLane.SURFACE_FORM, "jackets", FulltextVariantOrigin.WORD, null, List.of()),
+			new WordVariant(0, VariantLane.SURFACE_FORM, "coats", FulltextVariantOrigin.SYNONYM, null, List.of())
+		), group.variants());
+		assertEquals(List.of(0, 1, 1), group.expansions().stream().map(TermExpansion::variant).toList());
+		assertVariantWitness(group, "cost", FulltextTermExactness.FUZZY, 1,
+			new WordVariant(0, VariantLane.ANALYZED, "coat", FulltextVariantOrigin.SYNONYM, null, List.of("coats")));
+	}
+
+	/**
+	 * A synonym introduced after the stemmer retains its configured spelling.
+	 * @param evita engine with the synonym fixture
+	 */
+	@Test
+	@UseDataSet(VARIANT_ORIGIN_DATA)
+	@DisplayName("Prints the synonym spelling added after stemming")
+	void shouldPrintVariantsWithSynonymsAfterStemming(@Nonnull Evita evita) {
+		final WordInGroup group = assertVariantGolden(evita, "after", """
+			\s\s\s\svariants: jacket STEM, coats SYNONYM (coats), surface jackets WORD
+			\s\s\s\sEXACT jacket d=0 1 KEPT · after
+			\s\s\s\sFUZZY coat ← coats d=1 1 KEPT · after""");
+		final WordVariant synonym =
+			new WordVariant(0, VariantLane.ANALYZED, "coats", FulltextVariantOrigin.SYNONYM, null, List.of("coats"));
+		assertEquals(List.of(
+			new WordVariant(0, VariantLane.ANALYZED, "jacket", FulltextVariantOrigin.STEM, false, List.of()),
+			synonym,
+			new WordVariant(0, VariantLane.SURFACE_FORM, "jackets", FulltextVariantOrigin.WORD, null, List.of())
+		), group.variants());
+		assertVariantWitness(group, "coat", FulltextTermExactness.FUZZY, 1, synonym);
+	}
+
+	/**
+	 * Compares the variant and expansion lines from the real planned search.
+	 * @param evita engine with the synonym fixture
+	 * @param field field whose analyzer and term listing are checked
+	 * @param expected expected variant and expansion lines
+	 * @return the structured group from the same recorded query
+	 */
+	@Nonnull
+	private static WordInGroup assertVariantGolden(
+		@Nonnull Evita evita, @Nonnull String field, @Nonnull String expected
+	) {
+		return evita.queryCatalog(CATALOG, session -> {
+			final Query query = articleSearch(textMatches("jackets ", inAttribute(field)));
+			final EvitaResponse<?> response = recorded(evita, session, query);
+			final String printed = explanation(response).toString();
+			final int start = printed.indexOf("\n    ", printed.indexOf("group 0: SEARCHED"));
+			final int end = printed.indexOf("\n    FUZZY cap", start);
+			assertTrue(start >= 0 && end > start, printed);
+			assertEquals(expected, printed.substring(start + 1, end), printed);
+			return expansionGroup(response);
+		});
+	}
+
+	/**
+	 * The synonym is protected from stemming and its normalized surface finds the indexed stem `jack`.
+	 * @param evita engine with the synonym fixture
+	 */
+	@Test
+	@UseDataSet(VARIANT_ORIGIN_DATA)
+	@DisplayName("Credits the synonym when only its surface reaches the stem")
+	void shouldWitnessSynonymSurface(@Nonnull Evita evita) {
+		evita.queryCatalog(CATALOG, session -> {
+			final Query query = articleSearch(textMatches("mäntel ", inAttribute("surface")));
+			final WordInGroup group = expansionGroup(recorded(evita, session, query));
+			assertVariantWitness(group, "jack", FulltextTermExactness.EXACT, 0,
+				new WordVariant(0, VariantLane.SURFACE_FORM, "jacken", FulltextVariantOrigin.SYNONYM, null, List.of()));
+		});
+	}
+
+	/**
+	 * The synonym also reaches `jack` exactly, but the typed surface takes precedence.
+	 * @param evita engine with the synonym fixture
+	 */
+	@Test
+	@UseDataSet(VARIANT_ORIGIN_DATA)
+	@DisplayName("Credits an ordinary surface over an exact synonym reach")
+	void shouldPreferOrdinarySurfaceOverSynonymStem(@Nonnull Evita evita) {
+		evita.queryCatalog(CATALOG, session -> {
+			final Query query = articleSearch(textMatches("jäcken ", inAttribute("surface")));
+			final EvitaResponse<?> response = recorded(evita, session, query);
+			final WordInGroup group = expansionGroup(response);
+			assertTrue(group.variants().contains(
+				new WordVariant(0, VariantLane.ANALYZED, "jack", FulltextVariantOrigin.SYNONYM, null, List.of("jack"))
+			));
+			assertVariantWitness(group, "jack", FulltextTermExactness.EXACT, 0,
+				new WordVariant(0, VariantLane.SURFACE_FORM, "jacken", FulltextVariantOrigin.WORD, null, List.of()));
+			assertTrue(explanation(response).toString().contains("EXACT jack ← surface jacken d=0"));
+		});
+	}
+
+	/**
+	 * Both analyzed inputs are one edit from `cost`.
+	 * @param evita engine with the synonym fixture
+	 */
+	@Test
+	@UseDataSet(VARIANT_ORIGIN_DATA)
+	@DisplayName("Credits the ordinary analyzed variant at the shared fuzzy distance")
+	void shouldPreferOrdinaryVariantAtEqualDistance(@Nonnull Evita evita) {
+		evita.queryCatalog(CATALOG, session -> {
+			final Query query = articleSearch(textMatches("cast ", inAttribute("before")));
+			final WordInGroup group = expansionGroup(recorded(evita, session, query));
+			assertTrue(group.variants().contains(
+				new WordVariant(0, VariantLane.ANALYZED, "coat", FulltextVariantOrigin.SYNONYM, null, List.of("coat"))
+			));
+			assertVariantWitness(group, "cost", FulltextTermExactness.FUZZY, 1,
+				new WordVariant(0, VariantLane.ANALYZED, "cast", FulltextVariantOrigin.STEM, true, List.of()));
+		});
+	}
+
+	/**
+	 * An equal prefix reach from the analyzed input precedes the raw fragment reach.
+	 * @param evita engine with the synonym fixture
+	 */
+	@Test
+	@UseDataSet(VARIANT_ORIGIN_DATA)
+	@DisplayName("Lists the unstemmed fragment and breaks the completion tie in walk order")
+	void shouldRecordFragmentWithAnalyzedPrefixWitness(@Nonnull Evita evita) {
+		evita.queryCatalog(CATALOG, session -> {
+			final Query query = articleSearch(textMatches("wome", inAttribute("before")));
+			final EvitaResponse<?> response = recorded(evita, session, query);
+			final WordInGroup group = expansionGroup(response);
+			assertTrue(group.variants().contains(
+				new WordVariant(0, VariantLane.FRAGMENT, "wome", FulltextVariantOrigin.WORD, null, List.of())
+			));
+			assertVariantWitness(group, "women", FulltextTermExactness.PREFIX, 0,
+				new WordVariant(0, VariantLane.ANALYZED, "wome", FulltextVariantOrigin.STEM, true, List.of()));
+			assertTrue(explanation(response).toString().contains("fragment wome WORD (not stemmed)"));
+		});
+	}
+
+	/**
+	 * Checks that diagnostic analysis leaves the production chains and the executed terms intact.
+	 * @param evita engine with the synonym fixture
+	 */
+	@Test
+	@UseDataSet(VARIANT_ORIGIN_DATA)
+	@DisplayName("Preserves executed terms, hashes and results before and after recording")
+	void shouldPreserveSynonymPreparationAroundRecording(@Nonnull Evita evita) {
+		evita.queryCatalog(CATALOG, session -> {
+			final Query shape = articleSearch(textMatches("jackets ", inAttribute("before")));
+			final Query ordinary = query(shape.getCollection(), shape.getFilterBy(), require(queryTelemetry(plan())));
+			final Query requested = query(shape.getCollection(), shape.getFilterBy(),
+				require(queryTelemetry(plan(), textMatching())));
+			final EvitaResponse<?> before = QueryPlanner.planQuery(context(evita, CATALOG, session, ordinary, null))
+				.execute();
+			final EvitaResponse<?> traced = recorded(evita, session, requested);
+			final EvitaResponse<?> after = QueryPlanner.planQuery(context(evita, CATALOG, session, ordinary, null))
+				.execute();
+			final FormulaPlan baseline = before.getExtraResult(QueryTelemetry.class).getPlan();
+			for (final EvitaResponse<?> response : List.of(traced, after)) {
+				assertEquals(keys(before), keys(response));
+				assertEquals(before.getTotalRecordCount(), response.getTotalRecordCount());
+				assertSameFormulaPlan(baseline, response.getExtraResult(QueryTelemetry.class).getPlan(), ordinary);
+			}
+			assertEquals(List.of("jacket", "coat", "cost"),
+				expansionGroup(traced).expansions().stream().map(TermExpansion::term).toList());
+		});
+	}
+
+	/**
+	 * A diagnostic word chain that fails to compile leaves every input with unknown origin, and the rows stay listed.
+	 * @param evita engine with the synonym fixture
+	 */
+	@Test
+	@UseDataSet(VARIANT_ORIGIN_DATA)
+	@DisplayName("Keeps the rows and leaves every origin unknown when the diagnostic chain fails to compile")
+	void shouldKeepRowsWithUnknownOriginsWhenDiagnosticChainFailsToCompile(@Nonnull Evita evita) {
+		evita.queryCatalog(CATALOG, session -> {
+			final Query query = articleSearch(textMatches("jackets ", inAttribute("fault")));
+			final WordInGroup known = expansionGroup(recorded(evita, session, query));
+			final WordInGroup failed = VariantOriginFaultStep.withFault(
+				Fault.FAIL_TO_COMPILE, () -> expansionGroup(recorded(evita, session, query)));
+
+			assertKnownOrigins(known);
+			assertEquals(known.variants().stream().map(TextMatchingTelemetryFunctionalTest::withUnknownOrigin).toList(),
+				failed.variants());
+			assertEquals(listedTerms(known), listedTerms(failed));
+		});
+	}
+
+	/**
+	 * Diagnostic analyzed terms that differ from the expansion inputs leave only that lane's origins unknown. The
+	 * surface lane is labeled through the production chain and keeps its origin.
+	 * @param evita engine with the synonym fixture
+	 */
+	@Test
+	@UseDataSet(VARIANT_ORIGIN_DATA)
+	@DisplayName("Keeps the rows and leaves only the diverging lane's origins unknown")
+	void shouldLeaveOnlyDivergingLaneUnknownWhenDiagnosticTermsDiffer(@Nonnull Evita evita) {
+		evita.queryCatalog(CATALOG, session -> {
+			final Query query = articleSearch(textMatches("jackets ", inAttribute("fault")));
+			final WordInGroup known = expansionGroup(recorded(evita, session, query));
+			final WordInGroup diverged = VariantOriginFaultStep.withFault(
+				Fault.ALTER_TERMS, () -> expansionGroup(recorded(evita, session, query)));
+
+			assertKnownOrigins(known);
+			assertEquals(known.variants().stream()
+				.map(variant -> variant.lane() == VariantLane.ANALYZED ? withUnknownOrigin(variant) : variant)
+				.toList(), diverged.variants());
+			assertEquals(listedTerms(known), listedTerms(diverged));
+		});
+	}
+
+	/**
+	 * Checks that the search without a fault labels both its analyzed and surface inputs and lists rows, so a fault
+	 * has origins to remove and rows to keep.
+	 * @param group group recorded without a fault
+	 */
+	private static void assertKnownOrigins(@Nonnull WordInGroup group) {
+		assertEquals(Set.of(VariantLane.ANALYZED, VariantLane.SURFACE_FORM),
+			group.variants().stream().map(WordVariant::lane).collect(Collectors.toSet()), group::toString);
+		assertTrue(group.variants().stream().allMatch(variant -> variant.from() != null), group::toString);
+		assertFalse(group.expansions().isEmpty(), group::toString);
+	}
+
+	/**
+	 * Drops the origin evidence of a variant, as the record does when diagnostic analysis is unavailable.
+	 * @param variant variant recorded with its origin
+	 * @return the same input with unknown origin
+	 */
+	@Nonnull
+	private static WordVariant withUnknownOrigin(@Nonnull WordVariant variant) {
+		return new WordVariant(variant.part(), variant.lane(), variant.term(), null, null, List.of());
+	}
+
+	/**
+	 * Lists the stems of a group's listed rows.
+	 * @param group group whose rows are read
+	 * @return stems in listing order
+	 */
+	@Nonnull
+	private static List<String> listedTerms(@Nonnull WordInGroup group) {
+		return group.expansions().stream().map(TermExpansion::term).toList();
+	}
+
+	/**
+	 * Asserts the winning row and resolves its witness through the same group's public list.
+	 * @param group group that owns the expansion row and its variants
+	 * @param term stem selected by an expansion leg
+	 * @param kind expected matching class
+	 * @param distance expected edit distance
+	 * @param witness expected query variant at the row’s witness index
+	 */
+	private static void assertVariantWitness(
+		@Nonnull WordInGroup group, @Nonnull String term, @Nonnull FulltextTermExactness kind, int distance,
+		@Nonnull WordVariant witness
+	) {
+		final TermExpansion row = group.expansions().stream().filter(it -> it.term().equals(term))
+			.findFirst().orElseThrow(() -> new AssertionError(group));
+		assertEquals(kind, row.kind());
+		assertEquals(distance, row.distance());
+		assertEquals(witness, group.variants().get(row.variant()));
 	}
 
 	/** Checks listed expansions, their fates and the telemetry impact on execution. */
@@ -1172,9 +1501,12 @@ class TextMatchingTelemetryFunctionalTest {
 				assertEquals(1, rows.getFirst().part());
 				assertEquals(FulltextTermExactness.EXACT, rows.getFirst().kind());
 				assertEquals(TermFate.KEPT, rows.getFirst().fate());
+				assertEquals(new WordVariant(1, VariantLane.ANALYZED, "abcdefgh", FulltextVariantOrigin.WORD,
+					null, List.of()), group.variants().get(rows.getFirst().variant()));
 				assertEquals(0, rows.getLast().part());
 				assertEquals(FulltextTermExactness.FUZZY, rows.getLast().kind());
 				assertEquals(TermFate.EXACT_PART_DROP, rows.getLast().fate());
+				assertEquals(0, group.variants().get(rows.getLast().variant()).part());
 			});
 		}
 
@@ -1190,7 +1522,7 @@ class TextMatchingTelemetryFunctionalTest {
 				assertEquals(List.of(), search.preparation().budget());
 				final WordInGroup group = search.preparation().words().getFirst().groups().getFirst();
 				assertEquals(List.of(new TermExpansion(0, "pasta", FulltextTermExactness.FUZZY, 1, 1, List.of(0),
-					TermFate.COMPLETION_WITHDRAWN, null)), group.expansions());
+					TermFate.COMPLETION_WITHDRAWN, null, 0)), group.expansions());
 			});
 		}
 
@@ -1271,8 +1603,14 @@ class TextMatchingTelemetryFunctionalTest {
 				assertEquals(2, passes.getFirst().reserved());
 				assertEquals(new LiftingWork(1, 0, 1, 1, 2), passes.getFirst().lifting());
 				assertEquals(List.of(new TermExpansion(
-					0, "canopi", FulltextTermExactness.EXACT, 0, 1, List.of(5), TermFate.KEPT, new TermLift(1L, 2L)
+					0, "canopi", FulltextTermExactness.EXACT, 0, 1, List.of(5), TermFate.KEPT, new TermLift(1L, 2L), 0
 				)), group.expansions());
+				assertVariantWitness(group, "canopi", FulltextTermExactness.EXACT, 0,
+					new WordVariant(0, VariantLane.ANALYZED, "canopi", FulltextVariantOrigin.STEM, false, List.of()));
+				assertEquals(List.of(
+					new WordVariant(0, VariantLane.ANALYZED, "canopi", FulltextVariantOrigin.STEM, false, List.of()),
+					new WordVariant(0, VariantLane.SURFACE_FORM, "canopy", FulltextVariantOrigin.WORD, null, List.of())
+				), group.variants());
 				assertEquals(List.of(new CapOutcome(0, FulltextTermExactness.FUZZY, 0, 0, 100)), group.cap());
 				assertEquals("""
 					textMatches('canopy\s') · source 0 · en · LIVE · PREPARED
@@ -1289,10 +1627,13 @@ class TextMatchingTelemetryFunctionalTest {
 					  name
 					word 1 "canopy"
 					  group 1: SEARCHED
+					    variants: canopi STEM, surface canopy WORD
 					    FUZZY cap 100 not reached
 					  group 2: SEARCHED
+					    variants: canopy WORD, surface canopy WORD
 					    FUZZY cap 100 not reached
 					  group 3: SEARCHED
+					    variants: canopi STEM, surface canopy WORD
 					    EXACT canopi d=0 1 KEPT · name · owners 1 · charge 2
 					    FUZZY cap 100 not reached
 					budget: TARGET_AND_OWNER_POSTINGS · limit 3585064 · reserved 2 · WITHIN_LIMIT\
@@ -1315,10 +1656,10 @@ class TextMatchingTelemetryFunctionalTest {
 				assertEquals(List.of(LIVE, ARCHIVED), groups.stream().map(SearchGroup::targetScope).toList());
 				final List<WordInGroup> rows = search.preparation().words().getFirst().groups();
 				assertEquals(List.of(new TermExpansion(
-					0, "canopy", FulltextTermExactness.EXACT, 0, 2, List.of(0), TermFate.KEPT, new TermLift(1L, 4L)
+					0, "canopy", FulltextTermExactness.EXACT, 0, 2, List.of(0), TermFate.KEPT, new TermLift(1L, 4L), 0
 				)), rows.getFirst().expansions());
 				assertEquals(List.of(new TermExpansion(
-					0, "canopy", FulltextTermExactness.EXACT, 0, 1, List.of(0), TermFate.KEPT, new TermLift(2L, 3L)
+					0, "canopy", FulltextTermExactness.EXACT, 0, 1, List.of(0), TermFate.KEPT, new TermLift(2L, 3L), 0
 				)), rows.getLast().expansions());
 				assertFalse(rows.getFirst().cap().isEmpty());
 				assertFalse(rows.getLast().cap().isEmpty());
@@ -1400,10 +1741,13 @@ class TextMatchingTelemetryFunctionalTest {
 					  title
 					word 1 "zircon…"
 					  group 0: SEARCHED
+					    variants: zircon WORD, quartz SYNONYM (quartz), garnet SYNONYM (garnet),\s\
+					surface zircon WORD, surface quartz SYNONYM, surface garnet SYNONYM,\s\
+					fragment zircon WORD (not stemmed)
 					    EXACT zircon d=0 1 KEPT · title
 					    EXACT quartz d=0 1 KEPT · title
 					    EXACT garnet d=0 1 KEPT · title
-					    PREFIX zirconaa d=0 1 KEPT · title
+					    PREFIX zirconaa ← zircon d=0 1 KEPT · title
 					    not listed: 99 KEPT
 					    PREFIX cap 100 reached (3 dropped)
 					    FUZZY cap 100 not reached
@@ -1422,7 +1766,7 @@ class TextMatchingTelemetryFunctionalTest {
 	@Nonnull
 	private static List<WordInGroup> wordOutcomes(@Nonnull List<WordInGroup> groups) {
 		return groups.stream()
-			.map(group -> new WordInGroup(group.group(), group.outcomes(), List.of(), List.of(), List.of()))
+			.map(group -> new WordInGroup(group.group(), group.outcomes(), List.of(), List.of(), List.of(), List.of()))
 			.toList();
 	}
 
@@ -1445,6 +1789,7 @@ class TextMatchingTelemetryFunctionalTest {
 					  name, singleLabels.note, labels.note
 					word 1 "amber"
 					  group 0: SEARCHED
+					    variants: amber STEM unchanged, surface amber WORD
 					    EXACT amber d=0 7 KEPT · name, singleLabels.note, labels.note
 					    FUZZY cap 100 not reached
 					budget: POSTINGS · limit 3585060 · reserved 7 · WITHIN_LIMIT
@@ -1455,6 +1800,7 @@ class TextMatchingTelemetryFunctionalTest {
 					  name, labels.note
 					word 1 "amber"
 					  group 0: SEARCHED
+					    variants: amber STEM unchanged, surface amber WORD
 					    EXACT amber d=0 2 KEPT · name, labels.note
 					    FUZZY cap 100 not reached
 					budget: POSTINGS · limit 3585064 · reserved 2 · WITHIN_LIMIT
@@ -1465,6 +1811,7 @@ class TextMatchingTelemetryFunctionalTest {
 					  name, singleLabels.note, labels.note
 					word 1 "green"
 					  group 0: SEARCHED
+					    variants: green STEM unchanged, surface green WORD
 					    EXACT green d=0 6 KEPT · name, labels.note
 					    FUZZY cap 100 not reached
 					budget: POSTINGS · limit 3585060 · reserved 6 · WITHIN_LIMIT
@@ -1475,6 +1822,7 @@ class TextMatchingTelemetryFunctionalTest {
 					  name, labels.note
 					word 1 "green"
 					  group 0: SEARCHED
+					    variants: green STEM unchanged, surface green WORD
 					    EXACT green d=0 2 KEPT · name, labels.note
 					    FUZZY cap 100 not reached
 					budget: POSTINGS · limit 3585064 · reserved 2 · WITHIN_LIMIT""",
@@ -1742,6 +2090,7 @@ class TextMatchingTelemetryFunctionalTest {
 					\s\s\s\s\s  name
 					\s\s\s\s\sword 1 "onyx"
 					\s\s\s\s\s  group 0: SEARCHED
+					\s\s\s\s\s    variants: onyx STEM unchanged, surface onyx WORD
 					\s\s\s\s\s    EXACT onyx d=0 1 KEPT · name
 					\s\s\s\s\s    FUZZY cap 100 not reached
 					\s\s\s\s\sbudget: POSTINGS · limit 3585060 · reserved 1 · WITHIN_LIMIT""", printed);

@@ -21,18 +21,14 @@
  *   limitations under the License.
  */
 
-package io.evitadb.index.fulltext.analysis;
+package io.evitadb.api.requestResponse.extraResult;
 
-/** How a query analysis chain produced a distinct term. */
+/** How query analysis produced a variant listed in the text-matching record. */
 public enum FulltextVariantOrigin {
-	/**
-	 * An ordinary token that did not pass stemming: any token of a chain with no stemming, including surface and
-	 * fragment analysis, or a synonym emitted after stemming that a later step retyped as ordinary. Outranks a stem of
-	 * the same term.
-	 */
+	/** An ordinary word form that did not pass through stemming. */
 	WORD,
-	/** An ordinary token through the stemming operation, including protected and unchanged words. */
+	/** An ordinary output of the stemmer, including protected words and unchanged stems. */
 	STEM,
-	/** A term produced only by synonym emissions. */
+	/** A variant produced by a synonym, with no ordinary emission of the same term in that lane. */
 	SYNONYM
 }

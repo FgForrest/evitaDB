@@ -41,11 +41,14 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSe
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordPart;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordVariant;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nonnull;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -55,9 +58,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import static io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin.*;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason.*;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.*;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SkipReason.*;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.VariantLane.*;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome.*;
 import static io.evitadb.api.requestResponse.schema.FulltextFieldKind.*;
 import static io.evitadb.dataType.Scope.ARCHIVED;
@@ -74,6 +79,14 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(FULLTEXT)
 class TextMatchingExplanationTest {
 	private static final String PATH = "filterBy › textMatches";
+
+	/** Builds a kept exact row of the original word whose witness is the given variant index. */
+	@Nonnull
+	private static TermExpansion exactRow(int variant) {
+		return new TermExpansion(
+			0, "abcd", FulltextTermExactness.EXACT, 0, 1, List.of(0), TermFate.KEPT, null, variant
+		);
+	}
 
 	/** Exercises the public value contract. */
 	@Nested
@@ -175,15 +188,19 @@ class TextMatchingExplanationTest {
 			final List<WordOutcome> outcomes = new ArrayList<>(List.of(SEARCHED, SEARCHED));
 			final List<WordPart> parts = new ArrayList<>(List.of(new WordPart("ab", 0, 2)));
 			final List<Integer> termPlaces = new ArrayList<>(List.of(0));
+			final List<String> spellings = new ArrayList<>(List.of("abcde"));
+			final List<WordVariant> variants = new ArrayList<>(List.of(
+				new WordVariant(0, ANALYZED, "abcd", SYNONYM, null, spellings)
+			));
 			final List<TermExpansion> expansions = new ArrayList<>(List.of(
-				new TermExpansion(0, "abcd", FulltextTermExactness.EXACT, 0, 1, termPlaces, TermFate.KEPT, null)
+				new TermExpansion(0, "abcd", FulltextTermExactness.EXACT, 0, 1, termPlaces, TermFate.KEPT, null, 0)
 			));
 			final List<OmittedTerms> omitted = new ArrayList<>(List.of(new OmittedTerms(TermFate.KEPT, 2)));
 			final List<CapOutcome> cap = new ArrayList<>(List.of(
 				new CapOutcome(0, FulltextTermExactness.FUZZY, 1, 0, 100)
 			));
 			final List<WordInGroup> inGroup = new ArrayList<>(List.of(
-				new WordInGroup(0, outcomes, expansions, omitted, cap)
+				new WordInGroup(0, outcomes, variants, expansions, omitted, cap)
 			));
 			final List<SearchGroup> groups = new ArrayList<>(List.of(new SearchGroup(0, analyzers, null, null)));
 			final List<SearchPlace> places = new ArrayList<>(List.of(
@@ -203,6 +220,8 @@ class TextMatchingExplanationTest {
 			outcomes.clear();
 			parts.clear();
 			termPlaces.clear();
+			spellings.clear();
+			variants.clear();
 			expansions.clear();
 			omitted.clear();
 			cap.clear();
@@ -218,8 +237,9 @@ class TextMatchingExplanationTest {
 					List.of(new SearchPlace(0, 0, ATTRIBUTE, null, "title", null)),
 					List.of(new QueryWord(0, "abcd", 0, 4, false, List.of(new WordPart("ab", 0, 2)),
 						List.of(new WordInGroup(0, List.of(SEARCHED, SEARCHED),
+							List.of(new WordVariant(0, ANALYZED, "abcd", SYNONYM, null, List.of("abcde"))),
 							List.of(new TermExpansion(
-								0, "abcd", FulltextTermExactness.EXACT, 0, 1, List.of(0), TermFate.KEPT, null
+								0, "abcd", FulltextTermExactness.EXACT, 0, 1, List.of(0), TermFate.KEPT, null, 0
 							)),
 							List.of(new OmittedTerms(TermFate.KEPT, 2)),
 							List.of(new CapOutcome(0, FulltextTermExactness.FUZZY, 1, 0, 100))
@@ -241,6 +261,9 @@ class TextMatchingExplanationTest {
 			assertThrows(UnsupportedOperationException.class, () -> word.groups().clear());
 			final WordInGroup group = word.groups().getFirst();
 			assertThrows(UnsupportedOperationException.class, () -> group.outcomes().clear());
+			assertThrows(UnsupportedOperationException.class, () -> group.variants().clear());
+			assertThrows(UnsupportedOperationException.class,
+				() -> group.variants().getFirst().synonymSpellings().clear());
 			assertThrows(UnsupportedOperationException.class, () -> group.expansions().clear());
 			assertThrows(UnsupportedOperationException.class, () -> group.omitted().clear());
 			assertThrows(UnsupportedOperationException.class, () -> group.cap().clear());
@@ -266,6 +289,22 @@ class TextMatchingExplanationTest {
 			assertNotEquals(new SearchPreparation(groups, places, List.of(), List.of()), actual);
 		}
 
+		/** The text form prints each row's witness, so the record refuses a row that names no listed variant. */
+		@Test
+		@DisplayName("Rejects an expansion row whose witness lies outside the group's variants")
+		void shouldRejectRowWhenWitnessIsOutsideGroupVariants() {
+			final List<WordVariant> variants = List.of(new WordVariant(0, ANALYZED, "abcd", STEM, true, List.of()));
+
+			assertThrows(EvitaInvalidUsageException.class,
+				() -> new WordInGroup(0, List.of(SEARCHED), variants, List.of(exactRow(1)), List.of(), List.of()));
+			assertThrows(EvitaInvalidUsageException.class,
+				() -> new WordInGroup(0, List.of(SEARCHED), variants, List.of(exactRow(-1)), List.of(), List.of()));
+			assertThrows(EvitaInvalidUsageException.class,
+				() -> new WordInGroup(0, List.of(SEARCHED), List.of(exactRow(0)), List.of(), List.of()));
+			assertEquals(variants,
+				new WordInGroup(0, List.of(SEARCHED), variants, List.of(exactRow(0)), List.of(), List.of()).variants());
+		}
+
 		/** Pins the ordering and indentation of the place and word blocks. */
 		@Test
 		@DisplayName("Prints execution groups, skipped places and split word outcomes")
@@ -284,14 +323,18 @@ class TextMatchingExplanationTest {
 					),
 					List.of(
 						new QueryWord(0, "kdyz", 0, 4, false, List.of(),
-							List.of(new WordInGroup(0, List.of(STOP_WORD), List.of(), List.of(), List.of()))),
+							List.of(new WordInGroup(
+								0, List.of(STOP_WORD), List.of(), List.of(), List.of(), List.of()
+							))),
 						new QueryWord(1, "abc123", 5, 11, false,
 							List.of(new WordPart("abc", 5, 8), new WordPart("123", 8, 11)),
 							List.of(new WordInGroup(
-								0, List.of(SEARCHED, SEARCHED, SEARCHED), List.of(), List.of(), List.of()
+								0, List.of(SEARCHED, SEARCHED, SEARCHED), List.of(), List.of(), List.of(), List.of()
 							))),
 						new QueryWord(2, "když", 12, 16, true, List.of(),
-							List.of(new WordInGroup(0, List.of(KEPT_FOR_COMPLETION), List.of(), List.of(), List.of())))
+							List.of(new WordInGroup(
+								0, List.of(KEPT_FOR_COMPLETION), List.of(), List.of(), List.of(), List.of()
+							)))
 					),
 					List.of()
 				)
@@ -335,7 +378,9 @@ class TextMatchingExplanationTest {
 							new SearchPlace(1, 0, ASSOCIATED_DATA, null, "notes", null)
 						),
 						List.of(new QueryWord(0, "with", 0, 4, true, List.of(),
-							List.of(new WordInGroup(0, List.of(WITHDRAWN), List.of(), List.of(), List.of())))),
+							List.of(new WordInGroup(
+								0, List.of(WITHDRAWN), List.of(), List.of(), List.of(), List.of()
+							)))),
 						List.of()
 					))
 			));
@@ -373,10 +418,18 @@ class TextMatchingExplanationTest {
 						List.of(new WordPart("abc", 0, 3), new WordPart("123", 3, 6)),
 						List.of(new WordInGroup(0, List.of(SEARCHED, SEARCHED, SEARCHED),
 							List.of(
+								new WordVariant(0, ANALYZED, "abc123", STEM, true, List.of()),
+								new WordVariant(0, SURFACE_FORM, "abc123", WORD, null, List.of()),
+								new WordVariant(1, ANALYZED, "abc", SYNONYM, null, List.of("abcd")),
+								new WordVariant(2, FRAGMENT, "123", null, null, List.of())
+							),
+							List.of(
 								new TermExpansion(0, "abc123", FulltextTermExactness.EXACT, 0, 2, List.of(0),
-									TermFate.KEPT, null),
+									TermFate.KEPT, null, 1),
 								new TermExpansion(1, "abd", FulltextTermExactness.FUZZY, 1, 5, List.of(1, 0),
-									TermFate.EXACT_PART_DROP, null)
+									TermFate.EXACT_PART_DROP, null, 2),
+								new TermExpansion(2, "1234", FulltextTermExactness.PREFIX, 0, 1, List.of(0),
+									TermFate.KEPT, null, 3)
 							),
 							List.of(new OmittedTerms(TermFate.KEPT, 3), new OmittedTerms(TermFate.CUT_BY_BUDGET, 2)),
 							List.of(
@@ -399,8 +452,12 @@ class TextMatchingExplanationTest {
 				  title, body
 				word 1 "abc123" · parts "abc", "123"
 				  group 0: SEARCHED · part 1 SEARCHED · part 2 SEARCHED
-				    EXACT abc123 d=0 2 KEPT · title
-				    part 1 · FUZZY abd d=1 5 EXACT_PART_DROP · title, body
+				    variants: abc123 STEM unchanged, surface abc123 WORD
+				    part 1 · variants: abc SYNONYM (abcd)
+				    part 2 · variants: fragment 123 ? (not stemmed)
+				    EXACT abc123 ← surface abc123 d=0 2 KEPT · title
+				    part 1 · FUZZY abd ← abc d=1 5 EXACT_PART_DROP · title, body
+				    part 2 · PREFIX 1234 ← fragment 123 d=0 1 KEPT · title
 				    not listed: 3 KEPT, 2 CUT_BY_BUDGET
 				    part 1 · FUZZY cap 100 reached (7 dropped)
 				    part 2 · PREFIX cap 100 not reached
@@ -418,15 +475,16 @@ class TextMatchingExplanationTest {
 					List.of(new SearchGroup(0, List.of("text"), "category", LIVE)),
 					List.of(new SearchPlace(0, 0, ATTRIBUTE, null, "name", null)),
 					List.of(new QueryWord(0, "canopy", 0, 6, true, List.of(),
-						List.of(new WordInGroup(0, List.of(SEARCHED), List.of(
+						List.of(new WordInGroup(0, List.of(SEARCHED),
+							List.of(new WordVariant(0, ANALYZED, "canopy", WORD, null, List.of())), List.of(
 							new TermExpansion(0, "canopy", FulltextTermExactness.EXACT, 0, 2, List.of(0),
-								TermFate.KEPT, new TermLift(1L, 4L)),
+								TermFate.KEPT, new TermLift(1L, 4L), 0),
 							new TermExpansion(0, "canopying", FulltextTermExactness.PREFIX, 0, 1, List.of(0),
-								TermFate.KEPT, new TermLift(0L, 1L)),
+								TermFate.KEPT, new TermLift(0L, 1L), 0),
 							new TermExpansion(0, "canopyish", FulltextTermExactness.PREFIX, 0, 3, List.of(0),
-								TermFate.CUT_BY_BUDGET, new TermLift(null, 3L)),
+								TermFate.CUT_BY_BUDGET, new TermLift(null, 3L), 0),
 							new TermExpansion(0, "canopyless", FulltextTermExactness.PREFIX, 0, 1, List.of(0),
-								TermFate.CUT_BY_BUDGET, new TermLift(null, null))
+								TermFate.CUT_BY_BUDGET, new TermLift(null, null), 0)
 						), List.of(), List.of())))),
 					List.of(new BudgetPass(BudgetUnit.TARGET_AND_OWNER_POSTINGS, 7, 4, BudgetStop.LIMIT_REACHED,
 						new FirstCut(0, 0, 0, "canopyish"), new LiftingWork(3, 1, 1, 1, 0)))
@@ -440,10 +498,11 @@ class TextMatchingExplanationTest {
 				  name
 				word 1 "canopy…"
 				  group 0: SEARCHED
+				    variants: canopy WORD
 				    EXACT canopy d=0 2 KEPT · name · owners 1 · charge 4
-				    PREFIX canopying d=0 1 KEPT · name · no owners · charge 1
-				    PREFIX canopyish d=0 3 CUT_BY_BUDGET · name · charge 3
-				    PREFIX canopyless d=0 1 CUT_BY_BUDGET · name · not lifted
+				    PREFIX canopying ← canopy d=0 1 KEPT · name · no owners · charge 1
+				    PREFIX canopyish ← canopy d=0 3 CUT_BY_BUDGET · name · charge 3
+				    PREFIX canopyless ← canopy d=0 1 CUT_BY_BUDGET · name · not lifted
 				budget: TARGET_AND_OWNER_POSTINGS · limit 7 · reserved 4 · LIMIT_REACHED\
 				 · first cut at word 1, group 0, part 0: canopyish\
 				 · lifting 3 attempts, 1 reused, 1 targets read, 1 owner lookups, 0 owner postings read""",

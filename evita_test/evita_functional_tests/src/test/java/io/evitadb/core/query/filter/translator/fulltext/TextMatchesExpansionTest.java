@@ -45,6 +45,7 @@ import static io.evitadb.index.fulltext.FulltextIndexTestSupport.*;
 import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.EXACT;
 import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.FUZZY;
 import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.PREFIX;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.VariantLane.*;
 import static io.evitadb.core.query.filter.translator.fulltext.FulltextExpansionTestSupport.*;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
@@ -355,11 +356,11 @@ class TextMatchesExpansionTest {
 		@Test
 		@DisplayName("Identifies the positional input array and walk class")
 		void shouldIdentifyInputAndClassWhenReachIsCrossClass() {
-			assertEquals("variants", Kind.VARIANT_EXACT.inputArray());
+			assertEquals(ANALYZED, Kind.VARIANT_EXACT.lane());
 			assertEquals(EXACT, Kind.VARIANT_EXACT.exactness());
-			assertEquals("fragments", Kind.FRAGMENT_SURFACE_PREFIX.inputArray());
+			assertEquals(FRAGMENT, Kind.FRAGMENT_SURFACE_PREFIX.lane());
 			assertEquals(PREFIX, Kind.FRAGMENT_SURFACE_PREFIX.exactness());
-			assertEquals("surfaces", Kind.SURFACE_TYPO.inputArray());
+			assertEquals(SURFACE_FORM, Kind.SURFACE_TYPO.lane());
 			assertEquals(FUZZY, Kind.SURFACE_TYPO.exactness());
 		}
 	}

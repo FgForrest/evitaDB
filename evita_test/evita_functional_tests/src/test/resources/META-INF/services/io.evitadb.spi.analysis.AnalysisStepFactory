@@ -1,1 +1,2 @@
 io.evitadb.api.functional.fulltext.UncorrectedRemovalTextStep
+io.evitadb.api.functional.query.VariantOriginFaultStep

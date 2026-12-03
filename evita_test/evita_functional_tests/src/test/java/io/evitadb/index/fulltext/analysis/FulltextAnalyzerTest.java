@@ -52,7 +52,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
-import static io.evitadb.index.fulltext.analysis.FulltextVariantOrigin.*;
+import static io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin.*;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.fulltext.FulltextAnalysisTestSupport.collectTerms;

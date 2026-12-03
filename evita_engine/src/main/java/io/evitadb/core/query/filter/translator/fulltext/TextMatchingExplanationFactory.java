@@ -42,6 +42,7 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFa
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermLift;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordVariant;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.filter.FilterConstraintPath;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextBudgetEvidence.StemRange;
@@ -219,6 +220,7 @@ public final class TextMatchingExplanationFactory {
 		int word, @Nonnull WordInGroup group, @Nonnull SearchExpansion expansion,
 		@Nonnull TextMatchesIdRegistry ids, int source, int limit
 	) {
+		final List<WordVariant> variants = new ArrayList<>();
 		final List<TermExpansion> listed = new ArrayList<>();
 		final List<TermExpansion> inexact = new ArrayList<>();
 		final List<CapOutcome> cap = new ArrayList<>();
@@ -228,6 +230,8 @@ public final class TextMatchingExplanationFactory {
 			if (batch == null) {
 				continue;
 			}
+			final int variantOffset = variants.size();
+			variants.addAll(batch.variants());
 			for (final ExpansionRow row : batch.rows()) {
 				final List<Integer> rowPlaces = new ArrayList<>(row.views().size());
 				long documents = 0;
@@ -239,7 +243,8 @@ public final class TextMatchingExplanationFactory {
 				}
 				final ExpandedTerm term = row.views().getFirst().input();
 				final TermExpansion described = new TermExpansion(part, term.term(), term.exactness(), term.distance(),
-					documents, rowPlaces, row.fate(), describeTermLift(row.views()));
+					documents, rowPlaces, row.fate(), describeTermLift(row.views()),
+					variantOffset + row.witnessIndex());
 				(term.exactness() == FulltextTermExactness.EXACT ? listed : inexact).add(described);
 			}
 			for (final FulltextTermExactness leg : FulltextTermExactness.values()) {
@@ -260,7 +265,7 @@ public final class TextMatchingExplanationFactory {
 		for (final Map.Entry<TermFate, Integer> count : counts.entrySet()) {
 			omitted.add(new OmittedTerms(count.getKey(), count.getValue()));
 		}
-		return new WordInGroup(group.group(), group.outcomes(), listed, omitted, cap);
+		return new WordInGroup(group.group(), group.outcomes(), variants, listed, omitted, cap);
 	}
 
 	/**
