@@ -323,9 +323,12 @@ public class QueryPlanner {
 			// select preferred plan builder
 			final QueryPlanBuilder preferredPlan = queryPlanBuilders.getFirst();
 
-			// verify results in alternative indexes
+			// verify results in alternative indexes - except in the diagnostic planning tree, whose nested queries only
+			// feed the explanation of named entities and never the response, so the debug mode does not apply to them
 			final List<? extends TargetIndexes<?>> targetIndexes = indexSelectionResult.targetIndexes();
-			if (context.isDebugModeEnabled(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS) || context.isDebugModeEnabled(DebugMode.VERIFY_POSSIBLE_CACHING_TREES)) {
+			if (!context.isDiagnosticPlanning() &&
+				(context.isDebugModeEnabled(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS) ||
+					context.isDebugModeEnabled(DebugMode.VERIFY_POSSIBLE_CACHING_TREES))) {
 				// create sorters for all possible plans
 				createSorter(context, targetIndexes, queryPlanBuilders, false);
 				verifyConsistentResultsInAllPlans(context, targetIndexes, queryPlanBuilders, preferredPlan);

@@ -79,6 +79,7 @@ import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.ElementKind;
 import io.evitadb.core.cache.CacheSupervisor;
+import io.evitadb.core.cache.NoCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.metric.event.query.FinishedEvent;
@@ -147,7 +148,8 @@ import static java.util.Optional.ofNullable;
  *
  * Nested (sub-)queries receive their own child context linked through {@link #parentContext}. A child inherits
  * the parent's {@link PlanningPolicy}, delegates {@link #computeOnlyOnce(List, FilterConstraint, Supplier, long...)}
- * to the root context, and can never prefetch - see {@link #isPrefetchPossible()}.
+ * to the root of its planning tree, and can never prefetch - see {@link #isPrefetchPossible()}.
+ * Diagnostic planning starts a separate tree with its own memos and no cache or usage recording.
  *
  * The instance is **not** thread safe and is bound to a single query evaluation - most of its state is lazily
  * initialized on first use and mutated in place.
@@ -182,8 +184,19 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * the parent {@link #planningPolicy}, has {@link #prefetchPossible} forced to false and forwards
 	 * {@link #computeOnlyOnce(List, FilterConstraint, Supplier, long...)} up the chain so that the memoization
 	 * of nested formulas is shared by the entire query.
+	 *
+	 * The root of a diagnostic planning tree is the exception: it is derived from the executed query's context,
+	 * inherits its planning policy and never prefetches, yet keeps this reference NULL so that its memos stay its
+	 * own (see {@link #diagnosticPlanning}).
 	 */
 	@Nullable private final QueryPlanningContext parentContext;
+	/**
+	 * Whether this context belongs to the isolated filter planning tree for entity explanations. Such a context uses
+	 * no formula cache, has no telemetry node, records no schema capability or index activity and skips the
+	 * verification of alternative plans, so explaining a query leaves the executed query's state and usage statistics
+	 * as they were.
+	 */
+	private final boolean diagnosticPlanning;
 	/**
 	 * Reference to the collector of requirements for entity prefetch phase.
 	 *
@@ -285,6 +298,9 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * names is asked for by anybody, so it records no schema capability at all - it neither mints the keys nor
 	 * resolves the holders, and the plans of the nested queries it builds count nothing. The value is inherited by the
 	 * derived contexts, so the decision is made once, where the evaluation starts, and no translator has to know.
+	 *
+	 * It is false in every context of a diagnostic planning tree as well: the tree plans the filter of an already
+	 * executed query again only to explain it, so nothing it names is a new request.
 	 */
 	private final boolean recordingRequestedCapabilities;
 	/**
@@ -519,7 +535,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 				entityCollection == null ? null : entityCollection.getEntityType(),
 				evitaRequest.getLabels()
 			),
-			true, demand
+			true, demand, false
 		);
 		Assert.isPremiseValid(evitaSession instanceof EvitaSession, "The session must be an instance of EvitaSession!");
 	}
@@ -559,7 +575,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		this(
 			parentQueryContext, catalog, entityCollection,
 			evitaSession, evitaRequest, telemetry, indexes, indexesByPk,
-			cacheSupervisor, null, true, TextMatchesOccurrenceDemand.NONE
+			cacheSupervisor, null, true, TextMatchesOccurrenceDemand.NONE, false
 		);
 		// guard only when session is expected — nested contexts during session-less evaluation
 		// (WAL replay) inherit the null session from the parent and should not assert
@@ -604,7 +620,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	) {
 		this(
 			null, catalog, entityCollection, evitaSession, evitaRequest, null, indexes, indexesByPk, cacheSupervisor,
-			null, false, TextMatchesOccurrenceDemand.NONE
+			null, false, TextMatchesOccurrenceDemand.NONE, false
 		);
 	}
 
@@ -626,16 +642,20 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param entityCollection   collection targeted by the query, NULL for catalog-wide queries
 	 * @param evitaSession       the enveloping session, NULL when the query runs outside any session
 	 * @param evitaRequest       the request describing the query
-	 * @param telemetry          root telemetry node, NULL disables telemetry collection entirely
+	 * @param telemetry          root telemetry node, NULL disables telemetry collection entirely; never pushed in a
+	 *                           diagnostic planning tree, whose stack stays empty
 	 * @param indexes            indexes available for the query, keyed by their {@link IndexKey}
 	 * @param indexesByPk        the very same indexes keyed by their primary key
-	 * @param cacheSupervisor    supervisor deciding which formulas get their results memoized
+	 * @param cacheSupervisor    supervisor deciding which formulas get their results memoized; replaced by
+	 *                           {@link NoCacheSupervisor} in a diagnostic planning tree
 	 * @param event              metric event to be completed when the query finishes, NULL for nested and
 	 *                           internal evaluations that must not be reported as client queries
 	 * @param recordingRequestedCapabilities false for the context of an internal evaluation a write makes, which
 	 *                           records no schema capability request - ignored for a nested context, which inherits
-	 *                           the value of its parent, see {@link #recordingRequestedCapabilities}
+	 *                           the value of its parent, and in a diagnostic planning tree, which never records, see
+	 *                           {@link #recordingRequestedCapabilities}
 	 * @param demand occurrence data to collect, null for deferred resolution on an event-creating root
+	 * @param diagnosticRoot whether to start a separate diagnostic planning tree, inheriting policy from the caller
 	 */
 	private <S extends IndexKey, T extends Index<S>> QueryPlanningContext(
 		@Nullable QueryPlanningContext parentQueryContext,
@@ -649,9 +669,12 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nonnull CacheSupervisor cacheSupervisor,
 		@Nullable FinishedEvent event,
 		boolean recordingRequestedCapabilities,
-		@Nullable TextMatchesOccurrenceDemand demand
+		@Nullable TextMatchesOccurrenceDemand demand,
+		boolean diagnosticRoot
 	) {
-		this.parentContext = parentQueryContext;
+		this.parentContext = diagnosticRoot ? null : parentQueryContext;
+		this.diagnosticPlanning =
+			diagnosticRoot || (parentQueryContext != null && parentQueryContext.diagnosticPlanning);
 		this.catalog = catalog;
 		this.entityCollection = entityCollection;
 		this.entityType = ofNullable(entityCollection)
@@ -669,19 +692,21 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 				|| isDebugModeEnabled(DebugMode.PREFER_INDEX_SCAN) ?
 				BitmapFavouringNoCachePolicy.INSTANCE : DefaultPolicy.INSTANCE;
 			this.prefetchPossible = true;
-			this.recordingRequestedCapabilities = recordingRequestedCapabilities;
 		} else {
 			this.planningPolicy = parentQueryContext.planningPolicy;
 			this.prefetchPossible = false;
-			this.recordingRequestedCapabilities = parentQueryContext.recordingRequestedCapabilities;
 		}
+		this.recordingRequestedCapabilities = !this.diagnosticPlanning && (parentQueryContext == null ?
+			recordingRequestedCapabilities : parentQueryContext.recordingRequestedCapabilities);
 		this.telemetryStack = new ArrayDeque<>(16);
-		ofNullable(telemetry).ifPresent(this.telemetryStack::push);
+		if (!this.diagnosticPlanning) {
+			ofNullable(telemetry).ifPresent(this.telemetryStack::push);
+		}
 		//noinspection unchecked
 		this.indexes = (Map<IndexKey, Index<?>>) indexes;
 		//noinspection unchecked
 		this.indexesByPk = (Map<Integer, Index<?>>) indexesByPk;
-		this.cacheSupervisor = cacheSupervisor;
+		this.cacheSupervisor = this.diagnosticPlanning ? NoCacheSupervisor.INSTANCE : cacheSupervisor;
 		this.queryFinishedEvent = event;
 		this.textMatchesOccurrenceDemand = demand;
 		this.internalExecutionContext = createExecutionContext();
@@ -3311,6 +3336,32 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	@Nonnull
 	public QueryExecutionContext createExecutionContext() {
 		return this.createExecutionContext(false, null);
+	}
+
+	/**
+	 * Creates a separate index-only planning tree for explaining named entities. It retains the executed request
+	 * and planning policy, with its own planning memos and no telemetry node.
+	 *
+	 * @return child context for diagnostic filter translation and evaluation
+	 */
+	@Nonnull
+	@SuppressWarnings({"rawtypes", "unchecked"})
+	QueryPlanningContext createEntityDiagnosticContext() {
+		// The stored maps have erased the index-key relationship. Forward the same pair supplied to this context.
+		return new QueryPlanningContext(
+			this, this.catalog, this.entityCollection, this.evitaSession, this.evitaRequest,
+			null, (Map) this.indexes, (Map) this.indexesByPk, NoCacheSupervisor.INSTANCE,
+			null, false, TextMatchesOccurrenceDemand.NONE, true
+		);
+	}
+
+	/**
+	 * Reports whether this context is part of entity explanation planning.
+	 *
+	 * @return true for the diagnostic root and every context derived from it
+	 */
+	boolean isDiagnosticPlanning() {
+		return this.diagnosticPlanning;
 	}
 
 	/**

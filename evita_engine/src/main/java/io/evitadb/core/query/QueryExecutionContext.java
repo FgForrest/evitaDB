@@ -617,10 +617,14 @@ public class QueryExecutionContext implements Closeable {
 	 * throw-away plan-comparison run rather than the query, which is also why {@link #getTelemetryRoot()} hands a
 	 * dry run a fresh root instead of the real one.
 	 *
+	 * A context of the diagnostic planning tree that explains named entities answers `false` as well: its
+	 * measurements describe the explanation pass, not the query.
+	 *
 	 * @return true when telemetry recorded through this context ends up in the response
 	 */
 	public boolean isTelemetryCollected() {
-		return !isDryRun() && this.queryContext.getEvitaRequest().isQueryTelemetryRequested();
+		return !isDryRun() && !this.queryContext.isDiagnosticPlanning() &&
+			this.queryContext.getEvitaRequest().isQueryTelemetryRequested();
 	}
 
 	/**
@@ -639,7 +643,8 @@ public class QueryExecutionContext implements Closeable {
 
 	/**
 	 * Guards each executed-plan debug record before its writer produces any data. The output must be requested
-	 * and the telemetry must reach the response, which excludes verification dry runs.
+	 * and the telemetry must reach the response, which excludes verification dry runs and the diagnostic planning
+	 * tree.
 	 *
 	 * @param output debug record the writer would attach
 	 * @return true when the requested record will be kept in the telemetry response

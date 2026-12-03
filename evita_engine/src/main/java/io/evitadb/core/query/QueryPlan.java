@@ -473,7 +473,7 @@ public class QueryPlan {
 				final TextMatchesIdRegistry textMatchesIds =
 					recordQueryMetrics(executionContext, result, prefetchedDataSuitableForFiltering);
 
-				writeTelemetryExplanations(executionContext, textMatchesIds);
+				writeTelemetryExplanations(executionContext, textMatchesIds, offsetAndLimit);
 				executionContext.finalizeTelemetry();
 
 				ofNullable(this.queryContext.getQueryFinishedEvent())
@@ -579,12 +579,19 @@ public class QueryPlan {
 	 * registry the formula plan was rendered with, so one execution builds it at most once; for
 	 * {@link TextMatchesOccurrences#EMPTY} the record is empty and no registry is built.
 	 *
+	 * The explained-entities record plans the filter once more in an isolated diagnostic planning tree, after the
+	 * execution and within the same step. It is a debug aid: a `RuntimeException` while producing it is logged as a
+	 * warning naming the entity type, no record is attached, and the response of the query is returned unaffected.
+	 *
 	 * @param executionContext context that determines which requested records reach the response
 	 * @param textMatchesIds registry the formula plan was rendered with, null when no plan was collected or no
 	 *                       occurrences were published; the record then builds its own when it needs one
+	 * @param offsetAndLimit slice actually returned by the execution
 	 */
 	private void writeTelemetryExplanations(
-		@Nonnull QueryExecutionContext executionContext, @Nullable TextMatchesIdRegistry textMatchesIds
+		@Nonnull QueryExecutionContext executionContext,
+		@Nullable TextMatchesIdRegistry textMatchesIds,
+		@Nonnull OffsetAndLimit offsetAndLimit
 	) {
 		if (executionContext.isTelemetryOutputCollected(Output.TEXT_MATCHING)) {
 			final TextMatchingExplanation explanation;
@@ -598,6 +605,18 @@ public class QueryPlan {
 				);
 			}
 			this.queryContext.getTelemetryRoot().recordTextMatching(explanation);
+		}
+		if (executionContext.isTelemetryOutputCollected(Output.EXPLAINED_ENTITIES)) {
+			try {
+				this.queryContext.getTelemetryRoot().recordExplainedEntities(
+					EntityExplanationFactory.create(
+						this.queryContext, this.filter.compute(), this.primaryKeys, offsetAndLimit.offset(),
+						this.queryContext.getTextMatchesOccurrenceDemand().getExplainedPrimaryKeys()
+					)
+				);
+			} catch (RuntimeException ex) {
+				log.warn("Failed to explain primary keys for entity type {}.", this.queryContext.getEntityType(), ex);
+			}
 		}
 	}
 

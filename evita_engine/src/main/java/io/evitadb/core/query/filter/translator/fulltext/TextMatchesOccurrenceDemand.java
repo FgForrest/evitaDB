@@ -27,6 +27,7 @@ import io.evitadb.api.query.require.QueryTelemetryTextMatching;
 import io.evitadb.api.query.require.QueryTelemetryTextRanking;
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanningContext;
+import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
@@ -52,23 +53,31 @@ public final class TextMatchesOccurrenceDemand {
 	 * meaning without {@link Output#TEXT_MATCHING}.
 	 */
 	public static final TextMatchesOccurrenceDemand NONE = new TextMatchesOccurrenceDemand(
-		Set.of(), QueryTelemetryTextMatching.DEFAULT_EXPANDED_TERMS_LIMIT
+		Set.of(), QueryTelemetryTextMatching.DEFAULT_EXPANDED_TERMS_LIMIT, ArrayUtils.EMPTY_INT_ARRAY
 	);
 
 	/** Requested outputs; immutable, and empty only in {@link #NONE}. */
 	private final Set<Output> outputs;
 	/** Maximum expanded terms listed per word and execution group for {@link Output#TEXT_MATCHING}. */
 	private final int expandedTermsLimit;
+	/** Shared read-only primary keys, distinct and ascending in signed order. */
+	@Nonnull private final int[] explainedPrimaryKeys;
 
 	/**
-	 * Retains an immutable set of requested outputs and the listing limit.
+	 * Retains the immutable requested outputs, listing limit and shared key array.
 	 *
 	 * @param outputs requested outputs
 	 * @param expandedTermsLimit maximum expanded terms listed per word and execution group
+	 * @param explainedPrimaryKeys distinct named keys in signed ascending order
 	 */
-	private TextMatchesOccurrenceDemand(@Nonnull Set<Output> outputs, int expandedTermsLimit) {
+	private TextMatchesOccurrenceDemand(
+		@Nonnull Set<Output> outputs,
+		int expandedTermsLimit,
+		@Nonnull int[] explainedPrimaryKeys
+	) {
 		this.outputs = outputs;
 		this.expandedTermsLimit = expandedTermsLimit;
+		this.explainedPrimaryKeys = explainedPrimaryKeys;
 	}
 
 	/**
@@ -82,7 +91,9 @@ public final class TextMatchesOccurrenceDemand {
 	@Nonnull
 	public static TextMatchesOccurrenceDemand of(@Nonnull Output... outputs) {
 		return outputs.length == 0 ? NONE : new TextMatchesOccurrenceDemand(
-			Set.copyOf(Arrays.asList(outputs)), QueryTelemetryTextMatching.DEFAULT_EXPANDED_TERMS_LIMIT
+			Set.copyOf(Arrays.asList(outputs)),
+			QueryTelemetryTextMatching.DEFAULT_EXPANDED_TERMS_LIMIT,
+			ArrayUtils.EMPTY_INT_ARRAY
 		);
 	}
 
@@ -115,7 +126,7 @@ public final class TextMatchesOccurrenceDemand {
 	public TextMatchesOccurrenceDemand withExpandedTermsLimit(int expandedTermsLimit) {
 		Assert.isPremiseValid(contains(Output.TEXT_MATCHING), "The listing limit requires text matching telemetry.");
 		Assert.isPremiseValid(expandedTermsLimit >= 0, "The expanded terms listing limit must be non-negative.");
-		return new TextMatchesOccurrenceDemand(this.outputs, expandedTermsLimit);
+		return new TextMatchesOccurrenceDemand(this.outputs, expandedTermsLimit, this.explainedPrimaryKeys);
 	}
 
 	/**
@@ -125,6 +136,39 @@ public final class TextMatchesOccurrenceDemand {
 	 */
 	public int getExpandedTermsLimit() {
 		return this.expandedTermsLimit;
+	}
+
+	/**
+	 * Copies the signed primary keys for the explained-entities output.
+	 *
+	 * @param primaryKeys at least one key named for explanation
+	 * @return demand with the same outputs and the distinct keys in signed ascending order
+	 */
+	@Nonnull
+	public TextMatchesOccurrenceDemand withExplainedPrimaryKeys(@Nonnull int... primaryKeys) {
+		Assert.isPremiseValid(contains(Output.EXPLAINED_ENTITIES), "Named keys require the explained-entities output!");
+		Assert.isPremiseValid(primaryKeys.length > 0, "At least one primary key must be named for explanation!");
+		final int[] sorted = primaryKeys.clone();
+		Arrays.sort(sorted);
+		int distinct = 1;
+		for (int i = 1; i < sorted.length; i++) {
+			if (sorted[i] != sorted[distinct - 1]) {
+				sorted[distinct++] = sorted[i];
+			}
+		}
+		return new TextMatchesOccurrenceDemand(
+			this.outputs, this.expandedTermsLimit, distinct == sorted.length ? sorted : Arrays.copyOf(sorted, distinct)
+		);
+	}
+
+	/**
+	 * Returns the keys named for explanation.
+	 *
+	 * @return shared read-only array of distinct keys in signed ascending order, empty when none are named
+	 */
+	@Nonnull
+	public int[] getExplainedPrimaryKeys() {
+		return this.explainedPrimaryKeys;
 	}
 
 	/**
@@ -148,6 +192,11 @@ public final class TextMatchesOccurrenceDemand {
 		 * Executed plan orderings, slot occurrences and ranking capture, requested by
 		 * {@link QueryTelemetryTextRanking}.
 		 */
-		RANKING
+		RANKING,
+		/**
+		 * Existence, filter and page record of the primary keys named for explanation through
+		 * {@link TextMatchesOccurrenceDemand#withExplainedPrimaryKeys(int...)}.
+		 */
+		EXPLAINED_ENTITIES
 	}
 }

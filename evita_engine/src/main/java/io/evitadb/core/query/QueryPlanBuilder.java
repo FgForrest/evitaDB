@@ -115,6 +115,8 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 * The drain counts them once per logical query, the same as {@link #build()} does - a query is answered either by
 	 * this plan or by a built one, never by both, and what a plan of a nested query counted already is not counted
 	 * again (see {@link QueryPlanningContext#drainRequestedCapabilitiesToCount()}).
+	 * An empty plan of a nested query in the diagnostic planning tree that explains named entities counts nothing,
+	 * because no context of that tree accumulates a capability.
 	 *
 	 * @param queryContext planning context of the query, holding the capabilities its check accumulated
 	 * @param occurrences occurrence snapshot for this empty plan
@@ -247,6 +249,10 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 * What that translation accumulates is drained by the empty plan instead, because the query asked for it all the
 	 * same: counting it nowhere would make a flag only such queries use look dead.
 	 *
+	 * A plan built in the diagnostic planning tree that explains named entities records neither reading: it counts
+	 * no winning index, and the drain finds no capability, because no context of that tree accumulates one. The
+	 * explanation re-plans a query that was already counted, and counting it again would inflate both readings.
+	 *
 	 * The cost is `O(winning set)` volatile increments plus one per distinct capability the query named, both bounded
 	 * from below by the reads the query is about to perform on those very indexes.
 	 */
@@ -254,7 +260,9 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	public QueryPlan build() {
 		ofNullable(this.queryContext.getQueryFinishedEvent())
 			.ifPresent(FinishedEvent::startExecuting);
-		final List<? extends Index<?>> winningIndexes = this.targetIndexes.getIndexes();
+		// a diagnostic planning tree only explains a query, so the indexes it reads record no activity
+		final List<? extends Index<?>> winningIndexes =
+			this.queryContext.isDiagnosticPlanning() ? List.of() : this.targetIndexes.getIndexes();
 		final List<SchemaCapabilityUsage> requestedCapabilities = this.queryContext.drainRequestedCapabilitiesToCount();
 		if (!winningIndexes.isEmpty() || !requestedCapabilities.isEmpty()) {
 			// one instant for both readings, so a single query cannot stamp them with two different moments

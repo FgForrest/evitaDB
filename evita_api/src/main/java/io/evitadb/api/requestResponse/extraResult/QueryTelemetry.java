@@ -147,6 +147,8 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 	 * {@link io.evitadb.api.query.require.QueryTelemetryTextMatching}, in which case it may contain no searches.
 	 */
 	@Nullable @Getter private TextMatchingExplanation textMatching;
+	/** Existence, filter and page record stored only on the telemetry root when requested and computed. */
+	@Nullable private EntityExplanation explainedEntities;
 	/**
 	 * Duration of this phase in nanoseconds, covering the phase itself and everything nested below it. It stays `0`
 	 * until the step is closed through {@link #finish()} / {@link #finish(String...)}, so an unfinished step is
@@ -413,6 +415,28 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 	}
 
 	/**
+	 * Attaches the executed plan's explanations for the requested keys to the telemetry root.
+	 *
+	 * @param explainedEntities explanations produced for the returned response
+	 * @return this node, so recordings can be chained
+	 */
+	@Nonnull
+	public QueryTelemetry recordExplainedEntities(@Nonnull EntityExplanation explainedEntities) {
+		this.explainedEntities = explainedEntities;
+		return this;
+	}
+
+	/**
+	 * Returns the named-key record attached to this node.
+	 *
+	 * @return explanations at the root, or null when the record was not collected
+	 */
+	@Nullable
+	public EntityExplanation getExplainedEntities() {
+		return this.explainedEntities;
+	}
+
+	/**
 	 * Opens a new internal step of query processing nested in this phase - this is the measuring path, so the child
 	 * starts ticking the moment it is created and the caller is responsible for closing it through
 	 * {@link #finish()} / {@link #finish(String...)}. A step that is never finished reports a `spentTime` of `0`,
@@ -468,7 +492,8 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 
 	/**
 	 * Renders the step and its children, with five spaces for each telemetry level. A step carrying a text matching
-	 * record also renders its available metrics and formula plan before the record.
+	 * record also renders its available metrics and formula plan before the record. The explained keys follow
+	 * the text matching block when present.
 	 *
 	 * @param indent the number of spaces to indent the string
 	 * @return a string representation of the QueryTelemetry object
@@ -499,6 +524,10 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 			}
 			sb.append(detailIndent).append("· textMatching:\n");
 			sb.append(explanation.toString().indent(indent + 5));
+		}
+		if (this.explainedEntities != null) {
+			sb.append(" ".repeat(indent + 3)).append("· explainedEntities:\n");
+			sb.append(this.explainedEntities.toString().indent(indent + 5));
 		}
 		if (!this.steps.isEmpty()) {
 			for (final QueryTelemetry step : this.steps) {

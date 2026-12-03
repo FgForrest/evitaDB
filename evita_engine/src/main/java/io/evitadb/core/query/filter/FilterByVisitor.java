@@ -114,6 +114,7 @@ import io.evitadb.core.query.filter.translator.reference.ReferenceHavingTranslat
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.function.TriConsumer;
 import io.evitadb.function.TriFunction;
 import io.evitadb.index.AbstractReducedEntityIndex;
 import io.evitadb.index.EntityIndex;
@@ -139,6 +140,7 @@ import io.evitadb.index.price.PriceSuperIndex;
 import io.evitadb.index.usage.SchemaCapabilityUsage;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
+import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import lombok.AccessLevel;
@@ -776,6 +778,24 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	}
 
 	/**
+	 * Creates a visitor that reports every translated owner-space node before post-processing.
+	 *
+	 * @param <T> index type of the diagnostic candidate
+	 * @param queryContext context used to translate the filter
+	 * @param indexSetToUse sole candidate against which the filter is translated
+	 * @param formulaCapture sink accepting the path, constraint and translated formula in post-order
+	 * @return visitor with positional capture and no occurrence binder
+	 */
+	@Nonnull
+	public static <T extends Index<?>> FilterByVisitor createWithFormulaCapture(
+		@Nonnull QueryPlanningContext queryContext,
+		@Nonnull TargetIndexes<T> indexSetToUse,
+		@Nonnull TriConsumer<int[], FilterConstraint, Formula> formulaCapture
+	) {
+		return new DiagnosticFilterByVisitor(queryContext, indexSetToUse, formulaCapture);
+	}
+
+	/**
 	 * Returns the collector available to translators visiting this filter.
 	 *
 	 * @return the candidate's collector, or null when inactive
@@ -1195,6 +1215,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 				throw new GenericEvitaInternalError("Should never happen");
 			}
 
+			captureTranslatedFormula(filterConstraint, constraintFormula);
+
 			// if current query is FilterBy we know we're at the top of the filtering query tree
 			if (filterConstraint instanceof FilterBy) {
 				// so we can assign the result of the visitor
@@ -1209,6 +1231,16 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 				occurrenceBinder.leave();
 			}
 		}
+	}
+
+	/**
+	 * Receives a translated constraint before its formula is added to the visitor's stack.
+	 *
+	 * @param constraint constraint that produced the formula
+	 * @param formula translated formula, including a skip marker when the constraint adds no separate contribution
+	 */
+	void captureTranslatedFormula(@Nonnull FilterConstraint constraint, @Nonnull Formula formula) {
+		// Ordinary visitors have no consumer.
 	}
 
 	/**
@@ -2484,6 +2516,93 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		final FormulaDeduplicator deduplicator = new FormulaDeduplicator(finalFormula);
 		deduplicator.visit(finalFormula);
 		return deduplicator.getPostProcessedFormula();
+	}
+
+	/** Captures the positional traversal of one filter root using the ordinary translation loop. */
+	private static final class DiagnosticFilterByVisitor extends FilterByVisitor {
+		/** Sink for the translated owner-space nodes of the diagnostic filter. */
+		@Nonnull private final TriConsumer<int[], FilterConstraint, Formula> formulaCapture;
+		/** Cursor of the active visit, including visits outside the owner's filter tree. */
+		@Nullable private FilterCaptureFrame frame;
+
+		/**
+		 * Starts a visitor over the diagnostic query's one global candidate.
+		 *
+		 * @param <T> index type of the diagnostic candidate
+		 * @param queryContext context used for diagnostic translation
+		 * @param indexSetToUse sole candidate against which the filter is translated
+		 * @param formulaCapture sink for captured nodes
+		 */
+		private <T extends Index<?>> DiagnosticFilterByVisitor(
+			@Nonnull QueryPlanningContext queryContext,
+			@Nonnull TargetIndexes<T> indexSetToUse,
+			@Nonnull TriConsumer<int[], FilterConstraint, Formula> formulaCapture
+		) {
+			super(queryContext, List.of(indexSetToUse), indexSetToUse);
+			this.formulaCapture = formulaCapture;
+		}
+
+		@Override
+		public void visit(@Nonnull Constraint<?> constraint) {
+			final FilterCaptureFrame parent = this.frame;
+			final int[] path = parent == null ?
+				(constraint instanceof FilterBy ? ArrayUtils.EMPTY_INT_ARRAY : null) : parent.nextChildPath();
+			// The visitor processes a container's own children before calling its translator. Once those slots
+			// are consumed, any further visits originate inside a translator and stay outside the capture.
+			final int childCount = path != null && constraint instanceof ConstraintContainer<?> container &&
+				!(TRANSLATORS.get(constraint.getClass()) instanceof SelfTraversingTranslator) ?
+				container.getChildren().length : 0;
+			this.frame = new FilterCaptureFrame(path, childCount);
+			try {
+				super.visit(constraint);
+			} finally {
+				this.frame = parent;
+			}
+		}
+
+		@Override
+		void captureTranslatedFormula(@Nonnull FilterConstraint constraint, @Nonnull Formula formula) {
+			final FilterCaptureFrame current = Objects.requireNonNull(this.frame);
+			if (current.path != null && !(formula instanceof SkipFormula)) {
+				this.formulaCapture.accept(current.path, constraint, formula);
+			}
+		}
+	}
+
+	/** Counts ordinary child visits, including suppressed children, for one diagnostic filter position. */
+	private static final class FilterCaptureFrame {
+		/** Positional path from the filter root, null for a visit initiated by a translator. */
+		@Nullable private final int[] path;
+		/** Number of children that the ordinary visitor traverses for this position. */
+		private final int childCount;
+		/** Next ordinary child slot, advanced on entry to the child's visit. */
+		private int nextChild;
+
+		/**
+		 * Creates a frame for the current visit.
+		 *
+		 * @param path positional path, null outside the captured tree
+		 * @param childCount number of ordinary child slots available in this frame
+		 */
+		private FilterCaptureFrame(@Nullable int[] path, int childCount) {
+			this.path = path;
+			this.childCount = childCount;
+		}
+
+		/**
+		 * Consumes the next ordinary child slot.
+		 *
+		 * @return child's path, or null once the visitor is inside a translator's own traversal
+		 */
+		@Nullable
+		private int[] nextChildPath() {
+			if (this.path == null || this.nextChild == this.childCount) {
+				return null;
+			}
+			final int[] childPath = Arrays.copyOf(this.path, this.path.length + 1);
+			childPath[this.path.length] = this.nextChild++;
+			return childPath;
+		}
 	}
 
 	/**

@@ -163,14 +163,23 @@ public final class QueryPlanningTestSupport {
 		@Nonnull Evita evita, @Nonnull String catalogName, @Nonnull EvitaSessionContract session,
 		@Nonnull Query query, @Nullable TextMatchesOccurrenceDemand demand
 	) {
+		return context(evita, catalogName, session,
+			new EvitaRequest(query, OffsetDateTime.now(), EntityReference.class, null), demand);
+	}
+
+	/** Plans an already constructed request through the same root context and telemetry setup. */
+	@Nonnull
+	public static QueryPlanningContext context(
+		@Nonnull Evita evita, @Nonnull String catalogName, @Nonnull EvitaSessionContract session,
+		@Nonnull EvitaRequest request, @Nullable TextMatchesOccurrenceDemand demand
+	) {
 		final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(catalogName);
 		final EntityCollection collection = (EntityCollection) catalog
-			.getCollectionForEntityOrThrowException(query.getCollection().getEntityType());
+			.getCollectionForEntityOrThrowException(request.getEntityType());
 		final Map<EntityIndexKey, EntityIndex> indexes = field(collection, "indexes");
 		final Map<Integer, EntityIndex> byPk = field(collection, "indexesByPrimaryKey");
 		final EvitaSessionContract actualSession = Proxy.isProxyClass(session.getClass()) ?
 			field(Proxy.getInvocationHandler(session), "evitaSession") : session;
-		final EvitaRequest request = new EvitaRequest(query, OffsetDateTime.now(), EntityReference.class, null);
 		final QueryTelemetry telemetry = request.isQueryTelemetryRequested() ?
 			QueryTelemetry.root(QueryPhase.OVERALL) : null;
 		return demand == null ?
@@ -178,6 +187,12 @@ public final class QueryPlanningTestSupport {
 				NoCacheSupervisor.INSTANCE) :
 			new QueryPlanningContext(catalog, collection, actualSession, request, telemetry, indexes, byPk,
 				NoCacheSupervisor.INSTANCE, demand);
+	}
+
+	/** Opens the same isolated planning context as the explanation writer for inspection before plan build. */
+	@Nonnull
+	public static QueryPlanningContext diagnosticContextOf(@Nonnull QueryPlanningContext context) {
+		return context.createEntityDiagnosticContext();
 	}
 
 	/** Reads existing private state without adding an accessor used exclusively by tests. */
