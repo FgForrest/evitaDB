@@ -9,7 +9,7 @@ prs: []
 areas: [evita_engine/src/main/java/io/evitadb/core/session, evita_engine/src/main/java/io/evitadb/core/catalog, evita_engine/src/main/java/io/evitadb/core/transaction/engine/operators]
 supersedes: []
 superseded-by: []
-relates: [2026-09-03-content-sized-value-tree-columns, 2026-09-08-warm-up-invalid-schema-refuses-to-publish, 2026-11-06-catalog-handover-waits-for-commit-pipeline, 2026-12-02-grpc-session-applies-requested-commit-behaviour]
+relates: [2026-09-03-content-sized-value-tree-columns, 2026-09-08-warm-up-invalid-schema-refuses-to-publish, 2026-11-06-catalog-handover-waits-for-commit-pipeline, 2026-12-03-grpc-session-applies-requested-commit-behaviour]
 ---
 
 # The go-live operator owns the catalog's quiescence, and `Catalog#goLive()` is the boundary it must beat
