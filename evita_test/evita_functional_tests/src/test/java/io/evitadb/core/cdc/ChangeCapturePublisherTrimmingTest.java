@@ -539,6 +539,122 @@ class ChangeCapturePublisherTrimmingTest implements EvitaTestSupport {
 	}
 
 	/**
+	 * Verifies that a system fill removing a zero count keeps captures whose version is still unpublished.
+	 *
+	 * @throws Exception if reading ring buffer statistics fails
+	 */
+	@Test
+	@DisplayName("should retain unpublished system captures when a future subscriber's fill trims the ring buffer")
+	void shouldRetainUnpublishedSystemCapturesWhenAFutureSubscriberFills() throws Exception {
+		startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+		final long firstVersion = this.evita.getEngineState().version() + 1;
+		final AwaitableCaptureSubscriber<ChangeSystemCapture> advancing = AwaitableCaptureSubscriber.unbounded();
+		final AwaitableCaptureSubscriber<ChangeSystemCapture> future = new AwaitableCaptureSubscriber<>(0L);
+		try (
+			final ImmediateExecutorService executor = new ImmediateExecutorService();
+			final SystemChangeObserver observer = newSystemObserver(executor);
+			final ChangeCapturePublisher<ChangeSystemCapture> parkedPublisher = observer.registerObserver(
+				new ChangeSystemCaptureRequest(firstVersion - 1, 0, null, ChangeCaptureContent.BODY)
+			);
+			final ChangeCapturePublisher<ChangeSystemCapture> advancingPublisher = observer.registerObserver(
+				new ChangeSystemCaptureRequest(firstVersion, 0, null, ChangeCaptureContent.BODY)
+			);
+			final ChangeCapturePublisher<ChangeSystemCapture> futurePublisher = observer.registerObserver(
+				new ChangeSystemCaptureRequest(firstVersion + 10, 0, null, ChangeCaptureContent.BODY)
+			)
+		) {
+			parkedPublisher.subscribe(new AwaitableCaptureSubscriber<>(0L));
+			advancingPublisher.subscribe(advancing);
+			futurePublisher.subscribe(future);
+			observer.processMutation(transactionAt(firstVersion));
+			observer.notifyVersionPresentInLiveView(firstVersion);
+			assertEquals(
+				List.of(firstVersion), advancing.getItems().stream().map(ChangeSystemCapture::version).toList()
+			);
+
+			// The advancing subscriber leaves a zero at the visible version, behind the parked subscriber's count.
+			// Closing in this order leaves that zero as the first entry and the future subscriber as the next.
+			advancingPublisher.close();
+			parkedPublisher.close();
+			observer.processMutation(transactionAt(firstVersion + 1));
+			observer.notifyVersionPresentInLiveView(firstVersion + 1);
+			observer.processMutation(transactionAt(firstVersion + 2));
+			assertEquals(2, ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsPresent"));
+
+			future.request(1L);
+			assertNull(future.getError());
+			assertEquals(
+				1, ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsPresent"),
+				"The system fill should retain the unpublished capture when trimming up to a future version."
+			);
+			assertEquals(
+				0, ringBufferStatistic(observer::emitChangeCaptureStatistics, "itemsAvailable"),
+				"The capture retained after the system fill should still be unpublished."
+			);
+		}
+	}
+
+	/**
+	 * Verifies that a catalog fill removing a zero count keeps captures whose version is still unpublished.
+	 *
+	 * @throws Exception if committing or reading ring buffer statistics fails
+	 */
+	@Test
+	@DisplayName("should retain unpublished catalog captures when a future subscriber's fill trims the ring buffer")
+	void shouldRetainUnpublishedCatalogCapturesWhenAFutureSubscriberFills() throws Exception {
+		startEvita(CATALOG_RECENT_EVENTS_CACHE_LIMIT, CATALOG_SUBSCRIBER_BUFFER_SIZE);
+		final long firstVersion = liveCatalog().getVersion() + 1;
+		final AwaitableCaptureSubscriber<ChangeCatalogCapture> advancing = AwaitableCaptureSubscriber.unbounded();
+		final AwaitableCaptureSubscriber<ChangeCatalogCapture> future = new AwaitableCaptureSubscriber<>(0L);
+		try (
+			final ImmediateExecutorService executor = new ImmediateExecutorService();
+			final CatalogChangeObserver observer = new CatalogChangeObserver(
+				ChangeDataCaptureOptions.builder().build(), executor, this.evita.getServiceExecutor(), liveCatalog()
+			);
+			final ChangeCapturePublisher<ChangeCatalogCapture> parkedPublisher = observer.registerObserver(
+				ChangeCatalogCaptureRequest.builder().sinceVersion(firstVersion - 1).build()
+			);
+			final ChangeCapturePublisher<ChangeCatalogCapture> advancingPublisher = observer.registerObserver(
+				ChangeCatalogCaptureRequest.builder().sinceVersion(firstVersion).build()
+			);
+			final ChangeCapturePublisher<ChangeCatalogCapture> futurePublisher = observer.registerObserver(
+				ChangeCatalogCaptureRequest.builder().sinceVersion(firstVersion + 10).build()
+			)
+		) {
+			parkedPublisher.subscribe(new AwaitableCaptureSubscriber<>(0L));
+			advancingPublisher.subscribe(advancing);
+			futurePublisher.subscribe(future);
+			final ChangeCatalogCaptureSharedPublisher sharedPublisher =
+				assertInstanceOf(ChangeCatalogCapturePublisher.class, futurePublisher).getSharedPublisher();
+			observer.processMutation(transactionAt(firstVersion));
+			assertEquals(firstVersion, commitProduct(1));
+			observer.notifyCatalogPresentInLiveView(liveCatalog());
+			assertEquals(List.of(firstVersion), versionsOf(advancing.getItems()));
+
+			// The advancing subscriber leaves a zero at the visible version, behind the parked subscriber's count.
+			// Closing in this order leaves that zero as the first entry and the future subscriber as the next.
+			advancingPublisher.close();
+			parkedPublisher.close();
+			observer.processMutation(transactionAt(firstVersion + 1));
+			assertEquals(firstVersion + 1, commitProduct(2));
+			observer.notifyCatalogPresentInLiveView(liveCatalog());
+			observer.processMutation(transactionAt(firstVersion + 2));
+			assertEquals(2, ringBufferStatistic(sharedPublisher::emitObservabilityEvents, "itemsPresent"));
+
+			future.request(1L);
+			assertNull(future.getError());
+			assertEquals(
+				1, ringBufferStatistic(sharedPublisher::emitObservabilityEvents, "itemsPresent"),
+				"The catalog fill should retain the unpublished capture when trimming up to a future version."
+			);
+			assertEquals(
+				0, ringBufferStatistic(sharedPublisher::emitObservabilityEvents, "itemsAvailable"),
+				"The capture retained after the catalog fill should still be unpublished."
+			);
+		}
+	}
+
+	/**
 	 * Parks a subscriber between a lagging one and one at the head of the stream, lets the lagging one leave, and
 	 * checks that the capture published while the parked subscriber was not asking is served to it from the ring
 	 * buffer.
