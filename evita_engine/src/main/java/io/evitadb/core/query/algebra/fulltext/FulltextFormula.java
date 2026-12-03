@@ -34,6 +34,7 @@ import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
+import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextIndex;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Expansion;
@@ -51,9 +52,11 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.IntUnaryOperator;
 
 /**
  * The formula a fulltext condition translates into: it computes the entities matching every token of the query, and
@@ -115,6 +118,8 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 	 * words back to 1.00). A retune should stay inside the plateau; the fulltext ADR records the measurement.
 	 */
 	static final long NARROWING_MATCHING_LIMIT = 10_000;
+	/** Maximum number of non-exact expansions shown for one token in the formula plan. */
+	private static final int PLAN_CARD_INEXACT_TERMS = 10;
 	/**
 	 * The query tokens, each as the terms it expanded into.
 	 */
@@ -388,6 +393,106 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 			sb.append(' ').append(Arrays.toString(token));
 		}
 		return sb.toString();
+	}
+
+	/**
+	 * Describes retained terms and their places for the formula plan without evaluating the formula or impacts.
+	 * Token and word labels are one-based, matching the text-matching record's word labels. Every exact term of a
+	 * token is listed, in formula order; at most `PLAN_CARD_INEXACT_TERMS` (ten) inexact terms follow, those with
+	 * the most postings first and ties in term order, and any further ones are only counted as `+k more`.
+	 *
+	 * @param sources ids of the text searches bound to this formula in ascending order, empty when none is known
+	 * @param wordId maps a zero-based formula token index to its zero-based word id in the shared query split, which
+	 *               the card prints plus one; null when no preparation evidence is available, which omits word labels
+	 * @return the single-line description stored in the plan node
+	 */
+	@Nonnull
+	public String describeForPlan(@Nonnull List<Integer> sources, @Nullable IntUnaryOperator wordId) {
+		final StringBuilder card = new StringBuilder(32 + this.tokens.length * 64);
+		card.append("FULLTEXT MATCH OF ").append(this.tokens.length).append(" TOKENS");
+		if (!sources.isEmpty()) {
+			card.append(" · sources ").append(sources.getFirst());
+			for (int i = 1; i < sources.size(); i++) {
+				card.append(", ").append(sources.get(i));
+			}
+		}
+		for (int i = 0; i < this.tokens.length; i++) {
+			card.append(" · token ").append(i + 1);
+			if (wordId != null) {
+				card.append(" = word ").append(wordId.applyAsInt(i) + 1);
+			}
+			card.append(": ");
+			appendPlanCardToken(card, this.tokens[i]);
+		}
+		return card.toString();
+	}
+
+	/**
+	 * Appends all exact terms in formula order, then selects the most frequent inexact terms of the token.
+	 *
+	 * @param card description with the token label already appended
+	 * @param terms retained expansions of the original word and any split parts
+	 */
+	private void appendPlanCardToken(@Nonnull StringBuilder card, @Nonnull ExpandedTerm[] terms) {
+		if (terms.length == 0) {
+			card.append("no terms");
+			return;
+		}
+		final int start = card.length();
+		final List<ExpandedTerm> inexact = new ArrayList<>();
+		for (final ExpandedTerm term : terms) {
+			if (term.exactness() == FulltextTermExactness.EXACT) {
+				appendPlanCardTerm(card, term, start);
+			} else {
+				inexact.add(term);
+			}
+		}
+		if (!inexact.isEmpty()) {
+			inexact.sort(
+				Comparator.comparingInt((ExpandedTerm term) -> term.postings().size()).reversed()
+					.thenComparing(ExpandedTerm::term)
+			);
+			final int shown = Math.min(PLAN_CARD_INEXACT_TERMS, inexact.size());
+			for (int i = 0; i < shown; i++) {
+				appendPlanCardTerm(card, inexact.get(i), start);
+			}
+			if (shown < inexact.size()) {
+				card.append(", +").append(inexact.size() - shown).append(" more");
+			}
+		}
+	}
+
+	/**
+	 * Appends one expansion with its matching kind, optional distance, field label and posting count.
+	 *
+	 * @param card description being built
+	 * @param term retained expansion whose posting count is already available
+	 * @param start character offset of the term list, used to delimit successive terms
+	 */
+	private void appendPlanCardTerm(@Nonnull StringBuilder card, @Nonnull ExpandedTerm term, int start) {
+		if (card.length() > start) {
+			card.append(", ");
+		}
+		card.append(term.term().replace("\r", "\\r").replace("\n", "\\n")).append(' ').append(term.exactness());
+		if (term.distance() > 0) {
+			card.append(" d").append(term.distance());
+		}
+		card.append(' ');
+		final Place place = this.places.get(term.placeId());
+		if (place == null) {
+			card.append("place ").append(term.placeId());
+		} else {
+			final FulltextFieldKey key = place.key();
+			card.append(switch (key.kind()) {
+				case ATTRIBUTE -> key.name();
+				case ASSOCIATED_DATA -> key.name() + " (associated data)";
+				case REFERENCE_ATTRIBUTE -> key.referenceName() + "." + key.name();
+			});
+			if (place.composingReference() != null) {
+				card.append(" through ").append(place.composingReference());
+			}
+		}
+		card.append(' ').append(term.postings().size());
 	}
 
 	@Override

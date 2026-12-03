@@ -41,11 +41,13 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.core.metric.event.query.FinishedEvent;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.prefetch.PrefetchOrder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaPlanVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesIdRegistry;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
@@ -468,9 +470,10 @@ public class QueryPlan {
 					executionContext.getIoFetchedBytes()
 				);
 
-				recordQueryMetrics(executionContext, result, prefetchedDataSuitableForFiltering);
+				final TextMatchesIdRegistry textMatchesIds =
+					recordQueryMetrics(executionContext, result, prefetchedDataSuitableForFiltering);
 
-				writeTelemetryExplanations(executionContext);
+				writeTelemetryExplanations(executionContext, textMatchesIds);
 				executionContext.finalizeTelemetry();
 
 				ofNullable(this.queryContext.getQueryFinishedEvent())
@@ -524,8 +527,10 @@ public class QueryPlan {
 	 * @param executionContext                  context that knows whether a telemetry tree is being built at all
 	 * @param result                            the assembled response, which is where the I/O counters come from
 	 * @param prefetchedDataSuitableForFiltering whether the planner filtered over prefetched bodies instead of indexes
+	 * @return the text id registry used by the executed formula plan, null when no plan or occurrences were collected
 	 */
-	private void recordQueryMetrics(
+	@Nullable
+	private TextMatchesIdRegistry recordQueryMetrics(
 		@Nonnull QueryExecutionContext executionContext,
 		@Nonnull EvitaResponse<?> result,
 		boolean prefetchedDataSuitableForFiltering
@@ -556,26 +561,43 @@ public class QueryPlan {
 			// a node nobody has priced reports no cost at all. Render first and the plan is structurally identical
 			// but numerically emptier
 			if (executionContext.isTelemetryPlanCollected()) {
-				telemetryRoot.recordPlan(FormulaPlanVisitor.toPlan(this.filter));
+				final TextMatchesIdRegistry textMatchesIds =
+					this.textMatchesOccurrences == TextMatchesOccurrences.EMPTY ?
+						null : TextMatchesIdRegistry.of(this.textMatchesOccurrences);
+				telemetryRoot.recordPlan(FormulaPlanVisitor.toPlan(this.filter, textMatchesIds));
+				return textMatchesIds;
 			}
 		}
+		return null;
 	}
 
 	/**
 	 * Attaches every debug record of the executed plan here, after the metrics and formula plan have been recorded
 	 * and while the response still holds the open telemetry root. Each record uses
 	 * {@link QueryExecutionContext#isTelemetryOutputCollected(Output)} with its own output. Dry runs never write
-	 * records. Writing the text matching record is timed within the existing execution step.
+	 * records. Writing the text matching record is timed within the existing execution step. The record reuses the
+	 * registry the formula plan was rendered with, so one execution builds it at most once; for
+	 * {@link TextMatchesOccurrences#EMPTY} the record is empty and no registry is built.
 	 *
 	 * @param executionContext context that determines which requested records reach the response
+	 * @param textMatchesIds registry the formula plan was rendered with, null when no plan was collected or no
+	 *                       occurrences were published; the record then builds its own when it needs one
 	 */
-	private void writeTelemetryExplanations(@Nonnull QueryExecutionContext executionContext) {
+	private void writeTelemetryExplanations(
+		@Nonnull QueryExecutionContext executionContext, @Nullable TextMatchesIdRegistry textMatchesIds
+	) {
 		if (executionContext.isTelemetryOutputCollected(Output.TEXT_MATCHING)) {
-			this.queryContext.getTelemetryRoot().recordTextMatching(
-				TextMatchingExplanationFactory.create(
-					this.textMatchesOccurrences, this.queryContext.getFilterBy(), this.queryContext.getLocale()
-				)
-			);
+			final TextMatchingExplanation explanation;
+			if (this.textMatchesOccurrences == TextMatchesOccurrences.EMPTY) {
+				explanation = new TextMatchingExplanation(List.of());
+			} else {
+				final TextMatchesIdRegistry ids =
+					textMatchesIds == null ? TextMatchesIdRegistry.of(this.textMatchesOccurrences) : textMatchesIds;
+				explanation = TextMatchingExplanationFactory.create(
+					ids, this.queryContext.getFilterBy(), this.queryContext.getLocale()
+				);
+			}
+			this.queryContext.getTelemetryRoot().recordTextMatching(explanation);
 		}
 	}
 

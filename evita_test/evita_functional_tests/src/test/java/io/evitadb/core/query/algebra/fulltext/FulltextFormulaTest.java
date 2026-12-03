@@ -1080,6 +1080,99 @@ class FulltextFormulaTest {
 
 	}
 
+	/** Covers the term selection and ordering of the one-line card the formula plan shows for a fulltext node. */
+	@Nested
+	@DisplayName("Plan card")
+	class PlanCard {
+
+		/** The bound applies to the listed inexact terms; the ones past it are only counted. */
+		@ParameterizedTest
+		@ValueSource(ints = {10, 11})
+		@DisplayName("Lists at most ten inexact terms of a token and counts the rest")
+		void shouldListAtMostTenInexactTermsAndCountTheRest(int count) {
+			final ExpandedTerm[] terms = IntStream.range(0, count)
+				.mapToObj(i -> cardTerm("t" + (char) ('a' + i), FulltextTermExactness.PREFIX, 0, 1))
+				.toArray(ExpandedTerm[]::new);
+
+			final String card = query(terms).describeForPlan(List.of(), null);
+
+			final String listed = "FULLTEXT MATCH OF 1 TOKENS · token 1: ta PREFIX place 0 1, tb PREFIX place 0 1, " +
+				"tc PREFIX place 0 1, td PREFIX place 0 1, te PREFIX place 0 1, tf PREFIX place 0 1, " +
+				"tg PREFIX place 0 1, th PREFIX place 0 1, ti PREFIX place 0 1, tj PREFIX place 0 1";
+			assertEquals(count == 10 ? listed : listed + ", +1 more", card);
+		}
+
+		/** Equal posting counts fall back to the term text, so the card does not depend on the expansion order. */
+		@Test
+		@DisplayName("Orders inexact terms by posting count, then by term")
+		void shouldOrderInexactTermsByPostingCountThenByTerm() {
+			final FulltextFormula formula = query(token(
+				cardTerm("delta", FulltextTermExactness.FUZZY, 1, 1),
+				cardTerm("beta", FulltextTermExactness.PREFIX, 0, 1),
+				cardTerm("gamma", FulltextTermExactness.PREFIX, 0, 2),
+				cardTerm("alpha", FulltextTermExactness.FUZZY, 2, 1)
+			));
+
+			final String card = formula.describeForPlan(List.of(), null);
+
+			assertEquals(
+				"FULLTEXT MATCH OF 1 TOKENS · token 1: gamma PREFIX place 0 2, alpha FUZZY d2 place 0 1, " +
+					"beta PREFIX place 0 1, delta FUZZY d1 place 0 1",
+				card
+			);
+		}
+
+		/** Exact terms are never capped: the bound counts inexact terms only. */
+		@Test
+		@DisplayName("Lists every exact term beyond the inexact bound")
+		void shouldListEveryExactTermBeyondTheInexactBound() {
+			final ExpandedTerm[] terms = new ExpandedTerm[12];
+			terms[0] = cardTerm("near", FulltextTermExactness.FUZZY, 1, 1);
+			for (int i = 1; i < terms.length; i++) {
+				terms[i] = cardTerm(String.valueOf((char) ('a' + i - 1)), FulltextTermExactness.EXACT, 0, 1);
+			}
+
+			final String card = query(terms).describeForPlan(List.of(), null);
+
+			assertEquals(
+				"FULLTEXT MATCH OF 1 TOKENS · token 1: a EXACT place 0 1, b EXACT place 0 1, c EXACT place 0 1, " +
+					"d EXACT place 0 1, e EXACT place 0 1, f EXACT place 0 1, g EXACT place 0 1, h EXACT place 0 1, " +
+					"i EXACT place 0 1, j EXACT place 0 1, k EXACT place 0 1, near FUZZY d1 place 0 1",
+				card
+			);
+		}
+
+		/** A line break inside a term would split the card across lines of the printed profile. */
+		@Test
+		@DisplayName("Escapes line breaks inside a term")
+		void shouldEscapeLineBreaksInsideATerm() {
+			final FulltextFormula formula = query(token(cardTerm("a\r\nb", FulltextTermExactness.EXACT, 0, 1)));
+
+			final String card = formula.describeForPlan(List.of(), null);
+
+			assertEquals("FULLTEXT MATCH OF 1 TOKENS · token 1: a\\r\\nb EXACT place 0 1", card);
+		}
+
+		/**
+		 * Creates a term in place 0, which the formula has no place entry for, with postings `1..postings`.
+		 *
+		 * @param term      the term
+		 * @param exactness the matching class of the term
+		 * @param distance  the edit distance
+		 * @param postings  the number of postings
+		 * @return the term in field 0
+		 */
+		@Nonnull
+		private static ExpandedTerm cardTerm(
+			@Nonnull String term, @Nonnull FulltextTermExactness exactness, int distance, int postings
+		) {
+			return new ExpandedTerm(
+				0, term, new ArrayBitmap(IntStream.rangeClosed(1, postings).toArray()),
+				ImpactView.of(new byte[postings]), distance, exactness, 0, 1.0f
+			);
+		}
+	}
+
 	@Nested
 	@DisplayName("Over a real index")
 	class OverARealIndex {

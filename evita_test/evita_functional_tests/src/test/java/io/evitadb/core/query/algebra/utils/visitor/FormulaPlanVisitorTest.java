@@ -29,15 +29,24 @@ import io.evitadb.core.query.algebra.base.AndFormula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.base.NotFormula;
 import io.evitadb.core.query.algebra.facet.ScopeContainerFormula;
+import io.evitadb.core.query.algebra.fulltext.FulltextFormula;
+import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.dataType.Scope;
+import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.ArrayBitmap;
+import io.evitadb.index.fulltext.FulltextScoringPolicy;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static io.evitadb.index.fulltext.FulltextTermExactness.EXACT;
+import static io.evitadb.index.fulltext.FulltextTermExactness.FUZZY;
+import static io.evitadb.index.fulltext.FulltextTermExactness.PREFIX;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -74,6 +83,42 @@ class FormulaPlanVisitorTest {
 	@Nested
 	@DisplayName("Computation is never forced")
 	class NeverForcesComputation {
+
+		/** A fulltext card reads posting counts even when neither the result nor impact bytes have been evaluated. */
+		@Test
+		@DisplayName("Describes fulltext without computing it or resolving impacts")
+		void shouldRenderFulltextPlanWithoutComputingOrResolvingImpacts() {
+			final AtomicInteger resolutions = new AtomicInteger();
+			final ImpactView impacts = ImpactView.deferred(2, () -> {
+				resolutions.incrementAndGet();
+				return new byte[]{1, 1};
+			});
+			final ExpandedTerm[][] terms = {{
+				new ExpandedTerm(3, "am", new ArrayBitmap(1), ImpactView.of(new byte[]{1}), 0, PREFIX, 3, 1f),
+				new ExpandedTerm(3, "amber", new ArrayBitmap(1), ImpactView.of(new byte[]{1}), 0, EXACT, 3, 1f),
+				new ExpandedTerm(3, "umber", new ArrayBitmap(1, 2), impacts, 1, FUZZY, 3, 1f)
+			}, {}};
+			final FulltextFormula fulltext = new FulltextFormula(
+				terms, null, new FulltextScoringPolicy(Map.of(), Map.of()), Map.of(), null
+			);
+			final Formula root = new ScopeContainerFormula(Scope.LIVE, fulltext);
+			assertNull(fulltext.getMemoizedResult());
+			assertEquals(0, resolutions.get());
+
+			final FormulaPlan plan = FormulaPlanVisitor.toPlan(root);
+			final FormulaPlan fulltextNode = plan.children().getFirst();
+			assertEquals(root.toString(), plan.description());
+			assertEquals(
+				"FULLTEXT MATCH OF 2 TOKENS · token 1: amber EXACT place 3 1, umber FUZZY d1 place 3 2, " +
+					"am PREFIX place 3 1 · token 2: no terms",
+				fulltextNode.description()
+			);
+			assertNull(root.getMemoizedResult());
+			assertNull(fulltext.getMemoizedResult());
+			assertNull(fulltextNode.resultCount());
+			assertNull(fulltextNode.actualCost());
+			assertEquals(0, resolutions.get());
+		}
 
 		@Test
 		@DisplayName("should leave every formula uncomputed after rendering the plan")

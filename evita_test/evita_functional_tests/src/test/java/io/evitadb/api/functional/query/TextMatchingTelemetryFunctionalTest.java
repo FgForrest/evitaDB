@@ -33,6 +33,7 @@ import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
+import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.QueryWord;
@@ -48,6 +49,8 @@ import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.QueryPlanningTestSupport;
+import io.evitadb.core.query.algebra.Formula;
+import io.evitadb.core.query.algebra.utils.visitor.FormulaPlanVisitor;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
@@ -73,6 +76,7 @@ import java.util.Map;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
+import static io.evitadb.api.query.require.DebugMode.PREFER_INDEX_SCAN;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TREES;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason.*;
@@ -144,10 +148,11 @@ class TextMatchingTelemetryFunctionalTest {
 			session.upsertEntity(session.createNewEntity(CATEGORY, 1)
 				.setAttribute("name", Locale.ENGLISH, "canopy"));
 			session.upsertEntity(session.createNewEntity(ARTICLE, 1)
-				.setAttribute("title", Locale.ENGLISH, "když abc123 kdyžkoli amber")
-				.setAttribute("body", Locale.ENGLISH, "sapphire")
+				.setAttribute("title", Locale.ENGLISH, "když abc123 kdyžkoli amber zircon " +
+					"zircona zirconb zirconc zircond zircone zirconf zircong zirconh zirconi zirconj zirconk zirconl")
+				.setAttribute("body", Locale.ENGLISH, "sapphire zircon")
 				.setAttribute("legacy", Locale.ENGLISH, "antique")
-				.setAssociatedData("notes", Locale.ENGLISH, "parchment")
+				.setAssociatedData("notes", Locale.ENGLISH, "parchment zircon")
 				.setReference(CATEGORY_REF, 1));
 			session.upsertEntity(session.createNewEntity(ARTICLE, 2).setScope(ARCHIVED)
 				.setAttribute("title", Locale.ENGLISH, "glacier")
@@ -1091,6 +1096,351 @@ class TextMatchingTelemetryFunctionalTest {
 		}
 	}
 
+	/** Exercises fulltext descriptions in executed and alternative formula plans. */
+	@Nested
+	@DisplayName("Fulltext formula plan card")
+	class PlanCard {
+		/**
+		 * A plan-only request describes the prepared terms with their posting counts and field names.
+		 *
+		 * @param evita instance containing global and reference-row text indexes
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Describes retained terms in a plan-only request")
+		void shouldDescribeRetainedTermsWhenOnlyPlanIsRequested(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = search(textMatches("amber ", inAttribute("name"), inReference(SINGLE_LABELS)));
+				final Query query = query(shape.getCollection(), shape.getFilterBy(), require(queryTelemetry(plan())));
+				final EvitaResponse<?> response = session.query(query, EntityReference.class);
+				final QueryTelemetry root = response.getExtraResult(QueryTelemetry.class);
+				assertNotNull(root);
+				assertNull(root.getTextMatching());
+				assertEquals(
+					List.of("FULLTEXT MATCH OF 1 TOKENS · token 1: amber EXACT name 3, " +
+						"amber EXACT singleLabels.note 1"),
+					findFulltextPlanNodes(root.getPlan()).stream().map(FormulaPlan::description).toList()
+				);
+				final Query row = search(referenceHaving(LABELS, textMatches("onyx ")));
+				final Query rowQuery = query(row.getCollection(), row.getFilterBy(), require(queryTelemetry(plan())));
+				final QueryTelemetry rowRoot = session.query(rowQuery, EntityReference.class)
+					.getExtraResult(QueryTelemetry.class);
+				assertNotNull(rowRoot);
+				assertTrue(findFulltextPlanNodes(rowRoot.getPlan()).isEmpty());
+			});
+		}
+
+		/**
+		 * Separate paths for equal searches publish two source ids on the same prepared formula.
+		 *
+		 * @param evita instance containing the owner matched by both paths
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Links one shared fulltext node to both matching sources")
+		void shouldLinkSharedPlanCardToEveryPublishedSource(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = search(or(
+					and(entityPrimaryKeyInSet(1, 2), textMatches("onyx ", inAttribute("name"))),
+					and(entityPrimaryKeyInSet(1, 3), textMatches("onyx ", inAttribute("name")))
+				));
+				final Query query = query(
+					shape.getCollection(), shape.getFilterBy(), require(queryTelemetry(plan(), textMatching()))
+				);
+				final EvitaResponse<?> response = session.query(query, EntityReference.class);
+				final List<TextSearch> searches = explanation(response).searches();
+				assertEquals(List.of(0, 1), searches.stream().map(TextSearch::source).toList());
+				assertNotEquals(searches.getFirst().path(), searches.getLast().path());
+				assertEquals(
+					List.of("FULLTEXT MATCH OF 1 TOKENS · sources 0, 1 · token 1 = word 1: onyx EXACT name 1"),
+					findFulltextPlanNodes(response.getExtraResult(QueryTelemetry.class).getPlan())
+						.stream().map(FormulaPlan::description).toList()
+				);
+			});
+		}
+
+		/**
+		 * Ranking capture needs preparation evidence too, so its plan links words without a text-matching record.
+		 *
+		 * @param evita instance containing the owner matched by the single-word search
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Links sources and words when only text ranking is requested")
+		void shouldLinkSourcesAndWordsWhenOnlyTextRankingIsRequested(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = search(textMatches("onyx ", inAttribute("name")));
+				final Query query = query(
+					shape.getCollection(), shape.getFilterBy(), require(queryTelemetry(plan(), textRanking()))
+				);
+
+				final QueryTelemetry root = session.query(query, EntityReference.class)
+					.getExtraResult(QueryTelemetry.class);
+
+				assertNotNull(root);
+				assertNull(root.getTextMatching());
+				assertEquals(
+					List.of("FULLTEXT MATCH OF 1 TOKENS · sources 0 · token 1 = word 1: onyx EXACT name 1"),
+					findFulltextPlanNodes(root.getPlan()).stream().map(FormulaPlan::description).toList()
+				);
+			});
+		}
+
+		/**
+		 * Bindings published without preparation evidence still name their sources but cannot map tokens to words.
+		 *
+		 * @param evita instance containing the owner matched by the single-word search
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Omits word ids when the bindings carry no preparation evidence")
+		void shouldOmitWordIdsWhenBindingsCarryNoEvidence(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = search(textMatches("onyx ", inAttribute("name")));
+				final Query query = query(shape.getCollection(), shape.getFilterBy(), require(queryTelemetry(plan())));
+
+				final QueryTelemetry root = QueryPlanner.planQuery(context(
+					evita, CATALOG, session, query, TextMatchesOccurrenceDemand.of(OCCURRENCE_FORMULAS)
+				)).execute().getExtraResult(QueryTelemetry.class);
+
+				assertNotNull(root);
+				assertEquals(
+					List.of("FULLTEXT MATCH OF 1 TOKENS · sources 0 · token 1: onyx EXACT name 1"),
+					findFulltextPlanNodes(root.getPlan()).stream().map(FormulaPlan::description).toList()
+				);
+			});
+		}
+
+		/**
+		 * Composed terms and associated data use the same field labels as the text-matching record.
+		 *
+		 * @param evita instance containing an article with notes and a searchable category
+		 */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Names the composing reference and associated data")
+		void shouldLabelComposedAndAssociatedDataPlacesInPlan(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = articleSearch(textMatches("canopy parchment "));
+				final Query query = query(
+					shape.getCollection(), shape.getFilterBy(), require(queryTelemetry(plan(), textMatching()))
+				);
+				final EvitaResponse<?> response = session.query(query, EntityReference.class);
+				assertEquals(List.of(1), keys(response));
+				assertEquals(
+					List.of("FULLTEXT MATCH OF 2 TOKENS · sources 0 · token 1 = word 1: canopi EXACT name " +
+						"through category 1 · token 2 = word 2: parchment EXACT notes (associated data) 1"),
+					findFulltextPlanNodes(response.getExtraResult(QueryTelemetry.class).getPlan())
+						.stream().map(FormulaPlan::description).toList()
+				);
+			});
+		}
+
+		/**
+		 * A dropped word shifts the word id, and all parts of a split word share a token.
+		 *
+		 * @param evita instance whose title analyzer drops the middle query word
+		 */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Groups split terms and links them to the original word id")
+		void shouldGroupSplitTermsAndLinkToOriginalWordInPlan(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = articleSearch(textMatches("amber když abc123 ", inAttribute("title")));
+				final Query query = query(
+					shape.getCollection(), shape.getFilterBy(), require(queryTelemetry(plan(), textMatching()))
+				);
+				final EvitaResponse<?> response = session.query(query, EntityReference.class);
+				assertEquals(List.of(1), keys(response));
+				assertEquals(
+					List.of("FULLTEXT MATCH OF 2 TOKENS · sources 0 · token 1 = word 1: amber EXACT title 1" +
+						" · token 2 = word 3: abc123 EXACT title 1, abc EXACT title 1, 123 EXACT title 1"),
+					findFulltextPlanNodes(response.getExtraResult(QueryTelemetry.class).getPlan())
+						.stream().map(FormulaPlan::description).toList()
+				);
+			});
+		}
+
+		/**
+		 * A fragment lists ten inexact terms even when the record requests zero expanded terms.
+		 *
+		 * @param evita instance containing the fragment's exact matches and twelve completions
+		 */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Caps prefix completions and retains every exact expansion")
+		void shouldLimitInexactTermsAndListEveryExactTermInPlan(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = articleSearch(textMatches("zircon"));
+				final Query query = query(
+					shape.getCollection(), shape.getFilterBy(),
+					require(queryTelemetry(plan(), textMatching(expandedTerms(0))))
+				);
+				final EvitaResponse<?> response = session.query(query, EntityReference.class);
+				final String description =
+					findFulltextPlanNodes(response.getExtraResult(QueryTelemetry.class).getPlan())
+						.getFirst().description();
+				final int firstPrefix = description.indexOf("zircona PREFIX title 1");
+				assertTrue(firstPrefix > 0, description);
+				final String exact = description.substring(0, firstPrefix);
+				assertTrue(exact.contains("zircon EXACT title 1"), description);
+				assertTrue(exact.contains("zircon EXACT body 1"), description);
+				assertTrue(exact.contains("zircon EXACT notes (associated data) 1"), description);
+				assertEquals(
+					"zircona PREFIX title 1, zirconb PREFIX title 1, zirconc PREFIX title 1, zircond PREFIX title 1, " +
+						"zircone PREFIX title 1, zirconf PREFIX title 1, zircong PREFIX title 1, " +
+						"zirconh PREFIX title 1, zirconi PREFIX title 1, zirconj PREFIX title 1, +2 more",
+					description.substring(firstPrefix)
+				);
+			});
+		}
+
+		/**
+		 * Pins the root's plan and text-matching blocks as printed together in the telemetry profile.
+		 *
+		 * @param evita instance containing the owner matched by the printed plan
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Prints the executed plan before the text-matching record")
+		void shouldPrintExecutedFulltextPlanBeforeTextMatching(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = search(textMatches("onyx ", inAttribute("name")));
+				final Query query = query(
+					shape.getCollection(), shape.getFilterBy(),
+					require(queryTelemetry(plan(), textMatching()), debug(PREFER_INDEX_SCAN))
+				);
+				final QueryTelemetry root = session.query(query, EntityReference.class)
+					.getExtraResult(QueryTelemetry.class);
+				final String profile = root.toString();
+				final int planStart = profile.indexOf("   · plan:\n");
+				final int childStart = profile.indexOf("\n     PLANNING:", planStart);
+				assertTrue(planStart >= 0 && childStart > planStart, profile);
+				// the AND and LOCALE costs come from cost models the fulltext card does not own, so only their
+				// position in the line is pinned
+				final String printed = profile.substring(planStart, childStart)
+					.replaceAll("(#[01] [^\\n]*?· estimated )\\d+ · actual \\d+", "$1N · actual N");
+				assertEquals("""
+					\s\s\s· plan:
+					\s\s\s\s\s#0 AND · estimated N · actual N · result 1
+					\s\s\s\s\s  #1 LOCALE: 3 primary keys · estimated N · actual N · result 3
+					\s\s\s\s\s  #2 FULLTEXT MATCH OF 1 TOKENS · sources 0 · token 1 = word 1: onyx EXACT name 1\s\
+					· estimated 1 · actual 1 · result 1
+					\s\s\s· textMatching:
+					\s\s\s\s\stextMatches('onyx ') · source 0 · en · LIVE · PREPARED
+					\s\s\s\s\spath: filterBy › textMatches
+					\s\s\s\s\splaces: 1 place in 1 group
+					\s\s\s\s\sgroup 0 · analyzer text · 1 place
+					\s\s\s\s\s  name
+					\s\s\s\s\sword 1 "onyx"
+					\s\s\s\s\s  group 0: SEARCHED""", printed);
+			});
+		}
+
+		/**
+		 * Compares the optional plan against the executed formula tree of a query that omitted the plan part.
+		 *
+		 * @param evita instance containing the single-record posting shared by both queries
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Preserves keys, count and formula structure when collecting the plan")
+		void shouldPreserveResultsAndStructureWhenCollectingFulltextPlan(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = search(textMatches("onyx ", inAttribute("name")));
+				final Query without = query(
+					shape.getCollection(), shape.getFilterBy(), require(queryTelemetry(textMatching()))
+				);
+				final Query with = query(
+					shape.getCollection(), shape.getFilterBy(), require(queryTelemetry(plan(), textMatching()))
+				);
+				final QueryPlan baselinePlan = QueryPlanner.planQuery(context(evita, CATALOG, session, without, null));
+				final EvitaResponse<?> baseline = baselinePlan.execute();
+				final EvitaResponse<?> response = session.query(with, EntityReference.class);
+				assertEquals(keys(baseline), keys(response));
+				assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount());
+				assertEquals(explanation(baseline), explanation(response));
+				assertNull(baseline.getExtraResult(QueryTelemetry.class).getPlan());
+				final Formula baselineFilter = field(baselinePlan, "filter");
+				assertNotNull(baselineFilter);
+				assertSameFormulaPlan(FormulaPlanVisitor.toPlan(baselineFilter),
+					response.getExtraResult(QueryTelemetry.class).getPlan(), with);
+			});
+		}
+
+		/**
+		 * Candidate index plans render their terms before any execution bindings are published.
+		 *
+		 * @param evita instance containing the global and reduced indexes for the candidate plans
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Omits sources from alternative index cards")
+		void shouldOmitSourcesFromAlternativeFulltextPlanCards(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = search(
+					textMatches("amber ", inAttribute("name")), referenceHaving(LINKED, entityPrimaryKeyInSet(1)),
+					entityPrimaryKeyBetween(1, 2)
+				);
+				final Query query = query(shape.getCollection(), shape.getFilterBy(),
+					require(queryTelemetry(plan(), textMatching()), debug(VERIFY_ALTERNATIVE_INDEX_RESULTS)));
+				final QueryTelemetry root = session.query(query, EntityReference.class)
+					.getExtraResult(QueryTelemetry.class);
+				final List<QueryTelemetry> alternatives = root.getSteps().stream()
+					.filter(step -> step.getOperation() == QueryPhase.PLANNING)
+					.flatMap(step -> step.getSteps().stream())
+					.filter(step -> step.getOperation() == QueryPhase.PLANNING_FILTER)
+					.flatMap(step -> step.getSteps().stream())
+					.filter(step -> step.getOperation() == QueryPhase.PLANNING_FILTER_ALTERNATIVE)
+					.toList();
+				assertTrue(alternatives.size() >= 2, root::toString);
+				for (final QueryTelemetry alternative : alternatives) {
+					final List<FormulaPlan> fulltextNodes = findFulltextPlanNodes(alternative.getPlan());
+					assertFalse(fulltextNodes.isEmpty(), alternative::toString);
+					for (final FormulaPlan node : fulltextNodes) {
+						assertTrue(node.description().contains("· token 1: amber EXACT name "), node::description);
+						assertFalse(node.description().contains("sources"), node::description);
+						assertNull(node.resultCount());
+					}
+				}
+				final List<FormulaPlan> executedNodes = findFulltextPlanNodes(root.getPlan());
+				assertFalse(executedNodes.isEmpty(), root::toString);
+				assertTrue(executedNodes.getFirst().description().contains("· sources 0 ·"),
+					executedNodes.getFirst()::description);
+			});
+		}
+	}
+
+	/**
+	 * Finds every fully described fulltext node in a rendered formula tree.
+	 *
+	 * @param plan root of the plan under test, which must be present
+	 * @return the fulltext nodes in traversal order
+	 */
+	@Nonnull
+	private static List<FormulaPlan> findFulltextPlanNodes(@Nullable FormulaPlan plan) {
+		assertNotNull(plan);
+		final List<FormulaPlan> nodes = new ArrayList<>();
+		collectFulltextPlanNodes(plan, nodes);
+		return nodes;
+	}
+
+	/**
+	 * Collects fulltext descriptions in traversal order, leaving shared back-references out of the list.
+	 *
+	 * @param plan current node from the plan under test
+	 * @param nodes fulltext nodes encountered so far
+	 */
+	private static void collectFulltextPlanNodes(@Nonnull FormulaPlan plan, @Nonnull List<FormulaPlan> nodes) {
+		final String description = plan.description();
+		if (description != null && description.startsWith("FULLTEXT MATCH OF ")) {
+			nodes.add(plan);
+		}
+		for (final FormulaPlan child : plan.children()) {
+			collectFulltextPlanNodes(child, nodes);
+		}
+	}
+
 	/** Projects the fields covered by the original publication assertions. */
 	@Nonnull
 	private static List<TextSearch> frameSearches(@Nonnull TextMatchingExplanation explanation) {
@@ -1170,13 +1520,31 @@ class TextMatchingTelemetryFunctionalTest {
 		assertFalse(explanation(response).searches().isEmpty(), query::toString);
 	}
 
-	/** Compares the reported formula identity by structure and observed result counts. */
+	/**
+	 * Compares formula structure, term descriptions and observed result counts across requests for different telemetry.
+	 * The fulltext source and word links depend on which outputs the request collects.
+	 *
+	 * @param expected node from the baseline plan, which must be present
+	 * @param actual corresponding node from the plan under test, which must be present
+	 * @param query query being executed, for identifying a mismatch
+	 */
 	private static void assertSameFormulaPlan(
 		@Nullable FormulaPlan expected, @Nullable FormulaPlan actual, @Nonnull Query query
 	) {
 		assertNotNull(expected);
 		assertNotNull(actual);
-		assertEquals(expected.description(), actual.description());
+		final String description = expected.description();
+		if (description != null && description.startsWith("FULLTEXT MATCH OF ")) {
+			assertNotNull(actual.description());
+			assertEquals(
+				description.replaceAll(" · sources [0-9]+(?:, [0-9]+)*| = word [0-9]+", ""),
+				actual.description().replaceAll(" · sources [0-9]+(?:, [0-9]+)*| = word [0-9]+", "")
+			);
+		} else {
+			assertEquals(description, actual.description());
+		}
+		assertEquals(expected.id(), actual.id());
+		assertEquals(expected.refTo(), actual.refTo());
 		assertEquals(expected.hash(), actual.hash(), () -> query + " | " + expected.description());
 		assertEquals(expected.resultCount(), actual.resultCount());
 		assertEquals(expected.children().size(), actual.children().size());

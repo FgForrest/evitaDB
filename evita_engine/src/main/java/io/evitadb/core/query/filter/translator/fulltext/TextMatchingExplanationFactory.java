@@ -51,27 +51,6 @@ public final class TextMatchingExplanationFactory {
 	}
 
 	/**
-	 * Describes preparations using only the published bindings and the query that supplied their positions.
-	 * When a scope has several preparations, the first prepared pair supplies the detail. For an empty scope,
-	 * the first pair supplies the detail.
-	 *
-	 * @param occurrences occurrences and bindings of the executed plan
-	 * @param filterBy normalized main filter that supplied the occurrence positions; null only when the query has no
-	 *                 filter, and then there must be no occurrences
-	 * @param locale locale of the main query, copied unchanged onto every search; null when the query has none
-	 * @return text matching record with one search per occurrence and bound owner scope, and a single search without
-	 *         a scope for an occurrence whose index selection was empty or that was never translated
-	 */
-	@Nonnull
-	public static TextMatchingExplanation create(
-		@Nonnull TextMatchesOccurrences occurrences,
-		@Nullable FilterBy filterBy,
-		@Nullable Locale locale
-	) {
-		return create(TextMatchesIdRegistry.of(occurrences), filterBy, locale);
-	}
-
-	/**
 	 * Describes the executed plan's searches with the shared place and preparation lookup.
 	 *
 	 * @param ids registry built from the executed plan's occurrences

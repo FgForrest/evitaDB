@@ -121,7 +121,7 @@ class TextMatchingExplanationFactoryTest {
 		final TextMatchesOccurrences occurrences = new TextMatchesOccurrences(
 			TextMatchesOccurrence.enumerate(FILTER), Map.of(0, List.of(bindings)), false, Map.of()
 		);
-		return TextMatchingExplanationFactory.create(occurrences, FILTER, Locale.ENGLISH);
+		return TextMatchingExplanationFactory.create(TextMatchesIdRegistry.of(occurrences), FILTER, Locale.ENGLISH);
 	}
 
 	/** Builds the expected search of the shared occurrence in a scope. */

@@ -26,6 +26,10 @@ package io.evitadb.core.query.algebra.utils.visitor;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.FormulaVisitor;
+import io.evitadb.core.query.algebra.fulltext.FulltextFormula;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesIdRegistry;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesIdRegistry.FormulaBinding;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bitmap.Bitmap;
 
@@ -57,8 +61,13 @@ import java.util.List;
  *    {@link FormulaPlan#refTo()} and stops. A consumer draws the link; nobody has to regex it back out, and the
  *    shared subtree is described exactly once.
  *
- * Instances are single use - call {@link #toPlan(Formula)} rather than reusing a visitor, since the identity map is
- * what makes the ids meaningful and it is scoped to one rendering.
+ * A {@link FulltextFormula} node is described by its plan card ({@link FulltextFormula#describeForPlan}) instead of
+ * `toString()`. The card names the bound text searches only when {@link #toPlan(Formula, TextMatchesIdRegistry)}
+ * receives a registry that binds the formula, and word ids only when that binding carries filled preparation
+ * evidence. Planning alternatives are rendered without a registry, so their cards carry neither.
+ *
+ * Instances are single use and only the `toPlan` overloads create them, since the identity map is what makes the
+ * ids meaningful and it is scoped to one rendering.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
@@ -79,6 +88,17 @@ public class FormulaPlanVisitor implements FormulaVisitor {
 	 * The finished root, assigned when the one node that was emitted with an empty stack completes.
 	 */
 	@Nullable private FormulaPlan result;
+	/** The executed plan's published text ids, absent while rendering an alternative. */
+	@Nullable private final TextMatchesIdRegistry textMatchesIds;
+
+	/**
+	 * Creates a visitor with the executed plan's optional lookup for source and word ids.
+	 *
+	 * @param textMatchesIds registry of the published occurrences for this execution, null when unavailable
+	 */
+	private FormulaPlanVisitor(@Nullable TextMatchesIdRegistry textMatchesIds) {
+		this.textMatchesIds = textMatchesIds;
+	}
 
 	/**
 	 * Renders the passed formula tree into its structured plan, computing nothing.
@@ -88,7 +108,19 @@ public class FormulaPlanVisitor implements FormulaVisitor {
 	 */
 	@Nonnull
 	public static FormulaPlan toPlan(@Nonnull Formula formula) {
-		final FormulaPlanVisitor visitor = new FormulaPlanVisitor();
+		return toPlan(formula, null);
+	}
+
+	/**
+	 * Renders the tree and links fulltext nodes to any published occurrences, computing nothing.
+	 *
+	 * @param formula root of the formula tree to describe
+	 * @param textMatchesIds registry of the published occurrences for this execution, null when unavailable
+	 * @return the plan, whose root corresponds to `formula`
+	 */
+	@Nonnull
+	public static FormulaPlan toPlan(@Nonnull Formula formula, @Nullable TextMatchesIdRegistry textMatchesIds) {
+		final FormulaPlanVisitor visitor = new FormulaPlanVisitor(textMatchesIds);
 		formula.accept(visitor);
 		final FormulaPlan result = visitor.result;
 		if (result == null) {
@@ -135,13 +167,36 @@ public class FormulaPlanVisitor implements FormulaVisitor {
 		emit(
 			new FormulaPlan(
 				id, null, formula.getHash(),
-				formula.toString(),
+				describePlanNode(formula),
 				formula.getEstimatedCost(),
 				formula.getMemoizedCost(),
 				memoizedResult == null ? null : memoizedResult.size(),
 				children
 			)
 		);
+	}
+
+	/**
+	 * Renders a formula's description, including the retained terms and known occurrence ids for fulltext.
+	 *
+	 * @param formula node being described for the first time in this visitor
+	 * @return the description for the structured plan
+	 */
+	@Nonnull
+	private String describePlanNode(@Nonnull Formula formula) {
+		if (formula instanceof FulltextFormula fulltext) {
+			final FormulaBinding binding =
+				this.textMatchesIds == null ? null : this.textMatchesIds.findBinding(fulltext);
+			if (binding == null) {
+				return fulltext.describeForPlan(List.of(), null);
+			}
+			final FulltextPreparationEvidence evidence = binding.evidence();
+			return fulltext.describeForPlan(
+				binding.sources(),
+				evidence == null || !evidence.isFilled() ? null : token -> this.textMatchesIds.wordId(binding, token)
+			);
+		}
+		return formula.toString();
 	}
 
 	/**

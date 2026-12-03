@@ -994,7 +994,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 						occurrences.occurrences(), Map.of(0, List.of(binding)), false, Map.of()
 					);
 					final TextMatchingExplanation record = TextMatchingExplanationFactory.create(
-						incomplete, context.getFilterBy(), Locale.ENGLISH
+						TextMatchesIdRegistry.of(incomplete), context.getFilterBy(), Locale.ENGLISH
 					);
 					final TextSearch search = record.searches().getFirst();
 					assertEquals(MATCHES_NOTHING, search.outcome());
@@ -1033,7 +1033,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 					occurrences.occurrences(), Map.of(0, List.of(empty, mixed)), false, Map.of()
 				);
 				final List<TextSearch> searches = TextMatchingExplanationFactory.create(
-					pairs, context.getFilterBy(), Locale.ENGLISH
+					TextMatchesIdRegistry.of(pairs), context.getFilterBy(), Locale.ENGLISH
 				).searches();
 				assertEquals(PREPARED, searches.getFirst().outcome());
 				assertEquals(prepared.preparations().getFirst().words(), searches.getFirst().preparation().words());
