@@ -1338,3 +1338,34 @@ enum GrpcStoragePartGroup {
 enum GrpcReferenceSearchMode {
   REFERENCE_SEARCH_COMPOSITION = 0;
 }
+
+// Kind of entity data indexed by a searchable field.
+enum GrpcFulltextFieldKind {
+  // An attribute of the entity, including a global attribute.
+  FULLTEXT_FIELD_KIND_ATTRIBUTE = 0;
+  // An associated data item of the entity.
+  FULLTEXT_FIELD_KIND_ASSOCIATED_DATA = 1;
+  // An attribute of one named reference. The field indexes the values across all of the entity's references
+  // with that name.
+  FULLTEXT_FIELD_KIND_REFERENCE_ATTRIBUTE = 2;
+}
+
+// Best matching class of a dictionary term across a word's expansion legs, in preference order.
+enum GrpcFulltextTermExactness {
+  // The dictionary term matched an analyzed variant or an exact surface form.
+  FULLTEXT_TERM_EXACTNESS_EXACT = 0;
+  // The dictionary term starts with the unfinished fragment or one of its analyzed variants.
+  FULLTEXT_TERM_EXACTNESS_PREFIX = 1;
+  // The dictionary term is reached through a finite or open-ended typo walk.
+  FULLTEXT_TERM_EXACTNESS_FUZZY = 2;
+}
+
+// How query analysis produced an expansion input.
+enum GrpcFulltextVariantOrigin {
+  // An ordinary word form that did not pass through stemming.
+  FULLTEXT_VARIANT_ORIGIN_WORD = 0;
+  // An ordinary output of the stemmer, including protected words and unchanged stems.
+  FULLTEXT_VARIANT_ORIGIN_STEM = 1;
+  // A synonym emission with no ordinary emission of the same term in that lane.
+  FULLTEXT_VARIANT_ORIGIN_SYNONYM = 2;
+}

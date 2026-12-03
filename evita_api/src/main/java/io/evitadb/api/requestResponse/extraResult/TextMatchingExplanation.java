@@ -474,8 +474,8 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 		/** The index never saw the field or has retired it. */
 		UNKNOWN_FIELD,
 		/**
-		 * The field failed the current-field check. It requires `!isFieldRetired(fieldId)`,
-		 * `field.indexFingerprint() == fingerprint` and `Double.compare(field.lengthPivot(), lengthPivot) == 0`.
+		 * The index knows the field, but it no longer matches the current index-chain fingerprint or field-length
+		 * pivot.
 		 */
 		OUTDATED
 	}
