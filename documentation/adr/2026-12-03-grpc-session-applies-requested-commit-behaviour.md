@@ -1,7 +1,7 @@
 ---
 title: A gRPC session applies the commit behaviour it requests; a warming-up session echoes the default
-date: 2026-12-02
-updated: 2026-12-02 21:55
+date: 2026-12-03
+updated: 2026-12-03 10:57
 status: accepted
 kind: fix
 issues: [2132, 2153]
