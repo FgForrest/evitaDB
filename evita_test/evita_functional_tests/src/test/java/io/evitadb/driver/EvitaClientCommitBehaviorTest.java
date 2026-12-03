@@ -33,8 +33,11 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.SessionTraits;
 import io.evitadb.api.SessionTraits.SessionFlags;
 import io.evitadb.api.TransactionContract.CommitBehavior;
+import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.configuration.ThreadPoolOptions;
 import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.core.Evita;
+import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.core.session.SessionRegistry;
 import io.evitadb.core.session.SuspendOperation;
 import io.evitadb.driver.config.ClientTimeoutOptions;
@@ -63,6 +66,7 @@ import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
 import io.evitadb.utils.CertificateUtils;
+import io.evitadb.utils.FileUtils;
 import io.evitadb.utils.StringUtils;
 import io.evitadb.utils.UUIDUtil;
 import io.grpc.CallOptions;
@@ -90,6 +94,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -107,6 +112,7 @@ import static io.evitadb.test.TestTags.DRIVER;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.SESSION;
 import static io.evitadb.test.TestTags.TRANSACTION;
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -287,6 +293,115 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 				},
 				GrpcTransactionPhase.WAL_PERSISTED, GrpcTransactionPhase.CHANGES_VISIBLE
 			);
+		}
+
+		/**
+		 * Verifies that the catalog's warm-up slot is free when the server publishes the client's WAL milestone.
+		 * A dedicated server has one transaction worker so the test can hold the flush through listener registration.
+		 *
+		 * @throws Exception if server shutdown or commit progress fails or times out
+		 */
+		@Test
+		@DisplayName("should release the warm-up session slot before publishing WAL persistence")
+		void shouldReleaseWarmUpSlotBeforeWalMilestone() throws Exception {
+			final String fixtureName = "warmUpWalMilestone";
+			final TestPaths paths = createTestPaths(fixtureName);
+			try (
+				final Evita evita = new Evita(
+					newTestEvitaConfigurationBuilder(paths)
+						.server(
+							ServerOptions.builder()
+								.transactionThreadPool(
+									ThreadPoolOptions.transactionThreadPoolBuilder()
+										.minThreadCount(1)
+										.maxThreadCount(1)
+										.build()
+								)
+								.build()
+						)
+						.build()
+				)
+			) {
+				final EvitaServer server = new EvitaServer(
+					evita, EvitaParameterResolver.createApiOptions(
+						fixtureName, evita, getPortManager(), GrpcProvider.CODE, SystemProvider.CODE
+					)
+				);
+				try {
+					server.run();
+					try (final EvitaClient client = new EvitaClient(clientConfiguration(server))) {
+						client.defineCatalog(TEST_CATALOG);
+						assertWarmUpSlotReleasedBeforeWal(evita, client);
+					}
+				} finally {
+					final CompletableFuture<Void> stopped = server.stop();
+					getPortManager().releasePortsOnCompletion(fixtureName, stopped);
+					stopped.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+				}
+			} finally {
+				FileUtils.deleteDirectory(Path.of(paths.storage() + "-certificates"));
+				FileUtils.deleteDirectory(Path.of(paths.storage() + "-client"));
+				cleanupTestPaths(paths);
+			}
+		}
+
+		/**
+		 * Samples admission during WAL completion, with the flush queued until gRPC has attached all listeners.
+		 *
+		 * @param evita embedded engine serving the catalog
+		 * @param client client connected to the server
+		 * @throws Exception if a test gate or milestone fails or times out
+		 */
+		private void assertWarmUpSlotReleasedBeforeWal(@Nonnull Evita evita, @Nonnull EvitaClient client)
+			throws Exception {
+			try (
+				final EvitaClientSession session = client.createSession(
+					new SessionTraits(TEST_CATALOG, CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, SessionFlags.READ_WRITE)
+				)
+			) {
+				assertEquals(CatalogState.WARMING_UP, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				session.upsertEntity(session.createNewEntity(Entities.PRODUCT, 1));
+				final EvitaInternalSessionContract serverSession = assertInstanceOf(
+					EvitaInternalSessionContract.class, evita.getSessionById(session.getId()).orElseThrow()
+				);
+				final SessionRegistry registry = evita.getCatalogSessionRegistry(TEST_CATALOG).orElseThrow();
+				assertEquals(1, registry.countActiveSessions().activeSessions());
+
+				final CommitProgress serverProgress = serverSession.getCommitProgress();
+				final CompletableFuture<Integer> activeAtWal = serverProgress.onWalAppended()
+					.thenApply(ignored -> registry.countActiveSessions().activeSessions())
+					.toCompletableFuture();
+				final CompletableFuture<CommitVersions> visibility = serverProgress.onChangesVisible()
+					.toCompletableFuture();
+				assertEquals(0, visibility.getNumberOfDependents());
+
+				final CountDownLatch workerHeld = new CountDownLatch(1);
+				final CountDownLatch releaseFlush = new CountDownLatch(1);
+				final Future<?> flushGate = evita.getTransactionExecutor().submit(() -> {
+					workerHeld.countDown();
+					assertTrue(
+						releaseFlush.await(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS), "the flush gate was not released"
+					);
+					return null;
+				});
+				final CommitProgress clientProgress;
+				try {
+					assertTrue(workerHeld.await(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS));
+					clientProgress = session.closeNowWithProgress();
+					// The service registers visibility last. While the worker is held, no dependent can be drained.
+					await().atMost(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+						.until(() -> visibility.getNumberOfDependents() > 0);
+				} finally {
+					releaseFlush.countDown();
+				}
+				flushGate.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+				clientProgress.onWalAppended().toCompletableFuture().get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+				clientProgress.onChangesVisible().toCompletableFuture().get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+				assertEquals(
+					0, activeAtWal.get(AWAIT_TIMEOUT_SECONDS, TimeUnit.SECONDS),
+					"the warm-up session slot was still held when the server published the client's WAL milestone"
+				);
+			}
 		}
 
 		/**
@@ -486,16 +601,16 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 		}
 
 		/**
-		 * Verifies that a session of a warming-up catalog gets the server default instead of the requested behaviour.
-		 * Such a catalog completes every commit phase at once, so the request changes nothing on the server, while
-		 * echoing it would make a client that adopts the echo wait after go-live for a phase the go-live never reports.
+		 * Verifies that a session of a warming-up catalog applies the requested behaviour but echoes the server default.
+		 * Released clients adopt the echo, and their go-live completes only the visibility milestone, so any other
+		 * echo would leave such a client waiting after go-live.
 		 *
 		 * @param evitaServer running gRPC server
 		 */
 		@Test
 		@UseDataSet(DATA_SET_COMMIT_BEHAVIOR)
-		@DisplayName("should apply changes visible when the requested catalog is warming up")
-		void shouldApplyChangesVisibleWhenCatalogIsWarmingUp(@Nonnull EvitaServer evitaServer) {
+		@DisplayName("should apply the requested behaviour but echo changes visible when the catalog is warming up")
+		void shouldApplyRequestedBehaviorButEchoChangesVisibleWhenCatalogIsWarmingUp(@Nonnull EvitaServer evitaServer) {
 			final String catalogName = "warmingUpCommitBehavior";
 			final Evita evita = evitaServer.getEvita();
 			evita.defineCatalog(catalogName);
@@ -514,8 +629,8 @@ class EvitaClientCommitBehaviorTest implements TestConstants, EvitaTestSupport {
 						"the session response of a warming-up catalog echoes a commit behaviour other than the default"
 					),
 					() -> assertEquals(
-						CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, observation.heldByServerSession(),
-						"the server session of a warming-up catalog holds a commit behaviour other than the default"
+						CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, observation.heldByServerSession(),
+						"the server session of a warming-up catalog does not hold the requested commit behaviour"
 					)
 				);
 			} finally {

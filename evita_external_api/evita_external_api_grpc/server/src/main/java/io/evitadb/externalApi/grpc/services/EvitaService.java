@@ -189,9 +189,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 	/**
 	 * Creates a read-only session with the requested traits.
 	 *
-	 * An explicit commit behaviour in the request - the zero value `WAIT_FOR_CONFLICT_RESOLUTION` included - is applied
-	 * and echoed; an absent one, or any for a warming-up catalog, gets the server default `WAIT_FOR_CHANGES_VISIBLE`,
-	 * and an unknown one is refused with `INVALID_ARGUMENT`.
+	 * An explicit commit behaviour in the request - the zero value `WAIT_FOR_CONFLICT_RESOLUTION` included - is
+	 * applied, an absent one gets the server default `WAIT_FOR_CHANGES_VISIBLE`, and an unknown one is refused with
+	 * `INVALID_ARGUMENT`. The response echoes the applied behaviour, except for a session of a warming-up catalog,
+	 * which is always answered with the default.
 	 *
 	 * @param request the catalog and session options
 	 * @param responseObserver observer receiving the created session or a gRPC error
@@ -207,9 +208,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 	/**
 	 * Creates a read-write session with the requested traits.
 	 *
-	 * An explicit commit behaviour in the request - the zero value `WAIT_FOR_CONFLICT_RESOLUTION` included - is applied
-	 * and echoed; an absent one, or any for a warming-up catalog, gets the server default `WAIT_FOR_CHANGES_VISIBLE`,
-	 * and an unknown one is refused with `INVALID_ARGUMENT`.
+	 * An explicit commit behaviour in the request - the zero value `WAIT_FOR_CONFLICT_RESOLUTION` included - is
+	 * applied, an absent one gets the server default `WAIT_FOR_CHANGES_VISIBLE`, and an unknown one is refused with
+	 * `INVALID_ARGUMENT`. The response echoes the applied behaviour, except for a session of a warming-up catalog,
+	 * which is always answered with the default.
 	 *
 	 * @param request the catalog and session options
 	 * @param responseObserver observer receiving the created session or a gRPC error
@@ -563,10 +565,10 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 	}
 
 	/**
-	 * Creates a session and returns its effective traits. The requested commit behaviour is applied unless it is
-	 * absent or the catalog is {@link CatalogState#WARMING_UP warming up} - then the server default
-	 * {@link CommitBehavior#WAIT_FOR_CHANGES_VISIBLE} is used and echoed. An unknown commit behaviour is reported to
-	 * the observer as an invalid argument in every catalog state.
+	 * Creates a session and returns its traits. The requested commit behaviour is applied, an absent one gets the
+	 * server default {@link CommitBehavior#WAIT_FOR_CHANGES_VISIBLE}. The response echoes the applied behaviour,
+	 * except for a session of a {@link CatalogState#WARMING_UP warming-up} catalog, which is always answered with the
+	 * default. An unknown commit behaviour is reported to the observer as an invalid argument in every catalog state.
 	 *
 	 * @param responseObserver observer receiving the created session or a gRPC error
 	 * @param request the catalog and session options
@@ -585,24 +587,24 @@ public class EvitaService extends EvitaServiceGrpc.EvitaServiceImplBase {
 						"Unrecognized remote commit behavior: " + request.getCommitBehaviorValue()
 					);
 				}
-				final String catalogName = request.getCatalogName();
-				// a warming-up catalog completes every commit phase of a session close at once, so the requested
-				// behaviour changes nothing there, while echoing it would make a client that adopts the echo wait
-				// after go-live for a phase its go-live never reports; a catalog that goes live between this read
-				// and the session creation just gets the default
-				final boolean requestedBehaviorApplies = request.hasCommitBehavior() &&
-					this.evita.getCatalogState(catalogName).orElse(null) != CatalogState.WARMING_UP;
 				final CommitBehavior commitBehavior =
-					requestedBehaviorApplies ? toCommitBehavior(requestedBehavior) : null;
+					request.hasCommitBehavior() ? toCommitBehavior(requestedBehavior) : null;
 				final SessionFlags[] flags = getSessionFlags(sessionType, request.getDryRun());
 				final EvitaSessionContract session = this.evita.createSession(
-					new SessionTraits(catalogName, commitBehavior, flags)
+					new SessionTraits(request.getCatalogName(), commitBehavior, flags)
 				);
+				final CatalogState catalogState = session.getCatalogState();
+				// The applied behaviour decides when the session releases the catalog's single warm-up slot, so a
+				// client is never told its milestone before the slot is free. Released clients adopt the echo, and
+				// their go-live completes only the visibility milestone - a warming-up session therefore echoes the
+				// default, or such a client would wait forever after go-live.
+				final CommitBehavior echoedBehavior = catalogState == CatalogState.WARMING_UP ?
+					CommitBehavior.WAIT_FOR_CHANGES_VISIBLE : session.getCommitBehavior();
 				responseObserver.onNext(GrpcEvitaSessionResponse.newBuilder()
 					.setCatalogId(session.getCatalogId().toString())
 					.setSessionId(session.getId().toString())
-					.setCatalogState(toGrpcCatalogState(session.getCatalogState()))
-					.setCommitBehaviour(toGrpcCommitBehavior(session.getCommitBehavior()))
+					.setCatalogState(toGrpcCatalogState(catalogState))
+					.setCommitBehaviour(toGrpcCommitBehavior(echoedBehavior))
 					.setSessionType(sessionType)
 					.build());
 				responseObserver.onCompleted();
