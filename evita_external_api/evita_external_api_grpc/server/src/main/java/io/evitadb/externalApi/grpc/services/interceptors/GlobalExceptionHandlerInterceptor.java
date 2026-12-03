@@ -26,11 +26,14 @@ package io.evitadb.externalApi.grpc.services.interceptors;
 import com.google.protobuf.Any;
 import com.google.rpc.ErrorInfo;
 import com.linecorp.armeria.common.stream.ClosedStreamException;
+import com.linecorp.armeria.server.RequestTimeoutException;
+import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.exception.EvitaInternalError;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.grpc.exception.ClosedGrpcStreamException;
 import io.evitadb.externalApi.grpc.exception.StalledGrpcStreamException;
 import io.evitadb.externalApi.grpc.requestResponse.ErrorInfoConverter;
+import io.evitadb.externalApi.http.CancellationSupport;
 import io.evitadb.utils.ExceptionUtils;
 import io.grpc.ForwardingServerCallListener;
 import io.grpc.Metadata;
@@ -45,13 +48,17 @@ import io.grpc.stub.StreamObserver;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 
 /**
  * Centralized interceptor that handles all kinds of possible exceptions that could be emitted by evitaDB for input
  * requests in a generic way. Client-initiated cancellations (e.g., HTTP/2 RST_STREAM CANCEL) are logged at
- * DEBUG level and not treated as server errors.
+ * DEBUG level and not treated as server errors. An interrupted worker whose request Armeria cancelled is classified
+ * by the cancellation cause: a request timeout is logged at WARN, any other cause as a client cancellation, and the
+ * worker proposes CANCELLED for both. Armeria closes a cancelled call itself, with the status its own exception mapping
+ * gives the cancellation cause, and usually does so first; the worker's proposal reaches the client only otherwise.
  *
  * <a href="https://techdozo.dev/getting-error-handling-right-in-grpc/#-grpc-error-interceptor">Source of inspiration</a>
  *
@@ -65,15 +72,42 @@ public class GlobalExceptionHandlerInterceptor implements ServerInterceptor {
 	 * would be thrown directly in the service implementation and handled by the interceptor.
 	 *
 	 * Every path that terminates a call with an exception goes through here or through the interceptor itself, so
-	 * that the client always receives the same status code, error code and {@link ErrorInfo} detail for the same
-	 * exception - regardless of whether it was raised synchronously by the service method or delivered later to an
-	 * asynchronous stream (a change capture subscription, for example).
+	 * that the same exception is mapped to the same status code, error code and {@link ErrorInfo} detail - regardless
+	 * of whether it was raised synchronously by the service method or delivered later to an asynchronous stream (a
+	 * change capture subscription, for example). The client receives that status unless the call is already closed,
+	 * which Armeria does itself when it cancels the request.
+	 *
+	 * No request context is consulted, so an interrupt is never attributed to a request cancellation; a worker of
+	 * a cancellable request uses {@link #sendErrorToClient(ServiceRequestContext, Throwable, StreamObserver)}, which
+	 * maps the same interrupt differently once its request was cancelled.
 	 *
 	 * @param exception exception that occurred
 	 * @param responseObserver response observer to send the error to
 	 */
 	public static void sendErrorToClient(@Nonnull Throwable exception, @Nonnull StreamObserver<?> responseObserver) {
-		final com.google.rpc.Status errorStatus = createErrorStatus(exception);
+		sendErrorToClient(null, exception, responseObserver);
+	}
+
+	/**
+	 * Sends a worker's failure to the client using the Armeria context captured when the work was submitted, because
+	 * the worker thread does not carry it.
+	 *
+	 * With the context, an interrupt (an `InterruptedException` anywhere in the cause chain) of a request Armeria
+	 * cancelled is classified by the cancellation cause: a request timeout is answered with CANCELLED and logged at
+	 * WARN, any other cause with CANCELLED at DEBUG. An interrupt of a live request is classified like any other
+	 * failure. The status sent here reaches the client only while the call is still open: Armeria usually closes a
+	 * cancelled call itself before the interrupted worker gets here - with the status its own exception mapping gives
+	 * the cancellation cause, CANCELLED for a timeout or a closed stream - and then drops this close, so only the log
+	 * entry remains.
+	 *
+	 * @param ctx the request context, or null when there is none - then no interrupt is attributed to a cancellation
+	 * @param exception the worker failure
+	 * @param responseObserver observer receiving the error status
+	 */
+	public static void sendErrorToClient(
+		@Nullable ServiceRequestContext ctx, @Nonnull Throwable exception, @Nonnull StreamObserver<?> responseObserver
+	) {
+		final com.google.rpc.Status errorStatus = createErrorStatus(ctx, exception);
 		final StatusRuntimeException statusRuntimeException = StatusProto.toStatusRuntimeException(errorStatus);
 		final Metadata newHeaders = statusRuntimeException.getTrailers();
 		final Status newStatus = Status.fromThrowable(statusRuntimeException).withCause(exception);
@@ -81,17 +115,34 @@ public class GlobalExceptionHandlerInterceptor implements ServerInterceptor {
 	}
 
 	/**
-	 * Method creates unified error status for the client side.
+	 * Method creates unified error status for the client side. With a context, an interrupt of a request Armeria
+	 * cancelled is classified by the cancellation cause rather than as an internal error, see
+	 * {@link #sendErrorToClient(ServiceRequestContext, Throwable, StreamObserver)}.
+	 *
+	 * @param ctx the request context, if available
 	 * @param exception exception that occurred
 	 * @return unified error status
 	 */
 	@Nonnull
-	private static com.google.rpc.Status createErrorStatus(@Nonnull Throwable exception) {
+	private static com.google.rpc.Status createErrorStatus(
+		@Nullable ServiceRequestContext ctx, @Nonnull Throwable exception
+	) {
+		if (exception instanceof CompletionException completionException) {
+			return createErrorStatus(ctx, completionException.getCause());
+		}
+
+		final Throwable cancellationCause = CancellationSupport.getCancellationCauseForInterrupt(ctx, exception);
 		final com.google.rpc.Status rpcStatus;
 
-		if (exception instanceof CompletionException completionException) {
-			return createErrorStatus(completionException.getCause());
-		} else if (isClientCancellation(exception)) {
+		if (cancellationCause instanceof RequestTimeoutException) {
+			// Armeria closes a timed-out call itself with CANCELLED (its default gRPC exception mapping), usually
+			// before the interrupted worker gets here; the worker proposes the same status so both closes agree
+			log.warn("gRPC request timed out: {}", exception.getMessage());
+
+			rpcStatus = com.google.rpc.Status.newBuilder()
+				.setCode(Code.CANCELLED.value())
+				.build();
+		} else if (cancellationCause != null || isClientCancellation(exception)) {
 			log.debug("Client cancelled gRPC call: {}", exception.getMessage());
 
 			rpcStatus = com.google.rpc.Status.newBuilder()
@@ -220,7 +271,7 @@ public class GlobalExceptionHandlerInterceptor implements ServerInterceptor {
 		 */
 		private void handleException(@Nonnull RuntimeException exception, @Nonnull ServerCall<T, R> serverCall) {
 			if (!serverCall.isCancelled()) {
-				final com.google.rpc.Status rpcStatus = createErrorStatus(exception);
+				final com.google.rpc.Status rpcStatus = createErrorStatus(null, exception);
 
 				final StatusRuntimeException statusRuntimeException = StatusProto.toStatusRuntimeException(rpcStatus);
 				final Metadata newHeaders = statusRuntimeException.getTrailers();
