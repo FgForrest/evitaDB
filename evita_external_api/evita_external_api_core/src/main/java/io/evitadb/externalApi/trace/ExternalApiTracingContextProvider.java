@@ -36,45 +36,50 @@ import java.util.ServiceLoader.Provider;
  * Uses a class token to select the correct implementation for the caller's protocol type, enabling
  * compile-time type safety instead of runtime `instanceof` dispatch.
  *
+ * The discovered implementations serve as prototypes: each lookup returns the matching prototype's
+ * {@link ExternalApiTracingContext#withHeaders(HeaderOptions)} result - a new context for every header-aware
+ * implementation - so callers look a context up once per configuration and keep it. A lookup that matches no
+ * implementation returns the shared no-op {@link DefaultExternalApiTracingContext#INSTANCE}.
+ *
  * @author Tomáš Pozler, FG Forrest a.s. (c) 2024
  */
 public class ExternalApiTracingContextProvider {
 
 	/**
-	 * All discovered implementations, loaded once and cached.
+	 * All discovered implementation prototypes, loaded once and cached.
 	 */
 	@SuppressWarnings("rawtypes")
-	private static final List<ExternalApiTracingContext> IMPLEMENTATIONS;
+	private static final List<ExternalApiTracingContext> PROTOTYPES;
 
 	static {
-		IMPLEMENTATIONS = ServiceLoader.load(ExternalApiTracingContext.class)
+		PROTOTYPES = ServiceLoader.load(ExternalApiTracingContext.class)
 			.stream()
 			.map(Provider::get)
 			.toList();
 	}
 
 	/**
-	 * Returns a type-safe {@link ExternalApiTracingContext} for the given context class.
-	 * Selects the matching implementation by comparing the requested class token against
-	 * each implementation's {@link ExternalApiTracingContext#contextType()}.
+	 * Returns a type-safe {@link ExternalApiTracingContext} configured for the given context class and headers.
+	 * Selects the prototype whose {@link ExternalApiTracingContext#contextType()} matches the requested class
+	 * and obtains a configured context from it.
 	 * Falls back to {@link DefaultExternalApiTracingContext} when no match is found.
 	 *
 	 * @param contextType the class of the context object (e.g. `HttpRequest.class`, `Metadata.class`)
 	 * @param headerOptions header options to configure on the returned context
 	 * @param <C> the context type
-	 * @return a properly typed tracing context
+	 * @return a tracing context for the requested class and headers
+	 * @throws IllegalArgumentException if a configured header name is invalid for the selected protocol
 	 */
 	@Nonnull
 	public static <C> ExternalApiTracingContext<C> getContext(
 		@Nonnull Class<C> contextType,
 		@Nonnull HeaderOptions headerOptions
 	) {
-		for (ExternalApiTracingContext<?> implementation : IMPLEMENTATIONS) {
-			if (contextType.equals(implementation.contextType())) {
-				implementation.configureHeaders(headerOptions);
+		for (ExternalApiTracingContext<?> prototype : PROTOTYPES) {
+			if (contextType.equals(prototype.contextType())) {
 				@SuppressWarnings("unchecked")
-				final ExternalApiTracingContext<C> typed = (ExternalApiTracingContext<C>) implementation;
-				return typed;
+				final ExternalApiTracingContext<C> typed = (ExternalApiTracingContext<C>) prototype;
+				return typed.withHeaders(headerOptions);
 			}
 		}
 		// no matching implementation found — return the NOOP default

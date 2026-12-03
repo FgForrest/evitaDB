@@ -26,6 +26,8 @@ package io.evitadb.api.configuration;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.mutation.conflict.GranularConflictPolicy;
+import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.utils.Assert;
 import lombok.ToString;
 
 import javax.annotation.Nonnull;
@@ -35,6 +37,8 @@ import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Optional;
+
+import static io.evitadb.api.configuration.EvitaConfiguration.MIN_RING_BUFFER_CAPACITY;
 
 /**
  * Configuration options related to transaction.
@@ -81,7 +85,7 @@ import java.util.Optional;
  *                                              written after the last checkpoint is replayed from the WAL on restart.
  *                                              The interval therefore trades WAL retention and restart replay time
  *                                              for write throughput.
- * @param conflictRingBufferSize                Size of the array inside transaction conflict keys ring buffer.
+ * @param conflictRingBufferSize                Capacity of the transaction conflict keys ring buffer, at least 2.
  *                                              The larger the size, the more conflict keys the ring buffer can keep
  *                                              in volatile memory. Amount of necessary conflict keys is dependent on
  *                                              granularity of conflict keys, the number of concurrent transactions,
@@ -202,6 +206,21 @@ public record TransactionOptions(
 		);
 	}
 
+	/**
+	 * Creates transaction options and validates the conflict ring buffer capacity.
+	 *
+	 * @param transactionWorkDirectory directory for temporary transaction files or `null` for the default
+	 * @param transactionMemoryBufferLimitSizeBytes maximum size of the off-heap transaction buffer in bytes
+	 * @param transactionMemoryRegionCount number of regions in the off-heap transaction buffer
+	 * @param walFileSizeBytes maximum size of a WAL file in bytes before rotation
+	 * @param walFileCountKept number of WAL files to keep
+	 * @param waitForTransactionAcceptanceInMillis transaction acceptance timeout in milliseconds
+	 * @param flushFrequencyInMillis interval between transactional data flushes in milliseconds
+	 * @param checkpointIntervalInMillis interval between durable checkpoints in milliseconds
+	 * @param conflictRingBufferSize capacity of the conflict ring buffer, at least 2
+	 * @param conflictPolicy conflict resolution settings or `null` for the default
+	 * @throws EvitaInvalidUsageException if the conflict ring buffer capacity is below the minimum
+	 */
 	public TransactionOptions(
 		@Nullable Path transactionWorkDirectory,
 		long transactionMemoryBufferLimitSizeBytes,
@@ -214,6 +233,11 @@ public record TransactionOptions(
 		int conflictRingBufferSize,
 		@Nullable ConflictResolution conflictPolicy
 	) {
+		Assert.isTrue(
+			conflictRingBufferSize >= MIN_RING_BUFFER_CAPACITY,
+			() -> "conflictRingBufferSize must be at least " + MIN_RING_BUFFER_CAPACITY +
+				", got " + conflictRingBufferSize + "."
+		);
 		this.transactionWorkDirectory = Optional.ofNullable(transactionWorkDirectory).orElse(DEFAULT_TX_DIRECTORY);
 		this.transactionMemoryBufferLimitSizeBytes = transactionMemoryBufferLimitSizeBytes;
 		this.transactionMemoryRegionCount = transactionMemoryRegionCount;
@@ -329,6 +353,12 @@ public record TransactionOptions(
 			return this;
 		}
 
+		/**
+		 * Sets the capacity of the conflict ring buffer.
+		 *
+		 * @param conflictRingBufferSize maximum number of conflict keys to retain, at least 2
+		 * @return this builder
+		 */
 		@Nonnull
 		public TransactionOptions.Builder conflictRingBufferSize(int conflictRingBufferSize) {
 			this.conflictRingBufferSize = conflictRingBufferSize;

@@ -1,7 +1,7 @@
 ---
 title: Make every warm-up entity write atomic through a thread-local savepoint whose participants journal their own absolute inverses, unconditionally
 date: 2026-08-26
-updated: 2026-10-26 16:22
+updated: 2026-12-01 09:02
 status: accepted
 kind: feature
 issues: [1432]
@@ -17,6 +17,7 @@ relates:
   - 2026-10-20-single-owner-partitions-as-registry-rows
   - 2026-10-20-structure-guards-yield-to-javadoc-and-runtime-failures
   - 2026-10-26-bulk-built-int-keyed-trees-at-load
+  - 2026-12-01-compound-elements-checked-on-finished-schema
 ---
 
 # Per-entity mutation atomicity in WARM_UP — a savepoint the structures journal into
