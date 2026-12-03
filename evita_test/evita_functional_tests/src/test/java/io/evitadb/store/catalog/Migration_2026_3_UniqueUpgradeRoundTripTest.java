@@ -368,6 +368,7 @@ class Migration_2026_3_UniqueUpgradeRoundTripTest implements EvitaTestSupport {
 				try {
 					Migration_2026_3.upgradeFromStorageProtocolVersion_6_to_9(
 						catalogParts.getCatalogHeader(catalogVersion),
+						6,
 						catalogParts,
 						collectionHeader -> {
 							if (ending == Ending.OPEN_FAILED && opened.size() == 1) {
