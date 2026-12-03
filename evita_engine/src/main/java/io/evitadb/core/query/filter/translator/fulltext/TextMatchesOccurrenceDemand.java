@@ -36,8 +36,10 @@ import java.util.Set;
  * With no output requested, occurrence collection performs no per-request allocation, enumeration, binding or
  * retention of query-specific occurrence data. A constant number of null checks, field loads and the existing
  * constructor delegation are allowed. The two shared marker stores are constant-time.
- * A {@link QueryPlanningContext} created without an explicit demand resolves it to {@link #NONE}.
- * Each {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either construction path.
+ * A {@link QueryPlanningContext} created without an explicit demand resolves it to {@link #NONE} unless text-match
+ * classification is switched on and subscribed, see {@link QueryPlanningContext#getTextMatchesOccurrenceDemand()}.
+ * With {@link #NONE}, each {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either
+ * construction path.
  */
 public final class TextMatchesOccurrenceDemand {
 

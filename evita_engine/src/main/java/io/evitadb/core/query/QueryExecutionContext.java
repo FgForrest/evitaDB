@@ -58,6 +58,7 @@ import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.extraResult.CacheableEvitaResponseExtraResultComputer;
 import io.evitadb.core.query.extraResult.EvitaResponseExtraResultComputer;
 import io.evitadb.core.query.fetch.ReferencedEntityFetcher;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesEvaluation;
 import io.evitadb.core.query.response.ServerEntityDecorator;
 import io.evitadb.dataType.array.CompositeIntArray;
 import io.evitadb.function.TriFunction;
@@ -160,6 +161,36 @@ public class QueryExecutionContext implements Closeable {
 	 */
 	private int ioFetchCountAtScopeOpen;
 	private int ioFetchedBytesAtScopeOpen;
+	/** Text-source memberships of the executed plan, computed on first use by an execution consumer. */
+	@Nullable private TextMatchesEvaluation textMatchesEvaluation;
+	/** Failure from the first evaluation attempt, retained so later readers do not repeat it. */
+	@Nullable private RuntimeException textMatchesEvaluationFailure;
+
+	/**
+	 * Returns the same text-source evaluation to every consumer of this execution. A failed first attempt is not
+	 * repeated: its exception is retained and rethrown unchanged on every later call. Like the rest of this
+	 * context's per-execution state, the memo is not synchronized.
+	 * @param plan the plan being executed, whose filter has already been computed
+	 * @return memoized evaluation against the plan's complete filter result
+	 * @throws RuntimeException the failure of the first evaluation attempt, on that and every later call
+	 */
+	@Nonnull
+	public TextMatchesEvaluation getTextMatchesEvaluation(@Nonnull QueryPlan plan) {
+		if (this.textMatchesEvaluationFailure != null) {
+			throw this.textMatchesEvaluationFailure;
+		}
+		if (this.textMatchesEvaluation == null) {
+			try {
+				this.textMatchesEvaluation = TextMatchesEvaluation.evaluate(
+					plan.getTextMatchesOccurrences(), plan.getFilter().compute(), this
+				);
+			} catch (RuntimeException ex) {
+				this.textMatchesEvaluationFailure = ex;
+				throw ex;
+			}
+		}
+		return this.textMatchesEvaluation;
+	}
 
 	/**
 	 * Returns true if the context is inside {@link QueryPlanner#verifyConsistentResultsInAllPlans(QueryPlanningContext, List, List, QueryPlanBuilder)}  method.

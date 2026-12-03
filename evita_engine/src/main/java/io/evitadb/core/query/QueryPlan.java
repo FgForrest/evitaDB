@@ -42,10 +42,12 @@ import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
 import io.evitadb.core.metric.event.query.FinishedEvent;
+import io.evitadb.core.metric.event.query.TextMatchClassifiedEvent;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.prefetch.PrefetchOrder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaPlanVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.response.TransactionalDataRelatedStructure;
 import io.evitadb.core.query.sort.NoSorter;
@@ -389,6 +391,10 @@ public class QueryPlan {
 
 				executionContext.finalizeTelemetry();
 
+				// runs before the finished event's finish-and-commit pair so that the pair stays one uninterrupted
+				// unit; the finished event's duration therefore includes the classification
+				commitTextMatchClassifiedEvent(executionContext);
+
 				ofNullable(this.queryContext.getQueryFinishedEvent())
 					.ifPresent(
 						it -> it.finish(
@@ -406,6 +412,32 @@ public class QueryPlan {
 			} finally {
 				executionContext.popStep();
 			}
+		}
+	}
+
+	/**
+	 * Publishes the classification of the logical query when the subscriber is still active. Nothing is published
+	 * for a dry run, nor unless planning created the event and resolved the demand to
+	 * {@link Output#OCCURRENCE_FORMULAS}. A runtime failure of the evaluation is logged as a warning and leaves the
+	 * event uncommitted, so it changes neither the query result nor the finished event.
+	 * @param executionContext execution that produced the complete result
+	 */
+	private void commitTextMatchClassifiedEvent(@Nonnull QueryExecutionContext executionContext) {
+		final TextMatchClassifiedEvent event = this.queryContext.getTextMatchClassifiedEvent();
+		if (event == null || executionContext.isDryRun() ||
+			!this.queryContext.getTextMatchesOccurrenceDemand().contains(Output.OCCURRENCE_FORMULAS)) {
+			return;
+		}
+		try {
+			if (event.shouldCommit()) {
+				event.classify(executionContext.getTextMatchesEvaluation(this).textMatch());
+				event.commit();
+			}
+		} catch (RuntimeException ex) {
+			log.warn(
+				"Failed to classify text matches for entity type {}.",
+				this.queryContext.getEvitaRequest().getEntityType(), ex
+			);
 		}
 	}
 

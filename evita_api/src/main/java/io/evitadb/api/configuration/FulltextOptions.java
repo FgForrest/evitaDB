@@ -41,6 +41,7 @@ import javax.annotation.concurrent.Immutable;
  * @param prefixLeg whether an unfinished final word can complete to longer words
  * @param minFragmentLength shortest fragment allowed unfinished-word expansion
  * @param openEndedStartLength shortest fragment allowed completion with typos
+ * @param textMatchMetric whether finished queries are classified by text match when subscribed
  */
 @Immutable
 public record FulltextOptions(
@@ -51,7 +52,8 @@ public record FulltextOptions(
 	boolean digitsExact,
 	boolean prefixLeg,
 	int minFragmentLength,
-	int openEndedStartLength
+	int openEndedStartLength,
+	boolean textMatchMetric
 ) {
 	/** Built-in value for `minLengthOneTypo`. */
 	public static final int DEFAULT_MIN_LENGTH_ONE_TYPO = 4;
@@ -69,6 +71,8 @@ public record FulltextOptions(
 	public static final int DEFAULT_MIN_FRAGMENT_LENGTH = 4;
 	/** Built-in value for `openEndedStartLength`. */
 	public static final int DEFAULT_OPEN_ENDED_START_LENGTH = 4;
+	/** Built-in value for `textMatchMetric`. */
+	public static final boolean DEFAULT_TEXT_MATCH_METRIC = false;
 
 	/**
 	 * Validates user input; invalid values name their configuration key.
@@ -81,6 +85,7 @@ public record FulltextOptions(
 	 * @param prefixLeg whether an unfinished final word can complete to longer words
 	 * @param minFragmentLength shortest fragment allowed unfinished-word expansion
 	 * @param openEndedStartLength shortest fragment allowed completion with typos
+	 * @param textMatchMetric whether finished queries are classified by text match when subscribed
 	 */
 	public FulltextOptions {
 		Assert.isTrue(minLengthOneTypo >= 1, "fulltext.minLengthOneTypo must be at least 1.");
@@ -101,7 +106,8 @@ public record FulltextOptions(
 			DEFAULT_DIGITS_EXACT,
 			DEFAULT_PREFIX_LEG,
 			DEFAULT_MIN_FRAGMENT_LENGTH,
-			DEFAULT_OPEN_ENDED_START_LENGTH
+			DEFAULT_OPEN_ENDED_START_LENGTH,
+			DEFAULT_TEXT_MATCH_METRIC
 		);
 	}
 
@@ -133,6 +139,8 @@ public record FulltextOptions(
 		private int minFragmentLength;
 		/** Shortest fragment permitted completion with typos. */
 		private int openEndedStartLength;
+		/** Whether to record the text-match class of finished queries. */
+		private boolean textMatchMetric;
 
 		/**
 		 * Copies all supplied options.
@@ -147,6 +155,7 @@ public record FulltextOptions(
 			this.prefixLeg = options.prefixLeg();
 			this.minFragmentLength = options.minFragmentLength();
 			this.openEndedStartLength = options.openEndedStartLength();
+			this.textMatchMetric = options.textMatchMetric();
 		}
 
 		/**
@@ -238,6 +247,17 @@ public record FulltextOptions(
 		}
 
 		/**
+		 * Enables or disables text-match classification for finished queries.
+		 * @param textMatchMetric whether to record the classification when a consumer subscribes
+		 * @return this builder
+		 */
+		@Nonnull
+		public Builder textMatchMetric(boolean textMatchMetric) {
+			this.textMatchMetric = textMatchMetric;
+			return this;
+		}
+
+		/**
 		 * Builds and validates the options.
 		 * @return validated fulltext options
 		 */
@@ -251,7 +271,8 @@ public record FulltextOptions(
 				this.digitsExact,
 				this.prefixLeg,
 				this.minFragmentLength,
-				this.openEndedStartLength
+				this.openEndedStartLength,
+				this.textMatchMetric
 			);
 		}
 	}

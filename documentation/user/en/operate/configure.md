@@ -1157,7 +1157,8 @@ is resolved.
 
 ## Fulltext configuration
 
-These options control how `textMatches` queries tolerate typos and complete the unfinished final word. They apply
+These options control how `textMatches` queries tolerate typos and complete the unfinished final word,
+and whether to record query text-match classifications. They apply
 across all catalogs. An earlier word, or a final word followed by a separator such as a space, is treated as finished.
 
 Each item is set on its own: in the `fulltext` section of the server YAML, or through `FulltextOptions` on
@@ -1183,6 +1184,7 @@ fulltext:
   prefixLeg: true
   minFragmentLength: 4
   openEndedStartLength: 4
+  textMatchMetric: false
 ```
 
 <dl>
@@ -1233,6 +1235,11 @@ fulltext:
         <p>The shortest unfinished final fragment that may complete to a longer word with typos. It must also meet
         `minFragmentLength`, and `prefixLeg` must be enabled. Below this threshold, completion still works without
         typos and ordinary whole-word typo matching remains available.</p>
+    </dd>
+    <dt>textMatchMetric</dt>
+    <dd>
+        <p>**Default:** `false`. Set to `true` to record a classification for each completed query when the metric
+        exporter or a JFR recording subscribes. See [the text-match metric](observe.md#query-text-match-metric).</p>
     </dd>
 </dl>
 

@@ -322,6 +322,20 @@ Two further notes on exported query labels:
 - Values are read from a comma/equals-delimited bag, so avoid commas (`,`) or equals signs (`=`) inside the values of
   exported labels; keep them bounded and simple, as their cardinality safety requires anyway.
 
+### Query text-match metric
+
+Set [`fulltext.textMatchMetric`](configure.md#fulltext-configuration) to `true` to enable this counter. The switch
+defaults to `false`. The `io_evitadb_query_text_match_classified_total` counter uses the `catalogName`, `entityType` and
+`textMatch` dimensions. It adds up to four series per entity type in each catalog. If you restrict `allowedEvents`,
+include `io.evitadb.core.metric.event.query.TextMatchClassifiedEvent` to export the counter.
+
+| `textMatch` | Meaning |
+| --- | --- |
+| `none` | The query has no positive text source. |
+| `noMatch` | With positive sources, the result is empty or all sources were evaluated and none matched. |
+| `matched` | At least one result entity matches a positive text source on the queried entity. |
+| `unknown` | A nonempty result has no evaluated match and some source is unevaluated, such as reference text. |
+
 ### JFR events
 
 The [JFR events](https://docs.oracle.com/javacomponents/jmc-5-4/jfr-runtime-guide/about.htm#JFRUH170) can also be
@@ -334,6 +348,9 @@ how many times each event was called during the monitored time. These internal e
 share a class with Prometheus metrics, carry auxiliary information (catalog name, query parameters, etc.) which can help
 in solving more complex problems and finding performance bottlenecks. Among other things, of course, possible stack
 traces are stored in conjunction with this data.
+
+Subscribe to `io.evitadb.query.TextMatchClassified` to record query classifications in JFR. The
+[text-match metric switch](#query-text-match-metric) also applies to JFR recordings.
 
 In evitaDB, this concept has been integrated into the aforementioned Observability API (URL: */observability/*), on which
 these endpoints exist for JFR control:

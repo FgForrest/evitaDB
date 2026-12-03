@@ -158,8 +158,9 @@ public class QueryPlanner {
 	 * retention of query-specific occurrence data. A constant number of null checks, field loads and the existing
 	 * constructor delegation are allowed. The two shared marker stores are constant-time.
 	 * A {@link QueryPlanningContext} created without an explicit demand resolves it to
-	 * {@link TextMatchesOccurrenceDemand#NONE}.
-	 * Each {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either construction path.
+	 * {@link TextMatchesOccurrenceDemand#NONE} unless text-match classification is switched on and subscribed, see
+	 * {@link QueryPlanningContext#getTextMatchesOccurrenceDemand()}. With {@link TextMatchesOccurrenceDemand#NONE},
+	 * each {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either construction path.
 	 *
 	 * @param context planning context of the query, also the collector of the planning telemetry
 	 * @return plan ready to be executed, possibly an empty one when the filter cannot match anything

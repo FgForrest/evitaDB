@@ -68,9 +68,10 @@ public record FulltextTypoParameters(
 	 * `minLengthOneTypo`, `nonFuzzyPrefix` is negative, or an input-mode length is below one
 	 */
 	public FulltextTypoParameters {
-		// Keep validation in the API options, including for callers constructing a runtime policy directly.
+		// Keep validation in the API options, including for callers constructing a runtime policy directly. The
+		// trailing text-match switch is not a typo parameter and has no constraint, so any value serves here.
 		new FulltextOptions(minLengthOneTypo, minLengthTwoTypos, nonFuzzyPrefix, transpositions, digitsExact,
-			prefixLeg, minFragmentLength, openEndedStartLength);
+			prefixLeg, minFragmentLength, openEndedStartLength, false);
 	}
 
 	/**

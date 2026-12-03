@@ -82,6 +82,7 @@ import io.evitadb.core.cache.CacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.metric.event.query.FinishedEvent;
+import io.evitadb.core.metric.event.query.TextMatchClassifiedEvent;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.extraResult.CacheableEvitaResponseExtraResultComputer;
 import io.evitadb.core.query.extraResult.EvitaResponseExtraResultComputer;
@@ -89,6 +90,7 @@ import io.evitadb.core.query.extraResult.translator.reference.producer.Filtering
 import io.evitadb.core.query.filter.SplitTargetPartitions;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.filter.translator.reference.HavingTranslatorHelper;
 import io.evitadb.core.query.policy.BitmapFavouringNoCachePolicy;
@@ -438,6 +440,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 
 	/** Occurrence data to collect; null only on a root given no explicit demand, until the demand is first read. */
 	@Nullable private TextMatchesOccurrenceDemand textMatchesOccurrenceDemand;
+	/** Classification event retained only when a subscriber activates occurrence collection for this query. */
+	@Nullable private TextMatchClassifiedEvent textMatchClassifiedEvent;
 	/** Lazily shared enumeration for the candidates of an opted-in root query. */
 	@Nullable private List<TextMatchesOccurrence> textMatchesOccurrenceEnumeration;
 
@@ -473,7 +477,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
-	 * Creates a top-level context with an explicit occurrence demand or deferred request resolution.
+	 * Creates a top-level context with an explicit occurrence demand, or with the demand resolved on its first read.
 	 *
 	 * @param <S> key type of the available indexes
 	 * @param <T> type of the available indexes
@@ -486,7 +490,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param indexes          indexes available for the query, keyed by their {@link IndexKey}
 	 * @param indexesByPk      the very same indexes keyed by their primary key
 	 * @param cacheSupervisor  supervisor deciding which formulas get their results memoized in the shared cache
-	 * @param demand           occurrence data to collect, null to resolve it lazily from the request
+	 * @param demand           occurrence data to collect, null to resolve it on first read from the engine switch and
+	 *                         the text-match classification subscription
 	 */
 	public <S extends IndexKey, T extends Index<S>> QueryPlanningContext(
 		@Nonnull Catalog catalog,
@@ -1808,8 +1813,10 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	/**
 	 * Returns the occurrence demand for this planning context.
 	 *
-	 * @return the demand passed to the constructor, or the one resolved from the request when none was passed;
-	 *         nested and internal contexts always carry {@link TextMatchesOccurrenceDemand#NONE}
+	 * @return the demand passed to the constructor; without one, a root collects occurrence formulas only when the
+	 *         engine switch is on and a recording subscribes to text-match classification at the first read, and
+	 *         carries {@link TextMatchesOccurrenceDemand#NONE} otherwise; nested and internal contexts always carry
+	 *         {@link TextMatchesOccurrenceDemand#NONE}
 	 */
 	@Nonnull
 	public TextMatchesOccurrenceDemand getTextMatchesOccurrenceDemand() {
@@ -1836,14 +1843,32 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
-	 * Decides which occurrence outputs a root collects when its constructor received no explicit demand. No query
-	 * constraint requests occurrence data, so the request never asks for any output.
+	 * Resolves the occurrence demand for a context with no explicit demand. Occurrence formulas are collected only
+	 * for a root query, the one that owns the {@link FinishedEvent}, while the engine switch
+	 * {@link Catalog#isTextMatchMetricEnabled()} is on and a recording subscribes to {@link TextMatchClassifiedEvent}
+	 * at planning time. Only then does it also create the classification event that execution publishes.
 	 *
-	 * @return always {@link TextMatchesOccurrenceDemand#NONE}
+	 * @return formula demand if the query can be classified, or the shared {@link TextMatchesOccurrenceDemand#NONE}
 	 */
 	@Nonnull
 	private TextMatchesOccurrenceDemand resolveTextMatchesOccurrenceDemand() {
-		return TextMatchesOccurrenceDemand.NONE;
+		if (this.queryFinishedEvent == null || !this.catalog.isTextMatchMetricEnabled() ||
+			!TextMatchClassifiedEvent.isRecordingEnabled()) {
+			return TextMatchesOccurrenceDemand.NONE;
+		}
+		this.textMatchClassifiedEvent = new TextMatchClassifiedEvent(
+			this.queryFinishedEvent.getCatalogName(), this.queryFinishedEvent.getEntityType()
+		);
+		return TextMatchesOccurrenceDemand.of(Output.OCCURRENCE_FORMULAS);
+	}
+
+	/**
+	 * Returns the event created when resolving classification demand for this root.
+	 * @return classification event, or null when classification was inactive during planning
+	 */
+	@Nullable
+	TextMatchClassifiedEvent getTextMatchClassifiedEvent() {
+		return this.textMatchClassifiedEvent;
 	}
 
 	/**
