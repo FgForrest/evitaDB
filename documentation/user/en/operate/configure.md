@@ -981,8 +981,9 @@ This section contains configuration options for the storage layer of the databas
     <dt>conflictRingBufferSize</dt>
     <dd>
         <p>**Default:** `65536`</p>
-        <p>The capacity of each catalog's in-memory ring buffer, measured in versioned conflict keys. The size must
-            be positive. When the buffer fills, new keys displace the oldest ones. If the buffer no longer covers
+        <p>The capacity of each catalog's in-memory ring buffer, measured in versioned conflict keys.
+            It must be at least 2 because eviction needs a separate slot for the new oldest entry.
+            When the buffer fills, new keys displace the oldest ones. If the buffer no longer covers
             the committing session's snapshot, the engine reconstructs the missing conflict keys from the write-ahead
             log. See [conflict resolution](../deep-dive/transactions.md#1-conflict-resolution).</p>
     </dd>

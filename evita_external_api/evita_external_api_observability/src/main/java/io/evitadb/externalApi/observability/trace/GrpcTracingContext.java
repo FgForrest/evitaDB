@@ -56,30 +56,41 @@ public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
 	private static final String CLIENT_ID_HEADER = "clientId";
 
 	/**
-	 * Keys of the headers the client context is read from. Initialized with no header names - a context nobody has
-	 * configured reads none - and replaced wholesale once {@link #configureHeaders(HeaderOptions)} runs.
+	 * Keys of the headers the client IP address, URI and labels are read from - {@link ClientHeaderKeys#NONE} for a
+	 * context created without header options, such as the {@link java.util.ServiceLoader} prototype.
 	 *
-	 * Declared `volatile` because the thread that builds the server writes it while gRPC request threads read it;
-	 * without the happens-before edge an early request could observe the empty initial value and publish no client
-	 * URI or labels at all.
+	 * Never replaced: {@link #withHeaders(HeaderOptions)} creates a new context instead, so request threads read the
+	 * keys without any synchronization.
 	 */
-	private volatile ClientHeaderKeys headerKeys = ClientHeaderKeys.NONE;
+	private final ClientHeaderKeys headerKeys;
 
 	private final TracingContext tracingContext;
 
 	/**
-	 * No-arg constructor required by {@link java.util.ServiceLoader}.
-	 * Loads the {@link TracingContext} via {@link TracingContextProvider}.
+	 * Creates the prototype for {@link java.util.ServiceLoader} using the registered tracing context.
 	 */
 	public GrpcTracingContext() {
-		this.tracingContext = TracingContextProvider.getContext();
+		this(TracingContextProvider.getContext());
 	}
 
 	/**
-	 * Constructor accepting an explicit {@link TracingContext} — useful for testing.
+	 * Creates a context with empty header keys and the supplied tracing context.
+	 *
+	 * @param tracingContext the underlying tracing context
 	 */
 	GrpcTracingContext(@Nonnull TracingContext tracingContext) {
+		this(tracingContext, ClientHeaderKeys.NONE);
+	}
+
+	/**
+	 * Creates a context with the supplied tracing context and resolved metadata keys.
+	 *
+	 * @param tracingContext the underlying tracing context
+	 * @param headerKeys     the metadata keys to read
+	 */
+	private GrpcTracingContext(@Nonnull TracingContext tracingContext, @Nonnull ClientHeaderKeys headerKeys) {
 		this.tracingContext = tracingContext;
+		this.headerKeys = headerKeys;
 	}
 
 	@Nonnull
@@ -89,18 +100,21 @@ public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
 	}
 
 	/**
-	 * {@inheritDoc}
+	 * Creates a gRPC tracing context that reads the client IP address, URI and labels from the configured headers,
+	 * resolving their names into gRPC metadata keys here, once, rather than on every call.
 	 *
-	 * The configured names are resolved into gRPC metadata keys here, once, rather than on every call. Resolving a
-	 * key validates the name, and the names come from free-form operator configuration - so a name gRPC cannot
-	 * represent has to fail while the server is being built, naming the offending header, instead of failing every
-	 * request that arrives afterwards.
+	 * Resolving a key validates the name, and the names come from free-form operator configuration - so a name gRPC
+	 * cannot represent has to fail while the server is being built, naming the offending header, instead of failing
+	 * every request that arrives afterwards.
 	 *
+	 * @param headerOptions the configured header names to resolve
+	 * @return a new configured gRPC tracing context; this context is left unchanged
 	 * @throws IllegalArgumentException when a configured header name is not a valid gRPC metadata key
 	 */
+	@Nonnull
 	@Override
-	public void configureHeaders(@Nonnull HeaderOptions headerOptions) {
-		this.headerKeys = ClientHeaderKeys.from(headerOptions);
+	public GrpcTracingContext withHeaders(@Nonnull HeaderOptions headerOptions) {
+		return new GrpcTracingContext(this.tracingContext, ClientHeaderKeys.from(headerOptions));
 	}
 
 	@Override
@@ -178,15 +192,12 @@ public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
 	) {
 
 		/**
-		 * The keys of a context that has not been configured yet - no client header is read at all.
+		 * Keys of a context created without header options: no client IP address, URI or label is read from a call.
 		 */
 		static final ClientHeaderKeys NONE = new ClientHeaderKeys(List.of(), List.of(), List.of());
 
 		/**
 		 * Resolves every header name the operator configured into a gRPC metadata key.
-		 *
-		 * Nothing is assigned until all three groups resolve, so a configuration carrying an unusable name leaves
-		 * the context exactly as it was rather than half-applied.
 		 *
 		 * @param headerOptions the configured header names
 		 * @return the resolved keys
@@ -238,11 +249,10 @@ public class GrpcTracingContext implements ExternalApiTracingContext<Metadata> {
 	 */
 	@Nonnull
 	private ClientMetadata extractClientMetadata(@Nonnull Metadata metadata) {
-		final ClientHeaderKeys keys = this.headerKeys;
 		return new ClientMetadata(
-			firstHeaderValue(metadata, keys.forwardedFor()),
-			firstHeaderValue(metadata, keys.forwardedUri()),
-			extractLabels(metadata, keys.label())
+			firstHeaderValue(metadata, this.headerKeys.forwardedFor()),
+			firstHeaderValue(metadata, this.headerKeys.forwardedUri()),
+			extractLabels(metadata, this.headerKeys.label())
 		);
 	}
 

@@ -28,6 +28,7 @@ import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.util.SafeCloseable;
 import com.linecorp.armeria.server.ServiceRequestContext;
+import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.utils.ExternalApiTracingContext;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -60,6 +61,24 @@ class DefaultExternalApiTracingContextTest {
 	@DisplayName("returns Object.class as context type")
 	void shouldReturnObjectClassAsContextType() {
 		assertSame(Object.class, DefaultExternalApiTracingContext.INSTANCE.contextType());
+	}
+
+	@Test
+	@DisplayName("returns itself for any header configuration")
+	void shouldReturnItselfFromWithHeaders() {
+		assertSame(
+			DefaultExternalApiTracingContext.INSTANCE,
+			DefaultExternalApiTracingContext.INSTANCE.withHeaders(new HeaderOptions())
+		);
+	}
+
+	@Test
+	@DisplayName("is what the provider returns for a context type no implementation handles")
+	void shouldFallBackToDefaultContextForUnmatchedContextType() {
+		assertSame(
+			DefaultExternalApiTracingContext.INSTANCE,
+			ExternalApiTracingContextProvider.getContext(String.class, new HeaderOptions())
+		);
 	}
 
 	@Test

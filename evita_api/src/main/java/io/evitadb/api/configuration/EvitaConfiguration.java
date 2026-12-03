@@ -64,6 +64,10 @@ public record EvitaConfiguration(
 	@Nonnull FulltextOptions fulltext
 ) {
 	public static final String DEFAULT_SERVER_NAME = "evitaDB";
+	/**
+	 * Minimum capacity of the in-memory ring buffers used for transaction conflicts and change data capture.
+	 */
+	public static final int MIN_RING_BUFFER_CAPACITY = 2;
 
 	/**
 	 * Builder for the evitaDB options. Recommended to use to avoid binary compatibility problems in the future.

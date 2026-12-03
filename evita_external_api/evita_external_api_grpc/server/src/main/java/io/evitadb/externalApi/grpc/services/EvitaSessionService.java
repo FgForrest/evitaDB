@@ -109,6 +109,8 @@ import io.evitadb.utils.UUIDUtil;
 import io.evitadb.utils.VersionUtils.SemVer;
 import io.grpc.Context;
 import io.grpc.Metadata;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
 import lombok.RequiredArgsConstructor;
@@ -554,6 +556,21 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 				.append("\n");
 		}
 		return sb.toString();
+	}
+
+	/**
+	 * Builds the answer to a close request of a session the server terminated while suspending its catalog - the
+	 * catalog's session registry still records it among the sessions its last suspension closed forcefully. No commit
+	 * result exists for such a session, and an empty success would read as commit versions (0, 0) that no commit
+	 * produced, so the client has to see a failure.
+	 *
+	 * @return the error to send to the close response observer
+	 */
+	@Nonnull
+	private static StatusRuntimeException forcefullyClosedSessionError() {
+		return Status.UNAUTHENTICATED
+			.withDescription("The server closed this session before a commit result was available.")
+			.asRuntimeException();
 	}
 
 	/**
@@ -1024,6 +1041,9 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	/**
 	 * Method used to close currently used session by calling {@link EvitaSessionContract#close()}.
 	 *
+	 * A session the server terminated while suspending its catalog has no commit result, so its close is answered
+	 * with gRPC `UNAUTHENTICATED`.
+	 *
 	 * @param request          the close request; carries the commit behaviour and the client's rollback signal
 	 *                         (when `rollback` is set the transaction is discarded instead of committed)
 	 * @param responseObserver observer on which errors might be thrown and result returned
@@ -1069,14 +1089,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 							this.evita.wasSessionForcefullyClosedForCatalog(
 								request.getCatalogName(), UUIDUtil.uuid(sessionId))
 					) {
-						// sessions has been closed from the server side, due to system action and therefore
-						// the session was not found - this is ok, we don't report an error
-						responseObserver.onNext(
-							// we cannot provide more information in the response, session was closed forcefully
-							// but if we wouldn't return this response, the client would receive an error
-							// because of completion without response
-							GrpcCloseResponse.newBuilder().build());
-						responseObserver.onCompleted();
+						responseObserver.onError(forcefullyClosedSessionError());
 					} else {
 						// no session to close, we couldn't return the catalog version, return error
 						responseObserver.onError(
@@ -1094,6 +1107,9 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	/**
 	 * Method used to close currently used session by calling {@link EvitaSessionContract#close()} and return a stream
 	 * that is updated with progress of the commit.
+	 *
+	 * A session the server terminated while suspending its catalog has no commit result, so its close is answered
+	 * with gRPC `UNAUTHENTICATED`.
 	 *
 	 * @param request          the close request; carries the client's rollback signal (when `rollback` is set the
 	 *                         transaction is discarded instead of committed)
@@ -1145,15 +1161,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						.get(Metadata.Key.of(SESSION_ID_HEADER, Metadata.ASCII_STRING_MARSHALLER));
 					if (sessionId != null && this.evita.wasSessionForcefullyClosedForCatalog(
 						request.getCatalogName(), UUIDUtil.uuid(sessionId))) {
-						// sessions has been closed from the server side, due to system action and therefore
-						// the session was not found - this is ok, we don't report an error
-						responseObserver.onNext(
-							// we cannot provide more information in the response, session was closed forcefully
-							// but if we wouldn't return this response, the client would receive an error
-							// because of completion without response
-							GrpcCloseWithProgressResponse.newBuilder().build()
-						);
-						responseObserver.onCompleted();
+						responseObserver.onError(forcefullyClosedSessionError());
 					} else {
 						// no session to close, we couldn't return the catalog version, return error
 						responseObserver.onError(

@@ -315,7 +315,7 @@ public class EntitySchemaObjectBuilder {
 			.to(this.objectBuilderTransformer)
 			.name(AttributeSchemasDescriptor.THIS.name(entitySchema, referenceSchema));
 
-		entitySchema.getAttributes().values().forEach(attributeSchema ->
+		referenceSchema.getAttributes().values().forEach(attributeSchema ->
 			attributeSchemasObjectBuilder.property(buildAttributeSchemaProperty(attributeSchema)));
 
 		return this.buildingContext.registerType(attributeSchemasObjectBuilder.build());
@@ -337,7 +337,7 @@ public class EntitySchemaObjectBuilder {
 			.to(this.objectBuilderTransformer)
 			.name(SortableAttributeCompoundSchemasDescriptor.THIS.name(entitySchema, referenceSchema));
 
-		entitySchema.getSortableAttributeCompounds().values().forEach(sortableAttributeCompoundSchema ->
+		referenceSchema.getSortableAttributeCompounds().values().forEach(sortableAttributeCompoundSchema ->
 			objectBuilder.property(buildSortableAttributeCompoundSchemaProperty(sortableAttributeCompoundSchema)));
 
 		return this.buildingContext.registerType(objectBuilder.build());

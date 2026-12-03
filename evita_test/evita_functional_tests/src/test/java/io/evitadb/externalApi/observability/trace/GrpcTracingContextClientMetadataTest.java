@@ -31,6 +31,7 @@ import io.evitadb.api.observability.trace.DefaultTracingContext;
 import io.evitadb.api.observability.trace.TracingContext;
 import io.evitadb.api.query.head.Label;
 import io.evitadb.externalApi.configuration.HeaderOptions;
+import io.evitadb.externalApi.trace.ExternalApiTracingContextProvider;
 import io.evitadb.externalApi.utils.ExternalApiTracingContext;
 import io.grpc.Metadata;
 import org.junit.jupiter.api.AfterEach;
@@ -56,7 +57,6 @@ import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.OBSERVABILITY;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -96,15 +96,13 @@ class GrpcTracingContextClientMetadataTest {
 	 * Builds the context under test with the documented default header names.
 	 *
 	 * `new HeaderOptions()` carries those defaults; the builder starts every list empty, which is what a context
-	 * nobody has configured reads - namely nothing at all.
+	 * created without header options reads - namely no client IP, URI or label at all.
 	 *
 	 * @return a configured context
 	 */
 	@Nonnull
 	private static GrpcTracingContext newTracingContext() {
-		final GrpcTracingContext tracingContext = new GrpcTracingContext(DefaultTracingContext.INSTANCE);
-		tracingContext.configureHeaders(new HeaderOptions());
-		return tracingContext;
+		return new GrpcTracingContext(DefaultTracingContext.INSTANCE).withHeaders(new HeaderOptions());
 	}
 
 	/**
@@ -360,6 +358,50 @@ class GrpcTracingContextClientMetadataTest {
 	@DisplayName("header configuration")
 	class HeaderConfiguration {
 
+		/**
+		 * Verifies that each provider result reads its own forwarded URI header after both lookups have completed.
+		 */
+		@Test
+		@DisplayName("reads the forwarded URI configured for each provider lookup")
+		void shouldKeepHeaderConfigurationPerProviderLookup() {
+			final ExternalApiTracingContext<Metadata> first = ExternalApiTracingContextProvider.getContext(
+				Metadata.class, HeaderOptions.builder().forwardedUri("X-First-Uri").build()
+			);
+			final ExternalApiTracingContext<Metadata> second = ExternalApiTracingContextProvider.getContext(
+				Metadata.class, HeaderOptions.builder().forwardedUri("X-Second-Uri").build()
+			);
+			final Metadata metadata = new Metadata();
+			metadata.put(Metadata.Key.of("X-First-Uri", Metadata.ASCII_STRING_MARSHALLER), "/first");
+			metadata.put(Metadata.Key.of("X-Second-Uri", Metadata.ASCII_STRING_MARSHALLER), "/second");
+
+			assertEquals("/first", first.executeWithinBlock("gRPC", metadata, ContextSnapshot::current).clientUri());
+			assertEquals("/second", second.executeWithinBlock("gRPC", metadata, ContextSnapshot::current).clientUri());
+		}
+
+		/**
+		 * Verifies that creating a configured context leaves the context it was created from reading no client URI.
+		 */
+		@Test
+		@DisplayName("leaves the context it creates a configured one from unchanged")
+		void shouldNotChangeReceiverWhenCreatingConfiguredContext() {
+			final GrpcTracingContext receiver = new GrpcTracingContext(DefaultTracingContext.INSTANCE);
+			final Metadata metadata = new Metadata();
+			metadata.put(Metadata.Key.of("X-Uri", Metadata.ASCII_STRING_MARSHALLER), "/configured");
+
+			final GrpcTracingContext configured = receiver.withHeaders(
+				HeaderOptions.builder().forwardedUri("X-Uri").build()
+			);
+
+			// the configured context reads the header, so the receiver's null cannot come from an unreadable one
+			assertEquals(
+				"/configured", configured.executeWithinBlock("gRPC", metadata, ContextSnapshot::current).clientUri()
+			);
+			assertNull(receiver.executeWithinBlock("gRPC", metadata, ContextSnapshot::current).clientUri());
+		}
+
+		/**
+		 * Verifies that setup rejects an invalid metadata key and identifies the configured header in the error.
+		 */
 		@Test
 		@DisplayName("rejects a header name gRPC cannot represent while the context is being configured")
 		void shouldRejectAHeaderNameGrpcCannotRepresent() {
@@ -369,7 +411,7 @@ class GrpcTracingContextClientMetadataTest {
 
 			final IllegalArgumentException ex = assertThrows(
 				IllegalArgumentException.class,
-				() -> tracingContext.configureHeaders(HeaderOptions.builder().label("X-Bad Header").build())
+				() -> tracingContext.withHeaders(HeaderOptions.builder().label("X-Bad Header").build())
 			);
 
 			assertTrue(
@@ -378,21 +420,27 @@ class GrpcTracingContextClientMetadataTest {
 			);
 		}
 
+		/**
+		 * Verifies that the original context can still serve calls after a failed attempt to create a new one.
+		 */
 		@Test
 		@DisplayName("serves calls unharmed after a header configuration was rejected")
 		void shouldServeCallsAfterARejectedHeaderConfiguration() {
-			final GrpcTracingContext tracingContext = new GrpcTracingContext(DefaultTracingContext.INSTANCE);
-			final Runnable noop = () -> {
-			};
+			final GrpcTracingContext tracingContext = newTracingContext();
 
 			assertThrows(
 				IllegalArgumentException.class,
-				() -> tracingContext.configureHeaders(HeaderOptions.builder().label("X-Bad Header").build())
+				() -> tracingContext.withHeaders(HeaderOptions.builder().label("X-Bad Header").build())
 			);
 
-			// the rejected configuration is not applied even in part, so no call inherits the unusable name - which
-			// is the whole point of resolving the keys before a request can reach them
-			assertDoesNotThrow(() -> tracingContext.executeWithinBlock("gRPC", new Metadata(), noop));
+			// a rejected configuration yields no new context and leaves this one exactly as it was - every default
+			// header still read - so no call can inherit the unusable name or lose the names configured before it
+			final ContextSnapshot inside = tracingContext.executeWithinBlock(
+				"gRPC", metadata("10.0.0.7", "/some/uri", "tenant=acme"), ContextSnapshot::current
+			);
+			assertEquals("10.0.0.7", inside.clientIp());
+			assertEquals("/some/uri", inside.clientUri());
+			assertArrayEquals(new Label[]{new Label("tenant", "acme")}, inside.labels());
 		}
 	}
 
