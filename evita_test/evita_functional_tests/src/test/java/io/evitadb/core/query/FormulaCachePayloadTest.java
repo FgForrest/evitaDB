@@ -24,6 +24,7 @@
 package io.evitadb.core.query;
 
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.QueryConstraints;
 import io.evitadb.api.query.order.OrderDirection;
@@ -34,6 +35,7 @@ import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.extraResult.PriceHistogram;
 import io.evitadb.core.Evita;
 import io.evitadb.core.cache.FormulaCacheSupervisor;
 import io.evitadb.core.cache.FormulaCacheTestSessions;
@@ -43,6 +45,7 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.identity.FormulaKey;
 import io.evitadb.core.query.algebra.price.translate.PriceIdToEntityIdTranslateFormula;
 import io.evitadb.core.session.EvitaSession;
+import io.evitadb.dataType.Scope;
 import io.evitadb.export.file.configuration.FileSystemExportOptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -166,6 +169,149 @@ class FormulaCachePayloadTest extends FormulaCacheScenarioSupport {
 		compare("payload", second);
 		assertTrue(cacheStatistics().hits() > hits, "Warmed computer must hit: " + second);
 		assertEquals(admitted, cacheStatistics().admissions(), second.toString());
+	}
+
+	/** Checks that alternating histogram scopes over the same price-sorted search hits two distinct cache entries. */
+	@Test
+	@DisplayName("Reuses the price histogram for each requested scope")
+	void shouldReusePriceHistogramForEachRequestedScope() {
+		startScopedPriceFixture();
+		final FilterConstraint filter =
+			and(scope(Scope.LIVE, Scope.ARCHIVED), priceInCurrency(CZK), priceInPriceLists("basic"));
+		final Query live = query(filter, priceNatural(), inScope(Scope.LIVE, priceHistogram(4)));
+		final Query archived = query(filter, priceNatural(), inScope(Scope.ARCHIVED, priceHistogram(4)));
+		assertScopedPriceHistogramReuse(
+			query(filter, priceNatural()), live, archived,
+			readPriceHistogram(this.disabled, live), readPriceHistogram(this.disabled, archived)
+		);
+	}
+
+	/** Checks that relaxing a user price range still gives each requested scope its own cached histogram. */
+	@Test
+	@DisplayName("Reuses the relaxed price histogram for each requested scope")
+	void shouldReuseRelaxedPriceHistogramForEachRequestedScope() {
+		startScopedPriceFixture();
+		final BigDecimal lowerBound = BigDecimal.valueOf(150);
+		final BigDecimal upperBound = BigDecimal.valueOf(450);
+		final FilterConstraint filter = and(
+			scope(Scope.LIVE, Scope.ARCHIVED), priceInCurrency(CZK), priceInPriceLists("basic"),
+			userFilter(priceBetween(lowerBound, upperBound))
+		);
+		final Query live = query(filter, priceNatural(), inScope(Scope.LIVE, priceHistogram(4)));
+		final Query archived = query(filter, priceNatural(), inScope(Scope.ARCHIVED, priceHistogram(4)));
+		try (final EvitaSessionContract oracle = this.disabled.createReadOnlySession("payload")) {
+			final EvitaResponse<SealedEntity> liveResponse = read(oracle, live);
+			final EvitaResponse<SealedEntity> archivedResponse = read(oracle, archived);
+			final List<Integer> filteredPrimaryKeys = List.of(200, 400);
+			assertEquals(
+				filteredPrimaryKeys,
+				liveResponse.getRecordData().stream().map(SealedEntity::getPrimaryKey).toList(),
+				"The LIVE histogram request must keep the filtered hits from both scopes"
+			);
+			assertEquals(
+				filteredPrimaryKeys,
+				archivedResponse.getRecordData().stream().map(SealedEntity::getPrimaryKey).toList(),
+				"The ARCHIVED histogram request must keep the filtered hits from both scopes"
+			);
+
+			final PriceHistogram expectedLive = liveResponse.getExtraResult(PriceHistogram.class);
+			final PriceHistogram expectedArchived = archivedResponse.getExtraResult(PriceHistogram.class);
+			assertNotNull(expectedLive);
+			assertNotNull(expectedArchived);
+			assertEquals(2, expectedLive.getOverallCount(), "The LIVE histogram must include both LIVE prices");
+			assertEquals(
+				2, expectedArchived.getOverallCount(), "The ARCHIVED histogram must include both ARCHIVED prices"
+			);
+			assertTrue(expectedLive.getMin().compareTo(lowerBound) < 0,
+				"The uncached LIVE histogram must include a price below the user filter");
+			assertTrue(expectedArchived.getMax().compareTo(upperBound) > 0,
+				"The uncached ARCHIVED histogram must include a price above the user filter");
+			assertScopedPriceHistogramReuse(
+				query(filter, priceNatural()), live, archived, expectedLive, expectedArchived
+			);
+		}
+	}
+
+	/** Starts both engines with LIVE prices of 100 and 200 CZK and ARCHIVED prices of 400 and 500 CZK. */
+	private void startScopedPriceFixture() {
+		start(0);
+		for (final Evita engine : List.of(this.enabled, this.disabled)) {
+			engine.defineCatalog("payload").updateViaNewSession(engine);
+			engine.updateCatalog("payload", session -> {
+				session.defineEntitySchema("product").withoutGeneratedPrimaryKey()
+					.withPriceIndexedInScope(Scope.LIVE, Scope.ARCHIVED).updateVia(session);
+				for (final int amount : List.of(100, 200, 400, 500)) {
+					final BigDecimal price = BigDecimal.valueOf(amount);
+					session.createNewEntity("product", amount)
+						.setScope(amount <= 200 ? Scope.LIVE : Scope.ARCHIVED)
+						.setPrice(1, "basic", CZK, price, BigDecimal.ZERO, price, true)
+						.upsertVia(session);
+				}
+				session.goLiveAndClose();
+			});
+		}
+	}
+
+	/**
+	 * Compares both cold and repeated histogram requests with disjoint oracle results and checks cache statistics.
+	 *
+	 * @param search           the same price-sorted search without a histogram requirement
+	 * @param live             the query requesting the LIVE histogram
+	 * @param archived         the query requesting the ARCHIVED histogram
+	 * @param expectedLive     the LIVE histogram from the cache-disabled engine
+	 * @param expectedArchived the ARCHIVED histogram from the cache-disabled engine
+	 */
+	private void assertScopedPriceHistogramReuse(
+		@Nonnull Query search,
+		@Nonnull Query live,
+		@Nonnull Query archived,
+		@Nonnull PriceHistogram expectedLive,
+		@Nonnull PriceHistogram expectedArchived
+	) {
+		assertTrue(expectedLive.getMax().compareTo(expectedArchived.getMin()) < 0,
+			"The uncached LIVE and ARCHIVED histograms must have disjoint bounds");
+
+		assertEquals(expectedLive, readPriceHistogram(this.enabled, live), "First LIVE histogram");
+		final FormulaCacheSupervisor.Statistics afterLive = cacheStatistics();
+		assertEquals(expectedArchived, readPriceHistogram(this.enabled, archived), "First ARCHIVED histogram");
+		final FormulaCacheSupervisor.Statistics afterArchived = cacheStatistics();
+		assertEquals(1L, afterArchived.misses() - afterLive.misses(), "ARCHIVED histogram must miss");
+		assertEquals(1L, afterArchived.admissions() - afterLive.admissions(), "ARCHIVED histogram must be admitted");
+
+		// A cold relaxed histogram can also hit cached subformulas while computing its widened baseline.
+		try (final EvitaSessionContract session = this.enabled.createReadOnlySession("payload")) {
+			read(session, search);
+		}
+		final FormulaCacheSupervisor.Statistics afterSearch = cacheStatistics();
+		assertEquals(afterArchived.misses(), afterSearch.misses(), "The shared search must already be cached");
+		assertEquals(afterArchived.admissions(), afterSearch.admissions(), "The shared search must already be cached");
+		final long searchHits = afterSearch.hits() - afterArchived.hits();
+
+		for (final Query repeat : List.of(live, archived)) {
+			final FormulaCacheSupervisor.Statistics before = cacheStatistics();
+			assertEquals(repeat == live ? expectedLive : expectedArchived,
+				readPriceHistogram(this.enabled, repeat), repeat.toString());
+			final FormulaCacheSupervisor.Statistics after = cacheStatistics();
+			assertEquals(searchHits + 1L, after.hits() - before.hits(), repeat.toString());
+			assertEquals(before.misses(), after.misses(), repeat.toString());
+			assertEquals(before.admissions(), after.admissions(), repeat.toString());
+		}
+	}
+
+	/**
+	 * Reads the requested price histogram in a fresh session.
+	 *
+	 * @param engine the cache-enabled engine or the cache-disabled oracle
+	 * @param query  the query requesting a non-empty scoped price histogram
+	 * @return the histogram for the requested scope
+	 */
+	@Nonnull
+	private static PriceHistogram readPriceHistogram(@Nonnull Evita engine, @Nonnull Query query) {
+		try (final EvitaSessionContract session = engine.createReadOnlySession("payload")) {
+			final PriceHistogram histogram = read(session, query).getExtraResult(PriceHistogram.class);
+			assertNotNull(histogram, query.toString());
+			return histogram;
+		}
 	}
 
 	/** Distinguishes an unrelated write from changing the operand used by an admitted price subtree. */
