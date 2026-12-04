@@ -1,7 +1,7 @@
 ---
 title: Reuse formula results by declared value identity, inject complete tuples at execution, and disable the owning cache on a verified mismatch
 date: 2026-11-14
-updated: 2026-12-04 09:18
+updated: 2026-12-04 11:03
 status: accepted
 kind: refactor
 issues: [37]
@@ -210,6 +210,13 @@ cache configurations**, each completing a comparison. Forcing a comparator misma
 fail with an `InconsistentResultsException` naming both plans; restoring the comparator made it pass.
 
 ## Consequences & open follow-ups
+
+**The prefetch route comparison found three divergences that predate it.** All three are reproduced on `dev`, and
+queries without a debug mode reach them through a globally unique lookup next to the key set or through data
+volume: #2176 (a price list fetched by `priceContentRespectingFilter` widens `priceInPriceLists` without a currency),
+#2177 (an internal error for a prefetched plan narrowed to a partition after a raise to partitioning) and a new
+symptom of #1951 (a locale below `or` drops entities on the prefetch route). Until they are fixed, a query of these
+shapes that sets both `VERIFY_ALTERNATIVE_INDEX_RESULTS` and `PREFER_PREFETCHING` fails.
 
 **Query-scoped result sharing: measured and declined.** Per-instance memoization and plan deduplication exist;
 there is no additional table sharing results across separately built trees. A measurement-only counter on the
