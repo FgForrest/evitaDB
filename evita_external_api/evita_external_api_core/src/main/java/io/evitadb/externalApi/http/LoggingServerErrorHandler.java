@@ -64,6 +64,7 @@ class LoggingServerErrorHandler implements ServerErrorHandler {
 		if (cancellationCause instanceof RequestTimeoutException || rootCause instanceof RequestTimeoutException) {
 			return HttpResponse.of(HttpStatus.REQUEST_TIMEOUT, MediaType.PLAIN_TEXT, "Request timed out.");
 		} else if (cancellationCause != null || rootCause instanceof ClosedStreamException) {
+			ctx.setAttr(HttpMetricDecorator.CLIENT_DISCONNECT_RESPONSE, true);
 			return HttpResponse.of(HttpStatus.REQUEST_TIMEOUT, MediaType.PLAIN_TEXT, "Client closed stream.");
 		} else if (rootCause instanceof EvitaInvalidUsageException) {
 			return HttpResponse.of(HttpStatus.BAD_REQUEST, MediaType.PLAIN_TEXT, "Bad request.");
