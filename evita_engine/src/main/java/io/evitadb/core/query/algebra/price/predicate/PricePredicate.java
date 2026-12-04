@@ -25,6 +25,7 @@ package io.evitadb.core.query.algebra.price.predicate;
 
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.api.requestResponse.data.structure.CumulatedPrice;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate.NoPriceContractPredicate;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate.NoPriceRecordPredicate;
@@ -185,8 +186,23 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 			super(from, to, queryPriceMode, indexedPricePlaces);
 		}
 
+		/**
+		 * Tests a stored price or a bundle sum at the precision used by the price index.
+		 *
+		 * @param priceContract selling price to test
+		 * @return whether the indexed amount is within the requested bounds
+		 */
 		@Override
-		public boolean test(PriceContract priceContract) {
+		public boolean test(@Nonnull PriceContract priceContract) {
+			if (priceContract instanceof CumulatedPrice cumulatedPrice) {
+				// The index sums components that have already been rounded to the indexed precision.
+				final int indexedPricePlaces = getIndexedPricePlaces();
+				int sum = 0;
+				for (final PriceContract component : cumulatedPrice.innerRecordPrices().values()) {
+					sum += NumberUtils.convertExternalNumberToInt(this.priceExtractor.apply(component), indexedPricePlaces);
+				}
+				return this.intAmountPredicate.test(sum);
+			}
 			return this.amountPredicate.test(this.priceExtractor.apply(priceContract));
 		}
 

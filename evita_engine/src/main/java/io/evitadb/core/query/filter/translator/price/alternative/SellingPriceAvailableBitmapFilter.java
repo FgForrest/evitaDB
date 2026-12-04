@@ -116,31 +116,30 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 		this.converter = (entityPrimaryKey, indexedPricePlaces, priceQueryMode, priceContract) -> {
 			if (priceContract instanceof CumulatedPrice cumulatedPrice) {
 				final Map<Integer, PriceContract> innerRecordIds = cumulatedPrice.innerRecordPrices();
-				final IntObjectMap<PriceRecordContract> intSetInnerRecordIds = new IntObjectHashMap<>(innerRecordIds.size());
-				for (Entry<Integer, PriceContract> entry : innerRecordIds.entrySet()) {
+				final IntObjectMap<PriceRecordContract> componentRecords = new IntObjectHashMap<>(innerRecordIds.size());
+				int sum = 0;
+				for (final Entry<Integer, PriceContract> entry : innerRecordIds.entrySet()) {
 					final PriceContract innerRecordPrice = entry.getValue();
+					final int withTax =
+						NumberUtils.convertExternalNumberToInt(innerRecordPrice.priceWithTax(), indexedPricePlaces);
+					final int withoutTax =
+						NumberUtils.convertExternalNumberToInt(innerRecordPrice.priceWithoutTax(), indexedPricePlaces);
+					sum += priceQueryMode == QueryPriceMode.WITH_TAX ? withTax : withoutTax;
 					if (entry.getKey() != null) {
-						intSetInnerRecordIds.put(
+						componentRecords.put(
 							entry.getKey(),
 							new PriceRecordInnerRecordSpecific(
 								-1,
 								innerRecordPrice.priceId(),
 								entityPrimaryKey,
 								Objects.requireNonNull(innerRecordPrice.innerRecordId()),
-								NumberUtils.convertExternalNumberToInt(innerRecordPrice.priceWithTax(), indexedPricePlaces),
-								NumberUtils.convertExternalNumberToInt(innerRecordPrice.priceWithoutTax(), indexedPricePlaces)
+								withTax,
+								withoutTax
 							)
 						);
 					}
 				}
-				return new CumulatedVirtualPriceRecord(
-					entityPrimaryKey,
-					priceQueryMode == QueryPriceMode.WITH_TAX ?
-						NumberUtils.convertExternalNumberToInt(cumulatedPrice.priceWithTax(), indexedPricePlaces) :
-						NumberUtils.convertExternalNumberToInt(cumulatedPrice.priceWithoutTax(), indexedPricePlaces),
-					priceQueryMode,
-					intSetInnerRecordIds
-				);
+				return new CumulatedVirtualPriceRecord(entityPrimaryKey, sum, priceQueryMode, componentRecords);
 			} else if (priceContract.innerRecordId() == null) {
 				return new PriceRecord(
 					priceContract instanceof PriceInternalIdContainer priceWithInternalIds ?
