@@ -107,6 +107,7 @@ import io.evitadb.core.transaction.engine.EngineMutationProgressStatus;
 import io.evitadb.core.transaction.engine.EngineTransactionManager;
 import io.evitadb.core.transaction.engine.operators.DefaultUpgradeExecutor;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.exception.ObsoleteStorageProtocolException;
 import io.evitadb.function.Functions;
 import io.evitadb.index.mutation.local.MissingHistogramValueBehavior;
 import io.evitadb.roaringbitmap.RoaringKernels;
@@ -1506,7 +1507,11 @@ public final class Evita implements EvitaContract {
 					// real Catalog (or mark CORRUPTED itself if the upgrade mutation fails).
 					return;
 				}
-				log.error("Catalog {} is corrupted!", cn, exception);
+				if (cause instanceof ObsoleteStorageProtocolException) {
+					log.error("Catalog {} could not be loaded by this version and remains unavailable.", cn, cause);
+				} else {
+					log.error("Catalog {} is corrupted!", cn, exception);
+				}
 				markCatalogCorrupted(cn, exception);
 			},
 			this.tracingContext,
