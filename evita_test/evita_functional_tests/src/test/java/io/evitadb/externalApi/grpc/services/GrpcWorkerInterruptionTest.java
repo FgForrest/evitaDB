@@ -33,12 +33,12 @@ import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.stream.ClosedStreamException;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.api.configuration.ThreadPoolOptions;
+import io.evitadb.api.exception.InterruptedSessionCallException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.core.Evita;
 import io.evitadb.core.executor.ClientCallableTask;
 import io.evitadb.core.executor.ObservableThreadExecutor;
 import io.evitadb.core.session.EvitaInternalSessionContract;
-import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.configuration.HeaderOptions;
 import io.evitadb.externalApi.grpc.generated.EvitaServiceGrpc;
 import io.evitadb.externalApi.grpc.generated.EvitaSessionServiceGrpc;
@@ -274,7 +274,7 @@ class GrpcWorkerInterruptionTest implements EvitaTestSupport {
 			fail("Expected the gRPC worker to be interrupted");
 		} catch (InterruptedException exception) {
 			if (wrapped) {
-				throw new GenericEvitaInternalError("Interrupted gRPC worker", exception);
+				throw new InterruptedSessionCallException("query", exception);
 			}
 			throw exception;
 		}

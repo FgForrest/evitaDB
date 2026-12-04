@@ -23,10 +23,16 @@
 
 package io.evitadb.externalApi.grpc.requestResponse;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxy;
+import ch.qos.logback.core.read.ListAppender;
 import com.google.protobuf.Any;
 import com.google.rpc.ErrorInfo;
 import io.evitadb.api.exception.ChangeCaptureResumePositionInvalidException;
 import io.evitadb.api.exception.ChangeCaptureResumePositionInvalidException.Reason;
+import io.evitadb.api.exception.InterruptedSessionCallException;
 import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
@@ -40,11 +46,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -52,6 +60,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static io.evitadb.test.TestTags.CDC;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.GRPC;
+import static io.evitadb.test.TestTags.SESSION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -117,6 +126,47 @@ class ErrorInfoConverterTest {
 		final StatusRuntimeException serverSide = assertInstanceOf(StatusRuntimeException.class, emitted.get());
 		// the server-side cause never crosses the wire - the client has nothing but the status and its trailers
 		return new StatusRuntimeException(serverSide.getStatus().withCause(null), serverSide.getTrailers());
+	}
+
+	/**
+	 * The gRPC mapping invoked by session workers logs the original interrupt and keeps its public status format.
+	 */
+	@Test
+	@Tag(SESSION)
+	@DisplayName("Logs a live session interrupt and preserves the coded gRPC description")
+	void shouldLogSessionInterruptWhenSendingInternalStatus() {
+		final InterruptedSessionCallException failure =
+			new InterruptedSessionCallException("query", new InterruptedException("Thread interrupted"));
+		final Logger logger = (Logger) LoggerFactory.getLogger(GlobalExceptionHandlerInterceptor.class);
+		// the interceptor logger is shared by every test class running concurrently in the same JVM, so only the
+		// events logging this very failure are kept - which also proves the original exception is the one logged
+		final ListAppender<ILoggingEvent> appender = new ListAppender<>() {
+			/**
+			 * Keeps the event only when it logs the failure itself.
+			 *
+			 * @param event the event emitted by the interceptor
+			 */
+			@Override
+			protected void append(@Nonnull ILoggingEvent event) {
+				if (event.getThrowableProxy() instanceof ThrowableProxy proxy && proxy.getThrowable() == failure) {
+					event.prepareForDeferredProcessing();
+					super.append(event);
+				}
+			}
+		};
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			final Status status = sentByServer(failure).getStatus();
+
+			assertEquals(Code.INTERNAL, status.getCode());
+			assertTrue(failure.getErrorCode().matches("\\w+:\\w+:\\d+"));
+			assertEquals(failure.getErrorCode() + ": The session call was interrupted.", status.getDescription());
+			assertEquals(List.of(Level.ERROR), appender.list.stream().map(ILoggingEvent::getLevel).toList());
+		} finally {
+			logger.detachAppender(appender);
+			appender.stop();
+		}
 	}
 
 	/**

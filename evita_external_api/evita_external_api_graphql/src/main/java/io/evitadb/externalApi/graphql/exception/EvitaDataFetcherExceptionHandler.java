@@ -30,6 +30,7 @@ import graphql.GraphQLContext;
 import graphql.execution.DataFetcherExceptionHandler;
 import graphql.execution.DataFetcherExceptionHandlerParameters;
 import graphql.execution.DataFetcherExceptionHandlerResult;
+import io.evitadb.api.exception.InterruptedSessionCallException;
 import io.evitadb.api.observability.trace.TracingBlockReference;
 import io.evitadb.exception.EvitaError;
 import io.evitadb.externalApi.event.ResponseStatus;
@@ -50,15 +51,17 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
 /**
- * Handles all exceptions occurred during query executions. Internal errors of GraphQL are logged and exceptions
- * from external libraries are treated like internal errors. Client-initiated cancellations (e.g., HTTP/2
+ * Handles exceptions raised during query execution. Engine errors pass through, except for an
+ * {@link InterruptedSessionCallException} of a request that was not cancelled: the engine leaves reporting an
+ * interrupt to the API, so it is wrapped in a {@link GraphQLInternalError} like a failure outside the engine. GraphQL
+ * internal errors are logged at ERROR. Client-initiated cancellations (e.g., HTTP/2
  * RST_STREAM CANCEL) are logged at DEBUG level and not treated as server errors. Server-enforced request timeouts
  * are logged at WARN level and reported with a `TIMEOUT` response status.
  *
  * A failure whose cause chain contains an `InterruptedException` of an already cancelled request — a fetcher whose
  * worker the cancellation interrupted — is classified by the request's cancellation cause (see
  * {@link CancellationSupport#getCancellationCauseForInterrupt}): a timeout cause is reported as a timeout, any other
- * cause as a client cancellation. An interrupt of a request that was not cancelled stays an internal error.
+ * cause as a client cancellation.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */
@@ -117,9 +120,10 @@ public class EvitaDataFetcherExceptionHandler implements DataFetcherExceptionHan
 		}
 
 		final EvitaError evitaError;
-		// wrap any exception occurred inside some external code which was not handled before
-		if (exception instanceof EvitaError) {
-			evitaError = (EvitaError) exception;
+		// an interrupt of a session call is wrapped in an internal error too, so it is logged and counted like a
+		// failure outside the engine
+		if (exception instanceof EvitaError existingError && !(exception instanceof InterruptedSessionCallException)) {
+			evitaError = existingError;
 		} else {
 			evitaError = new GraphQLInternalError(
 				"Unexpected internal evitaDB GraphQL API error occurred: " + exception.getMessage(),
@@ -128,7 +132,8 @@ public class EvitaDataFetcherExceptionHandler implements DataFetcherExceptionHan
 			);
 		}
 
-		// log any GraphQL internal errors that Evita cannot handle because they are outside of Evita execution
+		// log any GraphQL internal error - a failure outside of Evita execution, or a session interrupt the engine left
+		// to the API to report
 		if (evitaError instanceof final GraphQLInternalError graphQLInternalError) {
 			log.error(
 				"Internal evitaDB GraphQL API error occurred in {}: {}",

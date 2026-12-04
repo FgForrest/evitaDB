@@ -34,6 +34,7 @@ import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.RequestTimeoutException;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.server.SimpleDecoratingHttpService;
+import io.evitadb.api.exception.InterruptedSessionCallException;
 import io.evitadb.exception.EvitaError;
 import io.evitadb.externalApi.exception.ExternalApiInternalError;
 import io.evitadb.externalApi.exception.HttpExchangeException;
@@ -56,6 +57,10 @@ import java.util.Optional;
  * cancelled request is classified by the request's cancellation cause rather than by the failure itself, because the
  * interrupt does not say why the request was cancelled: a timeout cause is handled as a timeout, any other cause as a
  * disconnect.
+ *
+ * Any other failure that is, or is directly caused by, an {@link EvitaError} is rendered as that error, except for an
+ * {@link InterruptedSessionCallException}: the engine leaves reporting an interrupt to the API, so on a request that
+ * was not cancelled it is wrapped in an {@link ExternalApiInternalError} and logged like a failure outside the engine.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */
@@ -131,22 +136,21 @@ public abstract class ExternalApiExceptionHandler extends SimpleDecoratingHttpSe
             return HttpResponse.of(HttpStatus.REQUEST_TIMEOUT);
         }
 
-        final EvitaError evitaError;
-        if (exception instanceof EvitaError) {
-            evitaError = (EvitaError) exception;
-        } else if (exception.getCause() instanceof EvitaError) {
-            evitaError = (EvitaError) exception.getCause();
-        } else {
-            // wrap any exception occurred inside some external code which was not handled before
-            evitaError = new ExternalApiInternalError(
-                "Unexpected internal Evita " + getExternalApiCode() + " error occurred: " + exception.getMessage(),
-                "Unexpected internal Evita " + getExternalApiCode() + " error occurred.",
-                exception
-            );
-        }
+		final Throwable evitaErrorCandidate = exception instanceof EvitaError ? exception : exception.getCause();
+		final EvitaError evitaError;
+		if (evitaErrorCandidate instanceof InterruptedSessionCallException) {
+			// the session exception itself is the cause even when the service wrapped it, so the logged and counted
+			// error names the interrupt rather than the service's wrapper
+			evitaError = createInternalError(evitaErrorCandidate);
+		} else if (evitaErrorCandidate instanceof EvitaError existingError) {
+			evitaError = existingError;
+		} else {
+			evitaError = createInternalError(exception);
+		}
 
         if (evitaError instanceof final ExternalApiInternalError externalApiInternalError) {
-            // log any API internal errors that Evita cannot handle because they are outside of Evita execution
+			// log any API internal error - a failure outside of Evita execution, or a session interrupt the engine
+			// left to the API to report
             log.error(
                 "Internal Evita " + getExternalApiCode() + " API error occurred in " + externalApiInternalError.getErrorCode() + ": " + externalApiInternalError.getPrivateMessage(),
                 externalApiInternalError
@@ -155,6 +159,21 @@ public abstract class ExternalApiExceptionHandler extends SimpleDecoratingHttpSe
 
         return handleError(evitaError, httpRequest);
     }
+
+	/**
+	 * Wraps a failure the API reports as its own internal error.
+	 *
+	 * @param failure the failure to report, used as the cause and in the private message
+	 * @return the API internal error caused by the failure
+	 */
+	@Nonnull
+	private ExternalApiInternalError createInternalError(@Nonnull Throwable failure) {
+		return new ExternalApiInternalError(
+			"Unexpected internal Evita " + getExternalApiCode() + " error occurred: " + failure.getMessage(),
+			"Unexpected internal Evita " + getExternalApiCode() + " error occurred.",
+			failure
+		);
+	}
 
     /**
      * Common way to set basic error response.

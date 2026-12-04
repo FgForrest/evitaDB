@@ -23,6 +23,11 @@
 
 package io.evitadb.externalApi.http;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxy;
+import ch.qos.logback.core.read.ListAppender;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.linecorp.armeria.common.AggregatedHttpResponse;
 import com.linecorp.armeria.common.HttpMethod;
@@ -31,14 +36,23 @@ import com.linecorp.armeria.common.HttpResponse;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.stream.ClosedStreamException;
 import com.linecorp.armeria.server.ServiceRequestContext;
+import io.evitadb.api.exception.InterruptedSessionCallException;
+import io.evitadb.exception.NotMonitored;
+import io.evitadb.externalApi.exception.ExternalApiInternalError;
 import io.evitadb.externalApi.graphql.io.GraphQLExceptionHandler;
 import io.evitadb.externalApi.rest.io.RestExceptionHandler;
+import io.evitadb.utils.ExceptionUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
+import java.util.List;
 import java.util.concurrent.CompletionException;
 
 import static io.evitadb.test.TestTags.EXTERNAL_API;
@@ -97,6 +111,40 @@ class HttpRequestInterruptionTest {
 	}
 
 	/**
+	 * Attaches an appender that keeps only the events whose logged throwable is the failure or is caused by it. The
+	 * handler loggers are shared by every test class running concurrently in the same JVM, and the failure instance
+	 * identifies the events of a test whichever thread logs them.
+	 *
+	 * @param logger the logger to capture
+	 * @param failure the failure the captured events must carry
+	 * @return the started appender; the caller detaches it from the logger and stops it
+	 */
+	@Nonnull
+	private static ListAppender<ILoggingEvent> attachFailureAppender(
+		@Nonnull Logger logger,
+		@Nonnull Throwable failure
+	) {
+		final ListAppender<ILoggingEvent> appender = new ListAppender<>() {
+			/**
+			 * Keeps the event only when the failure is in the cause chain of its throwable.
+			 *
+			 * @param event the event emitted by the handler
+			 */
+			@Override
+			protected void append(@Nonnull ILoggingEvent event) {
+				if (event.getThrowableProxy() instanceof ThrowableProxy proxy &&
+					ExceptionUtils.findInCauseChain(proxy.getThrowable(), failure.getClass()) == failure) {
+					event.prepareForDeferredProcessing();
+					super.append(event);
+				}
+			}
+		};
+		appender.start();
+		logger.addAppender(appender);
+		return appender;
+	}
+
+	/**
 	 * Failures of the error decorator every JSON API wraps its service in. The classification is shared by all of
 	 * them, so the GraphQL decorator stands for the streamed failure and the REST one for the thrown failure.
 	 */
@@ -142,19 +190,21 @@ class HttpRequestInterruptionTest {
 		}
 
 		/**
-		 * An interrupt with no cancellation behind it is an unexpected failure, not a timeout or a disconnect.
+		 * A failed GraphQL HTTP response logs a monitored API error caused by the live session interrupt.
 		 *
 		 * @throws Exception if the response fails to complete
 		 */
 		@Test
-		@DisplayName("Renders an internal error for an interrupted request that was not cancelled")
-		void shouldRenderInternalErrorWhenInterruptedRequestIsLive() throws Exception {
+		@DisplayName("Wraps and logs the session interrupt at ERROR for a live GraphQL request")
+		void shouldWrapAndLogSessionInterruptWhenGraphQLRequestIsLive() throws Exception {
 			final HttpRequest request = HttpRequest.of(HttpMethod.POST, "/graphql");
-			final ServiceRequestContext ctx = ServiceRequestContext.builder(request).build();
-
-			final AggregatedHttpResponse response = recoverGraphQLFailure(ctx, request, interruptedFailure());
-
-			assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.status());
+			final InterruptedSessionCallException failure =
+				new InterruptedSessionCallException("query", new InterruptedException("Thread interrupted"));
+			final ObjectMapper mapper = new ObjectMapper();
+			final GraphQLExceptionHandler handler = new GraphQLExceptionHandler(
+				mapper, (context, req) -> HttpResponse.ofFailure(failure)
+			);
+			assertLiveSessionInterrupt(request, handler, failure, mapper);
 		}
 
 		/**
@@ -172,6 +222,105 @@ class HttpRequestInterruptionTest {
 				recoverGraphQLFailure(ctx, request, new IllegalStateException("Resolver failure"));
 
 			assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.status());
+		}
+
+		/**
+		 * The REST decorator logs and renders a monitored API error for direct and wrapped session interrupts.
+		 *
+		 * @param wrapped whether the service throws a wrapper around the session interrupt
+		 * @throws Exception if the response fails to complete or its body cannot be read
+		 */
+		@ParameterizedTest(name = "Service wraps the interrupt = {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Wraps and logs the session interrupt at ERROR for a live REST request")
+		void shouldWrapAndLogSessionInterruptWhenRestRequestIsLive(boolean wrapped) throws Exception {
+			final HttpRequest request = HttpRequest.of(HttpMethod.GET, "/rest");
+			final InterruptedSessionCallException failure =
+				new InterruptedSessionCallException("query", new InterruptedException("Thread interrupted"));
+			final RuntimeException serviceFailure = wrapped ? new CompletionException(failure) : failure;
+			final ObjectMapper mapper = new ObjectMapper();
+			final RestExceptionHandler handler = new RestExceptionHandler(mapper, (context, req) -> {
+				throw serviceFailure;
+			});
+			assertLiveSessionInterrupt(request, handler, failure, mapper);
+		}
+
+		/**
+		 * A session interrupt of a cancelled request keeps the cancellation response and is not reported as an internal
+		 * error, whether the service throws it directly or wrapped.
+		 *
+		 * @param timedOut whether Armeria timed the request out; otherwise the client disconnected
+		 * @param wrapped whether the service throws a wrapper around the session interrupt
+		 * @throws Exception if the context or response fails to complete
+		 */
+		@ParameterizedTest(name = "Timed out = {0}, service wraps the interrupt = {1}")
+		@CsvSource({"true, false", "true, true", "false, false", "false, true"})
+		@DisplayName("Keeps the cancellation response for a session interrupt of a cancelled REST request")
+		void shouldSkipInternalErrorWhenCancelledRestRequestFailsWithSessionInterrupt(
+			boolean timedOut,
+			boolean wrapped
+		) throws Exception {
+			final HttpRequest request = HttpRequest.of(HttpMethod.GET, "/rest");
+			final ServiceRequestContext ctx = timedOut ? timedOutContext(request) : disconnectedContext(request);
+			final InterruptedSessionCallException failure =
+				new InterruptedSessionCallException("query", new InterruptedException("Thread interrupted"));
+			final RuntimeException serviceFailure = wrapped ? new CompletionException(failure) : failure;
+			final RestExceptionHandler handler = new RestExceptionHandler(new ObjectMapper(), (context, req) -> {
+				throw serviceFailure;
+			});
+			final Logger logger = (Logger) LoggerFactory.getLogger(ExternalApiExceptionHandler.class);
+			final ListAppender<ILoggingEvent> appender = attachFailureAppender(logger, failure);
+			try {
+				final AggregatedHttpResponse response = handler.serve(ctx, request).aggregate().get(30, SECONDS);
+
+				assertEquals(HttpStatus.REQUEST_TIMEOUT, response.status());
+				assertEquals(List.of(), appender.list, "The HTTP API exception handler logged the session interrupt");
+			} finally {
+				logger.detachAppender(appender);
+				appender.stop();
+			}
+		}
+
+		/**
+		 * Verifies that the HTTP decorator logs and renders the same monitored API error.
+		 *
+		 * @param request the live request to serve
+		 * @param handler the decorator around the failing service
+		 * @param failure the original session interrupt
+		 * @param mapper reads the JSON error response
+		 * @throws Exception if the response fails to complete or its body cannot be read
+		 */
+		private void assertLiveSessionInterrupt(
+			@Nonnull HttpRequest request,
+			@Nonnull JsonApiExceptionHandler handler,
+			@Nonnull InterruptedSessionCallException failure,
+			@Nonnull ObjectMapper mapper
+		) throws Exception {
+			final ServiceRequestContext ctx = ServiceRequestContext.builder(request).build();
+			final Logger logger = (Logger) LoggerFactory.getLogger(ExternalApiExceptionHandler.class);
+			final ListAppender<ILoggingEvent> appender = attachFailureAppender(logger, failure);
+			try {
+				final AggregatedHttpResponse response = handler.serve(ctx, request).aggregate().get(30, SECONDS);
+
+				assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.status());
+				assertEquals(
+					List.of(Level.ERROR), appender.list.stream().map(ILoggingEvent::getLevel).toList(),
+					"HTTP API exception handler log levels"
+				);
+				final ThrowableProxy logged =
+					assertInstanceOf(ThrowableProxy.class, appender.list.getFirst().getThrowableProxy());
+				final ExternalApiInternalError wrapper =
+					assertInstanceOf(ExternalApiInternalError.class, logged.getThrowable());
+				assertFalse(wrapper.getClass().isAnnotationPresent(NotMonitored.class));
+				assertSame(failure, wrapper.getCause());
+				assertEquals(
+					new ErrorDto(wrapper.getErrorCode(), wrapper.getPublicMessage()),
+					mapper.readValue(response.contentUtf8(), ErrorDto.class)
+				);
+			} finally {
+				logger.detachAppender(appender);
+				appender.stop();
+			}
 		}
 
 		/**
@@ -236,19 +385,31 @@ class HttpRequestInterruptionTest {
 		}
 
 		/**
-		 * An interrupt with no cancellation behind it is an unexpected failure, not a timeout or a disconnect.
+		 * The Armeria fallback logs the original session exception on a live request.
 		 *
 		 * @throws Exception if the response fails to complete
 		 */
 		@Test
-		@DisplayName("Renders an internal error for an interrupted request that was not cancelled")
-		void shouldRenderInternalErrorWhenInterruptedRequestIsLive() throws Exception {
+		@DisplayName("Logs the session interrupt at ERROR and returns HTTP 500 while the request is live")
+		void shouldLogInternalErrorWhenInterruptedRequestIsLive() throws Exception {
 			final ServiceRequestContext ctx =
 				ServiceRequestContext.builder(HttpRequest.of(HttpMethod.GET, "/")).build();
+			final InterruptedSessionCallException failure =
+				new InterruptedSessionCallException("query", new InterruptedException("Thread interrupted"));
+			final Logger logger = (Logger) LoggerFactory.getLogger(LoggingServerErrorHandler.class);
+			final ListAppender<ILoggingEvent> appender = attachFailureAppender(logger, failure);
+			try {
+				final AggregatedHttpResponse response = handleServiceFailure(ctx, failure);
 
-			final AggregatedHttpResponse response = handleServiceFailure(ctx, interruptedFailure());
-
-			assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.status());
+				assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.status());
+				assertEquals(List.of(Level.ERROR), appender.list.stream().map(ILoggingEvent::getLevel).toList());
+				final ThrowableProxy logged =
+					assertInstanceOf(ThrowableProxy.class, appender.list.getFirst().getThrowableProxy());
+				assertSame(failure, logged.getThrowable());
+			} finally {
+				logger.detachAppender(appender);
+				appender.stop();
+			}
 		}
 
 		/**
