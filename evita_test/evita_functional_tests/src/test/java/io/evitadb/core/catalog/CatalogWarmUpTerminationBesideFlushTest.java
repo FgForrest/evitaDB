@@ -795,9 +795,9 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Replaces the scheduler of the catalog with one that is shut down, so that raising the unpublishable barrier
-	 * fails to schedule the deactivation that goes with it - the state of an embedded engine whose close has shut its
-	 * service executor down.
+	 * Replaces the scheduler of the catalog with one that is shut down while the engine stays active, so that raising
+	 * the unpublishable barrier has the deactivation that goes with it refused by the scheduler. A real engine close
+	 * clears the engine's active flag before it shuts its service executor down, so it skips the submission instead.
 	 *
 	 * @param catalog the catalog
 	 */
