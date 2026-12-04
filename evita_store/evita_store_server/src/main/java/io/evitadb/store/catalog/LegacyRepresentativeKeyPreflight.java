@@ -59,9 +59,9 @@ import java.util.Set;
 import java.util.function.Function;
 
 /**
- * Detects current-equal representative partitions from published manifests before any migration publishes them.
+ * Detects current-equal representative partitions and unique range FILTER keys before the migration chain.
  * Numeric manifest ids preserve partitions that an equality-keyed index map would overwrite on load. Only manifests,
- * schemas and membership parts are read; separate reference rows cannot be reconstructed from these parts.
+ * schemas, membership and unique FILTER parts are read.
  */
 @Deprecated(since = "2026.3", forRemoval = true)
 final class LegacyRepresentativeKeyPreflight {
@@ -71,17 +71,19 @@ final class LegacyRepresentativeKeyPreflight {
 
 	/**
 	 * Refuses a catalog of storage protocol 4 or 5 before the chain of older migrations can publish anything, when two
-	 * of its stored representative partitions have keys that are equal in this version. The catalog load calls it only
-	 * for those protocols; a catalog of protocol 6 gets the same check inside {@link Migration_2026_3}. It only reads -
-	 * manifests, schemas and membership parts - and every collection it opens is closed again, on refusal too.
+	 * stored representative partitions or owners of a unique range FILTER have keys that are equal in this version.
+	 * A catalog of protocol 6 gets the same checks inside {@link Migration_2026_3}. Every collection this preflight
+	 * opens is closed again, on refusal too.
 	 *
 	 * @param header       the published catalog header
+	 * @param bootstrapProtocol the protocol of the published catalog bootstrap
 	 * @param catalogParts the storage of the catalog file
 	 * @param factory      opens the storage of a collection
-	 * @throws ObsoleteStorageProtocolException when partitions collide, naming every colliding pair
+	 * @throws ObsoleteStorageProtocolException when partitions or unique range keys collide
 	 */
 	static void verifyBeforeMigrationChain(
 		@Nonnull CatalogHeader<LogFileRecordReference, CollectionFileReference> header,
+		int bootstrapProtocol,
 		@Nonnull CatalogOffsetIndexStoragePartPersistenceService catalogParts,
 		@Nonnull Function<EntityCollectionFileHeader, DefaultEntityCollectionPersistenceService> factory
 	) {
@@ -106,19 +108,33 @@ final class LegacyRepresentativeKeyPreflight {
 			final Function<String, Optional<? extends EntitySchemaContract>> lookup =
 				name -> Optional.ofNullable(schemas.get(name));
 			final List<Collision> collisions = new ArrayList<>();
+			final List<Migration_2026_3.UniqueKeyCollision> filterCollisions = new ArrayList<>();
 			for (final DefaultEntityCollectionPersistenceService service : opened) {
 				final EntityCollectionFileHeader collectionHeader = service.getEntityCollectionHeader();
 				final Set<Integer> indexIds = new HashSet<>(collectionHeader.usedEntityIndexPrimaryKeys());
 				if (collectionHeader.globalEntityIndexPrimaryKey() != null) {
 					indexIds.add(collectionHeader.globalEntityIndexPrimaryKey());
 				}
-				collisions.addAll(findCollisions(
-					header.version(), collectionHeader.entityType(),
-					EntityCollection.bindReflectedReferences(schemas.get(collectionHeader.entityType()), lookup),
-					indexIds, service.getStoragePartPersistenceService()
-				));
+				final EntitySchema schema =
+					EntityCollection.bindReflectedReferences(schemas.get(collectionHeader.entityType()), lookup);
+				final OffsetIndexStoragePartPersistenceService parts = service.getStoragePartPersistenceService();
+				collisions.addAll(
+					findCollisions(header.version(), collectionHeader.entityType(), schema, indexIds, parts)
+				);
+				// 4 → 5 rewrites only the WAL. 5 → 6 leaves range FILTER parts and manifest attribute keys intact.
+				Migration_2026_3.planFilterIndexRewrites(
+					header.version(), schema, indexIds, parts, filterCollisions, true
+				);
 			}
-			refuseCollisions(header.catalogName(), header.storageProtocolVersion(), collisions);
+			final int headerProtocol = header.storageProtocolVersion();
+			final boolean publishedIntermediate =
+				Migration_2026_3.hasPublishedIntermediate(bootstrapProtocol, headerProtocol);
+			refuseCollisions(header.catalogName(), headerProtocol, publishedIntermediate, collisions);
+			if (!filterCollisions.isEmpty()) {
+				Migration_2026_3.refuseUpgradeOverUniqueKeyCollisions(
+					header.catalogName(), headerProtocol, publishedIntermediate, filterCollisions
+				);
+			}
 		} finally {
 			IOUtils.closeQuietly(opened.stream()
 				.map(service -> (ExceptionThrowingRunnable) service::close)
@@ -210,14 +226,20 @@ final class LegacyRepresentativeKeyPreflight {
 	}
 
 	/**
-	 * Refuses before publication, preserving the incoming protocol and naming both original tuples.
+	 * Refuses the current upgrade step, naming both original tuples and any earlier publication by the chain.
 	 *
 	 * @param catalog          the catalog name
-	 * @param incomingProtocol the storage protocol the catalog stays at, named in the refusal
+	 * @param headerProtocol   the protocol of the published catalog header
+	 * @param publishedIntermediate whether earlier steps have already published their changes
 	 * @param collisions       the colliding pairs; nothing happens when there are none
 	 * @throws ObsoleteStorageProtocolException when any pair collides
 	 */
-	static void refuseCollisions(@Nonnull String catalog, int incomingProtocol, @Nonnull List<Collision> collisions) {
+	static void refuseCollisions(
+		@Nonnull String catalog,
+		int headerProtocol,
+		boolean publishedIntermediate,
+		@Nonnull List<Collision> collisions
+	) {
 		if (collisions.isEmpty()) {
 			return;
 		}
@@ -225,8 +247,10 @@ final class LegacyRepresentativeKeyPreflight {
 			PersistenceService.STORAGE_PROTOCOL_VERSION + ": " + String.join("; ",
 			collisions.stream().map(Collision::describe).toList()) +
 			". Both partitions cannot be published under one key by a part-local rewrite. " +
-			"Nothing has been published; the catalog remains as the release left it at storage protocol version " +
-			incomingProtocol + ". Open it with the evitaDB release that wrote it and change the representative " +
+			(publishedIntermediate ? Migration_2026_3.describeIntermediatePublication(headerProtocol) :
+				"Nothing has been published; the catalog remains as the release left it at storage protocol version " +
+					headerProtocol + ". ") +
+			"Open it with the evitaDB release that wrote it and change the representative " +
 			"values so they remain distinct in this version, or republish the catalog from its source data. " +
 			"Then retry the upgrade.";
 		throw new ObsoleteStorageProtocolException(message, message);
