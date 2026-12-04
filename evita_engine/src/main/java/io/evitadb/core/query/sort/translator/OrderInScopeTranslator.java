@@ -58,9 +58,7 @@ public class OrderInScopeTranslator implements OrderingConstraintTranslator<Orde
 			.doWithScope(
 				scopeToUse,
 				() -> {
-					for (OrderConstraint innerConstraint : inScope.getChildren()) {
-						innerConstraint.accept(orderByVisitor);
-					}
+					orderByVisitor.visitChildren(inScope.getChildren());
 					return Stream.empty();
 				}
 			);
