@@ -43,8 +43,11 @@ import io.evitadb.core.query.algebra.deferred.DeferredFormula;
 import io.evitadb.core.query.algebra.deferred.FormulaWrapper;
 import io.evitadb.core.query.algebra.prefetch.PrefetchFormulaVisitor;
 import io.evitadb.core.query.algebra.prefetch.PrefetchOrder;
+import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaCloner;
+import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder;
+import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder.LookUp;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaPlanVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultPlanningVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
@@ -53,6 +56,9 @@ import io.evitadb.core.query.filter.FormulaOptimizer;
 import io.evitadb.core.query.indexSelection.IndexSelectionResult;
 import io.evitadb.core.query.indexSelection.IndexSelectionVisitor;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
+import io.evitadb.core.query.policy.BitmapFavouringNoCachePolicy;
+import io.evitadb.core.query.policy.PlanningPolicy;
+import io.evitadb.core.query.policy.PrefetchForcingPolicy;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.OrderByVisitor;
 import io.evitadb.core.query.sort.Sorter;
@@ -80,6 +86,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
@@ -140,7 +147,9 @@ public class QueryPlanner {
 	 *
 	 * Phases 2 - 4 are normally performed for the preferred plan only; the debug branch performs them for every
 	 * alternative, because the consistency verification needs fully built plans to execute and compare - see
-	 * {@link #verifyConsistentResultsInAllPlans}.
+	 * {@link #verifyConsistentResultsInAllPlans}. A top-level query with alternative-index verification and the
+	 * prefetch preference also compares independent key-free plans before the preferred plan's final build
+	 * whenever the forced plan has a prefetch order.
 	 *
 	 * A query the index selection proves to match nothing is answered by an empty plan, but its phases 1, 2 and 4
 	 * are still planned over empty indexes and thrown away - see {@link #planOverEmptyIndexes}.
@@ -158,7 +167,9 @@ public class QueryPlanner {
 	}
 
 	/**
-	 * Builds a plan, including an empty plan, before any formula-sharing verification executes it.
+	 * Builds the preferred plan after alternative-index verification and the requested prefetch comparison
+	 * if the forced plan has a prefetch order. The route comparison is part of planning time.
+	 * An empty-index result skips the comparisons here. The formula-sharing baseline is checked by the caller.
 	 *
 	 * @param context the request, pinned indexes and telemetry used to construct and select candidate plans
 	 * @return the preferred executable plan, or an empty plan when index selection proves there are no matches
@@ -212,6 +223,9 @@ public class QueryPlanner {
 				createSlicer(context, queryPlanBuilders);
 				// and verify consistent results
 				verifyConsistentResultsInAllPlans(queryPlanBuilders, preferredPlan);
+				if (context.isPrefetchRouteVerificationRequired()) {
+					verifyPrefetchRoute(context);
+				}
 			} else {
 				// create sorter and computers only for preferred plan
 				final List<QueryPlanBuilder> preferredPlanBuilderCollection = Collections.singletonList(preferredPlan);
@@ -749,6 +763,110 @@ public class QueryPlanner {
 			throw new InconsistentResultsException(
 				"key-free baseline", baselineResponse, "preferred plan", preferredResponse
 			);
+		}
+	}
+
+	/**
+	 * Compares responses from two key-free plans whose policies force and deny eligible optional prefetch.
+	 * Plans the denied arm and executes both arms only when the forced plan has a prefetch order.
+	 * Both plannings and executions use one frozen random state. A successful comparison annotates the caller's
+	 * planning step with both plan labels and chosen indexes, the forced arm's body count before filtering,
+	 * and the body-side filter observation when telemetry is collected.
+	 *
+	 * @param context outer planning context supplying the request, indexes and current telemetry step
+	 * @throws InconsistentResultsException when the two routes produce different full responses
+	 */
+	private static void verifyPrefetchRoute(@Nonnull QueryPlanningContext context) {
+		final byte[] frozenRandom = RandomUtils.getFrozenRandom();
+		final QueryPlan prefetchPlan = planPrefetchVerificationSibling(
+			context, PrefetchForcingPolicy.INSTANCE, frozenRandom
+		);
+		if (!prefetchPlan.hasPrefetchOrder()) {
+			return;
+		}
+		final QueryPlan indexPlan = planPrefetchVerificationSibling(
+			context, BitmapFavouringNoCachePolicy.INSTANCE, frozenRandom
+		);
+		final QueryTelemetry planningStep = context.getCurrentStep();
+		final StringBuilder prefetchObservation = planningStep == null ? null : new StringBuilder(160);
+		final Collection<SelectionFormula> selections = planningStep == null ? List.of() :
+			FormulaFinder.find(prefetchPlan.getFilter(), SelectionFormula.class, LookUp.DEEP);
+		final List<SelectionFormula> selectionsWithUnmemoizedDelegates = new ArrayList<>(selections.size());
+		for (final SelectionFormula selection : selections) {
+			if (selection.getDelegate().getMemoizedResult() == null) {
+				selectionsWithUnmemoizedDelegates.add(selection);
+			}
+		}
+		final EvitaResponse<EntityClassifier> prefetchResponse = prefetchPlan.execute(
+			frozenRandom,
+			prefetchObservation == null ? null : count -> prefetchObservation
+				.append("Prefetched ").append(count).append(count == 1 ? " body" : " bodies")
+				.append(" before filtering.")
+		);
+		if (prefetchObservation != null) {
+			prefetchObservation.append(' ').append(
+				describeBodySideFilterEvaluation(!selections.isEmpty(), selectionsWithUnmemoizedDelegates)
+			);
+		}
+		final EvitaResponse<EntityClassifier> indexResponse = indexPlan.execute(frozenRandom);
+		if (!QueryResponseComparator.matches(prefetchResponse, indexResponse)) {
+			throw new InconsistentResultsException(
+				prefetchPlan.describePrefetchPlan(false), prefetchResponse,
+				indexPlan.describePrefetchPlan(true), indexResponse
+			);
+		}
+		if (planningStep != null) {
+			final String forcedDescription = prefetchPlan.describePrefetchPlan(false);
+			final String deniedDescription = indexPlan.describePrefetchPlan(true);
+			planningStep.annotate("Compared " + forcedDescription + " against " + deniedDescription +
+				". " + prefetchObservation);
+		}
+	}
+
+	/**
+	 * Reads the selection results before the denied arm can compute any shared delegates.
+	 * A delegate memo that predates forced execution gives no evidence about the branch the selection used.
+	 *
+	 * @param hasSelections whether the forced filter tree contains any selections
+	 * @param selectionsWithUnmemoizedDelegates selections whose delegates had no memo before forced execution
+	 * @return the observation to include in the planning step after a successful comparison
+	 */
+	@Nonnull
+	private static String describeBodySideFilterEvaluation(
+		boolean hasSelections,
+		@Nonnull List<SelectionFormula> selectionsWithUnmemoizedDelegates
+	) {
+		if (hasSelections && selectionsWithUnmemoizedDelegates.isEmpty()) {
+			return "Body-side filter evaluation not determinable.";
+		}
+		for (final SelectionFormula selection : selectionsWithUnmemoizedDelegates) {
+			if (selection.getMemoizedResult() != null && selection.getDelegate().getMemoizedResult() == null) {
+				return "Body-side filter evaluation observed.";
+			}
+		}
+		return "No body-side filter evaluation observed.";
+	}
+
+	/**
+	 * Plans one isolated prefetch verification arm under the seed that will also be used to execute it.
+	 *
+	 * @param context caller context supplying the request and pinned indexes
+	 * @param policy prefetch policy to install in the independent sibling
+	 * @param frozenRandom serialized random state shared by both arms of the verification
+	 * @return the sibling's preferred plan
+	 */
+	@Nonnull
+	private static QueryPlan planPrefetchVerificationSibling(
+		@Nonnull QueryPlanningContext context,
+		@Nonnull PlanningPolicy policy,
+		@Nonnull byte[] frozenRandom
+	) {
+		final QueryPlanningContext sibling = context.createVerificationSibling(policy);
+		final byte[] previousRandom = sibling.exchangeVerificationRandom(frozenRandom);
+		try {
+			return planQueryInternal(sibling);
+		} finally {
+			sibling.exchangeVerificationRandom(previousRandom);
 		}
 	}
 

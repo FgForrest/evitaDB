@@ -235,7 +235,8 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 *
 	 * A key-free verification sibling ({@link QueryPlanningContext#createVerificationSibling()}) and any plan built
 	 * during a verification execution count neither capabilities nor index activity and start no finished event.
-	 * Their additional planning and execution exist only to compare responses within the same logical query.
+	 * Key-free siblings supply the forced and denied prefetch plans and the independent baseline
+	 * for formula-sharing verification. Their work belongs to the same logical query.
 	 *
 	 * The cost is `O(winning set)` volatile increments plus one per distinct capability the query named, both bounded
 	 * from below by the reads the query is about to perform on those very indexes.

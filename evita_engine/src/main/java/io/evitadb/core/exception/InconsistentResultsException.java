@@ -33,9 +33,11 @@ import javax.annotation.Nonnull;
 import java.io.Serial;
 
 /**
- * Thrown when debug verification finds different responses from alternative indexes or from the key-free baseline
- * and the preferred plan. These comparisons are enabled by {@link DebugMode#VERIFY_ALTERNATIVE_INDEX_RESULTS} and
- * {@link DebugMode#VERIFY_POSSIBLE_CACHING_TREES}, respectively.
+ * Thrown when debug verification finds different responses from alternative indexes, from plans built with
+ * optional prefetch forced and denied, or from the key-free baseline and the preferred plan.
+ * {@link DebugMode#VERIFY_ALTERNATIVE_INDEX_RESULTS} checks alternative indexes and, together with
+ * {@link DebugMode#PREFER_PREFETCHING}, enables the prefetch comparison.
+ * {@link DebugMode#VERIFY_POSSIBLE_CACHING_TREES} checks the key-free baseline.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */

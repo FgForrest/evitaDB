@@ -68,6 +68,7 @@ import java.util.Collection;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.function.Function;
+import java.util.function.IntConsumer;
 import java.util.stream.Collectors;
 
 import static io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase.EXTRA_RESULT_ITEM_FABRICATION;
@@ -234,10 +235,11 @@ public class QueryPlan {
 	 * This method will {@link Formula#compute()} the filtered result, applies ordering and cuts out the requested page.
 	 * The real execution is performed once per request.
 	 *
-	 * Verification may call this method repeatedly with frozen randomness before the real execution. Each call
-	 * overwrites {@link #totalRecordCount} and {@link #primaryKeys}, and formula memos may be reused. Only the real
-	 * execution records the finished event and drains the planning context's telemetry stack, so a second real
-	 * execution with requested telemetry is unsupported.
+	 * Verification may call this method on independent siblings or on the plan that will execute for the caller.
+	 * The prefetch comparison executes both siblings whenever the forced one has a prefetch order.
+	 * Each call overwrites {@link #totalRecordCount} and {@link #primaryKeys}, and formula memos may be reused.
+	 * Only the real execution records the finished event and drains the planning context's telemetry stack.
+	 * A second real execution with requested telemetry is unsupported.
 	 *
 	 * Passing a non-null `frozenRandom` puts the execution context into "dry run" mode: results are computed for
 	 * plan-comparison purposes only, and telemetry collection is suppressed - see
@@ -252,6 +254,23 @@ public class QueryPlan {
 	 */
 	@Nonnull
 	public <S extends Serializable, T extends EvitaResponse<S>> T execute(@Nullable byte[] frozenRandom) {
+		return execute(frozenRandom, null);
+	}
+
+	/**
+	 * Executes the plan with an optional observer of how many bodies prefetch made available before filtering.
+	 *
+	 * @param <S> the serializable record type requested for the response page
+	 * @param <T> the response subtype selected by the request's result form
+	 * @param frozenRandom verification seed, or null to inherit an enclosing verification or use ordinary randomness
+	 * @param prefetchedBodyCount receives the count after the prefetch order runs, or null to omit the observation
+	 * @return the materialized response, including the requested page, total record count and extra results
+	 */
+	@Nonnull
+	<S extends Serializable, T extends EvitaResponse<S>> T execute(
+		@Nullable byte[] frozenRandom,
+		@Nullable IntConsumer prefetchedBodyCount
+	) {
 		final byte[] previousRandom = this.queryContext.exchangeVerificationRandom(
 			frozenRandom == null ? this.queryContext.getVerificationRandom() : frozenRandom
 		);
@@ -272,6 +291,10 @@ public class QueryPlan {
 					try {
 						executionContext.pushStep(QueryPhase.EXECUTION_PREFETCH);
 						executionContext.prefetchEntities(this.prefetcher);
+						if (prefetchedBodyCount != null) {
+							final List<?> bodies = executionContext.getPrefetchedEntities();
+							prefetchedBodyCount.accept(bodies == null ? 0 : bodies.size());
+						}
 					} finally {
 						executionContext.popStep();
 					}
@@ -423,10 +446,9 @@ public class QueryPlan {
 	 * it rather than with the tree root - see `EntityCollection#createQueryContext(QueryPlanningContext, ...)`. What
 	 * keeps query level metrics on the real root is that nested queries are planned through
 	 * {@link QueryPlanner#planNestedQuery} and never reach this method: the only contexts that get here come from
-	 * the root-seeding `createQueryContext(EvitaRequest, EvitaSessionContract)`. The debug-mode
-	 * {@link QueryPlanner#verifyConsistentResultsInAllPlans} executions do reach it, but they are dry runs and the
-	 * guard above rejects them. `QueryTelemetryRootFunctionalTest` pins all of this against a query that really does
-	 * run a nested one.
+	 * the root-seeding `createQueryContext(EvitaRequest, EvitaSessionContract)` and the verification siblings.
+	 * Dry runs for alternative indexes, the prefetch comparison and the key-free baseline leave these metrics to the
+	 * caller's real execution. `QueryTelemetryRootFunctionalTest` exercises the boundary with a nested query.
 	 *
 	 * @param executionContext                  context that knows whether a telemetry tree is being built at all
 	 * @param result                            the assembled response, which is where the I/O counters come from
@@ -529,6 +551,36 @@ public class QueryPlan {
 			.ifPresent(extraResults::add);
 
 		return extraResults.toArray(EvitaResponseExtraResult[]::new);
+	}
+
+	/**
+	 * Reports whether execution starts with a prefetch order.
+	 *
+	 * @return whether this plan has a prefetch order
+	 */
+	boolean hasPrefetchOrder() {
+		return this.prefetcher != null;
+	}
+
+	/**
+	 * Describes the verification arm, its prefetch order and its chosen index.
+	 * Under the denied policy any prefetch order contains only required bodies.
+	 *
+	 * @param optionalPrefetchDenied whether the arm was planned with the policy that denies optional prefetch
+	 * @return the plan label and the selected index description
+	 */
+	@Nonnull
+	String describePrefetchPlan(boolean optionalPrefetchDenied) {
+		final String arm = optionalPrefetchDenied ? "denied plan" : "forced plan";
+		final String order;
+		if (!hasPrefetchOrder()) {
+			order = "no prefetch order";
+		} else if (optionalPrefetchDenied) {
+			order = "required-body prefetch order";
+		} else {
+			order = "prefetch order";
+		}
+		return arm + " (" + order + ") [" + this.description + "]";
 	}
 
 	/**

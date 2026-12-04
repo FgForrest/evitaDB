@@ -221,11 +221,12 @@ public class QueryExecutionContext implements Closeable {
 	}
 
 	/**
-	 * Returns true during either plan-verification mode, including nested executions and sorter contexts captured
-	 * during planning. The preferred plan can subsequently execute for the client without recording its dry runs.
+	 * Returns true while a verification seed is active during seeded planning or dry execution, including in
+	 * nested executions and captured sorter contexts. The preferred plan's real execution records its own
+	 * telemetry and finished event.
 	 * Ordinary queries pay one field read and one null check, independently of context depth.
 	 *
-	 * @return whether this context currently carries frozen randomness for a verification execution
+	 * @return whether this context carries an active verification seed for planning or dry execution
 	 */
 	public boolean isDryRun() {
 		return this.verificationState != null && this.verificationState.frozenRandom != null;
@@ -613,7 +614,8 @@ public class QueryExecutionContext implements Closeable {
 	 * - **telemetry not requested** - empty, and nothing is attached to the response
 	 * - **telemetry requested** - the planning context's real root, still open at this point
 	 * - **dry run** - a freshly created throw-away root that is not this context's tree at all, so that the
-	 *   plan-verification runs produce a structurally valid response without touching the real telemetry
+	 *   alternative-index, prefetch-route and key-free baseline runs produce structurally valid responses while
+	 *   leaving the real execution's telemetry to the caller
 	 *
 	 * @return the telemetry root to attach to the response, or empty when telemetry was not requested
 	 */
@@ -634,9 +636,9 @@ public class QueryExecutionContext implements Closeable {
 	 * ask for a profile. The `pushStep` / `popStep` family already guards itself and needs nothing from callers; a
 	 * caller that has to *produce* the values does.
 	 *
-	 * Note a dry run answers `false` even for a query that did request telemetry: its measurements describe a
-	 * throw-away plan-comparison run rather than the query, which is also why {@link #getTelemetryRoot()} hands a
-	 * dry run a fresh root instead of the real one.
+	 * A dry run answers `false` even when the query requested telemetry. {@link #getTelemetryRoot()} supplies its
+	 * response with a fresh root. The planner records a completed prefetch route comparison on the caller's
+	 * open planning step.
 	 *
 	 * @return true when telemetry recorded through this context ends up in the response
 	 */

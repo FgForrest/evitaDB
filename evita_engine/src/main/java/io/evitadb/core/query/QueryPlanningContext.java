@@ -92,6 +92,7 @@ import io.evitadb.core.query.policy.BitmapFavouringNoCachePolicy;
 import io.evitadb.core.query.policy.DefaultPolicy;
 import io.evitadb.core.query.policy.PlanningPolicy;
 import io.evitadb.core.query.policy.PlanningPolicy.PrefetchPolicy;
+import io.evitadb.core.query.policy.PrefetchForcingPolicy;
 import io.evitadb.core.session.EvitaSession;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
@@ -132,9 +133,10 @@ import static java.util.Optional.ofNullable;
  * fabricated by {@link #createExecutionContext(boolean, byte[])}; one planning context may spawn several of
  * them (the plan is executed repeatedly when a debug mode verifies alternative plans against each other).
  *
- * Nested (sub-)queries receive their own child context linked through {@link #parentContext}. A child inherits
- * the parent's {@link PlanningPolicy}, delegates {@link #computeOnlyOnce(List, FilterConstraint, Supplier, long...)}
- * to the root context, and can never prefetch - see {@link #isPrefetchPossible()}.
+ * Nested (sub-)queries receive their own child context linked through {@link #parentContext}. A child normally
+ * inherits the parent's {@link PlanningPolicy} and delegates
+ * {@link #computeOnlyOnce(List, FilterConstraint, Supplier, long...)} to the root context. Its translators cannot
+ * opt into prefetch, and the forced route verification policy applies only to the sibling root.
  *
  * The instance is **not** thread safe and is bound to a single query evaluation - most of its state is lazily
  * initialized on first use and mutated in place.
@@ -165,8 +167,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	/**
 	 * Contains reference to the parent context of this one. The reference is not NULL only for sub-queries.
 	 *
-	 * Its presence is what distinguishes a nested query from the outer one: a context with a parent inherits
-	 * the parent {@link #planningPolicy}, has {@link #prefetchPossible} forced to false and forwards
+	 * A context with a parent inherits the parent's {@link #planningPolicy}, with a bitmap policy for children
+	 * of the forced prefetch verification arm. A child has {@link #prefetchPossible} forced to false and forwards
 	 * {@link #computeOnlyOnce(List, FilterConstraint, Supplier, long...)} up the chain so that the memoization
 	 * of nested formulas is shared by the entire query.
 	 */
@@ -185,10 +187,12 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	/**
 	 * Contains reference to the policy that decides about entity prefetch - whether the planner may prefetch at all
 	 * and what a prefetch is estimated to cost. It is picked once for the outer query (debug modes may force the
-	 * variant that denies prefetch) and inherited unchanged by every nested context, so a single query never mixes
-	 * two policies.
+	 * variant that denies prefetch), or supplied by a verification override. Children inherit it unless their parent
+	 * forces prefetch for verification, in which case they use the bitmap policy that denies optional prefetch.
 	 */
 	@Nonnull private final PlanningPolicy planningPolicy;
+	/** Selects the bitmap policy for children of the forced prefetch verification root. */
+	private final boolean useBitmapPolicyForChildren;
 	/**
 	 * Internal event to be fired when the query was finished. It is created only for the top level context created
 	 * by the public "entry" constructor - nested contexts leave it NULL, because a sub-query is not a query from
@@ -260,15 +264,15 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	@Getter
 	@Nonnull private final CacheSupervisor cacheSupervisor;
 	/**
-	 * This flag signalizes that the entity prefetching is not possible within this context. I.e. it means that
-	 * the entities will be never prefetched. Prefetching is not possible for nested queries since
-	 * the prefetched entities wouldn't ever be used in the output and it would also force us to eagerly evaluate
-	 * the created formula.
-	 *
-	 * The flag alone does not make prefetching happen - {@link #isPrefetchPossible()} also consults
-	 * the {@link PlanningPolicy}, which may forbid prefetch even on the outer query.
+	 * Allows translators to request optional prefetch when the planning policy also allows it.
+	 * Nested contexts have this flag clear. Required prefetch is independent of it.
 	 */
 	private final boolean prefetchPossible;
+	/**
+	 * Set by the session-backed root-seeding constructor. The check in the full planner supplies the rest of the
+	 * route verification boundary. Body fetching can use the same constructor but never calls the full planner.
+	 */
+	private final boolean topLevelQuery;
 	/**
 	 * False for the context of an internal evaluation a write makes - the condition of a conditional facet or histogram
 	 * expression a mutation, or the replay of the write-ahead log, re-evaluates through the query engine (see the
@@ -476,7 +480,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 				entityCollection == null ? null : entityCollection.getEntityType(),
 				evitaRequest.getLabels()
 			),
-			true, false, null
+			true, false, null, null, true
 		);
 		Assert.isPremiseValid(evitaSession instanceof EvitaSession, "The session must be an instance of EvitaSession!");
 	}
@@ -484,7 +488,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	/**
 	 * Creates the context of a **nested** query - a sub-query planned while the outer query is being planned
 	 * (a filter targeting another collection, a hierarchy statistics base, ...). No {@link FinishedEvent} is
-	 * created here, and the child inherits the parent's planning policy while losing the ability to prefetch.
+	 * created here. The child's translators cannot opt into prefetch. The child inherits the parent's policy
+	 * except that the forced verification policy is confined to the sibling root.
 	 *
 	 * Passing NULL as `parentQueryContext` produces a top level context **without** the metric event, which is
 	 * what internal, non-client-facing evaluations want.
@@ -517,7 +522,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		this(
 			parentQueryContext, catalog, entityCollection,
 			evitaSession, evitaRequest, telemetry, indexes, indexesByPk,
-			cacheSupervisor, null, true, false, null
+			cacheSupervisor, null, true, false, null, null, false
 		);
 		// guard only when session is expected — nested contexts during session-less evaluation
 		// (WAL replay) inherit the null session from the parent and should not assert
@@ -562,7 +567,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	) {
 		this(
 			null, catalog, entityCollection, evitaSession, evitaRequest, null, indexes, indexesByPk, cacheSupervisor,
-			null, false, false, null
+			null, false, false, null, null, false
 		);
 	}
 
@@ -597,6 +602,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *                           the value of its parent, see {@link #recordingRequestedCapabilities}
 	 * @param verificationSibling true for a key-free verification root; nested contexts inherit their parent's value
 	 * @param verificationState execution state shared with an independent fetch root, NULL for a new query
+	 * @param policyOverride explicit prefetch policy for a verification root, NULL to use the request defaults
+	 * @param topLevelQuery whether the session-backed root-seeding constructor created this context
 	 */
 	private <S extends IndexKey, T extends Index<S>> QueryPlanningContext(
 		@Nullable QueryPlanningContext parentQueryContext,
@@ -611,9 +618,13 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nullable FinishedEvent event,
 		boolean recordingRequestedCapabilities,
 		boolean verificationSibling,
-		@Nullable VerificationState verificationState
+		@Nullable VerificationState verificationState,
+		@Nullable PlanningPolicy policyOverride,
+		boolean topLevelQuery
 	) {
 		this.parentContext = parentQueryContext;
+		this.topLevelQuery = topLevelQuery;
+		this.useBitmapPolicyForChildren = policyOverride == PrefetchForcingPolicy.INSTANCE;
 		this.verificationSibling = parentQueryContext == null ?
 			verificationSibling : parentQueryContext.verificationSibling;
 		this.catalog = catalog;
@@ -625,14 +636,20 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		this.evitaSession = evitaSession instanceof EvitaSession es ? es : null;
 		this.evitaRequest = evitaRequest;
 		if (parentQueryContext == null) {
-			// These debug modes favour bitmap planning and suppress optional prefetch so the query resolves indexes.
-			this.planningPolicy = isDebugModeEnabled(DebugMode.VERIFY_POSSIBLE_CACHING_TREES)
-				|| isDebugModeEnabled(DebugMode.PREFER_INDEX_SCAN) ?
-				BitmapFavouringNoCachePolicy.INSTANCE : DefaultPolicy.INSTANCE;
+			if (policyOverride != null) {
+				this.planningPolicy = policyOverride;
+			} else {
+				// These debug modes suppress optional prefetch so the query resolves indexes.
+				this.planningPolicy = isDebugModeEnabled(DebugMode.VERIFY_POSSIBLE_CACHING_TREES) ||
+					isDebugModeEnabled(DebugMode.PREFER_INDEX_SCAN) ?
+					BitmapFavouringNoCachePolicy.INSTANCE : DefaultPolicy.INSTANCE;
+			}
 			this.prefetchPossible = true;
 			this.recordingRequestedCapabilities = recordingRequestedCapabilities;
 		} else {
-			this.planningPolicy = parentQueryContext.planningPolicy;
+			// Do not let the forcing cost create optional orders in children whose translators cannot prefetch.
+			this.planningPolicy = parentQueryContext.useBitmapPolicyForChildren ?
+				BitmapFavouringNoCachePolicy.INSTANCE : parentQueryContext.planningPolicy;
 			this.prefetchPossible = false;
 			this.recordingRequestedCapabilities = parentQueryContext.recordingRequestedCapabilities;
 		}
@@ -667,27 +684,40 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
-	 * Creates an independent root context that plans the key-free baseline of this top-level query over the same
-	 * request and pinned indexes. The sibling plans anew with formula sharing disabled and records no capabilities,
-	 * telemetry, index activity or finished event. Its descendants and body-fetch roots inherit this state even when
-	 * a collection supplies its own supervisor.
+	 * Creates a key-free baseline with the planning policy derived from the original request.
 	 *
-	 * @return the sibling, with formula sharing disabled and a supervisor that never requests computation keys
+	 * @return the isolated baseline for formula-sharing verification
+	 */
+	@Nonnull
+	public QueryPlanningContext createVerificationSibling() {
+		return createVerificationSibling(null);
+	}
+
+	/**
+	 * Creates an independent verification root over the same request and pinned indexes. The sibling and all
+	 * its descendants bypass formula sharing and caching, including fetch roots offered a collection supervisor.
+	 * They record no telemetry, capabilities, index activity or finished event and start no further verification.
+	 * The prefetch comparison plans the sibling with the denied policy only when the forced sibling has a
+	 * prefetch order.
+	 *
+	 * @param policyOverride policy selected before index selection and translation, NULL for the request's policy
+	 * @return a fresh isolated sibling for a plan comparison
 	 */
 	@Nonnull
 	@SuppressWarnings({"rawtypes", "unchecked"})
-	public QueryPlanningContext createVerificationSibling() {
+	QueryPlanningContext createVerificationSibling(@Nullable PlanningPolicy policyOverride) {
 		return new QueryPlanningContext(
 			null, this.catalog, this.entityCollection, this.evitaSession, this.evitaRequest, null,
-			(Map) this.indexes, (Map) this.indexesByPk, NoCacheSupervisor.INSTANCE, null, false, true, null
+			(Map) this.indexes, (Map) this.indexesByPk, NoCacheSupervisor.INSTANCE, null, false, true,
+			null, policyOverride, false
 		);
 	}
 
 	/**
-	 * Creates an independent body-fetch root while retaining shared execution state and sibling policy.
-	 * Its planning policy, optional prefetch, capability accounting and memos belong to the fetch request alone.
-	 * The fetch records no telemetry, capabilities or finished event during verification; otherwise it records them
-	 * like an ordinary root. It resolves its own formula cache gate.
+	 * Creates an independent body-fetch root while retaining shared execution state and sibling isolation.
+	 * The fetch request chooses its planning policy and its memos are independent. During verification the fetch
+	 * records no telemetry, capabilities or finished event. A fetch belonging to a sibling bypasses the formula
+	 * cache. Other fetch roots resolve their own cache gate.
 	 *
 	 * @param <S> the key type identifying indexes available to the fetch request
 	 * @param <T> the index type held in both fetch lookup maps
@@ -696,7 +726,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param indexes the pinned indexes retained for the fetch, keyed by their index keys
 	 * @param indexesByPk the same pinned indexes retained for lookup by primary key
 	 * @param supervisor the collection's supervisor from which the fetch root resolves its own cache gate
-	 * @return a fresh fetch root retaining this query's shared execution state and verification sibling policy
+	 * @return a fresh fetch root retaining this query's shared execution state and sibling isolation
 	 */
 	@Nonnull
 	public <S extends IndexKey, T extends Index<S>> QueryPlanningContext createFetchContext(
@@ -710,7 +740,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 			!verifying && request.isQueryTelemetryRequested() ? QueryTelemetry.root(QueryPhase.OVERALL) : null,
 			indexes, indexesByPk, supervisor,
 			verifying ? null : new FinishedEvent(this.catalog.getName(), collection.getEntityType(), request.getLabels()),
-			!verifying, this.verificationSibling, this.verificationState
+			!verifying, this.verificationSibling, this.verificationState, null, false
 		);
 	}
 
@@ -730,6 +760,17 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 */
 	public boolean isAlternativeIndexVerificationRequired() {
 		return isDebugModeEnabled(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS) && !this.verificationSibling;
+	}
+
+	/**
+	 * Checks whether to plan the forced sibling inside the full planner's alternative-index branch.
+	 * The planner compares both siblings if the forced sibling has a prefetch order.
+	 *
+	 * @return whether the outer query requests forced prefetch verification outside active verification
+	 */
+	boolean isPrefetchRouteVerificationRequired() {
+		return this.topLevelQuery && isDebugModeEnabled(DebugMode.PREFER_PREFETCHING) &&
+			!this.verificationSibling && !isVerificationExecutionActive();
 	}
 
 	/**
@@ -1106,10 +1147,11 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
-	 * Prefetching is possible only when **both** conditions hold: this context is not a nested one (a sub-query
-	 * result never reaches the output, so prefetching for it would be wasted work forcing eager evaluation), and
-	 * the {@link PlanningPolicy} in effect allows it - some debug policies deliberately forbid prefetch to force
-	 * the query through the index resolution path.
+	 * Reports whether translators may choose optional prefetch. Nested contexts disable this choice, and a root
+	 * still needs a policy that allows it. The prefetch visitor checks order eligibility separately and preserves
+	 * required prefetch of direct entity references.
+	 *
+	 * @return whether translators can register optional body-side alternatives
 	 */
 	@Override
 	public boolean isPrefetchPossible() {
@@ -3085,9 +3127,9 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
-	 * Returns whether a verification execution is currently running anywhere in this query.
+	 * Returns whether a verification execution or prefetch verification planning is active in this query.
 	 *
-	 * @return whether the shared state carries frozen randomness for an active verification execution
+	 * @return whether the shared state carries frozen randomness for active verification
 	 */
 	public boolean isVerificationExecutionActive() {
 		return this.verificationState != null && this.verificationState.frozenRandom != null;
@@ -3104,7 +3146,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
-	 * Installs execution-scoped verification randomness and returns the state to restore in a finally block.
+	 * Installs verification randomness and returns the state to restore in a finally block.
 	 *
 	 * @param frozenRandom serialized random state retained without copying for verification, or `null` to mark it
 	 *     inactive

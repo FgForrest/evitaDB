@@ -43,17 +43,28 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.AttributeHistogram;
 import io.evitadb.api.requestResponse.extraResult.HistogramContract;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
+import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
 import io.evitadb.api.requestResponse.extraResult.ReferenceSummary;
 import io.evitadb.api.requestResponse.extraResult.ReferenceSummary.FacetStatistics;
 import io.evitadb.api.requestResponse.extraResult.ReferenceSummary.ReferenceGroupStatistics;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.trafficRecording.QueryContainer;
+import io.evitadb.api.requestResponse.trafficRecording.TrafficRecording;
+import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest;
+import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest.TrafficRecordingType;
+import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingContent;
 import io.evitadb.core.Evita;
 import io.evitadb.core.cache.FormulaCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
+import io.evitadb.core.traffic.TrafficRecordingEngine;
 import io.evitadb.dataType.Scope;
+import io.evitadb.store.traffic.InputStreamTrafficRecordReader;
+import io.evitadb.stream.RandomAccessFileInputStream;
 import io.evitadb.test.EvitaTestSupport;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordingFile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -65,14 +76,22 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
+import java.util.stream.Stream;
 
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestTags.CACHE;
@@ -81,7 +100,7 @@ import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Pins ordinary body-fetch observability and checks runtime planning under both verification modes.
+ * Pins ordinary body-fetch observability and checks runtime planning under the debug verification modes.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -285,6 +304,169 @@ class VerificationRecordingRegressionTest implements EvitaTestSupport {
 		);
 	}
 
+	/**
+	 * Measures the incremental recording and cache activity of forced route verification while fetching and
+	 * sorting references and computing a histogram. The ordinary plan prefers indexes in both queries so a
+	 * warm read-only query can exercise the result cache in the enabled arm.
+	 *
+	 * @param cacheEnabled whether ordinary live reads can use the engine's result cache
+	 * @throws IOException if the recordings cannot be read or written
+	 */
+	@ParameterizedTest(name = "cache enabled: {0}")
+	@ValueSource(booleans = {true, false})
+	@Tag(CACHE)
+	@DisplayName("Records the ordinary query once when the prefetch and index routes are compared")
+	void shouldKeepPrefetchRouteVerificationUnrecorded(boolean cacheEnabled) throws IOException {
+		if (cacheEnabled) {
+			this.evita.close();
+			cleanupTestPaths(this.paths);
+			this.paths = createTestPaths("VerificationRecordingRegressionTest");
+			this.evita = new Evita(newTestEvitaConfigurationBuilder(this.paths).cache(CacheOptions.builder()
+				.enabled(true).minimalComplexityThreshold(0).cacheSizeInBytes(100_000_000L)
+				.verifyOneHitIn(0).dropEntriesAfterSecondsOfInactivity(0).build()).build());
+			populate(this.evita);
+		}
+		this.evita.updateCatalog(CATALOG, writer -> {
+			writer.defineEntitySchema("Product").withAttribute("amount", Integer.class,
+				attribute -> attribute.filterable()).updateVia(writer);
+			writer.upsertEntity(writer.getEntity("Product", 1, attributeContentAll()).orElseThrow()
+				.openForWrite().setAttribute("amount", 100));
+			writer.goLiveAndClose();
+		});
+		final Query control = prefetchRecordingQuery(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS,
+			DebugMode.PREFER_INDEX_SCAN);
+		final Query verified = prefetchRecordingQuery(DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS,
+			DebugMode.PREFER_INDEX_SCAN, DebugMode.PREFER_PREFETCHING);
+		final Map<String, Long> expectedCapabilities;
+		final Map<String, Long> expectedActivity;
+		final FormulaCacheSupervisor.Statistics beforeControl;
+		final FormulaCacheSupervisor.Statistics afterControl;
+		final EvitaResponse<SealedEntity> controlResponse;
+		try (final EvitaSessionContract session = this.evita.createReadOnlySession(CATALOG)) {
+			session.query(control, SealedEntity.class);
+			beforeControl = this.evita.getFormulaCacheStatistics();
+			final Map<String, Long> beforeCapabilities = capabilities();
+			final Map<String, Long> beforeActivity = activity();
+			controlResponse = session.query(control, SealedEntity.class);
+			afterControl = this.evita.getFormulaCacheStatistics();
+			expectedCapabilities = delta(capabilities(), beforeCapabilities);
+			expectedActivity = delta(activity(), beforeActivity);
+			assertFalse(expectedCapabilities.isEmpty());
+			assertEquals(1L, expectedActivity.get("Category:GLOBAL:LIVE:null"));
+		}
+		if (cacheEnabled) {
+			assertNotNull(beforeControl);
+			assertNotNull(afterControl);
+			assertTrue(afterControl.active());
+			assertTrue(afterControl.hits() > beforeControl.hits(), "The ordinary query must use the warm cache");
+		} else {
+			assertNull(afterControl);
+		}
+
+		final TrafficRecordingEngine traffic = ((Catalog) this.evita.getCatalogInstanceOrThrowException(CATALOG))
+			.getTrafficRecordingEngine();
+		traffic.startRecording(100, null);
+		try (final Recording recording = new Recording()) {
+			final String eventName = "io.evitadb.query.Finished";
+			recording.enable(eventName);
+			recording.start();
+			final Map<String, Long> beforeCapabilities = capabilities();
+			final Map<String, Long> beforeActivity = activity();
+			final UUID sessionId;
+			final EvitaResponse<SealedEntity> response;
+			try (final EvitaSessionContract session = this.evita.createReadOnlySession(CATALOG)) {
+				sessionId = session.getId();
+				response = session.query(verified, SealedEntity.class);
+			}
+			recording.stop();
+			assertArrayEquals(new int[]{1}, response.getPrimaryKeys());
+			assertEquals(100, response.getRecordData().getFirst().<Integer>getAttribute("amount"));
+			assertEquals(3, response.getRecordData().getFirst().getReferences("categories").size());
+			assertNotNull(response.getExtraResult(AttributeHistogram.class));
+			final QueryTelemetry verifiedTelemetry = response.getExtraResult(QueryTelemetry.class);
+			final QueryTelemetry planningStep = verifiedTelemetry.getSteps().stream()
+				.filter(step -> step.getOperation() == QueryPhase.PLANNING).findFirst().orElseThrow();
+			assertEquals(
+				tree(controlResponse.getExtraResult(QueryTelemetry.class)), tree(verifiedTelemetry, planningStep)
+			);
+			assertEquals(expectedCapabilities, delta(capabilities(), beforeCapabilities));
+			assertEquals(expectedActivity, delta(activity(), beforeActivity));
+
+			final FormulaCacheSupervisor.Statistics afterVerified = this.evita.getFormulaCacheStatistics();
+			if (cacheEnabled) {
+				assertEquals(cacheActivity(beforeControl, afterControl), cacheActivity(afterControl, afterVerified));
+			} else {
+				assertNull(afterVerified);
+			}
+
+			final Path dump = this.paths.work().resolve("prefetch-route-finished.jfr");
+			Files.createDirectories(dump.getParent());
+			recording.dump(dump);
+			assertEquals(1L, RecordingFile.readAllEvents(dump).stream()
+				.filter(event -> eventName.equals(event.getEventType().getName()))
+				.filter(event -> CATALOG.equals(event.getString("catalogName"))).count());
+
+			final Path capturedTraffic = this.paths.work().resolve("prefetch-route-traffic");
+			// Export drains the closed session and supplies bytes without waiting for the live index.
+			try (final OutputStream output = Files.newOutputStream(capturedTraffic)) {
+				traffic.exportTrafficRecording((sequence, source) -> source.copyTo(output), (processed, total) -> {});
+			}
+			try (
+				final RandomAccessFileInputStream input = new RandomAccessFileInputStream(
+					new RandomAccessFile(capturedTraffic.toFile(), "r")
+				);
+				final InputStreamTrafficRecordReader reader = new InputStreamTrafficRecordReader(input);
+				final Stream<TrafficRecording> recordings = reader.getRecordings(
+					TrafficRecordingCaptureRequest.builder().sessionId(sessionId).type(TrafficRecordingType.QUERY)
+						.content(TrafficRecordingContent.BODY).build()
+				)
+			) {
+				final List<QueryContainer> records = recordings.map(QueryContainer.class::cast).toList();
+				assertEquals(1, records.size());
+				assertEquals(verified, records.getFirst().query());
+				assertArrayEquals(new int[]{1}, records.getFirst().primaryKeys());
+			}
+		} finally {
+			traffic.stopRecording();
+		}
+	}
+
+	/**
+	 * Creates the same eligible body-fetch and histogram query for the control and comparison runs.
+	 *
+	 * @param modes debug flags to apply to the root query
+	 * @return the fixture query with a runtime reference sorter
+	 */
+	@Nonnull
+	private static Query prefetchRecordingQuery(@Nonnull DebugMode... modes) {
+		return Query.query(collection("Product"),
+			filterBy(entityPrimaryKeyInSet(1), attributeBetween("amount", 50, 150)),
+			require(entityFetch(attributeContent("amount"),
+					referenceContent("categories", orderBy(entityProperty(attributeNatural("code"))))),
+				attributeHistogram(10, "amount"), queryTelemetry(), debug(modes)));
+	}
+
+	/**
+	 * Captures cache activity shared by formula and histogram computations.
+	 *
+	 * @param before statistics sampled before the query
+	 * @param after statistics sampled after the query
+	 * @return increments for lookup, admission and bypass counters
+	 */
+	@Nonnull
+	private static List<Long> cacheActivity(
+		@Nonnull FormulaCacheSupervisor.Statistics before,
+		@Nonnull FormulaCacheSupervisor.Statistics after
+	) {
+		return List.of(
+			after.hits() - before.hits(), after.misses() - before.misses(),
+			after.admissions() - before.admissions(), after.duplicateAdmissions() - before.duplicateAdmissions(),
+			after.refusedOversized() - before.refusedOversized(), after.refusedUnsized() - before.refusedUnsized(),
+			after.prefetchBypasses() - before.prefetchBypasses(),
+			after.transactionBypasses() - before.transactionBypasses()
+		);
+	}
+
 	/** A stop predicate is compiled during fetching and pushes steps directly on its planning context. */
 	@ParameterizedTest
 	@EnumSource(value = DebugMode.class, names = {"VERIFY_POSSIBLE_CACHING_TREES", "VERIFY_ALTERNATIVE_INDEX_RESULTS"})
@@ -421,12 +603,39 @@ class VerificationRecordingRegressionTest implements EvitaTestSupport {
 		return values;
 	}
 
-	/** Serializes the ordered telemetry tree without nondeterministic durations. */
+	/**
+	 * Serializes the ordered telemetry tree without nondeterministic durations.
+	 *
+	 * @param telemetry root of the telemetry tree
+	 * @return the operations and arguments of each step in tree order
+	 */
 	@Nonnull
 	private static String tree(@Nonnull QueryTelemetry telemetry) {
+		return tree(telemetry, null);
+	}
+
+	/**
+	 * Serializes the ordered telemetry tree, omitting the route comparison annotation on the supplied planning step.
+	 *
+	 * @param telemetry root of the subtree to serialize
+	 * @param planningStep top-level planning step with exactly one route annotation, or null to keep all arguments
+	 * @return the operations and remaining arguments of each step in tree order
+	 */
+	@Nonnull
+	private static String tree(@Nonnull QueryTelemetry telemetry, @Nullable QueryTelemetry planningStep) {
+		final String[] arguments = telemetry.getArguments();
+		final String[] retainedArguments;
+		if (telemetry == planningStep) {
+			retainedArguments = Arrays.stream(arguments)
+				.filter(argument -> !argument.startsWith("Compared forced plan (prefetch order)"))
+				.toArray(String[]::new);
+			assertEquals(arguments.length - 1, retainedArguments.length, "Expected one route comparison annotation");
+		} else {
+			retainedArguments = arguments;
+		}
 		final StringBuilder result = new StringBuilder(256);
-		result.append(telemetry.getOperation()).append(java.util.Arrays.toString(telemetry.getArguments())).append('[');
-		for (final QueryTelemetry step : telemetry.getSteps()) result.append(tree(step));
+		result.append(telemetry.getOperation()).append(Arrays.toString(retainedArguments)).append('[');
+		for (final QueryTelemetry step : telemetry.getSteps()) result.append(tree(step, planningStep));
 		return result.append(']').toString();
 	}
 }

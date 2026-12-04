@@ -1,7 +1,7 @@
 ---
 title: Reuse formula results by declared value identity, inject complete tuples at execution, and disable the owning cache on a verified mismatch
 date: 2026-11-14
-updated: 2026-11-16 18:50
+updated: 2026-12-04 09:18
 status: accepted
 kind: refactor
 issues: [37]
@@ -122,6 +122,18 @@ fails the detecting request; it does not undo already injected results in other 
   `Formula cache`, one-minute default statistics period. `FormulaCacheMismatchEvent` exports only catalog name,
   entity type and formula class. `EngineSettings.queryCacheEnabled` reports effective activity.
 
+When a top-level full-plan query combines `VERIFY_ALTERNATIVE_INDEX_RESULTS` and `PREFER_PREFETCHING`,
+the planner builds a key-free sibling with optional prefetch forced. Whenever that plan has a prefetch order,
+the planner builds a second sibling with optional prefetch denied and executes and compares both before building
+the returned plan. The comparison also runs when both orders are required-only. Both siblings share a frozen random
+state for planning and execution and use the ordinary formula optimizer, which folds selections with empty index
+delegates. `QueryResponseComparator` checks the ordered page and its pagination, materialized content and
+non-telemetry extra results. The siblings bypass formula and extra-result caching, including in body-fetch roots,
+and create no traffic records, capability records, index activity or finished events. Their only addition to caller
+telemetry is a completion note on the planning step with both plan labels and chosen indexes, the forced arm's body
+count before filtering and the body-side filter observation. The observation is indeterminate when the forced filter
+tree contains at least one selection and all their index delegates were memoized before forced execution.
+
 ## Verification
 
 The implementation log records the full functional gate on **1cf0115023: 34,319 tests, 0 failures, 0 errors**.
@@ -190,6 +202,13 @@ The proving tests and recorded counterfactuals are:
 | Cross-query hits, payload readers and lifecycle | `FormulaCacheDifferentialTest`, `FormulaCachePayloadTest`, `FormulaCacheOracleTest`. The oracle runs **2 fixed seeds × 40 operations**, with sampling off/on, pinned readers and first reads after commits preserving price operands required to hit prior entries. Inverting the live-catalog gate gave **20 payload tests / 19 failures** and **2 oracle tests / 2 failures**. The final tests require population and warm hits before lifecycle changes, hits in alternating catalogs and a validity mutation visible to a cached price query. |
 | Metrics | `FormulaCacheMetricsTest` uses public JFR recording to check deltas, cumulative exported totals, registration, period, labels and disabled silence. `FormulaCacheSupervisorTest#shouldEmitOnlyIdentifiersOncePerConfirmingDetector` checks each confirmed detection, including concurrent detections after shutdown. `JfrDocumentation` regenerates both references; `JfrDocumentationStaticMetricsParityTest` checks static-metric parity. |
 
+`PrefetchRouteVerificationTest` covers the planning annotation for output-only and required-only orders,
+body-side filtering, ordering, segments and a randomly ordered reference traversal (repeated 20 times), and the
+skips for either flag alone, a plan without a prefetch order, a nested query and a folded locale selection: **35
+tests**. `VerificationRecordingRegressionTest` checked recording and cache isolation during body fetching in **2
+cache configurations**, each completing a comparison. Forcing a comparator mismatch made the body-side filter case
+fail with an `InconsistentResultsException` naming both plans; restoring the comparator made it pass.
+
 ## Consequences & open follow-ups
 
 **Query-scoped result sharing: measured and declined.** Per-instance memoization and plan deduplication exist;
@@ -213,7 +232,7 @@ The final execution rulings are decisions taken, not open design questions:
 
 | Ruling | Decision |
 |---|---|
-| R-1 | Verification dry runs in the query's own context use lookup, admission, sampling and cache counters under the ordinary gate. The key-free sibling never does. Suppressed query recording does not suppress cache statistics. |
+| R-1 | Verification dry runs in the query's own context use lookup, admission, sampling and cache counters under the ordinary gate. Key-free siblings never do. Suppressed query recording does not suppress cache statistics. |
 | R-2 | “No cache at planning” means eager planning evaluation and prefetch, not verification executions called from `planQuery`. |
 | R-3 | Each planning root decides eligibility independently, including body-fetch roots. Fetch roots carry shared sibling/execution state; they do not inherit an unrelated root's effective supervisor. |
 | R-4 | Sampled recomputation suspends lookup and admission in every reached context, including captured contexts and independent fetch roots. Attribute histogram computation is initialized before analysis. |
