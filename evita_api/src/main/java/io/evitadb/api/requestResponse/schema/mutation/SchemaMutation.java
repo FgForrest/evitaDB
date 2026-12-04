@@ -30,8 +30,13 @@ import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.mutation.MutationPredicate;
 import io.evitadb.api.requestResponse.mutation.MutationPredicateContext;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.CreateEntitySchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.RemoveEntitySchemaMutation;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.Immutable;
 import javax.annotation.concurrent.ThreadSafe;
 import java.util.stream.Stream;
@@ -72,7 +77,9 @@ import java.util.stream.Stream;
  * - {@link ChangeCaptureContent#HEADER}: Includes only metadata (operation type, context) without the mutation body
  *
  * The default implementation checks the predicate and, if it matches, emits a single `schemaCapture` event with the
- * mutation's operation type and optional body content.
+ * mutation's operation type and optional body content. Wrapper mutations ({@link ModifyEntitySchemaMutation} and
+ * {@link io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaMutation}) also emit the matching
+ * captures of their children, even when the predicate rejects the wrapper itself.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
@@ -82,15 +89,14 @@ public non-sealed interface SchemaMutation extends CatalogBoundMutation {
 
 	/**
 	 * Converts this schema mutation into a stream of {@link ChangeCatalogCapture} events for change data capture
-	 * (CDC) purposes. The method evaluates the provided predicate to determine whether this mutation should be
-	 * included in the capture.
+	 * (CDC) purposes. This is the catalog-level entry point: it delegates to
+	 * {@link #toChangeCatalogCapture(MutationPredicate, ChangeCaptureContent, String)} with no enclosing collection.
 	 *
-	 * @param predicate the predicate used to filter mutations for capture; if `predicate.test(this)` returns false,
-	 *                  an empty stream is returned
+	 * @param predicate the predicate used to filter this mutation and, for a wrapper mutation, its children
 	 * @param content   the requested content mode: {@link ChangeCaptureContent#BODY} includes the full mutation
 	 *                  object, {@link ChangeCaptureContent#HEADER} includes only metadata without the mutation body
-	 * @return a stream containing a single {@link ChangeCatalogCapture} event if the predicate matches, or an empty
-	 * stream otherwise
+	 * @return the capture of this mutation if the predicate matches it and, for a wrapper mutation, the matching
+	 * captures of its children even when the wrapper itself does not match; an empty stream when nothing matches
 	 */
 	@Override
 	@Nonnull
@@ -98,7 +104,47 @@ public non-sealed interface SchemaMutation extends CatalogBoundMutation {
 		@Nonnull MutationPredicate predicate,
 		@Nonnull ChangeCaptureContent content
 	) {
+		return toChangeCatalogCapture(predicate, content, null);
+	}
+
+	/**
+	 * Converts this mutation with the collection scope supplied by its enclosing schema mutation.
+	 *
+	 * Before applying the predicate, the method assigns the collection scope of this mutation to the predicate's
+	 * {@link MutationPredicateContext}, because collection filters read the scope from there. Collection creation,
+	 * modification, and removal use their own name, a rename uses its source name, and every other mutation takes
+	 * `enclosingEntityType`; `null` clears the scope.
+	 *
+	 * @param predicate           the predicate used to filter mutations for capture
+	 * @param content             the requested capture content mode
+	 * @param enclosingEntityType the enclosing collection, or `null` at catalog level
+	 * @return the capture of this mutation if the predicate matches it and, for a wrapper mutation, the matching
+	 * captures of its children; an empty stream when nothing matches
+	 */
+	@Nonnull
+	default Stream<ChangeCatalogCapture> toChangeCatalogCapture(
+		@Nonnull MutationPredicate predicate,
+		@Nonnull ChangeCaptureContent content,
+		@Nullable String enclosingEntityType
+	) {
 		final MutationPredicateContext context = predicate.getContext();
+		final String entityType;
+		if (this instanceof CreateEntitySchemaMutation mutation) {
+			entityType = mutation.getName();
+		} else if (this instanceof ModifyEntitySchemaMutation mutation) {
+			entityType = mutation.getName();
+		} else if (this instanceof ModifyEntitySchemaNameMutation mutation) {
+			entityType = mutation.getName();
+		} else if (this instanceof RemoveEntitySchemaMutation mutation) {
+			entityType = mutation.getName();
+		} else {
+			entityType = enclosingEntityType;
+		}
+		if (entityType == null) {
+			context.resetEntityType();
+		} else {
+			context.setEntityType(entityType);
+		}
 
 		if (predicate.test(this)) {
 			return Stream.of(
