@@ -85,6 +85,9 @@ public non-sealed interface SchemaMutation extends CatalogBoundMutation {
 	 * (CDC) purposes. The method evaluates the provided predicate to determine whether this mutation should be
 	 * included in the capture.
 	 *
+	 * A catalog-wide mutation - a {@link CatalogSchemaMutation} that is not an {@link EntitySchemaMutation} - first
+	 * clears the entity type an earlier mutation left in the predicate context, so its capture names no entity.
+	 *
 	 * @param predicate the predicate used to filter mutations for capture; if `predicate.test(this)` returns false,
 	 *                  an empty stream is returned
 	 * @param content   the requested content mode: {@link ChangeCaptureContent#BODY} includes the full mutation
@@ -99,6 +102,12 @@ public non-sealed interface SchemaMutation extends CatalogBoundMutation {
 		@Nonnull ChangeCaptureContent content
 	) {
 		final MutationPredicateContext context = predicate.getContext();
+
+		// clear the entity type a previous mutation left behind, but only for catalog-wide mutations: entity schema
+		// mutations, including those nested in a ModifyEntitySchemaMutation, rely on the type in the context
+		if (this instanceof CatalogSchemaMutation && !(this instanceof EntitySchemaMutation)) {
+			context.resetEntityType();
+		}
 
 		if (predicate.test(this)) {
 			return Stream.of(
