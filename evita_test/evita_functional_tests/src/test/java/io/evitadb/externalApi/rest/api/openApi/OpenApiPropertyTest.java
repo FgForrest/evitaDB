@@ -108,6 +108,27 @@ class OpenApiPropertyTest {
 	}
 
 	/**
+	 * A direct reference keeps the property annotations without acquiring a scalar type.
+	 */
+	@Test
+	@DisplayName("Should preserve annotations when property references a schema")
+	void shouldPreserveAnnotationsWhenPropertyReferencesSchema() {
+		final Schema<?> schema = newProperty()
+			.name("plan")
+			.description("Formula plan.")
+			.deprecationNotice("Use another plan.")
+			.type(typeRefTo("FormulaPlan"))
+			.build()
+			.getSchema();
+
+		assertEquals("#/components/schemas/FormulaPlan", schema.get$ref());
+		assertNull(schema.getType());
+		assertNull(schema.getTypes());
+		assertEquals("Formula plan.", schema.getDescription());
+		assertEquals(Boolean.TRUE, schema.getDeprecated());
+	}
+
+	/**
 	 * A property that may take several types lists them in the order a reader tries them. A typed alternative needs
 	 * the 3.1 type set next to the 3.0 type, the same as a plain scalar; a reference has no type, so it gains none.
 	 */
