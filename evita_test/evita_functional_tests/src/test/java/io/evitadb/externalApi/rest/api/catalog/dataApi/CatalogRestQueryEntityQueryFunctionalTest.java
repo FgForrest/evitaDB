@@ -5514,6 +5514,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			.executeAndThen()
 			.statusCode(200)
 			.body(telemetryPath(QueryTelemetryDescriptor.PLAN), notNullValue())
+			.body(telemetryPath(), org.hamcrest.Matchers.not(hasKey(QueryTelemetryDescriptor.TEXT_MATCHING.name())))
 			.body(telemetryPath(QueryTelemetryDescriptor.PLAN, FormulaPlanDescriptor.DESCRIPTION), notNullValue())
 			.body(telemetryPath(QueryTelemetryDescriptor.PLAN, FormulaPlanDescriptor.ESTIMATED_COST), notNullValue())
 			// the root of the executed plan really ran, so unlike a rejected alternative it carries outcome numbers
@@ -5551,7 +5552,8 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			.executeAndThen()
 			.statusCode(200)
 			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
-			.body(telemetryPath(QueryTelemetryDescriptor.PLAN), nullValue());
+			.body(telemetryPath(QueryTelemetryDescriptor.PLAN), nullValue())
+			.body(telemetryPath(), org.hamcrest.Matchers.not(hasKey(QueryTelemetryDescriptor.TEXT_MATCHING.name())));
 	}
 
 	@Test
@@ -5642,10 +5644,13 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 		}
 	}
 
-	/** The served endpoint accepts the limit under text matching and attaches the telemetry root. */
+	/**
+	 * The served endpoint accepts the limit under text matching and attaches the telemetry root. The query searches
+	 * no text, so the root carries the requested record with an empty `searches` array.
+	 */
 	@Test
 	@UseDataSet(REST_THOUSAND_PRODUCTS)
-	@DisplayName("Returns the telemetry root for a limited text-matching request")
+	@DisplayName("Returns the telemetry root with an empty record for a limited text-matching request")
 	void shouldReturnQueryTelemetryWhenTextMatchingHasAListingLimit(@Nonnull RestTester tester) {
 		tester.test(TEST_CATALOG)
 			.urlPathSuffix("/PRODUCT/query")
@@ -5655,7 +5660,8 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				""")
 			.executeAndThen()
 			.statusCode(200)
-			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()));
+			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
+			.body(telemetryPath(QueryTelemetryDescriptor.TEXT_MATCHING, "searches"), empty());
 	}
 
 	/**

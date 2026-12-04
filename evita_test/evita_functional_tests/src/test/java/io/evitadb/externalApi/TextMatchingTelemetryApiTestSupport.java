@@ -24,6 +24,7 @@
 
 package io.evitadb.externalApi;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.requestResponse.schema.Cardinality;
@@ -34,12 +35,15 @@ import lombok.NoArgsConstructor;
 import javax.annotation.Nonnull;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents.REFERENCED_ENTITY;
 import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSITION;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Shared catalog and queries for comparing text-matching telemetry across API transports. */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
@@ -115,5 +119,69 @@ public class TextMatchingTelemetryApiTestSupport {
 			}
 			session.goLiveAndClose();
 		});
+	}
+
+	/**
+	 * Compares a JSON API response with the serialized embedded record, preserving scalar kinds.
+	 *
+	 * @param expected JSON tree built from the embedded record
+	 * @param actual JSON tree served by the API
+	 */
+	public static void assertSameRecordJson(@Nonnull JsonNode expected, @Nonnull JsonNode actual) {
+		assertSameRecordJson(expected, actual, false);
+	}
+
+	/**
+	 * Compares a JSON API response with the embedded record, optionally allowing GraphQL's long scalar encoding.
+	 *
+	 * @param expected JSON tree built from the embedded record
+	 * @param actual JSON tree served by the API
+	 * @param allowLongAsString whether a long value may be represented as a JSON string
+	 */
+	public static void assertSameRecordJson(
+		@Nonnull JsonNode expected, @Nonnull JsonNode actual, boolean allowLongAsString
+	) {
+		assertSameRecordJson(expected, actual, allowLongAsString, "");
+	}
+
+	/**
+	 * Checks keys, array order, presence and scalar values at the current JSON pointer.
+	 *
+	 * @param expected expected value or container at the pointer
+	 * @param actual served value or container at the pointer
+	 * @param allowLongAsString whether a long value may be represented as a JSON string
+	 * @param pointer location of the value in the text-matching record
+	 */
+	private static void assertSameRecordJson(
+		@Nonnull JsonNode expected,
+		@Nonnull JsonNode actual,
+		boolean allowLongAsString,
+		@Nonnull String pointer
+	) {
+		switch (expected.getNodeType()) {
+			case OBJECT -> {
+				assertTrue(actual.isObject(), () -> "Expected object at " + pointer);
+				assertEquals(expected.size(), actual.size(), () -> "Object size at " + pointer);
+				for (final Map.Entry<String, JsonNode> field : expected.properties()) {
+					final String name = field.getKey();
+					assertTrue(actual.has(name), () -> "Missing property " + name + " at " + pointer);
+					assertSameRecordJson(field.getValue(), actual.get(name), allowLongAsString, pointer + "/" + name);
+				}
+			}
+			case ARRAY -> {
+				assertTrue(actual.isArray(), () -> "Expected array at " + pointer);
+				assertEquals(expected.size(), actual.size(), () -> "Array size at " + pointer);
+				for (int i = 0; i < expected.size(); i++) {
+					assertSameRecordJson(expected.get(i), actual.get(i), allowLongAsString, pointer + "/" + i);
+				}
+			}
+			case NULL -> assertTrue(actual.isNull(), () -> "Expected JSON null at " + pointer);
+			default -> {
+				if (!(allowLongAsString && expected.isLong() && actual.isTextual())) {
+					assertEquals(expected.getNodeType(), actual.getNodeType(), () -> "Scalar kind at " + pointer);
+				}
+				assertEquals(expected.asText(), actual.asText(), () -> "Scalar value at " + pointer);
+			}
+		}
 	}
 }
