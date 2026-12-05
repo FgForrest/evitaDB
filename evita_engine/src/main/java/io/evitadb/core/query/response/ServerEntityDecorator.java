@@ -32,6 +32,7 @@ import io.evitadb.api.requestResponse.EvitaRequest.RequirementContext;
 import io.evitadb.api.requestResponse.data.EntityClassifierWithParent;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PriceForSaleContextWithCachedResult;
+import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleComputationResult;
 import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleContext;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
@@ -857,7 +858,7 @@ public class ServerEntityDecorator extends EntityDecorator implements EntityFetc
 	}
 
 	/**
-	 * Selects the price used by the engine's prefetch filters and sorters at the schema's indexed precision.
+	 * Selects the stored price or SUM components used by prefetch filters and sorters at the indexed precision.
 	 *
 	 * @param representativeObserver optional observer that receives, during the selection, the price representing
 	 *                               each inner record of a `LOWEST_PRICE` entity; other strategies never call it
@@ -865,7 +866,9 @@ public class ServerEntityDecorator extends EntityDecorator implements EntityFetc
 	 * {@link PriceForSaleContextWithCachedResult}
 	 */
 	@Nonnull
-	public Optional<PriceContract> getIndexedPriceForSale(@Nullable Consumer<PriceContract> representativeObserver) {
+	public Optional<PriceForSaleComputationResult> getIndexedPriceForSale(
+		@Nullable Consumer<PriceContract> representativeObserver
+	) {
 		final PriceForSaleContext context = getPriceForSaleContext().orElse(null);
 		if (context instanceof PriceForSaleContextWithCachedResult cache) {
 			return cache.computeIndexedPriceForSale(

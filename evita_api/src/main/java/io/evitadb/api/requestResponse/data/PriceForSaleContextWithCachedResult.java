@@ -46,8 +46,8 @@ import static java.util.Optional.ofNullable;
 /**
  * Request-scoped cache for one entity's selling price, range and accompanying prices. It keeps two slots:
  *
- * - the rich computation, one entry tagged with the precision it compared amounts at. A call at another
- *   precision replaces it, so alternating full-precision and indexed calls on one context recompute each time.
+ * - the price selection, one entry tagged with its comparison precision and whether it serves indexed reads.
+ *   A call at another precision or of the other kind replaces it, so alternating calls on one context recompute.
  *   The prefetch filter and the price sorters share the indexed entry, while the response decorator computes
  *   its full-precision selection in a fresh context, so the engine and the response do not evict each other.
  * - the assembled full-precision result of {@link #compute}, which a caller already holding it - the gRPC
@@ -65,12 +65,13 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 	static final int FULL_PRECISION = Integer.MAX_VALUE;
 
 	/**
-	 * A populated entry for the rich computation, including a computed absence of a selling price.
+	 * A populated entry for either price selection, including a computed absence of a selling price.
 	 *
 	 * @param precision decimal places used for comparisons
+	 * @param indexed whether the entry serves indexed reads
 	 * @param value computation result, or `null` when no selling price qualifies
 	 */
-	private record ComputedHolder(int precision, @Nullable PriceForSaleComputationResult value) {
+	private record ComputedHolder(int precision, boolean indexed, @Nullable PriceForSaleComputationResult value) {
 	}
 
 	/**
@@ -280,7 +281,7 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 			return ofNullable(snapshot.value());
 		}
 		final PriceForSaleComputationResult computation =
-			ensureComputation(prices, innerRecordHandling, FULL_PRECISION, null);
+			ensureComputation(prices, innerRecordHandling, FULL_PRECISION, false, null);
 		final PriceForSaleWithAccompanyingPrices result = computation == null
 			? null
 			: new PriceForSaleWithAccompanyingPrices(
@@ -308,7 +309,7 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 		@Nonnull PriceInnerRecordHandling innerRecordHandling
 	) {
 		final PriceForSaleComputationResult computation =
-			ensureComputation(prices, innerRecordHandling, FULL_PRECISION, null);
+			ensureComputation(prices, innerRecordHandling, FULL_PRECISION, false, null);
 		if (computation == null) {
 			return Optional.empty();
 		}
@@ -339,7 +340,7 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 		@Nonnull AccompanyingPrice[] requestedAccompanyingPrices
 	) {
 		final PriceForSaleComputationResult computation =
-			ensureComputation(prices, innerRecordHandling, FULL_PRECISION, null);
+			ensureComputation(prices, innerRecordHandling, FULL_PRECISION, false, null);
 		if (computation == null) {
 			return Optional.empty();
 		}
@@ -374,35 +375,35 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 				.map(PriceForSaleWithAccompanyingPrices::priceForSale);
 		}
 		final PriceForSaleComputationResult computation =
-			ensureComputation(prices, innerRecordHandling, FULL_PRECISION, null);
+			ensureComputation(prices, innerRecordHandling, FULL_PRECISION, false, null);
 		return ofNullable(computation).map(PriceForSaleComputationResult::priceForSale);
 	}
 
 	/**
-	 * Selects the index-equivalent selling price for engine operations. It reads only the rich computation, so a
-	 * seed never answers it, and it replaces an entry computed at another precision. A call with a representative
-	 * observer always runs the selection, so the observer receives each `LOWEST_PRICE` variant's representative on
-	 * every call.
+	 * Selects a stored selling price or the selling components of a SUM bundle for engine operations.
+	 * A call with an observer always runs the selection and observes each LOWEST_PRICE representative.
 	 *
 	 * @param prices prices available on the entity
 	 * @param innerRecordHandling the entity's inner-record handling strategy
 	 * @param indexedPricePlaces decimal places stored in the price index
 	 * @param representativeObserver optional observer of LOWEST_PRICE representatives
-	 * @return the index-equivalent selling price, or empty when no selling price qualifies
+	 * @return the indexed selection, or empty when no selling price qualifies
+	 * @apiNote internal — subject to change without notice
 	 */
 	@Nonnull
-	public Optional<PriceContract> computeIndexedPriceForSale(
+	public Optional<PriceForSaleComputationResult> computeIndexedPriceForSale(
 		@Nonnull Collection<PriceContract> prices,
 		@Nonnull PriceInnerRecordHandling innerRecordHandling,
 		int indexedPricePlaces,
 		@Nullable Consumer<PriceContract> representativeObserver
 	) {
-		return ofNullable(ensureComputation(prices, innerRecordHandling, indexedPricePlaces, representativeObserver))
-			.map(PriceForSaleComputationResult::priceForSale);
+		return ofNullable(
+			ensureComputation(prices, innerRecordHandling, indexedPricePlaces, true, representativeObserver)
+		);
 	}
 
 	/**
-	 * Reuses a result computed at the requested precision or replaces the entry with a fresh computation.
+	 * Reuses a result computed for the same kind of read at the requested precision.
 	 * A call with an observer always runs the selection pass to visit each representative. Concurrent calls may
 	 * compute independently and publish the last completed entry; the result is deterministic for its input, so
 	 * the duplicate work is wasteful but not incorrect.
@@ -410,6 +411,7 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 	 * @param prices prices available on the entity
 	 * @param innerRecordHandling the entity's inner-record handling strategy
 	 * @param precision decimal places used for comparisons
+	 * @param indexed whether this computation serves indexed reads
 	 * @param representativeObserver optional observer of LOWEST_PRICE representatives
 	 * @return the computation result, or `null` when no selling price qualifies
 	 */
@@ -418,18 +420,20 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 		@Nonnull Collection<PriceContract> prices,
 		@Nonnull PriceInnerRecordHandling innerRecordHandling,
 		int precision,
+		boolean indexed,
 		@Nullable Consumer<PriceContract> representativeObserver
 	) {
 		final ComputedHolder snapshot = this.cachedComputation;
-		if (representativeObserver == null && snapshot != null && snapshot.precision() == precision) {
+		if (representativeObserver == null && snapshot != null
+			&& snapshot.precision() == precision && snapshot.indexed() == indexed) {
 			return snapshot.value();
 		}
 
 		final PriceForSaleComputationResult result = PriceForSaleComputationResult.computeCached(
 			prices, innerRecordHandling, ofNullable(this.currency).orElseThrow(ContextMissingException::new),
-			this.atTheMoment, ensurePriorityIndex(), this.queryPriceMode, precision, representativeObserver
+			this.atTheMoment, ensurePriorityIndex(), this.queryPriceMode, precision, indexed, representativeObserver
 		);
-		this.cachedComputation = new ComputedHolder(precision, result);
+		this.cachedComputation = new ComputedHolder(precision, indexed, result);
 		return result;
 	}
 

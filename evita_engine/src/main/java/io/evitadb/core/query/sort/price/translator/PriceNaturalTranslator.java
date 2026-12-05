@@ -32,6 +32,7 @@ import io.evitadb.api.query.require.PriceContent;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleComputationResult;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
@@ -53,7 +54,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -128,7 +129,7 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 		private final IntIntMap memoizedPrices = new IntIntHashMap(64);
 
 		/**
-		 * Classifies the entity and reuses the filter's indexed selling price when available.
+		 * Classifies the entity using the filter's indexed selling record or an indexed selection.
 		 *
 		 * @param entity the prefetched entity to classify, always a {@link ServerEntityDecorator}
 		 * @return whether the entity has a selling price
@@ -144,13 +145,15 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 				amount = PricePredicate.toIndexedPrice(record, this.queryPriceMode);
 			} else {
 				final ServerEntityDecorator decorator = (ServerEntityDecorator) entity;
-				final Optional<PriceContract> priceForSale = decorator.getIndexedPriceForSale(null);
-				if (priceForSale.isEmpty()) {
+				final PriceForSaleComputationResult selection = decorator.getIndexedPriceForSale(null).orElse(null);
+				if (selection == null) {
 					return false;
 				}
-				amount = PricePredicate.toIndexedPrice(
-					priceForSale.get(), decorator.getSchema().getIndexedPricePlaces(), this.queryPriceMode
-				);
+				final int indexedPricePlaces = decorator.getSchema().getIndexedPricePlaces();
+				final Map<Integer, PriceContract> components = selection.sumComponents();
+				amount = components == null ?
+					PricePredicate.toIndexedPrice(selection.priceForSale(), indexedPricePlaces, this.queryPriceMode) :
+					PricePredicate.toIndexedPrice(components.values(), indexedPricePlaces, this.queryPriceMode);
 			}
 			this.memoizedPrices.put(entity.getPrimaryKeyOrThrowException(), amount);
 			return true;

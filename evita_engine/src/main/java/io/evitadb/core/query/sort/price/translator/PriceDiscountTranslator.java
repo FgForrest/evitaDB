@@ -39,6 +39,7 @@ import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.PricesContract;
+import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleComputationResult;
 import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleContext;
 import io.evitadb.api.requestResponse.data.PricesContract.SumPriceForDiscount;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -102,6 +103,11 @@ import java.util.stream.Stream;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
 public class PriceDiscountTranslator implements OrderingConstraintTranslator<PriceDiscount> {
+
+	/**
+	 * Key used by the index and the selling selection when a component has no inner record id.
+	 */
+	private static final Integer INNER_RECORD_KEY_WITHOUT_ID = 0;
 
 	/**
 	 * Computes the discount for the query in indexed units.
@@ -326,6 +332,8 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		}
 
 		/**
+		 * Resolves the discount against the reference lists for the entity's inner-record strategy.
+		 *
 		 * @param prefetchedEntity the prefetched entity whose discount is needed, always a
 		 *                         {@link ServerEntityDecorator}
 		 * @return indexed discount, or the missing discount marker
@@ -339,10 +347,11 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 			if (handling == PriceInnerRecordHandling.SUM) {
 				return computeSumDiscount(entity);
 			}
-			final PriceContract sellingPrice = entity.getIndexedPriceForSale(null).orElse(null);
-			if (sellingPrice == null) {
+			final PriceForSaleComputationResult selection = entity.getIndexedPriceForSale(null).orElse(null);
+			if (selection == null) {
 				return MISSING_DISCOUNT;
 			}
+			final PriceContract sellingPrice = selection.priceForSale();
 			final PriceForSaleContext context =
 				entity.getPriceForSaleContext().orElseThrow(ContextMissingException::new);
 			final int indexedPricePlaces = entity.getSchema().getIndexedPricePlaces();
@@ -388,16 +397,18 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 				return MISSING_DISCOUNT;
 			}
 			final PriceRecordContract sellingRecord = FilteredPricesSorter.getPrefetchedSellingPriceRecord(entity);
+			final Map<Integer, PriceContract> sellingComponents = prices.sellingComponents();
 			final int sellingAmount = sellingRecord == null ?
-				PricePredicate.toIndexedPrice(prices.sellingPrice(), indexedPricePlaces, this.queryPriceMode) :
+				PricePredicate.toIndexedPrice(sellingComponents.values(), indexedPricePlaces, this.queryPriceMode) :
 				PricePredicate.toIndexedPrice(sellingRecord, this.queryPriceMode);
 			int referenceAmount = 0;
 			for (final PriceContract reference : prices.referenceComponents()) {
 				final PriceRecordContract indexedReference;
-				if (sellingRecord instanceof CumulatedVirtualPriceRecord bundle
-					&& prices.sellingPrice().innerRecordPrices().get(reference.innerRecordId()) == reference) {
+				if (sellingRecord instanceof CumulatedVirtualPriceRecord bundle) {
 					final Integer innerRecordId = reference.innerRecordId();
-					indexedReference = bundle.innerRecordPrices().get(innerRecordId == null ? 0 : innerRecordId);
+					final Integer innerKey = innerRecordId == null ? INNER_RECORD_KEY_WITHOUT_ID : innerRecordId;
+					indexedReference = sellingComponents.get(innerKey) == reference ?
+						bundle.innerRecordPrices().get(innerKey.intValue()) : null;
 				} else {
 					indexedReference = null;
 				}

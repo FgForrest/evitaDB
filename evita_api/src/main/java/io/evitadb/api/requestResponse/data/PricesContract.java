@@ -267,7 +267,7 @@ public interface PricesContract extends Versioned, Serializable {
 	) {
 		return computeInternal(
 			entityPrices, innerRecordHandling, currency, atTheMoment, priorityIndex, filterPredicate, queryPriceMode,
-			FULL_PRECISION, false, null
+			FULL_PRECISION, false, false, null
 		);
 	}
 
@@ -558,23 +558,23 @@ public interface PricesContract extends Versioned, Serializable {
 		final PriceForSaleComputationResult computation = computeInternal(
 			entityPrices, PriceInnerRecordHandling.SUM, currency, atTheMoment,
 			getPriceListPriorityIndex(sellingPriority), Objects::nonNull, queryPriceMode,
-			indexedPricePlaces, true, null
+			indexedPricePlaces, true, true, null
 		);
 		if (computation == null) {
 			return null;
 		}
-		final CumulatedPrice sellingPrice = (CumulatedPrice) computation.priceForSale();
+		final Map<Integer, PriceContract> sellingComponents = computation.sumComponents();
 		final Map<Integer, Map<String, PriceContract>> candidates = computation.sumAccompanyingByInner();
-		final List<PriceContract> references = new ArrayList<>(sellingPrice.innerRecordPrices().size());
+		final List<PriceContract> references = new ArrayList<>(sellingComponents.size());
 		boolean hasReference = false;
-		for (final PriceContract component : sellingPrice.innerRecordPrices().values()) {
+		for (final PriceContract component : sellingComponents.values()) {
 			final Map<String, PriceContract> byList = candidates.get(component.innerRecordId());
 			final PriceContract reference = byList == null ? null :
 				pickBestByPriority(byList.values(), referencePriority, null, indexedPricePlaces);
 			hasReference |= reference != null;
 			references.add(reference == null ? component : reference);
 		}
-		return hasReference ? new SumPriceForDiscount(sellingPrice, references) : null;
+		return hasReference ? new SumPriceForDiscount(sellingComponents, references) : null;
 	}
 
 	/**
@@ -598,9 +598,10 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param filterPredicate tests the selling price or each representative under `LOWEST_PRICE`
 	 * @param queryPriceMode price mode used to compare inner records
 	 * @param indexedPricePlaces decimal places used to compare amounts; `FULL_PRECISION` compares the stored decimals
-	 * @param indexedSumCandidatesOnly whether SUM candidates are indexed and grouped by their exact inner-record id
+	 * @param selectSumComponents whether to return the selected SUM components for the engine
+	 * @param indexedSumCandidatesOnly whether to collect indexed SUM reference candidates by their exact inner id
 	 * @param representativeObserver optional observer of the selected LOWEST_PRICE representatives
-	 * @return the selected selling price, range bounds and accompanying-price candidates, or `null`
+	 * @return the selected selling price and supporting data or the selected bundle components, or `null`
 	 */
 	@Nullable
 	private static PriceForSaleComputationResult computeInternal(
@@ -612,6 +613,7 @@ public interface PricesContract extends Versioned, Serializable {
 		@Nonnull Predicate<PriceContract> filterPredicate,
 		@Nonnull QueryPriceMode queryPriceMode,
 		int indexedPricePlaces,
+		boolean selectSumComponents,
 		boolean indexedSumCandidatesOnly,
 		@Nullable Consumer<PriceContract> representativeObserver
 	) {
@@ -724,13 +726,13 @@ public interface PricesContract extends Versioned, Serializable {
 			case SUM -> {
 				// per-inner-record state — outer maps sized for the estimated number of distinct inner records;
 				// per-inner-record price-list maps presized for one price per priority entry plus reserve.
-				// byInnerByListAll is built for ALL inner records during the first pass; later filtered to only
-				// those that contributed to the cumulated selling price (mirrors the original behaviour: only
-				// inner records that produced a selling-price component participate in SUM accompanying-price).
+				// Strict accompanying prices and discount references need buckets for the selected inner records.
+				// Ordinary indexed selections only need the selling components.
 				final Map<Integer, PriceContract> bestPerInner = CollectionUtils.createLinkedHashMap(distinctInnerEstimate);
 				final Map<Integer, Integer> bestPriorityPerInner = CollectionUtils.createHashMap(distinctInnerEstimate);
-				final Map<Integer, Map<String, PriceContract>> byInnerByListAll = CollectionUtils
-					.createLinkedHashMap(distinctInnerEstimate);
+				final Map<Integer, Map<String, PriceContract>> byInnerByListAll =
+					!selectSumComponents || indexedSumCandidatesOnly ?
+						CollectionUtils.createLinkedHashMap(distinctInnerEstimate) : null;
 				for (final PriceContract price : entityPrices) {
 					if (isNotCandidate(price, currency, atTheMoment)) {
 						continue;
@@ -740,7 +742,7 @@ public interface PricesContract extends Versioned, Serializable {
 					// when two prices share `(innerRecord, priceList)` — possible when `atTheMoment == null` and
 					// several prices have non-overlapping validity ranges — the winner is decided by
 					// `winsWithinPriceList`, the per-bucket selection used everywhere else.
-					if (!indexedSumCandidatesOnly || price.indexed()) {
+					if (byInnerByListAll != null && (!indexedSumCandidatesOnly || price.indexed())) {
 						final Integer candidateKey = indexedSumCandidatesOnly ? innerId : innerKey;
 						final Map<String, PriceContract> byList = byInnerByListAll.computeIfAbsent(
 							candidateKey, k -> CollectionUtils.createHashMap(innerBucketEstimate)
@@ -753,6 +755,11 @@ public interface PricesContract extends Versioned, Serializable {
 				}
 				if (bestPerInner.isEmpty()) {
 					yield null;
+				}
+				if (selectSumComponents) {
+					yield new PriceForSaleComputationResult(
+						innerRecordHandling, null, null, null, Collections.emptyList(), byInnerByListAll, bestPerInner
+					);
 				}
 				// gather components, plus min/max in a single pass
 				final List<PriceContract> components = new ArrayList<>(bestPerInner.size());
@@ -780,8 +787,7 @@ public interface PricesContract extends Versioned, Serializable {
 				final Map<Integer, Map<String, PriceContract>> byInnerByList = CollectionUtils
 					.createHashMap(bestPerInner.size());
 				for (final Map.Entry<Integer, PriceContract> component : bestPerInner.entrySet()) {
-					final Integer key =
-						indexedSumCandidatesOnly ? component.getValue().innerRecordId() : component.getKey();
+					final Integer key = component.getKey();
 					final Map<String, PriceContract> entry = byInnerByListAll.get(key);
 					if (entry != null) {
 						byInnerByList.put(key, entry);
@@ -2300,27 +2306,51 @@ public interface PricesContract extends Versioned, Serializable {
 	}
 
 	/**
-	 * Internal carrier of the per-strategy `priceForSale` / range bounds together with the accompanying-
-	 * price bookkeeping needed to compute requested accompanying prices on demand. Stored only inside this
-	 * contract; not exposed to callers.
+	 * Internal carrier of the selected price and the bookkeeping needed by the caller.
 	 *
-	 * For NONE / LOWEST_PRICE: `accompanyingCandidates` holds the pre-filtered candidate collection and
-	 * `sumAccompanyingByInner` is `null`.
-	 *
-	 * For SUM: `accompanyingCandidates` is unused (empty list) and `sumAccompanyingByInner` holds the
-	 * per-inner-record / per-price-list lookup needed to sum component prices for the accompanying-price
-	 * calculation.
-	 *
-	 * @apiNote internal — not part of the public API; subject to change without notice.
+	 * @param innerRecordHandling strategy that selected the prices
+	 * @param priceForSale selling price, absent for an indexed SUM selection
+	 * @param lowestPrice lower range bound, absent for an indexed SUM selection
+	 * @param highestPrice upper range bound, absent for an indexed SUM selection
+	 * @param accompanyingCandidates candidates for accompanying prices of a NONE or LOWEST_PRICE entity
+	 * @param sumAccompanyingByInner accompanying candidates for strict SUM or reference candidates for discount
+	 * @param sumComponents selected components of an indexed SUM selection keyed by inner record id, a missing id
+	 *                      mapped to zero; shared with the cache, so callers must not modify it
+	 * @apiNote internal — subject to change without notice
 	 */
 	record PriceForSaleComputationResult(
 		@Nonnull PriceInnerRecordHandling innerRecordHandling,
-		@Nonnull PriceContract priceForSale,
-		@Nonnull PriceContract lowestPrice,
-		@Nonnull PriceContract highestPrice,
+		@Nullable PriceContract priceForSale,
+		@Nullable PriceContract lowestPrice,
+		@Nullable PriceContract highestPrice,
 		@Nonnull List<PriceContract> accompanyingCandidates,
-		@Nullable Map<Integer, Map<String, PriceContract>> sumAccompanyingByInner
+		@Nullable Map<Integer, Map<String, PriceContract>> sumAccompanyingByInner,
+		@Nullable Map<Integer, PriceContract> sumComponents
 	) {
+
+		/**
+		 * Constructs a result with a selling price and range bounds.
+		 *
+		 * @param innerRecordHandling strategy that selected the prices
+		 * @param priceForSale selected selling price
+		 * @param lowestPrice lower range bound
+		 * @param highestPrice upper range bound
+		 * @param accompanyingCandidates candidates for accompanying prices of a NONE or LOWEST_PRICE entity
+		 * @param sumAccompanyingByInner accompanying candidates for a strict SUM selection
+		 */
+		public PriceForSaleComputationResult(
+			@Nonnull PriceInnerRecordHandling innerRecordHandling,
+			@Nonnull PriceContract priceForSale,
+			@Nonnull PriceContract lowestPrice,
+			@Nonnull PriceContract highestPrice,
+			@Nonnull List<PriceContract> accompanyingCandidates,
+			@Nullable Map<Integer, Map<String, PriceContract>> sumAccompanyingByInner
+		) {
+			this(
+				innerRecordHandling, priceForSale, lowestPrice, highestPrice, accompanyingCandidates,
+				sumAccompanyingByInner, null
+			);
+		}
 
 		/**
 		 * Selects prices at the requested comparison precision for one cache entry.
@@ -2332,6 +2362,7 @@ public interface PricesContract extends Versioned, Serializable {
 		 * @param priorityIndex price-list priorities
 		 * @param queryPriceMode price mode used to compare inner records
 		 * @param precision decimal places used for comparisons
+		 * @param indexed whether to select components for indexed SUM pricing
 		 * @param representativeObserver optional observer of LOWEST_PRICE representatives
 		 * @return the computation result, or `null` when no selling price qualifies
 		 */
@@ -2344,11 +2375,12 @@ public interface PricesContract extends Versioned, Serializable {
 			@Nonnull Map<String, Integer> priorityIndex,
 			@Nonnull QueryPriceMode queryPriceMode,
 			int precision,
+			boolean indexed,
 			@Nullable Consumer<PriceContract> representativeObserver
 		) {
 			return computeInternal(
 				entityPrices, innerRecordHandling, currency, atTheMoment, priorityIndex, Objects::nonNull,
-				queryPriceMode, precision, false, representativeObserver
+				queryPriceMode, precision, indexed, false, representativeObserver
 			);
 		}
 
@@ -2386,12 +2418,12 @@ public interface PricesContract extends Versioned, Serializable {
 	/**
 	 * Index-equivalent selections used by the engine to order bundles by discount.
 	 *
-	 * @param sellingPrice the bundle selected for sale
+	 * @param sellingComponents stored selling components keyed by inner record with a missing id mapped to zero
 	 * @param referenceComponents the selected reference component prices, including selling-price substitutions
 	 * @apiNote internal — subject to change without notice
 	 */
 	record SumPriceForDiscount(
-		@Nonnull CumulatedPrice sellingPrice,
+		@Nonnull Map<Integer, PriceContract> sellingComponents,
 		@Nonnull List<PriceContract> referenceComponents
 	) {}
 

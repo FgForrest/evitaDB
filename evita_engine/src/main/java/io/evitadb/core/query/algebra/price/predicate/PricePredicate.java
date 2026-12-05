@@ -41,6 +41,7 @@ import net.openhft.hashing.LongHashFunction;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
@@ -139,13 +140,29 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 		@Nonnull QueryPriceMode queryPriceMode
 	) {
 		if (price instanceof CumulatedPrice cumulatedPrice) {
-			int sum = 0;
-			for (final PriceContract component : cumulatedPrice.innerRecordPrices().values()) {
-				sum += toIndexedStoredPrice(component, indexedPricePlaces, queryPriceMode);
-			}
-			return sum;
+			return toIndexedPrice(cumulatedPrice.innerRecordPrices().values(), indexedPricePlaces, queryPriceMode);
 		}
 		return toIndexedStoredPrice(price, indexedPricePlaces, queryPriceMode);
+	}
+
+	/**
+	 * Adds the rounded amounts of stored selling or reference components.
+	 *
+	 * @param components selected bundle components
+	 * @param indexedPricePlaces the schema's price precision
+	 * @param queryPriceMode the amount to convert
+	 * @return the indexed bundle total
+	 */
+	public static int toIndexedPrice(
+		@Nonnull Collection<PriceContract> components,
+		int indexedPricePlaces,
+		@Nonnull QueryPriceMode queryPriceMode
+	) {
+		int sum = 0;
+		for (final PriceContract component : components) {
+			sum += toIndexedStoredPrice(component, indexedPricePlaces, queryPriceMode);
+		}
+		return sum;
 	}
 
 	/**
@@ -240,6 +257,15 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 		public boolean test(PriceContract priceRecordContract) {
 			return true;
 		}
+
+		/**
+		 * @param components stored selling components
+		 * @return true for every bundle with a selling selection
+		 */
+		@Override
+		public boolean testSum(@Nonnull Collection<PriceContract> components) {
+			return true;
+		}
 	}
 
 	/**
@@ -272,6 +298,17 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 		public boolean test(@Nonnull PriceContract priceContract) {
 			return this.intAmountPredicate.test(
 				toIndexedPrice(priceContract, getIndexedPricePlaces(), getQueryPriceMode())
+			);
+		}
+
+		/**
+		 * @param components stored selling components
+		 * @return whether their indexed total is within the requested bounds
+		 */
+		@Override
+		public boolean testSum(@Nonnull Collection<PriceContract> components) {
+			return this.intAmountPredicate.test(
+				toIndexedPrice(components, getIndexedPricePlaces(), getQueryPriceMode())
 			);
 		}
 

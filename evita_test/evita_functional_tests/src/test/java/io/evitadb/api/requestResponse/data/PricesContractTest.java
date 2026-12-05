@@ -28,12 +28,14 @@ import io.evitadb.api.query.require.AccompanyingPriceContent;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PricesContract.AccompanyingPrice;
 import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleWithAccompanyingPrices;
+import io.evitadb.api.requestResponse.data.PricesContract.SumPriceForDiscount;
 import io.evitadb.api.requestResponse.data.structure.AbstractBuilderTest;
 import io.evitadb.api.requestResponse.data.structure.CumulatedPrice;
 import io.evitadb.api.requestResponse.data.structure.InitialPricesBuilder;
 import io.evitadb.api.requestResponse.data.structure.Price;
 import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
 import io.evitadb.api.requestResponse.data.structure.Prices;
+import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
@@ -1714,6 +1716,49 @@ class PricesContractTest extends AbstractBuilderTest {
 		);
 		assertEquals(CZK, acc.currency(),
 			"accompanying price must honour the requested currency, not leak in EUR siblings");
+	}
+
+	/**
+	 * Discount references must be indexed and match the original inner id, even when the selling map uses key zero.
+	 */
+	@Test
+	@DisplayName("uses indexed exact-id references and fills missing mixed-VAT components from the sale")
+	void shouldUseSellingComponentWhenAnIndexedExactReferenceIsMissing() {
+		final PriceContract zeroVat = new Price(
+			new PriceKey(1, BASIC, CZK), null, new BigDecimal("5.005"), BigDecimal.ZERO,
+			new BigDecimal("5.005"), null, true
+		);
+		final PriceContract standardVat = new Price(
+			new PriceKey(2, BASIC, CZK), 2, new BigDecimal("7.005"), new BigDecimal("21"),
+			new BigDecimal("8.47605"), null, true
+		);
+		final PriceContract unindexed = new Price(
+			new PriceKey(3, REFERENCE, CZK), null, new BigDecimal("6"), BigDecimal.ZERO,
+			new BigDecimal("6"), null, false
+		);
+		final PriceContract mismatched = new Price(
+			new PriceKey(4, REFERENCE, CZK), 3, new BigDecimal("7"), BigDecimal.ZERO,
+			new BigDecimal("7"), null, true
+		);
+		final PriceContract indexed = new Price(
+			new PriceKey(5, REFERENCE, CZK), 2, new BigDecimal("8.005"), new BigDecimal("21"),
+			new BigDecimal("9.68605"), null, true
+		);
+
+		final SumPriceForDiscount discount = PricesContract.computeSumPriceForDiscount(
+			List.of(zeroVat, standardVat, unindexed, mismatched, indexed), CZK, null,
+			new String[]{BASIC}, Map.of(REFERENCE, 0), QueryPriceMode.WITH_TAX, 2
+		);
+		assertNotNull(discount);
+		assertEquals(Map.of(0, zeroVat, 2, standardVat), discount.sellingComponents());
+		assertEquals(List.of(zeroVat, indexed), discount.referenceComponents());
+		assertEquals(
+			1349, PricePredicate.toIndexedPrice(discount.sellingComponents().values(), 2, QueryPriceMode.WITH_TAX)
+		);
+		assertEquals(1470, PricePredicate.toIndexedPrice(discount.referenceComponents(), 2, QueryPriceMode.WITH_TAX));
+		assertEquals(
+			1302, PricePredicate.toIndexedPrice(discount.referenceComponents(), 2, QueryPriceMode.WITHOUT_TAX)
+		);
 	}
 
 	/**

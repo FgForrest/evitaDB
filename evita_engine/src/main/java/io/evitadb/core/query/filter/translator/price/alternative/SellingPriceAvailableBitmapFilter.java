@@ -31,7 +31,7 @@ import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
-import io.evitadb.api.requestResponse.data.structure.CumulatedPrice;
+import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleComputationResult;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.algebra.Formula;
@@ -67,7 +67,6 @@ import java.util.Currency;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.function.Consumer;
 
 /**
@@ -207,12 +206,12 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 	}
 
 	/**
-	 * Converts the selected selling price to the record used by the index route.
+	 * Converts the stored selling price or bundle components to the record used by the index route.
 	 *
 	 * @param entityPrimaryKey query entity id
 	 * @param indexedPricePlaces the schema's price precision
 	 * @param queryPriceMode the amount used to sum bundle components
-	 * @param price the selected selling price
+	 * @param selection the indexed selling selection
 	 * @return an indexed price record including all components of a bundle
 	 */
 	@Nonnull
@@ -220,10 +219,10 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 		int entityPrimaryKey,
 		int indexedPricePlaces,
 		@Nonnull QueryPriceMode queryPriceMode,
-		@Nonnull PriceContract price
+		@Nonnull PriceForSaleComputationResult selection
 	) {
-		if (price instanceof CumulatedPrice cumulatedPrice) {
-			final Map<Integer, PriceContract> components = cumulatedPrice.innerRecordPrices();
+		final Map<Integer, PriceContract> components = selection.sumComponents();
+		if (components != null) {
 			final IntObjectMap<PriceRecordContract> componentRecords = new IntObjectHashMap<>(components.size());
 			int sum = 0;
 			for (final PriceContract component : components.values()) {
@@ -233,7 +232,7 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 			}
 			return new CumulatedVirtualPriceRecord(entityPrimaryKey, sum, queryPriceMode, componentRecords);
 		}
-		return toStoredPriceRecord(entityPrimaryKey, indexedPricePlaces, price);
+		return toStoredPriceRecord(entityPrimaryKey, indexedPricePlaces, selection.priceForSale());
 	}
 
 	/**
@@ -351,7 +350,7 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 			}
 			final int primaryKey = context.translateEntity(entity);
 			if (entity.isPriceForSaleContextAvailable()) {
-				final Optional<PriceContract> sellingPrice;
+				final PriceForSaleComputationResult selection;
 				final boolean matches;
 				if (matchLowestPrice
 					&& entity.getPriceInnerRecordHandling() == PriceInnerRecordHandling.LOWEST_PRICE) {
@@ -359,15 +358,22 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 						lowestPriceMatcher = new LowestPriceMatcher(this.filter, this.collectPerInnerRecordPrices);
 					}
 					lowestPriceMatcher.startEntity(primaryKey, indexedPricePlaces);
-					sellingPrice = entity.getIndexedPriceForSale(lowestPriceMatcher);
+					selection = entity.getIndexedPriceForSale(lowestPriceMatcher).orElse(null);
 					matches = lowestPriceMatcher.matches;
 				} else {
-					sellingPrice = entity.getIndexedPriceForSale(null);
-					matches = sellingPrice.isPresent() && this.filter.test(sellingPrice.get());
+					selection = entity.getIndexedPriceForSale(null).orElse(null);
+					if (selection == null) {
+						matches = false;
+					} else {
+						// a SUM bundle is selected as its components, any other entity as one stored price
+						final Map<Integer, PriceContract> components = selection.sumComponents();
+						matches = components == null ?
+							this.filter.test(selection.priceForSale()) : this.filter.testSum(components.values());
+					}
 				}
-				if (matches && sellingPrice.isPresent()) {
+				if (matches && selection != null) {
 					final PriceRecordContract record =
-						toPriceRecord(primaryKey, indexedPricePlaces, queryPriceMode, sellingPrice.get());
+						toPriceRecord(primaryKey, indexedPricePlaces, queryPriceMode, selection);
 					theFilteredPriceRecords.add(record);
 					entity.setPrefetchedSellingPriceRecord(record);
 					result.add(primaryKey);
