@@ -54,6 +54,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.SCHEMA;
 
@@ -158,6 +159,7 @@ public class ModifyCatalogSchemaMutationConverterTest {
 	 * schema mutations as plain values, otherwise a system capture of any catalog schema change cannot be written.
 	 */
 	@Test
+	@Tag(FULLTEXT)
 	void shouldSerializeNestedSchemaMutationsThroughRestMapper() {
 		final ModifyCatalogSchemaMutationConverter restConverter = new ModifyCatalogSchemaMutationConverter(
 			new RestMutationObjectMapper(new ObjectMapper()), TestMutationResolvingExceptionFactory.INSTANCE

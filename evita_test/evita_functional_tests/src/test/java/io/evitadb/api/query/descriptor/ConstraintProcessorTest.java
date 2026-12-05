@@ -66,6 +66,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 
 /**
@@ -126,6 +127,7 @@ class ConstraintProcessorTest {
 
 	@Nested
 	@DisplayName("Fulltext annotation processing")
+	@Tag(FULLTEXT)
 	class FulltextConstraintsTest {
 
 		/** Keeps the existing annotation check aligned with the final fulltext metadata. */

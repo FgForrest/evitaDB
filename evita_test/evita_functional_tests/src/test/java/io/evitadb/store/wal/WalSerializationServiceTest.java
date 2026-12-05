@@ -91,6 +91,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static io.evitadb.test.TestTags.STORAGE;
@@ -288,6 +289,7 @@ class WalSerializationServiceTest {
 	@Tag(SERIALIZATION)
 	@Tag(SCHEMA)
 	@DisplayName("should preserve the normalization WAL id when adding searchable associated data")
+	@Tag(FULLTEXT)
 	void shouldPreserveNormalizationRegistrationId() {
 		final Kryo walKryo = KryoFactory.createKryo(WalKryoConfigurer.INSTANCE);
 		assertEquals(519, walKryo.getRegistration(SetAttributeSchemaNormalizedMutation.class).getId());
@@ -298,6 +300,7 @@ class WalSerializationServiceTest {
 	@Tag(SERIALIZATION)
 	@Tag(SCHEMA)
 	@DisplayName("should round-trip the searchable scopes on all three mutations that carry them")
+	@Tag(FULLTEXT)
 	void shouldRoundTripSearchableScopesOnAttributeMutations() {
 		final Kryo walKryo = KryoFactory.createKryo(WalKryoConfigurer.INSTANCE);
 		final Scope[] bothScopes = {Scope.LIVE, Scope.ARCHIVED};
@@ -338,6 +341,7 @@ class WalSerializationServiceTest {
 	@Tag(SERIALIZATION)
 	@Tag(SCHEMA)
 	@DisplayName("should round-trip the searchable scopes and the text expression of associated data")
+	@Tag(FULLTEXT)
 	void shouldRoundTripSearchableAssociatedDataMutations() {
 		final Kryo walKryo = KryoFactory.createKryo(WalKryoConfigurer.INSTANCE);
 		final Scope[] bothScopes = {Scope.LIVE, Scope.ARCHIVED};
@@ -375,6 +379,7 @@ class WalSerializationServiceTest {
 	@Tag(SERIALIZATION)
 	@Tag(SCHEMA)
 	@DisplayName("should round-trip a mutation withdrawing searchability from every scope")
+	@Tag(FULLTEXT)
 	void shouldRoundTripSearchabilityWithdrawal() {
 		final Kryo walKryo = KryoFactory.createKryo(WalKryoConfigurer.INSTANCE);
 		final SetAttributeSchemaSearchableMutation withdrawal = new SetAttributeSchemaSearchableMutation("name", false);

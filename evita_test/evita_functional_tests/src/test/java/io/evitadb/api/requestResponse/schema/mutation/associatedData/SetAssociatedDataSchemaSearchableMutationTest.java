@@ -62,6 +62,7 @@ import java.util.stream.Stream;
 
 import static java.math.BigDecimal.valueOf;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -81,6 +82,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("SetAssociatedDataSchemaSearchableMutation")
 @Tag(CONTRACT)
 @Tag(SCHEMA)
+@Tag(FULLTEXT)
 class SetAssociatedDataSchemaSearchableMutationTest {
 	private static final String ASSOCIATED_DATA_NAME = "article";
 	private static final Expression TITLE = ExpressionFactory.parse("$value.title");

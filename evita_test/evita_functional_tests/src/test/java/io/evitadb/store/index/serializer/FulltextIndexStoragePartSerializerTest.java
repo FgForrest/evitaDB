@@ -95,6 +95,7 @@ import static io.evitadb.index.fulltext.FulltextFieldKey.attribute;
 import static io.evitadb.index.fulltext.FulltextFieldKey.referenceAttribute;
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.*;
 import static io.evitadb.store.index.serializer.StoragePartSerializerTestSupport.roundTrip;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static io.evitadb.test.TestTags.STORAGE;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -121,6 +122,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @DisplayName("Fulltext index storage parts")
 @Tag(STORAGE)
 @Tag(SERIALIZATION)
+@Tag(FULLTEXT)
 class FulltextIndexStoragePartSerializerTest {
 
 	private static final Locale CZECH = Locale.forLanguageTag("cs");

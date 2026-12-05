@@ -51,6 +51,7 @@ import java.util.Set;
 import static io.evitadb.store.index.serializer.StoragePartSerializerTestSupport.decode;
 import static io.evitadb.store.index.serializer.StoragePartSerializerTestSupport.encodeCurrent;
 import static io.evitadb.store.index.serializer.StoragePartSerializerTestSupport.roundTrip;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static io.evitadb.test.TestTags.STORAGE;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -72,6 +73,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag(STORAGE)
 @Tag(SERIALIZATION)
 @DisplayName("Entity index manifest - fulltext section")
+@Tag(FULLTEXT)
 class EntityIndexStoragePartSerializerTest {
 
 	/**

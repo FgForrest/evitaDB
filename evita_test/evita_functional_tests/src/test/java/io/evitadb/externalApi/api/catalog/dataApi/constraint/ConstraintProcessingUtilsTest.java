@@ -50,6 +50,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -162,6 +163,7 @@ class ConstraintProcessingUtilsTest {
 		/** The Boolean form is reserved for query-telemetry containers that are complete without children. */
 		@Test
 		@DisplayName("Recognizes only query-telemetry containers with optional children")
+		@Tag(FULLTEXT)
 		void shouldRecognizeOnlyQueryTelemetryContainersWhenChildrenAreOptional() {
 			assertEquals(
 				Set.of(QueryTelemetry.class, QueryTelemetryTextMatching.class),
@@ -186,6 +188,7 @@ class ConstraintProcessingUtilsTest {
 		/** Leaf parts and options never use the optional-child container form. */
 		@Test
 		@DisplayName("Excludes telemetry leaves from the optional-child container form")
+		@Tag(FULLTEXT)
 		void shouldExcludeTelemetryConstraintsWhenTheyAreLeaves() {
 			final ConstraintCreator creator =
 				ConstraintDescriptorProvider.getConstraint(QueryTelemetryPlan.class).creator();

@@ -56,6 +56,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.REST;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static org.junit.jupiter.api.Assertions.*;
@@ -111,6 +112,7 @@ class AnalysisStepInputObjectBuilderTest implements EvitaTestSupport {
 	@ParameterizedTest
 	@ValueSource(strings = {"KeepOriginal", "keep-original"})
 	@DisplayName("keeps dual-purpose provider parameter shapes distinct")
+	@Tag(FULLTEXT)
 	void shouldGenerateDistinctDualPurposeParameterTypes(@Nonnull String parameter) {
 		final AnalysisStepRegistry registry = DualPurposeAnalysisStepTestSupport.registry(parameter);
 		final TestPaths paths = createTestPaths("DualPurposeRestInput");

@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Tag;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 
 /**
@@ -143,6 +144,7 @@ class QueryPurifierVisitorTest {
 	/** Checks purification of the optional text-matching part. */
 	@Nested
 	@DisplayName("Text-matching telemetry")
+	@Tag(FULLTEXT)
 	class TextMatchingTelemetry {
 
 		/** A bare part still requests a record, and a part with a child retains its limit. */
@@ -159,6 +161,7 @@ class QueryPurifierVisitorTest {
 	/** Checks purification of the no-argument ranking part. */
 	@Nested
 	@DisplayName("Text-ranking telemetry")
+	@Tag(FULLTEXT)
 	class TextRankingTelemetry {
 
 		/** The leaf remains applicable by itself and alongside text matching. */

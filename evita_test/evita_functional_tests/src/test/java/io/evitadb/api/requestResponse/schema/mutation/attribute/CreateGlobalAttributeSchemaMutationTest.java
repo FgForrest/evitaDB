@@ -67,6 +67,7 @@ import static io.evitadb.api.requestResponse.schema.mutation.attribute.CreateAtt
 import static java.util.Optional.of;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static java.util.Optional.of;
 import static org.junit.jupiter.api.Assertions.*;
@@ -375,6 +376,7 @@ class CreateGlobalAttributeSchemaMutationTest {
 	@NullSource
 	@ValueSource(strings = {"0", "-0", "2.5", "3.5"})
 	@DisplayName("should default create weights and include only real weight differences")
+	@Tag(FULLTEXT)
 	void shouldDefaultSearchWeightAndDetectWeightDifferences(@Nullable BigDecimal weight) {
 		final CatalogSchema catalog = CatalogSchema._internalBuild(
 			"test", Map.of(), null, Set.of(),

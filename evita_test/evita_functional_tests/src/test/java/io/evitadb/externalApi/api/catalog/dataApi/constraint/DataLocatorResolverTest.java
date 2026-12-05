@@ -76,6 +76,7 @@ import static java.util.Optional.ofNullable;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 
 /**
@@ -601,6 +602,7 @@ public class DataLocatorResolverTest {
 	/** Verifies every locator transition of the nested fulltext selector chain, including TEXT inheritance. */
 	@Test
 	@DisplayName("TEXT follows reference and target selector contexts")
+	@Tag(FULLTEXT)
 	void shouldResolveTextSelectorChain() {
 		final DataLocator entity = new EntityDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT));
 		final DataLocator text = this.dataLocatorResolver.resolveConstraintDataLocator(

@@ -51,6 +51,7 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.*;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Round-trips fulltext descriptor keys using a real catalog schema and the production key parser. */
@@ -58,6 +59,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
 @DisplayName("Fulltext descriptor keys")
+@Tag(FULLTEXT)
 class TextConstraintDescriptorResolverTest {
 	/** Shared catalog and fixture identifier. */
 	private static final String DATA_SET = "TextConstraintDescriptorKeys";

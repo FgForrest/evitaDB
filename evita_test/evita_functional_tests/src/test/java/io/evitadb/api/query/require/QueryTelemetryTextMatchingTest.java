@@ -38,6 +38,7 @@ import static io.evitadb.api.query.QueryConstraints.expandedTerms;
 import static io.evitadb.api.query.QueryConstraints.plan;
 import static io.evitadb.api.query.QueryConstraints.textMatching;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.REQUIRE;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -45,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("QueryTelemetryTextMatching constraint")
 @Tag(CONTRACT)
 @Tag(REQUIRE)
+@Tag(FULLTEXT)
 class QueryTelemetryTextMatchingTest {
 
 	/** Checks the requirement as it is built through its public factory. */

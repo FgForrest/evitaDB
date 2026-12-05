@@ -43,6 +43,7 @@ import static io.evitadb.api.query.QueryConstraints.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 
 /**
@@ -276,6 +277,7 @@ class EvitaQLQueryVisitorTest {
 
     @Test
     @DisplayName("Should parse fulltext query and re-parse its string form")
+	@Tag(FULLTEXT)
     void shouldParseFulltextQueryAndReparseItsStringForm() {
         final Query expected = query(
             collection("Product"),

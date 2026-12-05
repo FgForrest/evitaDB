@@ -34,6 +34,7 @@ import java.io.Serializable;
 
 import static io.evitadb.api.query.QueryConstraints.expandedTerms;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.REQUIRE;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -41,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("QueryTelemetryExpandedTerms constraint")
 @Tag(CONTRACT)
 @Tag(REQUIRE)
+@Tag(FULLTEXT)
 class QueryTelemetryExpandedTermsTest {
 
 	/** Checks the public factory and the constraint it creates. */

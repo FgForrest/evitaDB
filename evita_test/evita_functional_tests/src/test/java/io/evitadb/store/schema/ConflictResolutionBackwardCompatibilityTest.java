@@ -83,6 +83,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static io.evitadb.test.TestTags.STORAGE;
@@ -214,6 +215,7 @@ class ConflictResolutionBackwardCompatibilityTest {
 
 	@Test
 	@DisplayName("pre-conflict AttributeSchema (storage) reads back with INHERITED override")
+	@Tag(FULLTEXT)
 	void shouldReadPreConflictAttributeSchemaAsInheritedOverride() {
 		final Kryo kryo = KryoFactory.createKryo(
 			SchemaKryoConfigurer.INSTANCE.andThen(SharedClassesConfigurer.INSTANCE)
@@ -241,6 +243,7 @@ class ConflictResolutionBackwardCompatibilityTest {
 
 	@Test
 	@DisplayName("pre-conflict GlobalAttributeSchema (storage) reads back with INHERITED override")
+	@Tag(FULLTEXT)
 	void shouldReadPreConflictGlobalAttributeSchemaAsInheritedOverride() {
 		final Kryo kryo = KryoFactory.createKryo(
 			SchemaKryoConfigurer.INSTANCE.andThen(SharedClassesConfigurer.INSTANCE)
@@ -268,6 +271,7 @@ class ConflictResolutionBackwardCompatibilityTest {
 
 	@Test
 	@DisplayName("pre-conflict EntityAttributeSchema (storage) reads back with INHERITED override")
+	@Tag(FULLTEXT)
 	void shouldReadPreConflictEntityAttributeSchemaAsInheritedOverride() {
 		final Kryo kryo = KryoFactory.createKryo(
 			SchemaKryoConfigurer.INSTANCE.andThen(SharedClassesConfigurer.INSTANCE)
@@ -370,6 +374,7 @@ class ConflictResolutionBackwardCompatibilityTest {
 
 	@Test
 	@DisplayName("pre-conflict CreateAttributeSchemaMutation (WAL) reads back with INHERITED override")
+	@Tag(FULLTEXT)
 	void shouldReadPreConflictCreateAttributeSchemaMutationAsInheritedOverride() {
 		final Kryo walKryo = KryoFactory.createKryo(WalKryoConfigurer.INSTANCE);
 		final CreateAttributeSchemaMutation mutation = new CreateAttributeSchemaMutation(
@@ -394,6 +399,7 @@ class ConflictResolutionBackwardCompatibilityTest {
 
 	@Test
 	@DisplayName("pre-conflict CreateGlobalAttributeSchemaMutation (WAL) reads back with INHERITED override")
+	@Tag(FULLTEXT)
 	void shouldReadPreConflictCreateGlobalAttributeSchemaMutationAsInheritedOverride() {
 		final Kryo walKryo = KryoFactory.createKryo(WalKryoConfigurer.INSTANCE);
 		final CreateGlobalAttributeSchemaMutation mutation = new CreateGlobalAttributeSchemaMutation(

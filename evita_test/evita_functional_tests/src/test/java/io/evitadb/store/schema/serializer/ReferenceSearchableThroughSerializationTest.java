@@ -82,6 +82,7 @@ import static java.math.BigDecimal.valueOf;
 import static io.evitadb.store.schema.serializer.EntitySchemaSerializer.*;
 import static io.evitadb.store.wal.schema.reference.SetReferenceSchemaFacetedMutationSerializer.*;
 import static io.evitadb.store.wal.schema.reference.SetReferenceSchemaBucketedMutationSerializer.*;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static io.evitadb.test.TestTags.STORAGE;
@@ -93,6 +94,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(STORAGE)
 @Tag(SCHEMA)
 @Tag(SERIALIZATION)
+@Tag(FULLTEXT)
 class ReferenceSearchableThroughSerializationTest {
 	private static final MutationSerializationFunctions MUTATION_FUNCTIONS = new MutationSerializationFunctions() {};
 	private static final long RELEASED_REFERENCE_UID = 5443565766311111160L;

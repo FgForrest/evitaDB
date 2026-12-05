@@ -42,6 +42,7 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static io.evitadb.test.TestTags.DATA_TYPE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.TRANSACTION;
 import static io.evitadb.utils.AssertionUtils.assertStateAfterCommit;
@@ -97,6 +98,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 @DisplayName("Fulltext index (generational randomized proof)")
 @Tag(INDEXING)
 @Tag(DATA_TYPE)
+@Tag(FULLTEXT)
 class LongRunningFulltextIndexTest implements TimeBoundedTestSupport {
 	/**
 	 * The field keys the steps draw from: every kind of field, and two attributes, so one generation can write

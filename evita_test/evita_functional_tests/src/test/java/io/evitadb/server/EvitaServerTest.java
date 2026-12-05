@@ -108,6 +108,7 @@ import static io.evitadb.utils.CollectionUtils.createHashMap;
 import static io.evitadb.utils.CollectionUtils.createLinkedHashMap;
 import static io.evitadb.utils.CollectionUtils.property;
 import static org.junit.jupiter.api.Assertions.*;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SERVER;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 
@@ -973,6 +974,7 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 	/** Fulltext uses the same YAML and substitution paths as the existing configuration sections. */
 	@Nested
 	@DisplayName("Fulltext configuration loading")
+	@Tag(FULLTEXT)
 	class FulltextConfiguration {
 		/** Bundled defaults bind every new option. */
 		@Test

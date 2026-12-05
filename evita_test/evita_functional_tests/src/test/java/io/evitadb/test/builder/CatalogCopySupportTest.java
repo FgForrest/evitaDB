@@ -50,6 +50,7 @@ import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
 import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.require;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.TEST_HARNESS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -165,6 +166,7 @@ class CatalogCopySupportTest implements EvitaTestSupport {
 		/** Analyzer selections reach both schema editor kinds; an unqualified entry keeps the default. */
 		@Test
 		@DisplayName("Assigns analyzers to searchable attributes and associated data")
+		@Tag(FULLTEXT)
 		void shouldAssignSearchableAnalyzers() {
 			final EntitySchemaContract source;
 			final CatalogSchemaContract catalog;
@@ -192,6 +194,7 @@ class CatalogCopySupportTest implements EvitaTestSupport {
 		/** Unknown names must fail before the copied schema can be used. */
 		@Test
 		@DisplayName("Refuses an unknown analyzer with its name in the error")
+		@Tag(FULLTEXT)
 		void shouldRefuseUnknownAnalyzer() {
 			this.evita.defineCatalog(TARGET_CATALOG).updateViaNewSession(this.evita);
 			try (final EvitaSessionContract source = this.evita.createReadOnlySession(SOURCE_CATALOG)) {
@@ -248,6 +251,7 @@ class CatalogCopySupportTest implements EvitaTestSupport {
 
 	@Nested
 	@DisplayName("Parsing searchable fields")
+	@Tag(FULLTEXT)
 	class ParsingSearchableFields {
 		/** Analyzer selection precedes the expression, whose own punctuation stays untouched. */
 		@Test

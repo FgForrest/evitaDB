@@ -44,6 +44,7 @@ import java.util.Random;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
@@ -235,6 +236,7 @@ class GrpcQueryTelemetryBuilderTest {
 	/** Keeps an empty record present on the root while leaving each child without a record. */
 	@Test
 	@DisplayName("Carries a present empty text-matching record on the root only")
+	@Tag(FULLTEXT)
 	void shouldKeepTextMatchingOnTheRootWhenNoTextWasSearched() {
 		final QueryTelemetry telemetry = createDeepQueryTelemetry()
 			.recordTextMatching(new TextMatchingExplanation(List.of()));
@@ -247,6 +249,7 @@ class GrpcQueryTelemetryBuilderTest {
 	/** Keeps the field absent when the telemetry root did not receive a record. */
 	@Test
 	@DisplayName("Omits the text-matching field when no record was measured")
+	@Tag(FULLTEXT)
 	void shouldOmitTextMatchingWhenNoRecordWasMeasured() {
 		final QueryTelemetry telemetry = createDeepQueryTelemetry();
 		final GrpcQueryTelemetry grpc = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
@@ -257,6 +260,7 @@ class GrpcQueryTelemetryBuilderTest {
 	/** Verifies the builder sends the complete record through the new field. */
 	@Test
 	@DisplayName("Carries the complete text-matching record on the root")
+	@Tag(FULLTEXT)
 	void shouldCarryAllTextMatchingDetails() {
 		final QueryTelemetry telemetry = createDeepQueryTelemetry()
 			.recordTextMatching(TextMatchingExplanationSamples.complete());

@@ -77,6 +77,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.STORAGE;
 import static io.evitadb.test.TestTags.QUERY;
 
@@ -99,6 +100,7 @@ public class QuerySerializationTest {
 	/** Pins the released telemetry IDs followed by the appended fulltext IDs. */
 	@Test
 	@DisplayName("Retains the telemetry IDs and appends the fulltext constraints")
+	@Tag(FULLTEXT)
 	void shouldKeepTelemetryAndFulltextRegistrationIds() {
 		assertEquals(1435, this.kryo.getRegistration(io.evitadb.api.query.require.QueryTelemetry.class).getId());
 		assertEquals(1458, this.kryo.getRegistration(io.evitadb.api.query.require.QueryTelemetryPlan.class).getId());
@@ -447,6 +449,7 @@ public class QuerySerializationTest {
 
 		@Nested
 		@DisplayName("fulltext")
+		@Tag(FULLTEXT)
 		class Fulltext {
 			@ParameterizedTest(name = "{0}")
 			@MethodSource("variants")
@@ -1489,6 +1492,7 @@ public class QuerySerializationTest {
 		/** Checks the serialized record request and the boundaries of its wire payload. */
 		@Nested
 		@DisplayName("Text-matching telemetry")
+		@Tag(FULLTEXT)
 		class TextMatchingTelemetry {
 
 			/** Both the part and its limit survive through their registered serializers. */
@@ -1522,6 +1526,7 @@ public class QuerySerializationTest {
 		/** Checks round trips and payload boundaries for ranking telemetry. */
 		@Nested
 		@DisplayName("Text-ranking telemetry")
+		@Tag(FULLTEXT)
 		class TextRankingTelemetry {
 
 			/** A ranking part survives alone, next to other parts and inside the require wrapper. */

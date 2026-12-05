@@ -41,6 +41,7 @@ import static io.evitadb.api.query.QueryConstraints.inAttribute;
 import static io.evitadb.api.query.QueryConstraints.textMatches;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.FILTER;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -53,6 +54,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("TextMatches constraint")
 @Tag(CONTRACT)
 @Tag(FILTER)
+@Tag(FULLTEXT)
 class TextMatchesTest {
 
 	@Nested

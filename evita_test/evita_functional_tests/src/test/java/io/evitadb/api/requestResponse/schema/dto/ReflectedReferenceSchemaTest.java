@@ -72,6 +72,7 @@ import static java.math.BigDecimal.valueOf;
 import static io.evitadb.api.requestResponse.schema.ReferenceSchemaContract.DEFAULT_SEARCHABLE_THROUGH_WEIGHT;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.REFERENCE;
 
@@ -1267,6 +1268,7 @@ class ReflectedReferenceSchemaTest {
 	/** Composition belongs to the reflected reference's own definition, even before binding its original. */
 	@Test
 	@DisplayName("should compare the reflected reference's composition mode and ranking weight")
+	@Tag(FULLTEXT)
 	void shouldCompareCompositionDefinition() {
 		final ReflectedReferenceSchema baseline = ReflectedReferenceSchema._internalBuild(
 			"reflected", "Product", "productRef", null, DEFAULT_SEARCHABLE_THROUGH_WEIGHT

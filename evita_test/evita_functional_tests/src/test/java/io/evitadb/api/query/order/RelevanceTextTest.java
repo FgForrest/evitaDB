@@ -39,6 +39,7 @@ import static io.evitadb.api.query.QueryConstraints.orderBy;
 import static io.evitadb.api.query.QueryConstraints.random;
 import static io.evitadb.api.query.QueryConstraints.relevanceText;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.ORDER;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -52,6 +53,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("RelevanceText constraint")
 @Tag(CONTRACT)
 @Tag(ORDER)
+@Tag(FULLTEXT)
 class RelevanceTextTest {
 
 	@Nested

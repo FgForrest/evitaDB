@@ -49,6 +49,7 @@ import static io.evitadb.api.query.QueryConstraints.require;
 import static io.evitadb.api.query.QueryConstraints.textMatching;
 import static io.evitadb.api.query.QueryConstraints.textRanking;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.REQUIRE;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -150,6 +151,7 @@ class QueryTelemetryTest {
 	/** Checks text-matching part lookup and placement. */
 	@Nested
 	@DisplayName("Text matching")
+	@Tag(FULLTEXT)
 	class TextMatchingPart {
 
 		/** Lookup considers only the direct part, independently of sibling order. */
@@ -178,6 +180,7 @@ class QueryTelemetryTest {
 	/** Checks ranking as a direct, unique telemetry part. */
 	@Nested
 	@DisplayName("Text ranking")
+	@Tag(FULLTEXT)
 	class TextRankingPart {
 
 		/** Direct child lookup is independent of the order of the parts. */

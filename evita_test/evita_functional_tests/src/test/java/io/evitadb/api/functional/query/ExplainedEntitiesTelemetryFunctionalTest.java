@@ -102,6 +102,7 @@ import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurr
 import static io.evitadb.dataType.Scope.ARCHIVED;
 import static io.evitadb.dataType.Scope.LIVE;
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.utils.ArrayUtils.EMPTY_INT_ARRAY;
 import static org.junit.jupiter.api.Assertions.*;
@@ -525,6 +526,7 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 		@Test
 		@UseDataSet(SHARED_DATA)
 		@DisplayName("Keeps the main formula and evidence memos unchanged when diagnostics evaluate a skipped leaf")
+		@Tag(FULLTEXT)
 		void shouldIsolateEntityDiagnosticPreparation(@Nonnull Evita evita) {
 			evita.queryCatalog(CATALOG, session -> {
 				final FilterConstraint text = textMatches("amber ", inAttribute("name"));
@@ -756,6 +758,7 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 		@Test
 		@UseDataSet(SHARED_DATA)
 		@DisplayName("Prints a real record and its indented telemetry block")
+		@Tag(FULLTEXT)
 		void shouldRenderExplainedEntityTelemetry(@Nonnull Evita evita) {
 			evita.queryCatalog(CATALOG, session -> {
 				final Query query = search(TARGET, filterBy(not(attributeEquals("size", 20))), page(1, 1));

@@ -40,6 +40,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -319,6 +320,7 @@ class QueryTelemetryDtoTest {
 	/** Verifies that every step of a tree with no record converts with a null text-matching component. */
 	@Test
 	@DisplayName("Leaves text matching null throughout a tree without a record")
+	@Tag(FULLTEXT)
 	void shouldKeepTextMatchingAbsentOnTelemetrySteps() {
 		final QueryTelemetryDto root = QueryTelemetryDto.from(createDeepTelemetryTree());
 		final QueryTelemetryDto planning = childAt(root, 0);
@@ -333,6 +335,7 @@ class QueryTelemetryDtoTest {
 	/** Verifies that the request remains visible even when the query searched no text. */
 	@Test
 	@DisplayName("Keeps a requested record with no searches")
+	@Tag(FULLTEXT)
 	void shouldConvertPresentEmptyTextMatching() {
 		final TextMatchingExplanation empty = new TextMatchingExplanation(List.of());
 		final QueryTelemetry root = createDeepTelemetryTree().recordTextMatching(empty);
@@ -344,6 +347,7 @@ class QueryTelemetryDtoTest {
 	/** Preserves the populated record on its owning step without copying it to any descendant. */
 	@Test
 	@DisplayName("Keeps a complete text-matching record on the root step alone")
+	@Tag(FULLTEXT)
 	void shouldConvertTextMatchingOnTheRootOnly() {
 		final TextMatchingExplanation example = TextMatchingExplanationSamples.complete();
 		final QueryTelemetryDto root = QueryTelemetryDto.from(createDeepTelemetryTree().recordTextMatching(example));

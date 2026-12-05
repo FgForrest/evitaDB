@@ -77,6 +77,7 @@ import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSIT
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FILTER;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -87,6 +88,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Execution(ExecutionMode.SAME_THREAD)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @DisplayName("Fulltext place selector planning and scoring")
+@Tag(FULLTEXT)
 class FulltextPlaceSelectorsFunctionalTest implements EvitaTestSupport {
 	private static final Scope[] BOTH = {Scope.LIVE, Scope.ARCHIVED};
 	private static final String[] TYPES = {

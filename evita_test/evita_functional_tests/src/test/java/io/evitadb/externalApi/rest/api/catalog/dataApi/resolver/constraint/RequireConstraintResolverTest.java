@@ -45,6 +45,7 @@ import static io.evitadb.utils.MapBuilder.map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.REST;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
@@ -116,6 +117,7 @@ class RequireConstraintResolverTest extends AbstractConstraintResolverTest {
 	/** Resolves the Boolean and object request forms of the text-matching part. */
 	@Nested
 	@DisplayName("Text-matching telemetry")
+	@Tag(FULLTEXT)
 	class TextMatchingTelemetry {
 
 		/** Boolean true and an empty object use the default limit. A populated object overrides it. */
@@ -149,6 +151,7 @@ class RequireConstraintResolverTest extends AbstractConstraintResolverTest {
 	/** Checks the REST Boolean form of the ranking telemetry leaf. */
 	@Nested
 	@DisplayName("Text-ranking telemetry")
+	@Tag(FULLTEXT)
 	class TextRankingTelemetry {
 
 		/** A true value adds the part on its own or beside text matching with a limit. */

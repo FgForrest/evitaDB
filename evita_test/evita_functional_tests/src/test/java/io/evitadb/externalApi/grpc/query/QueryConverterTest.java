@@ -110,6 +110,7 @@ import static io.evitadb.api.query.QueryConstraints.textRanking;
 import static io.evitadb.api.query.QueryConstraints.userFilter;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -307,6 +308,7 @@ class QueryConverterTest {
 	/** Checks the gRPC query text round trip for the ranking request. */
 	@Nested
 	@DisplayName("Text-ranking telemetry")
+	@Tag(FULLTEXT)
 	class TextRankingTelemetry {
 
 		/** The ranking request travels in the EvitaQL text and survives parsing on the receiving side. */
@@ -332,6 +334,7 @@ class QueryConverterTest {
 	/** Checks the query text and parameter round trip of text-matching requests. */
 	@Nested
 	@DisplayName("Text-matching telemetry")
+	@Tag(FULLTEXT)
 	class TextMatchingTelemetry {
 
 		/** The container travels in the query text and the limit as an ordinary integer parameter. */

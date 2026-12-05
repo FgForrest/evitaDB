@@ -48,6 +48,7 @@ import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.E
 import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.FUZZY;
 import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.PREFIX;
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -87,6 +88,7 @@ class FormulaPlanVisitorTest {
 		/** A fulltext card reads posting counts even when neither the result nor impact bytes have been evaluated. */
 		@Test
 		@DisplayName("Describes fulltext without computing it or resolving impacts")
+		@Tag(FULLTEXT)
 		void shouldRenderFulltextPlanWithoutComputingOrResolvingImpacts() {
 			final AtomicInteger resolutions = new AtomicInteger();
 			final ImpactView impacts = ImpactView.deferred(2, () -> {

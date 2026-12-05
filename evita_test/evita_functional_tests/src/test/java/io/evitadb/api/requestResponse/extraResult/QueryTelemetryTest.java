@@ -36,6 +36,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 
 /**
@@ -263,6 +264,7 @@ class QueryTelemetryTest implements EvitaTestSupport {
 	/** Exercises storage, value semantics and rendering of the text matching record. */
 	@Nested
 	@DisplayName("Text matching record")
+	@Tag(FULLTEXT)
 	class TextMatchingRecord {
 		/** Recording returns the node and preserves the exact record. */
 		@Test

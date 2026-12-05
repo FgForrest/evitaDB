@@ -61,6 +61,7 @@ import static io.evitadb.api.query.require.FacetStatisticsDepth.COUNTS;
 import static io.evitadb.api.query.require.FacetStatisticsDepth.IMPACT;
 import static io.evitadb.api.query.require.QueryPriceMode.WITH_TAX;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -4953,6 +4954,7 @@ class EvitaQLRequireConstraintVisitorTest {
 	/** Exercises the text-ranking leaf and its use as a telemetry part. */
 	@Nested
 	@DisplayName("Text-ranking telemetry")
+	@Tag(FULLTEXT)
 	class TextRankingTelemetry {
 
 		/** The parser accepts both a standalone leaf and a direct child in a profile. */
@@ -4976,6 +4978,7 @@ class EvitaQLRequireConstraintVisitorTest {
 	/** Exercises the text-matching request syntax and child validation. */
 	@Nested
 	@DisplayName("Text-matching telemetry")
+	@Tag(FULLTEXT)
 	class TextMatchingTelemetry {
 
 		/** The EvitaQL spellings work both inside the telemetry and as standalone constraints. */

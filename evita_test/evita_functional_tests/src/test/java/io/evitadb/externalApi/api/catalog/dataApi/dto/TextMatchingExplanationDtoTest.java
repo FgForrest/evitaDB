@@ -50,6 +50,7 @@ import java.util.stream.Stream;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanationSamples.*;
 import static io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.PublishedEnumNames.publishedEnumName;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.utils.CollectionUtils.createHashSet;
 import static org.junit.jupiter.api.Assertions.*;
@@ -58,6 +59,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
 @DisplayName("Text-matching explanation DTO")
+@Tag(FULLTEXT)
 class TextMatchingExplanationDtoTest {
 	/** Unconfigured mapper, like the REST one; null omission comes from the DTO's own annotations. */
 	private static final ObjectMapper MAPPER = new ObjectMapper();

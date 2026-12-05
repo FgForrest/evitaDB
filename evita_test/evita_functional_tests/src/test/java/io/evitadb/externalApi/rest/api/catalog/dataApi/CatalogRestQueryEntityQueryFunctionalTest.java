@@ -107,6 +107,7 @@ import static io.evitadb.externalApi.rest.api.testSuite.TestDataGenerator.REST_T
 import static io.evitadb.externalApi.rest.api.testSuite.TestDataGenerator.SORTABLE_ATTRIBUTE_COMPOUND_CODE_NAME;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.PRICE;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.REST;
@@ -5625,6 +5626,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 	@Test
 	@UseDataSet(REST_THOUSAND_PRODUCTS)
 	@DisplayName("Publishes text matching as a Boolean or object part of query telemetry")
+	@Tag(FULLTEXT)
 	void shouldPublishTextMatchingWhenQueryTelemetrySchemaIsServed(@Nonnull RestTester tester) throws IOException {
 		final JsonNode document = RestOpenApiAssertions.fetchDocument(tester, TEST_CATALOG);
 		final List<JsonNode> telemetry = document.path("components").path("schemas")
@@ -5651,6 +5653,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 	@Test
 	@UseDataSet(REST_THOUSAND_PRODUCTS)
 	@DisplayName("Returns the telemetry root with an empty record for a limited text-matching request")
+	@Tag(FULLTEXT)
 	void shouldReturnQueryTelemetryWhenTextMatchingHasAListingLimit(@Nonnull RestTester tester) {
 		tester.test(TEST_CATALOG)
 			.urlPathSuffix("/PRODUCT/query")
@@ -5673,6 +5676,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 	@Test
 	@UseDataSet(REST_THOUSAND_PRODUCTS)
 	@DisplayName("Publishes text ranking as a Boolean part of query telemetry")
+	@Tag(FULLTEXT)
 	void shouldPublishRankingWhenQueryTelemetrySchemaIsServed(@Nonnull RestTester tester) throws IOException {
 		final JsonNode document = RestOpenApiAssertions.fetchDocument(tester, TEST_CATALOG);
 		final List<JsonNode> telemetry = document.path("components").path("schemas")
@@ -5695,6 +5699,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 	@Test
 	@UseDataSet(REST_THOUSAND_PRODUCTS)
 	@DisplayName("Returns the telemetry root for a text-ranking request")
+	@Tag(FULLTEXT)
 	void shouldReturnQueryTelemetryWhenRankingIsRequested(@Nonnull RestTester tester) {
 		tester.test(TEST_CATALOG)
 			.urlPathSuffix("/PRODUCT/query")
@@ -5711,6 +5716,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 	@Test
 	@UseDataSet(REST_THOUSAND_PRODUCTS)
 	@DisplayName("Rejects a listing limit placed directly under query telemetry")
+	@Tag(FULLTEXT)
 	void shouldRejectQueryTelemetryWhenTheListingLimitIsMisplaced(@Nonnull RestTester tester) {
 		tester.test(TEST_CATALOG)
 			.urlPathSuffix("/PRODUCT/query")

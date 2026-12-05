@@ -49,6 +49,7 @@ import org.junit.jupiter.api.Tag;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 
 /**
@@ -132,6 +133,7 @@ class RequireConstraintToJsonConverterTest extends AbstractConstraintToJsonConve
 	/** Checks JSON request shapes produced by the query converter. */
 	@Nested
 	@DisplayName("Text-matching telemetry")
+	@Tag(FULLTEXT)
 	class TextMatchingTelemetry {
 
 		/** A bare part becomes true and a part with a child is represented as an object. */
@@ -156,6 +158,7 @@ class RequireConstraintToJsonConverterTest extends AbstractConstraintToJsonConve
 	/** Checks the JSON request generated for the ranking leaf. */
 	@Nested
 	@DisplayName("Text-ranking telemetry")
+	@Tag(FULLTEXT)
 	class TextRankingTelemetry {
 
 		/** The request uses a Boolean value inside the telemetry object. */

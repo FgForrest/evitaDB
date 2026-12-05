@@ -61,6 +61,7 @@ import java.util.stream.Stream;
 import static io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter.*;
 import static io.evitadb.externalApi.grpc.requestResponse.TextMatchingExplanationConverter.*;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.*;
@@ -70,6 +71,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
 @DisplayName("Text-matching explanation gRPC conversion")
+@Tag(FULLTEXT)
 class TextMatchingExplanationConverterTest {
 
 	/**

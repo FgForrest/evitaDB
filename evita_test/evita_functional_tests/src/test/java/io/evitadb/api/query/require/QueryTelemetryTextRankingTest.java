@@ -35,6 +35,7 @@ import java.io.Serializable;
 import static io.evitadb.api.query.QueryConstraints.plan;
 import static io.evitadb.api.query.QueryConstraints.textRanking;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.REQUIRE;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -44,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("QueryTelemetryTextRanking constraint")
 @Tag(CONTRACT)
 @Tag(REQUIRE)
+@Tag(FULLTEXT)
 class QueryTelemetryTextRankingTest {
 
 	/** Checks creation and applicability of the leaf. */

@@ -89,6 +89,7 @@ import static io.evitadb.api.query.require.QueryPriceMode.WITHOUT_TAX;
 import static io.evitadb.api.query.require.QueryPriceMode.WITH_TAX;
 import static io.evitadb.index.IndexHeapSizeAssertions.readField;
 import static io.evitadb.test.TestTags.*;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -1776,6 +1777,7 @@ class EvitaRequestTest {
 		/** Ordinary accessors record absence only in the presence flag. */
 		@Test
 		@DisplayName("Caches only the presence flag on the ordinary query path")
+		@Tag(FULLTEXT)
 		void shouldCacheOnlyPresenceWhenTelemetryIsAbsent() {
 			final EvitaRequest request = createRequest(query(collection("product")));
 
@@ -1804,6 +1806,7 @@ class EvitaRequestTest {
 		/** The first presence check caches the actual container when one exists. */
 		@Test
 		@DisplayName("Caches the telemetry container when the query carries one")
+		@Tag(FULLTEXT)
 		void shouldCacheContainerWhenTelemetryIsPresent() {
 			final QueryTelemetry telemetry = queryTelemetry(textRanking());
 			final EvitaRequest request = createRequest(query(collection("product"), require(telemetry)));
@@ -1817,6 +1820,7 @@ class EvitaRequestTest {
 		/** A rebuilt query caches its own absence after the first ranking check uses the inherited presence flag. */
 		@Test
 		@DisplayName("Caches an absent container when a rebuilt query inherits the presence flag")
+		@Tag(FULLTEXT)
 		void shouldCacheAbsentContainerWhenDerivedRequestInheritsPresence() {
 			final EvitaRequest request = createRequest(
 				query(collection("product"), require(queryTelemetry(textRanking())))
@@ -1835,6 +1839,7 @@ class EvitaRequestTest {
 		/** Queries without a direct text-matching part have no listing limit. */
 		@Test
 		@DisplayName("Omits the listing limit without a direct text-matching part")
+		@Tag(FULLTEXT)
 		void shouldReturnNoListingLimitWhenTextMatchingIsNotRequested() {
 			final Query[] queries = {
 				query(collection("product")),
@@ -1854,6 +1859,7 @@ class EvitaRequestTest {
 		/** The text-matching part supplies a default, a positive limit or an explicit zero. */
 		@Test
 		@DisplayName("Returns the requested limit, including zero and the default")
+		@Tag(FULLTEXT)
 		void shouldReturnListingLimitWhenTextMatchingIsRequested() {
 			assertEquals(20, createRequest(query(collection("product"), require(queryTelemetry(textMatching()))))
 				.getQueryTelemetryExpandedTermsLimit());
@@ -1867,6 +1873,7 @@ class EvitaRequestTest {
 		/** A derived request rebuilds its query without telemetry even when the source has cached a limit. */
 		@Test
 		@DisplayName("Omits the cached limit when deriving a request that rebuilds the query")
+		@Tag(FULLTEXT)
 		void shouldReturnNoListingLimitWhenRequestIsDerived() {
 			final EvitaRequest request = createRequest(query(collection("product"),
 				require(queryTelemetry(textMatching(expandedTerms(5))))));
@@ -1878,6 +1885,7 @@ class EvitaRequestTest {
 		/** Adding an implicit locale leaves the original query and its limit intact. */
 		@Test
 		@DisplayName("Returns the same listing limit when the copy adds an implicit locale")
+		@Tag(FULLTEXT)
 		void shouldPreserveListingLimitWhenCopyAddsImplicitLocale() {
 			final EvitaRequest request = createRequest(query(collection("product"),
 				require(queryTelemetry(textMatching(expandedTerms(5))))));
@@ -1889,6 +1897,7 @@ class EvitaRequestTest {
 		/** Other telemetry parts and standalone ranking leave ranking capture off. */
 		@Test
 		@DisplayName("Leaves ranking off without a direct telemetry part")
+		@Tag(FULLTEXT)
 		void shouldKeepRankingOffWhenDirectPartIsAbsent() {
 			final Query[] queries = {
 				query(collection("product")),
@@ -1906,6 +1915,7 @@ class EvitaRequestTest {
 		/** Direct ranking survives alongside other parts in either order and through an implicit locale copy. */
 		@Test
 		@DisplayName("Enables ranking for a direct child and preserves it when adding a locale")
+		@Tag(FULLTEXT)
 		void shouldRequestRankingWhenPartIsDirect() {
 			final Require[] requirements = {
 				require(queryTelemetry(textRanking())),
@@ -1923,6 +1933,7 @@ class EvitaRequestTest {
 		/** The shared container lookup gives every telemetry accessor the same answer whichever runs first. */
 		@Test
 		@DisplayName("Returns the same telemetry answers whichever accessor runs first")
+		@Tag(FULLTEXT)
 		void shouldReturnSameTelemetryAnswersWhicheverAccessorRunsFirst() {
 			final Query query = query(collection("product"),
 				require(queryTelemetry(plan(), textMatching(expandedTerms(5)), textRanking())));
@@ -1949,6 +1960,7 @@ class EvitaRequestTest {
 		/** A rebuilt query retains the cached parent flags and evaluates its own request for either record. */
 		@Test
 		@DisplayName("Retains inherited telemetry flags and drops record parts when deriving a request")
+		@Tag(FULLTEXT)
 		void shouldKeepOnlyParentFlagsWhenRequestIsDerived() {
 			final EvitaRequest request = createRequest(query(collection("product"),
 				require(queryTelemetry(plan(), textMatching(expandedTerms(5)), textRanking()))));

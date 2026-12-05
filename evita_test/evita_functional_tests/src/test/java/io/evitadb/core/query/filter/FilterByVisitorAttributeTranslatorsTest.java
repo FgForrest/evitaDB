@@ -60,6 +60,7 @@ import java.util.Set;
 import static io.evitadb.test.TestTags.ATTRIBUTE;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FILTER;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.utils.CollectionUtils.createHashSet;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -129,6 +130,7 @@ class FilterByVisitorAttributeTranslatorsTest {
 	/** Fulltext selectors describe places; their parent performs matching over the fulltext index. */
 	@Test
 	@DisplayName("Accepts attribute place selectors without a per-value matcher")
+	@Tag(FULLTEXT)
 	void shouldAcceptAttributePlaceSelectorWithoutMatcher() {
 		final Map<Class<? extends FilterConstraint>, FilteringConstraintTranslator<? extends FilterConstraint>>
 			registry = Map.of(AttributeIn.class, new AttributeInTranslator());

@@ -72,6 +72,7 @@ import static java.math.BigDecimal.valueOf;
 import static java.util.Optional.of;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 
 /**
@@ -168,6 +169,7 @@ class CreateAssociatedDataSchemaMutationTest {
 
 		@Test
 		@DisplayName("should create searchable associated data with its text expression")
+		@Tag(FULLTEXT)
 		void shouldCreateSearchableAssociatedDataWithTextExpression() {
 			final CreateAssociatedDataSchemaMutation mutation = new CreateAssociatedDataSchemaMutation(
 				ASSOCIATED_DATA_NAME, null, null, ComplexDataObject.class, true, false,
@@ -184,6 +186,7 @@ class CreateAssociatedDataSchemaMutationTest {
 
 		@Test
 		@DisplayName("should create not searchable associated data by default")
+		@Tag(FULLTEXT)
 		void shouldCreateNotSearchableAssociatedDataByDefault() {
 			final CreateAssociatedDataSchemaMutation mutation = new CreateAssociatedDataSchemaMutation(
 				ASSOCIATED_DATA_NAME, null, null, String.class, true, false
@@ -240,6 +243,7 @@ class CreateAssociatedDataSchemaMutationTest {
 
 		@Test
 		@DisplayName("should reset searchability when searchable associated data is removed and created again")
+		@Tag(FULLTEXT)
 		void shouldResetSearchabilityWhenRecreated() {
 			final CreateAssociatedDataSchemaMutation mutation = new CreateAssociatedDataSchemaMutation(
 				ASSOCIATED_DATA_NAME, "oldDescription", "oldDeprecationNotice", Integer.class, false, false
@@ -420,6 +424,7 @@ class CreateAssociatedDataSchemaMutationTest {
 	@NullSource
 	@ValueSource(strings = {"0", "-0", "2.5", "3.5"})
 	@DisplayName("should default create weights and include only real weight differences")
+	@Tag(FULLTEXT)
 	void shouldDefaultSearchWeightAndDetectWeightDifferences(@Nullable BigDecimal weight) {
 		final CatalogSchema catalog = CatalogSchema._internalBuild(
 			"test", Map.of(), null, Set.of(),
@@ -455,6 +460,7 @@ class CreateAssociatedDataSchemaMutationTest {
 	/** A create statement includes its explicit weight in equality, hashing and diagnostic output. */
 	@Test
 	@DisplayName("should include an explicit weight in equality, hash code and toString")
+	@Tag(FULLTEXT)
 	void shouldIncludeSearchWeightInValueSemantics() {
 		final CreateAssociatedDataSchemaMutation zero = new CreateAssociatedDataSchemaMutation(
 			ASSOCIATED_DATA_NAME, null, null, String.class, false, false, null, null,

@@ -49,6 +49,7 @@ import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.FILTER;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -57,6 +58,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(FILTER)
 @Tag(QUERY)
 @DisplayName("Fulltext place selectors")
+@Tag(FULLTEXT)
 class TextPlaceSelectorsTest {
 	/** All named, wildcard and container forms, including the semantic empty target boundary. */
 	@Nonnull
