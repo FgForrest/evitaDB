@@ -1,7 +1,7 @@
 ---
 title: Entities report prices at full precision and both query routes select at indexed precision
 date: 2026-12-04
-updated: 2026-12-05 17:42
+updated: 2026-12-05 17:46
 status: accepted
 kind: fix
 issues: []
@@ -111,8 +111,9 @@ within its context at the same precision.
   stored amounts indexed at two places produced the same counts. The filter and price sorters now share
   the indexed selling-price selection. Previously the filter selected without populating the cache, so
   sorting and response reporting each made a separate selling-price selection.
-- The cache tests verify reuse at the same precision, replacement when the precision changes and separation
-  of indexed selections from the full-precision response and gRPC seed. Running the engine selection
+- The cache tests verify reuse at the same precision, and that neither precision is answered from the other's
+  selection, also when calls alternate on one context. The assembled full-precision result survives an
+  interleaved indexed call, and neither it nor the gRPC seed ever answers one. Running the engine selection
   temporarily at full precision reproduced 11 route-parity assertion failures.
 - The final targeted gate recorded 2,636 tests across 86 classes, with zero failures, zero errors and three
   skips. All nine full-precision regression cases passed: the embedded API on both routes, the Java gRPC
