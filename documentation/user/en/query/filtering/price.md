@@ -88,27 +88,24 @@ the price for sale is selected from [prices](../../use/data-model.md#prices) mar
 the selected [currency](#price-in-currency) and [price lists](#price-in-price-lists) and are valid at the specified
 [time](#price-valid-in). The first price that matches all of these criteria in the order of the price lists in the
 [price list constraint argument](#price-in-price-lists) is selected as the price for sale. A price list named more than
-once in the argument keeps the priority of its first position. When the query names no [time](#price-valid-in) and an
-entity has several prices in the first matching price list (with non-overlapping validity), the one with the lowest
-price without tax is selected, on a tie the one with the lower price id. For an entity without inner record handling,
-the inner record id of a price has no meaning: all its prices in a price list compete for the single price for sale,
-and the [price between](#price-between) constraint tests that one price.
+once in the argument keeps the priority of its first position. When the query names no [time](#price-valid-in)
+and the first matching price list has several prices, the entity reports the price with the lowest stored net
+amount. Exact ties go to the lower price ID. For filtering, the engine compares net amounts indexed at the schema's
+`indexedPricePlaces` and breaks ties by price ID. The [price between](#price-between) constraint tests its indexed
+amount in the query's [price type](../requirements/price.md#price-type).
 
 For non-default price inner record handling modes, the price is calculated this way:
 
 <dl>
    <dt>LOWEST_PRICE</dt>
    <dd>
-      The sales price is selected as the lowest sales price calculated separately for blocks of prices with the same
-      inner record id, compared in the [price type](../requirements/price.md#price-type) of the query. The
-      [price between](#price-between) constraint is satisfied when the selling price of at least one block lies in
-      the specified price range; it does not change the sales price, which stays the lowest one overall.
+      The product matches [price between](#price-between) when at least one variant has an indexed selling
+      amount in the range. The entity reports the lowest stored selling amount across the variants.
    </dd>
    <dt>SUM</dt>
    <dd>
-      The sales price is calculated as the sum of the sales prices calculated separately for blocks of prices with
-      the same inner record ID. If the [price between](#price-between) constraint is specified, the sales price is
-      valid only if the total is within the specified price range.
+      The entity reports the exact sum of the selling prices of its components. The
+      [price between](#price-between) constraint tests the sum of the individually indexed component amounts.
    </dd>
 </dl>
 

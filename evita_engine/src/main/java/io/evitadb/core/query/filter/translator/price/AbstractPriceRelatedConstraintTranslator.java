@@ -25,6 +25,7 @@ package io.evitadb.core.query.filter.translator.price;
 
 import io.evitadb.api.exception.EntityHasNoPricesException;
 import io.evitadb.api.query.FilterConstraint;
+import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.structure.predicate.PriceContractSerializablePredicate;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -34,6 +35,8 @@ import io.evitadb.core.exception.PriceNotIndexedException;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
+import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
+import io.evitadb.core.query.algebra.price.predicate.PriceContractPredicate;
 import io.evitadb.core.query.algebra.price.innerRecordHandling.PriceHandlingContainerFormula;
 import io.evitadb.core.query.algebra.price.priceIndex.PriceIdContainerFormula;
 import io.evitadb.core.query.algebra.price.priceIndex.PriceIndexProvidingFormula;
@@ -60,8 +63,10 @@ import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Currency;
 import java.util.List;
+import java.util.Objects;
 
 import static io.evitadb.core.query.algebra.price.predicate.PricePredicate.ALL_CONTRACT_FILTER;
 
@@ -126,6 +131,42 @@ abstract class AbstractPriceRelatedConstraintTranslator<T extends FilterConstrai
 		final EvitaSession session = context.getEvitaSession();
 		return !(context.getCacheSupervisor() instanceof HeapMemoryCacheSupervisor &&
 			session != null && session.isReadOnly());
+	}
+
+	/**
+	 * Attaches the prefetch price filter. Its entity prices describe the request-wide price context, which may
+	 * differ from the index delegate's conjunction when a constraint is split across Boolean branches.
+	 * Keep the delegate's histogram side output for such branches.
+	 *
+	 * @param visitor active filter translator
+	 * @param delegate index filter for the current conjunction
+	 * @param priceLists price-list priorities of the delegate, or `null` for every list
+	 * @param currency currency of the delegate, or `null` for every currency
+	 * @param validIn validity moment of the delegate, or `null` to ignore validity
+	 * @param filter predicate applied by the alternative
+	 * @param collectHistogram whether this conjunction supplies per-inner-record histogram observations
+	 * @return formula with the existing prefetch and index routes
+	 */
+	@Nonnull
+	protected static Formula withPrefetchAlternative(
+		@Nonnull FilterByVisitor visitor,
+		@Nonnull Formula delegate,
+		@Nullable String[] priceLists,
+		@Nullable Currency currency,
+		@Nullable OffsetDateTime validIn,
+		@Nonnull PriceContractPredicate filter,
+		boolean collectHistogram
+	) {
+		visitor.registerPrefetchedPriceFilter();
+		final EvitaRequest request = visitor.getEvitaRequest();
+		final boolean sameContext = collectHistogram && priceLists != null && currency != null
+			&& Arrays.equals(priceLists, request.getRequiresPriceLists())
+			&& currency.equals(request.getRequiresCurrency())
+			&& Objects.equals(validIn, request.getRequiresPriceValidIn());
+		return new SelectionFormula(
+			delegate,
+			new SellingPriceAvailableBitmapFilter(request.getFetchesAdditionalPriceLists(), filter, sameContext)
+		);
 	}
 
 	/**
