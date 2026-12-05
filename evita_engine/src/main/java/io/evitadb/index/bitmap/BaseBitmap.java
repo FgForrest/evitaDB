@@ -119,7 +119,16 @@ public class BaseBitmap implements RoaringBitmapBackedBitmap {
 
 	@Override
 	public void addAll(@Nonnull Bitmap recordIds) {
-		this.roaringBitmap.add(recordIds.getArray());
+		addAll(recordIds.getArray());
+	}
+
+	/**
+	 * Adds the supplied record ids in bulk.
+	 *
+	 * @param recordIds the record ids to add
+	 */
+	public void addAll(@Nonnull int[] recordIds) {
+		this.roaringBitmap.add(recordIds);
 		this.memoizedCardinality = -1;
 		this.memoizedContentHash = null;
 	}

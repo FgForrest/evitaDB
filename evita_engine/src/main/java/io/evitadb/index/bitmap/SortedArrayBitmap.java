@@ -205,6 +205,20 @@ public class SortedArrayBitmap implements Bitmap {
 		return unsignedBinarySearch(this.recordIds, recordId);
 	}
 
+	/**
+	 * Copies the remaining records from the given position into the supplied buffer, up to its capacity.
+	 * The copy preserves unsigned record order.
+	 *
+	 * @param start index of the first record to copy, at most {@link #size()}
+	 * @param destination buffer to fill from index zero
+	 * @return the number of records copied
+	 */
+	public int copyRecordsTo(int start, @Nonnull int[] destination) {
+		final int length = Math.min(this.recordIds.length - start, destination.length);
+		System.arraycopy(this.recordIds, start, destination, 0, length);
+		return length;
+	}
+
 	@Override
 	public int[] getRange(int start, int end) {
 		if (start < 0 || end > this.recordIds.length || start > end) {

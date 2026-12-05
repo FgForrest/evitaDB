@@ -65,6 +65,7 @@ import lombok.Getter;
  * - `{@link #HIERARCHY}`: Hierarchical placement and traversal rules
  * - `{@link #FACET}`: Facet-specific filtering and summarization
  * - `{@link #SEGMENT}`: Result segmentation for pagination or grouping
+ * - `{@link #TEXT}`: Searchable places selected or weighted inside `textMatches` and `relevanceText`
  * - `{@link #QUERY_TELEMETRY}`: Parts of the query profile requested by `queryTelemetry`
  *
  * **Example Usage**
@@ -305,7 +306,13 @@ public enum ConstraintDomain {
 	 * container of the external APIs, where a profile part on its own means nothing. A new part declares this
 	 * domain and is offered inside `queryTelemetry` with no change to the container or to the API builders.
 	 */
-	QUERY_TELEMETRY;
+	QUERY_TELEMETRY,
+
+	/**
+	 * Domain of the children of `textMatches` and `relevanceText`, shared by filtering and ordering.
+	 * Only searchable places are offered in this domain.
+	 */
+	TEXT;
 
 	/**
 	 * Indicates whether this domain is dynamic (requires runtime resolution to determine the actual domain).

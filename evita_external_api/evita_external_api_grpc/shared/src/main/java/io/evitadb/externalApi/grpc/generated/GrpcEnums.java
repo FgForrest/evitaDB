@@ -304,8 +304,9 @@ public final class GrpcEnums {
       "X\020\013\0220\n,STORAGE_PART_GROUP_REFERENCE_HIST" +
       "OGRAM_INDEX\020\014\022%\n!STORAGE_PART_GROUP_FULL" +
       "TEXT_INDEX\020\017\022\035\n\031STORAGE_PART_GROUP_SCHEM" +
-      "A\020\r\022\035\n\031STORAGE_PART_GROUP_HEADER\020\016B\014P\001\252\002" +
-      "\007EvitaDBb\006proto3"
+      "A\020\r\022\035\n\031STORAGE_PART_GROUP_HEADER\020\016*;\n\027Gr" +
+      "pcReferenceSearchMode\022 \n\034REFERENCE_SEARC" +
+      "H_COMPOSITION\020\000B\014P\001\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,

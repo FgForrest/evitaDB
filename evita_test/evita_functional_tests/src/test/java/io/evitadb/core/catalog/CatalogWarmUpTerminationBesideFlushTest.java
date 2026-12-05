@@ -26,7 +26,7 @@ package io.evitadb.core.catalog;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
+import ch.qos.logback.core.UnsynchronizedAppenderBase;
 import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.TransactionContract.CommitBehavior;
@@ -92,6 +92,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -319,7 +320,14 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 			writeProductAndCategory(writer);
 			final InFlightFlush flush = startFlush(catalog::flush);
 
-			final Future<?> termination = test.fixtureThreads.submit(test.parkingTermination(catalog)::terminate);
+			final Future<?> termination = test.fixtureThreads.submit(() -> {
+				captureCatalogWarnings(catalog::terminate, warning -> {
+					if (isFlushInProgressWarning(warning)) {
+						test.terminationParked.countDown();
+						awaitLatch(test.releaseParked, "the termination was never resumed");
+					}
+				});
+			});
 			awaitLatch(test.terminationParked, "the termination never reached its publication decision");
 			// the termination has begun - now every collection is written and the flush reaches its header write
 			flush.heldBack().runRemaining();
@@ -598,7 +606,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 			assertTrue(flush.future().isCompletedExceptionally(), "the flush must have failed in its last step");
 			assertFalse(catalog.isPublishable(), "the failed flush must have barred publication");
 			assertTrue(
-				warnings.isEmpty(),
+				warnings.stream().noneMatch(CatalogWarmUpTerminationBesideFlushTest::isFlushInProgressWarning),
 				() -> "a termination behind a flush that failed must not find it still in progress, but it warned: " +
 					warnings.stream().map(ILoggingEvent::getFormattedMessage).toList()
 			);
@@ -619,7 +627,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 
 			assertFalse(catalog.isPublishable(), "the cancelled flush must have barred publication");
 			assertTrue(
-				warnings.isEmpty(),
+				warnings.stream().noneMatch(CatalogWarmUpTerminationBesideFlushTest::isFlushInProgressWarning),
 				() -> "a termination after a flush was cancelled must not find it still in progress, but it warned: " +
 					warnings.stream().map(ILoggingEvent::getFormattedMessage).toList()
 			);
@@ -1014,22 +1022,41 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Runs the action and returns the warnings `Catalog` logged about the test catalog meanwhile.
+	 * Runs the action and returns the warnings it logged about the test catalog.
 	 *
 	 * @param action the action to run
 	 * @return the captured warnings; never null
 	 */
 	@Nonnull
 	private static List<ILoggingEvent> captureCatalogWarnings(@Nonnull Runnable action) {
+		return captureCatalogWarnings(action, warning -> {});
+	}
+
+	/**
+	 * Captures catalog warnings and calls the observer synchronously for warnings from the action's own thread.
+	 * The appender leaves other threads free to report warnings while the observer is paused.
+	 *
+	 * @param action the action to run
+	 * @param observer the observer for warnings the action logs
+	 * @return the captured warnings
+	 */
+	@Nonnull
+	private static List<ILoggingEvent> captureCatalogWarnings(
+		@Nonnull Runnable action, @Nonnull Consumer<ILoggingEvent> observer
+	) {
+		final Thread actionThread = Thread.currentThread();
 		final Logger logger = assertInstanceOf(
 			Logger.class, LoggerFactory.getLogger(Catalog.class), "Logback backend required to capture log output."
 		);
 		final List<ILoggingEvent> warnings = new CopyOnWriteArrayList<>();
-		final ListAppender<ILoggingEvent> appender = new ListAppender<>() {
+		final UnsynchronizedAppenderBase<ILoggingEvent> appender = new UnsynchronizedAppenderBase<>() {
 			@Override
 			protected void append(ILoggingEvent eventObject) {
-				if (eventObject.getLevel() == Level.WARN && eventObject.getFormattedMessage().contains(TEST_CATALOG)) {
+				if (Thread.currentThread() == actionThread &&
+					eventObject.getLevel() == Level.WARN &&
+					eventObject.getFormattedMessage().contains(TEST_CATALOG)) {
 					warnings.add(eventObject);
+					observer.accept(eventObject);
 				}
 			}
 		};
@@ -1042,6 +1069,16 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 			appender.stop();
 		}
 		return List.copyOf(warnings);
+	}
+
+	/**
+	 * Identifies the warning that a still-running flush prevents warm-up publication.
+	 *
+	 * @param warning the logged warning
+	 * @return whether the warning reports an in-progress flush
+	 */
+	private static boolean isFlushInProgressWarning(@Nonnull ILoggingEvent warning) {
+		return warning.getFormattedMessage().contains("while a warm-up flush is still writing it");
 	}
 
 	/**

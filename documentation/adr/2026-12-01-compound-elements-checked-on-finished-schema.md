@@ -1,7 +1,7 @@
 ---
 title: Compound elements must be comparable, checked once on the finished entity schema where a change touches them
 date: 2026-12-01
-updated: 2026-12-03 09:04
+updated: 2026-12-05 09:10
 status: accepted
 kind: fix
 issues: [2049]
@@ -101,15 +101,13 @@ attribute type before the cascade is emitted, so a single such change is refused
 A local compound rename on a reflected reference looks up its origin among the original declarations on that
 reference. A new local compound therefore cannot take the rename exemption of a matching inherited compound.
 
-**WARM_UP batches are not made atomic for this refusal.** In a warming-up catalog, a multi-mutation catalog batch
-refused partway through keeps the changes of the collections exchanged before the refusal. The bulk phase has no
-transactions, and `documentation/user/en/deep-dive/bulk-vs-incremental-indexing.md` names a refused schema change as a
-failure whose recovery is reloading the last published state. The caller always receives the exception. In ALIVE, the
-transaction rolls back. The maintainer decided this is correct for WARM_UP, and no follow-up is planned. Warm-up has no
-undo that spans entity collections (`2026-08-26-warm-up-per-entity-mutation-atomicity` deliberately built none, and
-`2026-09-08-warm-up-invalid-schema-refuses-to-publish` answers a refused schema with reload, not with an undo).
-Making this refusal atomic would need exactly that undo, or a preflight that predicts every earlier mutation of the
-batch, which grows with every new refusal.
+**WARM_UP batches are not made atomic in memory.** A warming-up catalog raises the unpublishable barrier if the
+ordered pass refuses a batch after a collection schema exchange or a collection create, removal, or rename. The
+caller receives the original refusal and publication stops. The engine deactivates the catalog, and activation
+reloads the last published state, including any prefix an earlier validated DDL flush published. The operator
+corrects the schema change and replays the load from there. A refusal before the first collection change stays
+recoverable.
+In ALIVE, the transaction rolls back. See `2026-09-08-warm-up-invalid-schema-refuses-to-publish` for recovery.
 
 ## Key technical details
 

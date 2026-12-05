@@ -24,6 +24,7 @@
 package io.evitadb.externalApi.api.catalog.dataApi.constraint;
 
 import io.evitadb.api.query.descriptor.ConstraintCreator;
+import io.evitadb.api.query.descriptor.ConstraintDescriptor;
 import io.evitadb.api.query.descriptor.ConstraintDescriptorProvider;
 import io.evitadb.api.query.descriptor.ConstraintDomain;
 import io.evitadb.api.query.descriptor.ConstraintPropertyType;
@@ -42,6 +43,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 import javax.annotation.Nonnull;
 import java.util.Map.Entry;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
@@ -151,6 +154,18 @@ class ConstraintProcessingUtilsTest {
 				ConstraintDescriptorProvider.getConstraint(QueryTelemetry.class).creator();
 
 			assertTrue(ConstraintProcessingUtils.isContainerWithOptionalChildren(creator));
+		}
+
+		@Test
+		@DisplayName("only query telemetry supports the legacy Boolean form for an optional-child container")
+		void shouldOnlyRecognizeQueryTelemetry() {
+			assertEquals(
+				Set.of(QueryTelemetry.class),
+				ConstraintDescriptorProvider.getAllConstraints().stream()
+					.filter(descriptor -> ConstraintProcessingUtils.isContainerWithOptionalChildren(descriptor.creator()))
+					.map(ConstraintDescriptor::constraintClass)
+					.collect(Collectors.toSet())
+			);
 		}
 
 		@Test

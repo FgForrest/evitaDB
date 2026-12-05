@@ -44,7 +44,6 @@ import io.evitadb.index.ReferencePartitions;
 import io.evitadb.index.VirtualReferencePartitionIndex;
 import io.evitadb.index.analysis.AttributeNormalizationResolver;
 import io.evitadb.index.component.loader.VirtualReferencePartitionLoader;
-import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
 import io.evitadb.index.mutation.local.VirtualReferencePartitionWriter;
 import io.evitadb.spi.store.catalog.header.HeaderInfoSupplier;
 import io.evitadb.spi.store.catalog.persistence.storageParts.DeferredRemovalStoragePart;
@@ -500,10 +499,6 @@ final class VirtualReferencePartitionConversion {
 		 */
 		@Nonnull private final OffsetIndexStoragePartPersistenceService storage;
 		/**
-		 * Built-in analyzer registry for legacy index reads during conversion.
-		 */
-		@Nonnull private final FulltextAnalyzerRegistry fulltextAnalyzerRegistry = new FulltextAnalyzerRegistry();
-		/**
 		 * How many records may be written before the data store is flushed.
 		 */
 		private final int flushThreshold;
@@ -616,7 +611,7 @@ final class VirtualReferencePartitionConversion {
 		private EntityIndex readEntityIndex(int indexId, @Nonnull EntitySchema entitySchema) {
 			return this.collectionService.readEntityIndex(
 				this.catalogVersion, indexId, entitySchema, false,
-				this.fulltextAnalyzerRegistry, AttributeNormalizationResolver.LEGACY_NFD
+				AttributeNormalizationResolver.LEGACY_NFD
 			);
 		}
 
