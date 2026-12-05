@@ -91,9 +91,8 @@ public abstract class EntityPrices {
 	 *
 	 * The comparator only picks a winner - no array is sorted or searched by it; {@link #PRICE_ID_COMPARATOR} is the
 	 * order the holders keep and search. It compares the price without tax whatever the query price mode. The entity
-	 * side (`PricesContract`) selects among several prices of one inner record in one price list by the very same
-	 * rule, so the two agree on the price that stands for the group - except for amounts with more decimal places
-	 * than the schema indexes, which this comparator sees rounded.
+	 * side (`PricesContract`) compares net amounts at the same indexed precision. With a validity moment, the
+	 * only exception is a stored ambiguous pair with overlapping validity windows, which current writes cannot create.
 	 */
 	protected static final Comparator<PriceRecordContract> WITHOUT_TAX_COMPARATOR =
 		Comparator.comparingInt(PriceRecordContract::priceWithoutTax)

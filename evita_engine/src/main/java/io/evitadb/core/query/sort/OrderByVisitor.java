@@ -30,6 +30,7 @@ import io.evitadb.api.query.ConstraintVisitor;
 import io.evitadb.api.query.OrderConstraint;
 import io.evitadb.api.query.order.*;
 import io.evitadb.api.query.order.Random;
+import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.NamedSchemaContract;
@@ -41,12 +42,14 @@ import io.evitadb.core.query.LocaleProvider;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.common.translator.SelfTraversingTranslator;
+import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter.MergeMode;
 import io.evitadb.core.query.sort.attribute.translator.AttributeNaturalTranslator;
 import io.evitadb.core.query.sort.attribute.translator.AttributeSetExactTranslator;
 import io.evitadb.core.query.sort.attribute.translator.AttributeSetInFilterTranslator;
+import io.evitadb.core.query.sort.price.FilteredPricesSorter;
 import io.evitadb.core.query.sort.price.translator.PriceDiscountTranslator;
 import io.evitadb.core.query.sort.price.translator.PriceNaturalTranslator;
 import io.evitadb.core.query.sort.primaryKey.sorter.AscendingPrimaryKeySorter;
@@ -82,6 +85,7 @@ import lombok.experimental.Delegate;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -142,6 +146,11 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 */
 	private final Formula filteringFormula;
 	/**
+	 * Shared membership check for price ordering when a Boolean price branch can be bypassed.
+	 */
+	@Nullable private Predicate<EntityContract> prefetchedPriceRecordCheck;
+	private boolean prefetchedPriceRecordCheckResolved;
+	/**
 	 * Contemporary stack for auxiliary data resolved for each level of the query.
 	 */
 	private final Deque<ProcessingScope> scope = new ArrayDeque<>(16);
@@ -156,6 +165,27 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 * constraint although their sorters are collected separately, so there it can be true with nothing following.
 	 */
 	@Getter private boolean followedByAnotherOrder;
+
+	/**
+	 * Shares the prefetch membership check across all price orderings based on this filter tree.
+	 *
+	 * @param accessors selling-price record sources of the price order
+	 * @return the shared membership check, or `null` for conjunctive price filters
+	 */
+	@Nullable
+	public Predicate<EntityContract> getPrefetchedPriceRecordCheck(
+		@Nonnull Collection<FilteredPriceRecordAccessor> accessors
+	) {
+		if (this.filterByVisitor == null || !this.filterByVisitor.isPrefetchedPriceFilterInBooleanBranch()) {
+			return null;
+		}
+		if (!this.prefetchedPriceRecordCheckResolved) {
+			this.prefetchedPriceRecordCheck =
+				FilteredPricesSorter.getPrefetchedPriceRecordCheck(this.queryContext, accessors);
+			this.prefetchedPriceRecordCheckResolved = true;
+		}
+		return this.prefetchedPriceRecordCheck;
+	}
 
 	/**
 	 * Method creates the {@link Sorter} implementation that could be used for sorting primary keys of entities

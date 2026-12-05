@@ -62,6 +62,14 @@ public interface EntityContract extends EntityClassifierWithParent,
 	WithEntitySchema {
 
 	/**
+	 * @return the number of decimal places indexed by the entity schema
+	 */
+	@Override
+	default int getIndexedPricePlaces() {
+		return getSchema().getIndexedPricePlaces();
+	}
+
+	/**
 	 * Returns primary key of the entity that is UNIQUE among all other entities of the same type.
 	 * Primary key may be null only when entity is created in case evitaDB is responsible for automatically assigning
 	 * new primary key. Once entity is stored into evitaDB it MUST have non-null primary key. So the NULL can be

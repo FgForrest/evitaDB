@@ -42,6 +42,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.function.Function;
@@ -68,7 +69,19 @@ public interface PricesContract extends Versioned, Serializable {
 	 *
 	 * The amounts are compared with tax ({@link QueryPriceMode#WITH_TAX}); the overload taking a
 	 * {@link QueryPriceMode} follows the price mode of a query.
+	 *
+	 * @param entityPrices all prices of the entity
+	 * @param innerRecordHandling inner-record handling strategy
+	 * @param currency selling currency
+	 * @param atTheMoment validity moment, or `null` to ignore validity
+	 * @param priceListPriority price lists in priority order
+	 * @param filterPredicate predicate the selling price must satisfy
+	 * @return the selling price, or empty when no price qualifies
+	 * @deprecated this overload compares stored amounts. Use
+	 * {@link #computePriceForSale(Collection, PriceInnerRecordHandling, Currency, OffsetDateTime,
+	 * String[], Predicate, QueryPriceMode, int)} with the entity schema's indexed precision.
 	 */
+	@Deprecated(since = "2026.3")
 	@Nonnull
 	static Optional<PriceContract> computePriceForSale(
 		@Nonnull Collection<PriceContract> entityPrices,
@@ -80,7 +93,7 @@ public interface PricesContract extends Versioned, Serializable {
 	) {
 		return computePriceForSale(
 			entityPrices, innerRecordHandling, currency, atTheMoment, priceListPriority,
-			filterPredicate, QueryPriceMode.WITH_TAX
+			filterPredicate, QueryPriceMode.WITH_TAX, Integer.MAX_VALUE
 		);
 	}
 
@@ -97,6 +110,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param priceListPriority   price lists in the order of their priority
 	 * @param filterPredicate     predicate the price for sale must satisfy
 	 * @param queryPriceMode      price mode whose amounts decide which inner record sells the entity
+	 * @param indexedPricePlaces decimal places used to compare price amounts
 	 * @return the price for sale or empty when the entity cannot be sold
 	 */
 	@Nonnull
@@ -107,11 +121,12 @@ public interface PricesContract extends Versioned, Serializable {
 		@Nullable OffsetDateTime atTheMoment,
 		@Nonnull String[] priceListPriority,
 		@Nonnull Predicate<PriceContract> filterPredicate,
-		@Nonnull QueryPriceMode queryPriceMode
+		@Nonnull QueryPriceMode queryPriceMode,
+		int indexedPricePlaces
 	) {
 		return computePriceForSale(
 			entityPrices, innerRecordHandling, currency, atTheMoment, priceListPriority,
-			filterPredicate, NO_ACCOMPANYING_PRICES, queryPriceMode
+			filterPredicate, NO_ACCOMPANYING_PRICES, queryPriceMode, indexedPricePlaces
 		)
 			.map(PriceForSaleWithAccompanyingPrices::priceForSale);
 	}
@@ -125,7 +140,20 @@ public interface PricesContract extends Versioned, Serializable {
 	 *
 	 * The amounts are compared with tax ({@link QueryPriceMode#WITH_TAX}); the overload taking a
 	 * {@link QueryPriceMode} follows the price mode of a query.
+	 *
+	 * @param entityPrices all prices of the entity
+	 * @param innerRecordHandling inner-record handling strategy
+	 * @param currency selling currency
+	 * @param atTheMoment validity moment, or `null` to ignore validity
+	 * @param priceListPriority price lists in priority order
+	 * @param filterPredicate predicate the selling price must satisfy
+	 * @param accompanyingPrices accompanying prices to calculate
+	 * @return the selling and accompanying prices, or empty when no selling price qualifies
+	 * @deprecated this overload compares stored amounts. Use
+	 * {@link #computePriceForSale(Collection, PriceInnerRecordHandling, Currency, OffsetDateTime,
+	 * String[], Predicate, AccompanyingPrice[], QueryPriceMode, int)} with the entity schema's indexed precision.
 	 */
+	@Deprecated(since = "2026.3")
 	@Nonnull
 	static Optional<PriceForSaleWithAccompanyingPrices> computePriceForSale(
 		@Nonnull Collection<PriceContract> entityPrices,
@@ -138,7 +166,7 @@ public interface PricesContract extends Versioned, Serializable {
 	) {
 		return computePriceForSale(
 			entityPrices, innerRecordHandling, currency, atTheMoment, priceListPriority,
-			filterPredicate, accompanyingPrices, QueryPriceMode.WITH_TAX
+			filterPredicate, accompanyingPrices, QueryPriceMode.WITH_TAX, Integer.MAX_VALUE
 		);
 	}
 
@@ -155,6 +183,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param filterPredicate     predicate the price for sale must satisfy
 	 * @param accompanyingPrices  requirements for the accompanying prices
 	 * @param queryPriceMode      price mode whose amounts decide which inner record sells the entity
+	 * @param indexedPricePlaces decimal places used to compare price amounts
 	 * @return the price for sale with the accompanying prices or empty when the entity cannot be sold
 	 */
 	@Nonnull
@@ -166,11 +195,12 @@ public interface PricesContract extends Versioned, Serializable {
 		@Nonnull String[] priceListPriority,
 		@Nonnull Predicate<PriceContract> filterPredicate,
 		@Nonnull AccompanyingPrice[] accompanyingPrices,
-		@Nonnull QueryPriceMode queryPriceMode
+		@Nonnull QueryPriceMode queryPriceMode,
+		int indexedPricePlaces
 	) {
 		final PriceForSaleComputationResult computation = computeInternal(
 			entityPrices, innerRecordHandling, currency, atTheMoment,
-			getPriceListPriorityIndex(priceListPriority), filterPredicate, queryPriceMode
+			getPriceListPriorityIndex(priceListPriority), filterPredicate, queryPriceMode, indexedPricePlaces, false
 		);
 		if (computation == null) {
 			return empty();
@@ -178,21 +208,28 @@ public interface PricesContract extends Versioned, Serializable {
 		return of(
 			new PriceForSaleWithAccompanyingPrices(
 				computation.priceForSale(),
-				computation.calculateAccompanyingPrices(accompanyingPrices)
+				computation.calculateAccompanyingPrices(accompanyingPrices, indexedPricePlaces)
 			)
 		);
 	}
 
 	/**
 	 * Internal entry point equal to {@link #computePriceForSaleResult(Collection, PriceInnerRecordHandling, Currency,
-	 * OffsetDateTime, Map, Predicate, QueryPriceMode)} that compares the amounts with tax
+	 * OffsetDateTime, Map, Predicate, QueryPriceMode, int)} that compares the amounts with tax
 	 * ({@link QueryPriceMode#WITH_TAX}).
 	 *
+	 * @param entityPrices all prices of the entity
+	 * @param innerRecordHandling inner-record handling strategy
+	 * @param currency selling currency
+	 * @param atTheMoment validity moment, or `null` to ignore validity
+	 * @param priorityIndex price-list priorities
+	 * @param filterPredicate predicate the selling price must satisfy
+	 * @return the selling-price computation, or `null` when no selling price qualifies
 	 * @apiNote internal — not part of the public API; subject to change without notice.
 	 * @deprecated the cache computes in the price mode of the query it serves, so evitaDB itself never calls this
 	 * overload; it is retained only because it shipped in `2026.2`. Use
 	 * {@link #computePriceForSaleResult(Collection, PriceInnerRecordHandling, Currency, OffsetDateTime, Map, Predicate,
-	 * QueryPriceMode)} and pass the price mode explicitly.
+	 * QueryPriceMode, int)} and pass the price mode and indexed precision explicitly.
 	 */
 	@Deprecated(since = "2026.3")
 	@Nullable
@@ -206,7 +243,7 @@ public interface PricesContract extends Versioned, Serializable {
 	) {
 		return computePriceForSaleResult(
 			entityPrices, innerRecordHandling, currency, atTheMoment, priorityIndex, filterPredicate,
-			QueryPriceMode.WITH_TAX
+			QueryPriceMode.WITH_TAX, Integer.MAX_VALUE
 		);
 	}
 
@@ -228,6 +265,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param priorityIndex       price list to its priority, built by {@link #getPriceListPriorityIndex}
 	 * @param filterPredicate     predicate the price for sale must satisfy
 	 * @param queryPriceMode      price mode whose amounts decide which inner record sells the entity
+	 * @param indexedPricePlaces decimal places used to compare price amounts
 	 * @return the computation result or `null` when the entity cannot be sold
 	 * @apiNote internal — not part of the public API; subject to change without notice.
 	 */
@@ -239,23 +277,37 @@ public interface PricesContract extends Versioned, Serializable {
 		@Nullable OffsetDateTime atTheMoment,
 		@Nonnull Map<String, Integer> priorityIndex,
 		@Nonnull Predicate<PriceContract> filterPredicate,
-		@Nonnull QueryPriceMode queryPriceMode
+		@Nonnull QueryPriceMode queryPriceMode,
+		int indexedPricePlaces
 	) {
 		return computeInternal(
-			entityPrices, innerRecordHandling, currency, atTheMoment, priorityIndex, filterPredicate, queryPriceMode
+			entityPrices, innerRecordHandling, currency, atTheMoment, priorityIndex, filterPredicate,
+			queryPriceMode, indexedPricePlaces, false
 		);
 	}
 
 	/**
 	 * Computes the full price range for the entity together with the resolved selling price. Only indexed prices
 	 * in the requested currency, valid at the passed moment, and contained in the passed price lists are
-	 * considered. Range bounds are real, indexed prices that satisfy the same filter rules as the selling price.
+	 * considered. The predicate applies to the selling price. The range bounds follow the inner-record strategy.
 	 *
 	 * Strategy semantics — see {@link PriceRangeForSale}.
 	 *
 	 * The amounts are compared with tax ({@link QueryPriceMode#WITH_TAX}); the overload taking a
 	 * {@link QueryPriceMode} follows the price mode of a query.
+	 *
+	 * @param entityPrices all prices of the entity
+	 * @param innerRecordHandling inner-record handling strategy
+	 * @param currency selling currency
+	 * @param atTheMoment validity moment, or `null` to ignore validity
+	 * @param priceListPriority price lists in priority order
+	 * @param filterPredicate predicate the selling price must satisfy
+	 * @return the range and selling price, or empty when no selling price qualifies
+	 * @deprecated this overload compares stored amounts. Use
+	 * {@link #computePriceRangeForSale(Collection, PriceInnerRecordHandling, Currency, OffsetDateTime,
+	 * String[], Predicate, QueryPriceMode, int)} with the entity schema's indexed precision.
 	 */
+	@Deprecated(since = "2026.3")
 	@Nonnull
 	static Optional<PriceRangeForSale> computePriceRangeForSale(
 		@Nonnull Collection<PriceContract> entityPrices,
@@ -267,7 +319,7 @@ public interface PricesContract extends Versioned, Serializable {
 	) {
 		return computePriceRangeForSale(
 			entityPrices, innerRecordHandling, currency, atTheMoment, priceListPriority,
-			filterPredicate, QueryPriceMode.WITH_TAX
+			filterPredicate, QueryPriceMode.WITH_TAX, Integer.MAX_VALUE
 		);
 	}
 
@@ -284,6 +336,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param priceListPriority   price lists in the order of their priority
 	 * @param filterPredicate     predicate the price for sale must satisfy
 	 * @param queryPriceMode      price mode whose amounts decide the selling price and the range bounds
+	 * @param indexedPricePlaces decimal places used to compare price amounts
 	 * @return the price range or empty when the entity cannot be sold
 	 */
 	@Nonnull
@@ -294,11 +347,12 @@ public interface PricesContract extends Versioned, Serializable {
 		@Nullable OffsetDateTime atTheMoment,
 		@Nonnull String[] priceListPriority,
 		@Nonnull Predicate<PriceContract> filterPredicate,
-		@Nonnull QueryPriceMode queryPriceMode
+		@Nonnull QueryPriceMode queryPriceMode,
+		int indexedPricePlaces
 	) {
 		return computePriceRangeForSale(
 			entityPrices, innerRecordHandling, currency, atTheMoment, priceListPriority,
-			filterPredicate, NO_ACCOMPANYING_PRICES, queryPriceMode
+			filterPredicate, NO_ACCOMPANYING_PRICES, queryPriceMode, indexedPricePlaces
 		)
 			.map(PriceRangeForSaleWithAccompanyingPrices::priceRange);
 	}
@@ -311,7 +365,20 @@ public interface PricesContract extends Versioned, Serializable {
 	 *
 	 * The amounts are compared with tax ({@link QueryPriceMode#WITH_TAX}); the overload taking a
 	 * {@link QueryPriceMode} follows the price mode of a query.
+	 *
+	 * @param entityPrices all prices of the entity
+	 * @param innerRecordHandling inner-record handling strategy
+	 * @param currency selling currency
+	 * @param atTheMoment validity moment, or `null` to ignore validity
+	 * @param priceListPriority price lists in priority order
+	 * @param filterPredicate predicate the selling price must satisfy
+	 * @param accompanyingPrices accompanying prices to calculate
+	 * @return the range, selling price and accompanying prices, or empty when no selling price qualifies
+	 * @deprecated this overload compares stored amounts. Use
+	 * {@link #computePriceRangeForSale(Collection, PriceInnerRecordHandling, Currency, OffsetDateTime,
+	 * String[], Predicate, AccompanyingPrice[], QueryPriceMode, int)} with the entity schema's indexed precision.
 	 */
+	@Deprecated(since = "2026.3")
 	@Nonnull
 	static Optional<PriceRangeForSaleWithAccompanyingPrices> computePriceRangeForSale(
 		@Nonnull Collection<PriceContract> entityPrices,
@@ -324,7 +391,7 @@ public interface PricesContract extends Versioned, Serializable {
 	) {
 		return computePriceRangeForSale(
 			entityPrices, innerRecordHandling, currency, atTheMoment, priceListPriority,
-			filterPredicate, accompanyingPrices, QueryPriceMode.WITH_TAX
+			filterPredicate, accompanyingPrices, QueryPriceMode.WITH_TAX, Integer.MAX_VALUE
 		);
 	}
 
@@ -342,6 +409,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param filterPredicate     predicate the price for sale must satisfy
 	 * @param accompanyingPrices  requirements for the accompanying prices
 	 * @param queryPriceMode      price mode whose amounts decide the selling price and the range bounds
+	 * @param indexedPricePlaces decimal places used to compare price amounts
 	 * @return the price range with the accompanying prices or empty when the entity cannot be sold
 	 */
 	@Nonnull
@@ -353,11 +421,12 @@ public interface PricesContract extends Versioned, Serializable {
 		@Nonnull String[] priceListPriority,
 		@Nonnull Predicate<PriceContract> filterPredicate,
 		@Nonnull AccompanyingPrice[] accompanyingPrices,
-		@Nonnull QueryPriceMode queryPriceMode
+		@Nonnull QueryPriceMode queryPriceMode,
+		int indexedPricePlaces
 	) {
 		final PriceForSaleComputationResult computation = computeInternal(
 			entityPrices, innerRecordHandling, currency, atTheMoment,
-			getPriceListPriorityIndex(priceListPriority), filterPredicate, queryPriceMode
+			getPriceListPriorityIndex(priceListPriority), filterPredicate, queryPriceMode, indexedPricePlaces, false
 		);
 		if (computation == null) {
 			return empty();
@@ -369,7 +438,7 @@ public interface PricesContract extends Versioned, Serializable {
 					computation.highestPrice(),
 					computation.priceForSale()
 				),
-				computation.calculateAccompanyingPrices(accompanyingPrices)
+				computation.calculateAccompanyingPrices(accompanyingPrices, indexedPricePlaces)
 			)
 		);
 	}
@@ -420,7 +489,10 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param atTheMoment         moment in time the accompanying prices should be valid for; {@code null} ignores time
 	 * @param accompanyingPrices  array of accompanying-price requirements
 	 * @return a map keyed by accompanying-price name with optional matched prices
+	 * @deprecated use {@link #calculateAccompanyingPrices(PriceContract, Collection, PriceInnerRecordHandling,
+	 * Currency, OffsetDateTime, AccompanyingPrice[], int)} with the entity schema's indexed precision.
 	 */
+	@Deprecated(since = "2026.3")
 	@Nonnull
 	static Map<String, Optional<PriceContract>> calculateAccompanyingPrices(
 		@Nonnull PriceContract priceForSale,
@@ -430,24 +502,136 @@ public interface PricesContract extends Versioned, Serializable {
 		@Nullable OffsetDateTime atTheMoment,
 		@Nonnull AccompanyingPrice[] accompanyingPrices
 	) {
+		return calculateAccompanyingPrices(
+			priceForSale, entityPrices, innerRecordHandling, currency, atTheMoment,
+			accompanyingPrices, Integer.MAX_VALUE
+		);
+	}
+
+	/**
+	 * Selects accompanying prices at the indexed precision and returns their full stored amounts.
+	 *
+	 * @param priceForSale the selling price the accompanying prices relate to
+	 * @param entityPrices all prices of the entity
+	 * @param innerRecordHandling the inner-record handling strategy
+	 * @param currency currency of the accompanying prices
+	 * @param atTheMoment moment the prices must be valid at, `null` ignores validity
+	 * @param accompanyingPrices requests for accompanying prices
+	 * @param indexedPricePlaces decimal places used to compare price amounts
+	 * @return accompanying-price names and their optional matches
+	 */
+	@Nonnull
+	static Map<String, Optional<PriceContract>> calculateAccompanyingPrices(
+		@Nonnull PriceContract priceForSale,
+		@Nonnull Collection<PriceContract> entityPrices,
+		@Nonnull PriceInnerRecordHandling innerRecordHandling,
+		@Nonnull Currency currency,
+		@Nullable OffsetDateTime atTheMoment,
+		@Nonnull AccompanyingPrice[] accompanyingPrices,
+		int indexedPricePlaces
+	) {
 		if (accompanyingPrices.length == 0) {
 			return Collections.emptyMap();
 		}
 		return switch (innerRecordHandling) {
 			case NONE -> selectAccompanyingPrices(
 				filterCandidatesByCurrencyAndValidity(entityPrices, currency, atTheMoment),
-				accompanyingPrices
+				accompanyingPrices, indexedPricePlaces
 			);
 			case LOWEST_PRICE -> selectAccompanyingPrices(
 				filterCandidatesByInnerRecordRelation(entityPrices, priceForSale, currency, atTheMoment),
-				accompanyingPrices
+				accompanyingPrices, indexedPricePlaces
 			);
 			case SUM -> calculateAccompanyingPricesForSumInnerRecordHandling(
-				priceForSale, entityPrices, currency, atTheMoment, accompanyingPrices
+				priceForSale, entityPrices, currency, atTheMoment, accompanyingPrices, indexedPricePlaces
 			);
 			case UNKNOWN ->
 				throw new GenericEvitaInternalError("Cannot compute accompanying prices for UNKNOWN inner record handling.");
 		};
+	}
+
+	/**
+	 * Selects an indexed reference price for an ordinary or variant selling price.
+	 *
+	 * @param priceForSale the selling price the references must match
+	 * @param entityPrices all stored prices of the entity
+	 * @param innerRecordHandling the inner-record handling strategy
+	 * @param currency currency of the selling price
+	 * @param atTheMoment moment the prices must be valid at, `null` ignores validity
+	 * @param priorityIndex reference price lists and their priorities
+	 * @param indexedPricePlaces decimal places used to compare net amounts
+	 * @return the selected quote, or `null` when there is no reference
+	 * @apiNote internal — subject to change without notice
+	 */
+	@Nullable
+	static PriceContract getIndexedReferencePrice(
+		@Nonnull PriceContract priceForSale,
+		@Nonnull Collection<PriceContract> entityPrices,
+		@Nonnull PriceInnerRecordHandling innerRecordHandling,
+		@Nonnull Currency currency,
+		@Nullable OffsetDateTime atTheMoment,
+		@Nonnull Map<String, Integer> priorityIndex,
+		int indexedPricePlaces
+	) {
+		return switch (innerRecordHandling) {
+			case NONE, LOWEST_PRICE -> {
+				final int sellingInnerKey = innerRecordKey(priceForSale);
+				yield pickBestByPriority(
+					entityPrices, priorityIndex,
+					price -> price.indexed() && !isNotCandidate(price, currency, atTheMoment)
+						&& (innerRecordHandling == PriceInnerRecordHandling.NONE
+							|| innerRecordKey(price) == sellingInnerKey),
+					indexedPricePlaces
+				);
+			}
+			case SUM, UNKNOWN ->
+				throw new GenericEvitaInternalError("Cannot select one reference price for " + innerRecordHandling);
+		};
+	}
+
+	/**
+	 * Selects the selling price and indexed reference components in one traversal of the stored bundle prices.
+	 * At least one selling component must have a reference. Other components retain their selling price.
+	 *
+	 * @param entityPrices all stored prices of the bundle
+	 * @param currency currency of the selling price
+	 * @param atTheMoment moment the prices must be valid at, or `null` to ignore validity
+	 * @param sellingPriority price lists in selling priority order
+	 * @param referencePriority reference price lists and their priorities
+	 * @param queryPriceMode price mode used to compare inner-record amounts
+	 * @param indexedPricePlaces decimal places used to compare amounts
+	 * @return the selling and reference selections, or `null` when either is unavailable
+	 * @apiNote internal — subject to change without notice
+	 */
+	@Nullable
+	static SumPriceForDiscount computeSumPriceForDiscount(
+		@Nonnull Collection<PriceContract> entityPrices,
+		@Nonnull Currency currency,
+		@Nullable OffsetDateTime atTheMoment,
+		@Nonnull String[] sellingPriority,
+		@Nonnull Map<String, Integer> referencePriority,
+		@Nonnull QueryPriceMode queryPriceMode,
+		int indexedPricePlaces
+	) {
+		final PriceForSaleComputationResult computation = computeInternal(
+			entityPrices, PriceInnerRecordHandling.SUM, currency, atTheMoment,
+			getPriceListPriorityIndex(sellingPriority), Objects::nonNull, queryPriceMode, indexedPricePlaces, true
+		);
+		if (computation == null) {
+			return null;
+		}
+		final CumulatedPrice sellingPrice = (CumulatedPrice) computation.priceForSale();
+		final Map<Integer, Map<String, PriceContract>> candidates = computation.sumAccompanyingByInner();
+		final List<PriceContract> references = new ArrayList<>(sellingPrice.innerRecordPrices().size());
+		boolean hasReference = false;
+		for (final PriceContract component : sellingPrice.innerRecordPrices().values()) {
+			final Map<String, PriceContract> byList = candidates.get(component.innerRecordId());
+			final PriceContract reference = byList == null ? null :
+				pickBestByPriority(byList.values(), referencePriority, null, indexedPricePlaces);
+			hasReference |= reference != null;
+			references.add(reference == null ? component : reference);
+		}
+		return hasReference ? new SumPriceForDiscount(sellingPrice, references) : null;
 	}
 
 	/**
@@ -462,6 +646,17 @@ public interface PricesContract extends Versioned, Serializable {
 	 * The `queryPriceMode` decides which amount the inner records are compared by under `LOWEST_PRICE` and which
 	 * amount the range bounds are chosen by under `LOWEST_PRICE` and `SUM` - the engine filters and sorts by the amount
 	 * of the same mode.
+	 *
+	 * @param entityPrices all prices of the entity
+	 * @param innerRecordHandling the inner-record handling strategy
+	 * @param currency currency of the selling price
+	 * @param atTheMoment moment the prices must be valid at, `null` ignores validity
+	 * @param priorityIndex price-list priorities
+	 * @param filterPredicate tests the selling price or each representative under `LOWEST_PRICE`
+	 * @param queryPriceMode price mode used to compare inner records
+	 * @param indexedPricePlaces decimal places used to compare amounts
+	 * @param indexedSumCandidatesOnly whether SUM candidates are indexed and grouped by their exact inner-record id
+	 * @return the selected selling price, range bounds and accompanying-price candidates, or `null`
 	 */
 	@Nullable
 	private static PriceForSaleComputationResult computeInternal(
@@ -471,7 +666,9 @@ public interface PricesContract extends Versioned, Serializable {
 		@Nullable OffsetDateTime atTheMoment,
 		@Nonnull Map<String, Integer> priorityIndex,
 		@Nonnull Predicate<PriceContract> filterPredicate,
-		@Nonnull QueryPriceMode queryPriceMode
+		@Nonnull QueryPriceMode queryPriceMode,
+		int indexedPricePlaces,
+		boolean indexedSumCandidatesOnly
 	) {
 		if (entityPrices.isEmpty()) {
 			return null;
@@ -512,7 +709,8 @@ public interface PricesContract extends Versioned, Serializable {
 					if (priority < bestPriority) {
 						bestPriority = priority;
 						bestForSale = price;
-					} else if (priority == bestPriority && winsWithinPriceList(price, bestForSale)) {
+					} else if (priority == bestPriority
+						&& winsWithinPriceList(price, bestForSale, indexedPricePlaces)) {
 						bestForSale = price;
 					}
 				}
@@ -537,7 +735,9 @@ public interface PricesContract extends Versioned, Serializable {
 					}
 					final int innerKey = innerRecordKey(price);
 					rawByInner.computeIfAbsent(innerKey, k -> new ArrayList<>(innerBucketEstimate)).add(price);
-					updateBestPerInner(price, innerKey, priorityIndex, bestPerInner, bestPriorityPerInner);
+					updateBestPerInner(
+						price, innerKey, priorityIndex, bestPerInner, bestPriorityPerInner, indexedPricePlaces
+					);
 				}
 				if (bestPerInner.isEmpty()) {
 					yield null;
@@ -553,11 +753,11 @@ public interface PricesContract extends Versioned, Serializable {
 				PriceContract lowest = null;
 				PriceContract highest = null;
 				for (final PriceContract candidate : bestPerInner.values()) {
-					if (isBetterPriceForSaleCandidate(highest, candidate, false, queryPriceMode)) {
+					if (isBetterPriceForSaleCandidate(highest, candidate, false, queryPriceMode, indexedPricePlaces)) {
 						highest = candidate;
 					}
 					if (filterPredicate.test(candidate)
-						&& isBetterPriceForSaleCandidate(lowest, candidate, true, queryPriceMode)) {
+						&& isBetterPriceForSaleCandidate(lowest, candidate, true, queryPriceMode, indexedPricePlaces)) {
 						lowest = candidate;
 					}
 				}
@@ -587,18 +787,21 @@ public interface PricesContract extends Versioned, Serializable {
 					if (isNotCandidate(price, currency, atTheMoment)) {
 						continue;
 					}
-					final int innerKey = innerRecordKey(price);
+					final Integer innerId = price.innerRecordId();
+					final Integer innerKey = innerId == null ? Integer.valueOf(0) : innerId;
 					// when two prices share `(innerRecord, priceList)` — possible when `atTheMoment == null` and
 					// several prices have non-overlapping validity ranges — the winner is decided by
 					// `winsWithinPriceList`, the per-bucket selection used everywhere else.
-					byInnerByListAll
-						.computeIfAbsent(innerKey, k -> CollectionUtils.createHashMap(innerBucketEstimate))
-						.merge(
-							price.priceList(),
-							price,
-							(existing, candidate) -> winsWithinPriceList(candidate, existing) ? candidate : existing
+					if (!indexedSumCandidatesOnly || price.indexed()) {
+						final Integer candidateKey = indexedSumCandidatesOnly ? innerId : innerKey;
+						final Map<String, PriceContract> byList = byInnerByListAll.computeIfAbsent(
+							candidateKey, k -> CollectionUtils.createHashMap(innerBucketEstimate)
 						);
-					updateBestPerInner(price, innerKey, priorityIndex, bestPerInner, bestPriorityPerInner);
+						recordPriceListWinner(byList, price, indexedPricePlaces);
+					}
+					updateBestPerInner(
+						price, innerKey, priorityIndex, bestPerInner, bestPriorityPerInner, indexedPricePlaces
+					);
 				}
 				if (bestPerInner.isEmpty()) {
 					yield null;
@@ -613,10 +816,10 @@ public interface PricesContract extends Versioned, Serializable {
 				// branch above.
 				for (final PriceContract candidate : bestPerInner.values()) {
 					components.add(candidate);
-					if (isBetterPriceForSaleCandidate(lowest, candidate, true, queryPriceMode)) {
+					if (isBetterPriceForSaleCandidate(lowest, candidate, true, queryPriceMode, indexedPricePlaces)) {
 						lowest = candidate;
 					}
-					if (isBetterPriceForSaleCandidate(highest, candidate, false, queryPriceMode)) {
+					if (isBetterPriceForSaleCandidate(highest, candidate, false, queryPriceMode, indexedPricePlaces)) {
 						highest = candidate;
 					}
 				}
@@ -628,7 +831,9 @@ public interface PricesContract extends Versioned, Serializable {
 				// `priceForSale.relatesTo(it)` semantics in the original SUM accompanying-price path)
 				final Map<Integer, Map<String, PriceContract>> byInnerByList = CollectionUtils
 					.createHashMap(bestPerInner.size());
-				for (final Integer key : bestPerInner.keySet()) {
+				for (final Map.Entry<Integer, PriceContract> component : bestPerInner.entrySet()) {
+					final Integer key =
+						indexedSumCandidatesOnly ? component.getValue().innerRecordId() : component.getKey();
 					final Map<String, PriceContract> entry = byInnerByListAll.get(key);
 					if (entry != null) {
 						byInnerByList.put(key, entry);
@@ -656,12 +861,14 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param candidates         pre-filtered candidate prices (already constrained by currency / valid-in / inner
 	 *                           record relation, depending on strategy)
 	 * @param accompanyingPrices array of accompanying-price requirements
+	 * @param indexedPricePlaces decimal places used to compare net amounts
 	 * @return a map keyed by accompanying-price name with the matched price (or empty optional)
 	 */
 	@Nonnull
 	private static Map<String, Optional<PriceContract>> selectAccompanyingPrices(
 		@Nonnull Collection<PriceContract> candidates,
-		@Nonnull AccompanyingPrice[] accompanyingPrices
+		@Nonnull AccompanyingPrice[] accompanyingPrices,
+		int indexedPricePlaces
 	) {
 		if (accompanyingPrices.length == 0) {
 			return Collections.emptyMap();
@@ -671,7 +878,9 @@ public interface PricesContract extends Versioned, Serializable {
 			final Map<String, Integer> accompanyingPriorityIndex = getPriceListPriorityIndex(
 				accompanyingPrice.priceListPriority()
 			);
-			final PriceContract best = pickBestByPriority(candidates, accompanyingPriorityIndex, null);
+			final PriceContract best = pickBestByPriority(
+				candidates, accompanyingPriorityIndex, null, indexedPricePlaces
+			);
 			result.put(accompanyingPrice.priceName(), ofNullable(best));
 		}
 		return result;
@@ -735,6 +944,14 @@ public interface PricesContract extends Versioned, Serializable {
 	 * accompanying-price selection misses some inner records (their price list isn't part of the priority), we
 	 * fall back to the components from the cumulated selling price for those records, mirroring the original
 	 * behaviour.
+	 *
+	 * @param priceForSale the selling price with its selected components
+	 * @param entityPrices prices available for the entity
+	 * @param currency currency of the selling price
+	 * @param atTheMoment moment at which prices must be valid, or `null` to ignore validity
+	 * @param accompanyingPrices accompanying prices to calculate
+	 * @param indexedPricePlaces decimal places used to compare component amounts
+	 * @return accompanying price by requested name, with an empty value when no accompanying price is available
 	 */
 	@Nonnull
 	private static Map<String, Optional<PriceContract>> calculateAccompanyingPricesForSumInnerRecordHandling(
@@ -742,7 +959,8 @@ public interface PricesContract extends Versioned, Serializable {
 		@Nonnull Collection<PriceContract> entityPrices,
 		@Nonnull Currency currency,
 		@Nullable OffsetDateTime atTheMoment,
-		@Nonnull AccompanyingPrice[] accompanyingPrices
+		@Nonnull AccompanyingPrice[] accompanyingPrices,
+		int indexedPricePlaces
 	) {
 		if (accompanyingPrices.length == 0) {
 			return Collections.emptyMap();
@@ -768,27 +986,31 @@ public interface PricesContract extends Versioned, Serializable {
 			// see byInnerByListAll merge comment in computeInternal — the same per-bucket selection for
 			// `(innerRecord, priceList)` collisions that arise from multiple non-overlapping validities
 			// when `atTheMoment` is `null`.
-			byInnerByList
-				.computeIfAbsent(innerKey, k -> CollectionUtils.createHashMap(4))
-				.merge(
-					price.priceList(),
-					price,
-					(existing, candidate) -> winsWithinPriceList(candidate, existing) ? candidate : existing
-				);
+			recordPriceListWinner(
+				byInnerByList.computeIfAbsent(innerKey, k -> CollectionUtils.createHashMap(4)),
+				price, indexedPricePlaces
+			);
 		}
-		return resolveSumAccompanyingPrices(priceForSale, byInnerByList, accompanyingPrices);
+		return resolveSumAccompanyingPrices(priceForSale, byInnerByList, accompanyingPrices, indexedPricePlaces);
 	}
 
 	/**
 	 * Computes a sum-style accompanying-price map from a pre-built per-inner-record / per-price-list lookup
 	 * structure. Shared between the public `calculateAccompanyingPrices` entry point and the cached
 	 * computation result so the candidate map is built only once per selling-price computation.
+	 *
+	 * @param priceForSale the selling bundle whose components determine the accompanying price
+	 * @param byInnerByList the price-list winners for each inner record in the bundle
+	 * @param accompanyingPrices the requested accompanying prices
+	 * @param indexedPricePlaces decimal places used to compare amounts
+	 * @return accompanying-price names and their optional matches
 	 */
 	@Nonnull
 	private static Map<String, Optional<PriceContract>> resolveSumAccompanyingPrices(
 		@Nonnull PriceContract priceForSale,
 		@Nonnull Map<Integer, Map<String, PriceContract>> byInnerByList,
-		@Nonnull AccompanyingPrice[] accompanyingPrices
+		@Nonnull AccompanyingPrice[] accompanyingPrices,
+		int indexedPricePlaces
 	) {
 		final Map<String, Optional<PriceContract>> result = CollectionUtils.createHashMap(accompanyingPrices.length);
 		for (final AccompanyingPrice accompanyingPrice : accompanyingPrices) {
@@ -797,7 +1019,9 @@ public interface PricesContract extends Versioned, Serializable {
 			);
 			final List<PriceContract> pricesToSum = new ArrayList<>(byInnerByList.size());
 			for (final Map<String, PriceContract> byList : byInnerByList.values()) {
-				final PriceContract best = pickBestByPriority(byList.values(), accompanyingPriorityIndex, null);
+				final PriceContract best = pickBestByPriority(
+					byList.values(), accompanyingPriorityIndex, null, indexedPricePlaces
+				);
 				if (best != null) {
 					pricesToSum.add(best);
 				}
@@ -842,9 +1066,12 @@ public interface PricesContract extends Versioned, Serializable {
 	}
 
 	/**
-	 * Returns true when the given price is a viable candidate for selling-price / accompanying-price
-	 * computation — i.e. it exists, matches the requested `currency`, and is valid at `atTheMoment`.
-	 * Centralises the triple-predicate that previously appeared inline in every per-strategy loop.
+	 * Checks whether a price is ineligible for selling-price or accompanying-price selection.
+	 *
+	 * @param price candidate price
+	 * @param currency requested currency
+	 * @param atTheMoment requested validity moment, or `null` to ignore validity
+	 * @return whether the price was dropped, uses another currency or falls outside the validity moment
 	 */
 	private static boolean isNotCandidate(
 		@Nonnull PriceContract price,
@@ -855,9 +1082,8 @@ public interface PricesContract extends Versioned, Serializable {
 	}
 
 	/**
-	 * Returns the inner-record bucketing key for the given price — `0` when no inner record is set, otherwise
-	 * the raw `innerRecordId`. Note: this conflates `null` with an explicit `0` inner record, mirroring the
-	 * previous inline expression; the deferred behavioural fix lives in a separate task.
+	 * @param price candidate price
+	 * @return the price's inner record id, or the index's key `0` when it has none
 	 */
 	private static int innerRecordKey(@Nonnull PriceContract price) {
 		final Integer ird = price.innerRecordId();
@@ -869,33 +1095,31 @@ public interface PricesContract extends Versioned, Serializable {
 	 * under LOWEST_PRICE strategy. The comparison is total and deterministic, independent of input
 	 * iteration order:
 	 *
-	 * 1. lower (or higher, depending on `preferLower`) amount in the `queryPriceMode` wins,
+	 * 1. lower (or higher, depending on `preferLower`) amount in the `queryPriceMode` at indexed precision wins,
 	 * 2. on ties, lower `priceId` wins,
 	 * 3. on further ties, lower `innerRecordId` wins (`null` sorts before any non-null id).
-	 *
-	 * Steps 2 and 3 are the deterministic tie-break — they fire only on exact equality of the amounts,
-	 * so they have zero behavioural impact when prices differ. The `< 0` / `> 0` semantics for the amount
-	 * is strict (no `<=` flip) — the tie-break only takes effect when the amounts leave `current` untouched.
 	 *
 	 * @param current        running best candidate, or `null` before the first comparison
 	 * @param candidate      prospective candidate
 	 * @param preferLower    `true` when picking the cheapest (lowest selling price), `false` when picking
 	 *                       the most expensive (highest range bound)
 	 * @param queryPriceMode price mode whose amount is compared - the one the engine filters and sorts by
+	 * @param indexedPricePlaces decimal places used to compare price amounts
 	 * @return `true` when `candidate` strictly beats `current`
 	 */
 	private static boolean isBetterPriceForSaleCandidate(
 		@Nullable PriceContract current,
 		@Nonnull PriceContract candidate,
 		boolean preferLower,
-		@Nonnull QueryPriceMode queryPriceMode
+		@Nonnull QueryPriceMode queryPriceMode,
+		int indexedPricePlaces
 	) {
 		if (current == null) {
 			return true;
 		}
 		final int byAmount = queryPriceMode == QueryPriceMode.WITHOUT_TAX ?
-			candidate.priceWithoutTax().compareTo(current.priceWithoutTax()) :
-			candidate.priceWithTax().compareTo(current.priceWithTax());
+			compareAtIndexedPrecision(candidate.priceWithoutTax(), current.priceWithoutTax(), indexedPricePlaces) :
+			compareAtIndexedPrecision(candidate.priceWithTax(), current.priceWithTax(), indexedPricePlaces);
 		if (byAmount != 0) {
 			return preferLower ? byAmount < 0 : byAmount > 0;
 		}
@@ -951,9 +1175,8 @@ public interface PricesContract extends Versioned, Serializable {
 	 * Decides whether `candidate` replaces `current` as the price that stands for its group: the prices of one inner
 	 * record in one price list and currency, or - for an entity without inner record handling - all prices of one
 	 * price list and currency. A group holds several candidates when no moment is given, because the validity of the
-	 * prices is ignored then, and the documented rule picks the price cheapest without tax, a tie going to the lower
-	 * price id. The price index pre-selects a price per group by the very same rule, whatever the price mode of the
-	 * query, so the entity and the engine agree on it.
+	 * prices is ignored then. The cheapest net amount at indexed precision wins, with ties going to the lower price id.
+	 * The price index applies the same rule for either query price mode.
 	 *
 	 * With a moment given, a group holds several candidates only when the entity holds a stored ambiguous pair - two
 	 * prices of the group valid at a common moment, which the ambiguity check
@@ -963,13 +1186,20 @@ public interface PricesContract extends Versioned, Serializable {
 	 *
 	 * @param candidate the price examined now
 	 * @param current   the price selected so far, or `null` before the first one
+	 * @param indexedPricePlaces decimal places used to compare net amounts
 	 * @return `true` when `candidate` takes the place of `current`
 	 */
-	private static boolean winsWithinPriceList(@Nonnull PriceContract candidate, @Nullable PriceContract current) {
+	private static boolean winsWithinPriceList(
+		@Nonnull PriceContract candidate,
+		@Nullable PriceContract current,
+		int indexedPricePlaces
+	) {
 		if (current == null) {
 			return true;
 		}
-		final int byAmount = candidate.priceWithoutTax().compareTo(current.priceWithoutTax());
+		final int byAmount = compareAtIndexedPrecision(
+			candidate.priceWithoutTax(), current.priceWithoutTax(), indexedPricePlaces
+		);
 		if (byAmount != 0) {
 			return byAmount < 0;
 		}
@@ -988,13 +1218,15 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param priorityIndex         price-list to priority-rank lookup; lower rank wins
 	 * @param bestPerInner          mutable map of inner-record key to current best price
 	 * @param bestPriorityPerInner  mutable map of inner-record key to current best price's priority
+	 * @param indexedPricePlaces    decimal places used to compare net amounts
 	 */
 	private static void updateBestPerInner(
 		@Nonnull PriceContract price,
-		int innerKey,
+		@Nonnull Integer innerKey,
 		@Nonnull Map<String, Integer> priorityIndex,
 		@Nonnull Map<Integer, PriceContract> bestPerInner,
-		@Nonnull Map<Integer, Integer> bestPriorityPerInner
+		@Nonnull Map<Integer, Integer> bestPriorityPerInner,
+		int indexedPricePlaces
 	) {
 		if (!price.indexed()) {
 			return;
@@ -1009,7 +1241,7 @@ public interface PricesContract extends Versioned, Serializable {
 			bestPriorityPerInner.put(innerKey, priority);
 			bestPerInner.put(innerKey, price);
 		} else if (priority == existing
-			&& winsWithinPriceList(price, bestPerInner.get(innerKey))) {
+			&& winsWithinPriceList(price, bestPerInner.get(innerKey), indexedPricePlaces)) {
 			bestPerInner.put(innerKey, price);
 		}
 	}
@@ -1024,12 +1256,15 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param priorityIndex price-list to priority-rank lookup; lower rank wins
 	 * @param filter        optional pre-filter applied before the priority lookup; pass {@code null} to
 	 *                      consider every candidate
+	 * @param indexedPricePlaces decimal places used to compare net amounts
+	 * @return the winning price, or `null` when no candidate matches
 	 */
 	@Nullable
 	private static PriceContract pickBestByPriority(
 		@Nonnull Iterable<PriceContract> candidates,
 		@Nonnull Map<String, Integer> priorityIndex,
-		@Nullable Predicate<PriceContract> filter
+		@Nullable Predicate<PriceContract> filter,
+		int indexedPricePlaces
 	) {
 		PriceContract best = null;
 		int bestPriority = Integer.MAX_VALUE;
@@ -1045,11 +1280,55 @@ public interface PricesContract extends Versioned, Serializable {
 			if (priority < bestPriority) {
 				bestPriority = priority;
 				best = candidate;
-			} else if (priority == bestPriority && winsWithinPriceList(candidate, best)) {
+			} else if (priority == bestPriority && winsWithinPriceList(candidate, best, indexedPricePlaces)) {
 				best = candidate;
 			}
 		}
 		return best;
+	}
+
+	/**
+	 * Stores the representative of a price-list bucket.
+	 *
+	 * @param byList prices already selected for this inner record
+	 * @param candidate the next price in the group
+	 * @param indexedPricePlaces decimal places used to compare net amounts
+	 */
+	private static void recordPriceListWinner(
+		@Nonnull Map<String, PriceContract> byList,
+		@Nonnull PriceContract candidate,
+		int indexedPricePlaces
+	) {
+		final String priceList = candidate.priceList();
+		final PriceContract incumbent = byList.putIfAbsent(priceList, candidate);
+		if (incumbent != null && winsWithinPriceList(candidate, incumbent, indexedPricePlaces)) {
+			byList.put(priceList, candidate);
+		}
+	}
+
+	/**
+	 * Compares prices at the same half-up precision as the price index, retaining the decimal range for
+	 * non-indexed amounts. Values already within that precision need no rescaling.
+	 *
+	 * @param first first amount
+	 * @param second second amount
+	 * @param indexedPricePlaces decimal places used for comparison
+	 * @return the sign of the comparison at indexed precision
+	 */
+	private static int compareAtIndexedPrecision(
+		@Nonnull BigDecimal first,
+		@Nonnull BigDecimal second,
+		int indexedPricePlaces
+	) {
+		final boolean roundFirst = first.scale() > indexedPricePlaces;
+		final boolean roundSecond = second.scale() > indexedPricePlaces;
+		if (!roundFirst && !roundSecond) {
+			return first.compareTo(second);
+		}
+		final BigDecimal firstAmount = roundFirst ? first.setScale(indexedPricePlaces, RoundingMode.HALF_UP) : first;
+		final BigDecimal secondAmount =
+			roundSecond ? second.setScale(indexedPricePlaces, RoundingMode.HALF_UP) : second;
+		return firstAmount.compareTo(secondAmount);
 	}
 
 	/**
@@ -1095,8 +1374,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 *
 	 * @param priceListPriority array of price list priorities
 	 * @return map of price list priorities
-	 * @apiNote internal — exposed across {@code io.evitadb.api.requestResponse.data} only; subject to
-	 * change without notice.
+	 * @apiNote internal — subject to change without notice
 	 */
 	@Nonnull
 	static Map<String, Integer> getPriceListPriorityIndex(@Nonnull String[] priceListPriority) {
@@ -1118,6 +1396,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param currency           currency used for price for sale calculation
 	 * @param atTheMoment        moment used for price for sale calculation
 	 * @param priceListPriority  identification of the price lists (either external or internal) sorted by priority
+	 * @param indexedPricePlaces decimal places used to compare net amounts
 	 * @param accompanyingPrices array of requirements for accompanying prices
 	 * @param <T>                type of the result
 	 * @return list of results of the calculation mapped by transformation function
@@ -1129,6 +1408,7 @@ public interface PricesContract extends Versioned, Serializable {
 		@Nonnull Currency currency,
 		@Nullable OffsetDateTime atTheMoment,
 		@Nonnull String[] priceListPriority,
+		int indexedPricePlaces,
 		@Nonnull AccompanyingPrice... accompanyingPrices
 	) {
 		final Map<String, Integer> priorityIndex = getPriceListPriorityIndex(priceListPriority);
@@ -1151,7 +1431,9 @@ public interface PricesContract extends Versioned, Serializable {
 		// per-bucket rule inside pickBestByPriority picks the cheapest without tax.
 		final List<PriceContract> winners = new ArrayList<>(pricesByInnerId.size());
 		for (final List<PriceContract> innerGroup : pricesByInnerId.values()) {
-			final PriceContract best = pickBestByPriority(innerGroup, priorityIndex, PriceContract::indexed);
+			final PriceContract best = pickBestByPriority(
+				innerGroup, priorityIndex, PriceContract::indexed, indexedPricePlaces
+			);
 			if (best != null) {
 				winners.add(best);
 			}
@@ -1171,7 +1453,7 @@ public interface PricesContract extends Versioned, Serializable {
 			);
 			final PriceForSaleWithAccompanyingPrices wrapped = new PriceForSaleWithAccompanyingPrices(
 				winner,
-				selectAccompanyingPrices(innerGroup, accompanyingPrices)
+				selectAccompanyingPrices(innerGroup, accompanyingPrices, indexedPricePlaces)
 			);
 			result.add(mapper.apply(wrapped));
 		}
@@ -1186,6 +1468,15 @@ public interface PricesContract extends Versioned, Serializable {
 	 * also allows you to avoid {@link EntityHasNoPricesException} in such case.
 	 */
 	boolean pricesAvailable();
+
+	/**
+	 * Returns the price precision of the owning schema.
+	 *
+	 * @return indexed decimal places, or an unlimited scale for schema-less implementations
+	 */
+	default int getIndexedPricePlaces() {
+		return Integer.MAX_VALUE;
+	}
 
 	/**
 	 * Returns price by its business key identification.
@@ -1272,6 +1563,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param currency          - identification of the currency. Three-letter form according to [ISO 4217](https://en.wikipedia.org/wiki/ISO_4217)
 	 * @param atTheMoment       - identification of the moment when the entity is about to be sold
 	 * @param priceListPriority - identification of the price list (either external or internal)
+	 * @return the selected selling price, or empty when no price qualifies
 	 * @throws ContextMissingException when the prices were not fetched along with entity but might exist
 	 */
 	@Nonnull
@@ -1284,11 +1576,11 @@ public interface PricesContract extends Versioned, Serializable {
 		// the cache populates the rich computation lazily and every derived view reads from the same slot
 		final PriceForSaleContext context = getPriceForSaleContext().orElse(null);
 		if (context instanceof PriceForSaleContextWithCachedResult pfscwcr && pfscwcr.matches(currency, atTheMoment, priceListPriority)) {
-			return pfscwcr.computePriceForSale(getPrices(), getPriceInnerRecordHandling());
+			return pfscwcr.computePriceForSale(getPrices(), getPriceInnerRecordHandling(), getIndexedPricePlaces());
 		}
 		return computePriceForSale(
 			getPrices(), getPriceInnerRecordHandling(), currency, atTheMoment, priceListPriority, Objects::nonNull,
-			getQueryPriceMode()
+			getQueryPriceMode(), getIndexedPricePlaces()
 		);
 	}
 
@@ -1298,12 +1590,13 @@ public interface PricesContract extends Versioned, Serializable {
 	 * sequence is known for the accompanying price. Query must also contain the filters allowing to calculate
 	 * the price for sale.
 	 *
+	 * @return the default accompanying price, or empty when unavailable
 	 * @throws ContextMissingException when the prices were not fetched along with entity but might exist
 	 */
 	default Optional<PriceContract> getAccompanyingPrice() throws ContextMissingException {
 		final PriceForSaleContext context = getPriceForSaleContext().orElseThrow(ContextMissingException::new);
 		if (context instanceof PriceForSaleContextWithCachedResult pfscwcr) {
-			return pfscwcr.compute(getPrices(), getPriceInnerRecordHandling())
+			return pfscwcr.compute(getPrices(), getPriceInnerRecordHandling(), getIndexedPricePlaces())
 				.flatMap(it -> it.getAccompanyingPrice(AccompanyingPriceContent.DEFAULT_ACCOMPANYING_PRICE));
 		} else {
 			return empty();
@@ -1311,18 +1604,16 @@ public interface PricesContract extends Versioned, Serializable {
 	}
 
 	/**
-	 * Returns a default accompanying price that relates to the current price for sale. The method can be used only
-	 * when {@link DefaultAccompanyingPriceLists} requirement is used in the query - so that the ordered price list
-	 * sequence is known for the accompanying price. Query must also contain the filters allowing to calculate
-	 * the price for sale.
+	 * Returns the named accompanying price requested for the contextual selling price.
 	 *
 	 * @param accompanyingPriceName - name of the accompanying price that should be returned
+	 * @return the named accompanying price, or empty when unavailable
 	 * @throws ContextMissingException when the prices were not fetched along with entity but might exist
 	 */
 	default Optional<PriceContract> getAccompanyingPrice(@Nonnull String accompanyingPriceName) throws ContextMissingException {
 		final PriceForSaleContext context = getPriceForSaleContext().orElseThrow(ContextMissingException::new);
 		if (context instanceof PriceForSaleContextWithCachedResult pfscwcr) {
-			return pfscwcr.compute(getPrices(), getPriceInnerRecordHandling())
+			return pfscwcr.compute(getPrices(), getPriceInnerRecordHandling(), getIndexedPricePlaces())
 				.flatMap(it -> it.getAccompanyingPrice(accompanyingPriceName));
 		} else {
 			return empty();
@@ -1330,20 +1621,15 @@ public interface PricesContract extends Versioned, Serializable {
 	}
 
 	/**
-	 * Returns a default accompanying price that relates to the current price for sale. The method can be used only
-	 * when {@link DefaultAccompanyingPriceLists} requirement is used in the query - so that the ordered price list
-	 * sequence is known for the accompanying price. Query must also contain the filters allowing to calculate
-	 * the price for sale.
-	 *
-	 * Note this method is similar to {@link #getAccompanyingPrice(String)} but it returns an empty
-	 * value if the context is not available, instead of throwing an exception.
+	 * Returns the named accompanying price requested for the contextual selling price, when available.
 	 *
 	 * @param accompanyingPriceName - name of the accompanying price that should be returned
+	 * @return the named accompanying price, or empty when the context or price is unavailable
 	 */
 	default Optional<PriceContract> getAccompanyingPriceIfAvailable(@Nonnull String accompanyingPriceName) {
 		final PriceForSaleContext context = getPriceForSaleContext().orElse(null);
 		if (context instanceof PriceForSaleContextWithCachedResult pfscwcr) {
-			return pfscwcr.compute(getPrices(), getPriceInnerRecordHandling())
+			return pfscwcr.compute(getPrices(), getPriceInnerRecordHandling(), getIndexedPricePlaces())
 				.flatMap(it -> it.getAccompanyingPrice(accompanyingPriceName));
 		} else {
 			return empty();
@@ -1363,7 +1649,7 @@ public interface PricesContract extends Versioned, Serializable {
 	default Optional<PriceForSaleWithAccompanyingPrices> getPriceForSaleWithAccompanyingPrices() throws ContextMissingException {
 		final PriceForSaleContext context = getPriceForSaleContext().orElseThrow(ContextMissingException::new);
 		if (context instanceof PriceForSaleContextWithCachedResult pfscwcr) {
-			return pfscwcr.compute(getPrices(), getPriceInnerRecordHandling());
+			return pfscwcr.compute(getPrices(), getPriceInnerRecordHandling(), getIndexedPricePlaces());
 		} else {
 			throw new ContextMissingException();
 		}
@@ -1384,7 +1670,7 @@ public interface PricesContract extends Versioned, Serializable {
 	default Optional<PriceForSaleWithAccompanyingPrices> getPriceForSaleWithAccompanyingPricesIfAvailable() {
 		final PriceForSaleContext context = getPriceForSaleContext().orElse(null);
 		if (context instanceof PriceForSaleContextWithCachedResult pfscwcr) {
-			return pfscwcr.compute(getPrices(), getPriceInnerRecordHandling());
+			return pfscwcr.compute(getPrices(), getPriceInnerRecordHandling(), getIndexedPricePlaces());
 		} else {
 			return empty();
 		}
@@ -1402,6 +1688,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param atTheMoment        - identification of the moment when the entity is about to be sold
 	 * @param priceListPriority  - identification of the price list (either external or internal)
 	 * @param accompanyingPrices - array of requirements for calculation of accompanying prices
+	 * @return the selling price and accompanying prices, or empty when no selling price qualifies
 	 * @throws ContextMissingException when the prices were not fetched along with entity but might exist
 	 */
 	@Nonnull
@@ -1413,7 +1700,8 @@ public interface PricesContract extends Versioned, Serializable {
 	) throws ContextMissingException {
 		final PriceForSaleContext context = getPriceForSaleContext().orElse(null);
 		if (context instanceof PriceForSaleContextWithCachedResult pfscwcr && pfscwcr.matches(currency, atTheMoment, priceListPriority)) {
-			final Optional<PriceForSaleWithAccompanyingPrices> defaultPriceCalculation = pfscwcr.compute(getPrices(), getPriceInnerRecordHandling());
+			final Optional<PriceForSaleWithAccompanyingPrices> defaultPriceCalculation =
+				pfscwcr.compute(getPrices(), getPriceInnerRecordHandling(), getIndexedPricePlaces());
 			if (defaultPriceCalculation.isEmpty()) {
 				return empty();
 			} else {
@@ -1457,7 +1745,7 @@ public interface PricesContract extends Versioned, Serializable {
 							calculateAccompanyingPrices(
 								dpc.priceForSale(),
 								getPrices(), getPriceInnerRecordHandling(),
-								currency, atTheMoment, accompanyingPrices
+								currency, atTheMoment, accompanyingPrices, getIndexedPricePlaces()
 							)
 						)
 					);
@@ -1468,7 +1756,7 @@ public interface PricesContract extends Versioned, Serializable {
 						calculateAccompanyingPrices(
 							dpc.priceForSale(),
 							getPrices(), getPriceInnerRecordHandling(),
-							currency, atTheMoment, accompanyingPrices
+							currency, atTheMoment, accompanyingPrices, getIndexedPricePlaces()
 						)
 					);
 					for (String includedAccompaniedPriceName : includedAccompaniedPrices) {
@@ -1488,20 +1776,17 @@ public interface PricesContract extends Versioned, Serializable {
 		} else {
 			return computePriceForSale(
 				getPrices(), getPriceInnerRecordHandling(), currency, atTheMoment, priceListPriority, Objects::nonNull,
-				accompanyingPrices, getQueryPriceMode()
+				accompanyingPrices, getQueryPriceMode(), getIndexedPricePlaces()
 			);
 		}
 	}
 
 	/**
-	 * Returns a price for which the entity should be sold. This method can be used only in context of a {@link Query}
-	 * with price related constraints so that `currency` and `priceList` priority can be extracted from the query.
-	 * The moment is either extracted from the query as well (if present) or current date and time is used.
-	 *
-	 * This method allows to calculate also additional accompanying prices that relate to the selected price for sale
-	 * and adhere to particular price inner record handling logic.
+	 * Selects the selling price and accompanying prices in the query's price context. The query supplies the
+	 * currency and price-list priorities and, when specified, the validity moment.
 	 *
 	 * @param accompanyingPricesRequest - array of requirements for calculation of accompanying prices
+	 * @return the contextual selling price and accompanying prices, or empty when no selling price qualifies
 	 * @throws ContextMissingException when entity is not related to any {@link Query} or the query
 	 *                                 lacks price related constraints
 	 */
@@ -1512,7 +1797,7 @@ public interface PricesContract extends Versioned, Serializable {
 		final PriceForSaleContext context = getPriceForSaleContext().orElseThrow(ContextMissingException::new);
 		if (context instanceof PriceForSaleContextWithCachedResult pfscwcr) {
 			final Optional<PriceForSaleWithAccompanyingPrices> priceForSaleWithAccompanyingPrices =
-				pfscwcr.compute(getPrices(), getPriceInnerRecordHandling());
+				pfscwcr.compute(getPrices(), getPriceInnerRecordHandling(), getIndexedPricePlaces());
 			if (accompanyingPricesRequest.length == 0) {
 				return priceForSaleWithAccompanyingPrices;
 			} else {
@@ -1525,7 +1810,7 @@ public interface PricesContract extends Versioned, Serializable {
 								getPrices(), getPriceInnerRecordHandling(),
 								context.currency().orElseThrow(ContextMissingException::new),
 								context.atTheMoment().orElse(null),
-								accompanyingPricesRequest
+								accompanyingPricesRequest, getIndexedPricePlaces()
 							)
 						)
 					);
@@ -1538,7 +1823,7 @@ public interface PricesContract extends Versioned, Serializable {
 				context.priceListPriority().orElseThrow(ContextMissingException::new),
 				Objects::nonNull,
 				accompanyingPricesRequest,
-				context.queryPriceMode()
+				context.queryPriceMode(), getIndexedPricePlaces()
 			);
 		}
 	}
@@ -1571,6 +1856,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param currency          identification of the currency
 	 * @param atTheMoment       moment when the entity is about to be sold
 	 * @param priceListPriority identification of the price list priority (either external or internal)
+	 * @return the selling-price range, or empty when no selling price qualifies
 	 * @throws ContextMissingException when the prices were not fetched along with entity but might exist
 	 */
 	@Nonnull
@@ -1579,25 +1865,23 @@ public interface PricesContract extends Versioned, Serializable {
 		@Nullable OffsetDateTime atTheMoment,
 		@Nonnull String... priceListPriority
 	) throws ContextMissingException {
-		// share work with prior / subsequent getPriceForSale / getAccompanyingPrice calls when context matches —
-		// fulfils the proposal contract that the range costs ~the same as the selling price
+		// Reuse the selling-price computation when the requested price context matches.
 		final PriceForSaleContext context = getPriceForSaleContext().orElse(null);
 		if (context instanceof PriceForSaleContextWithCachedResult pfscwcr && pfscwcr.matches(currency, atTheMoment, priceListPriority)) {
-			return pfscwcr.computeRange(getPrices(), getPriceInnerRecordHandling());
+			return pfscwcr.computeRange(getPrices(), getPriceInnerRecordHandling(), getIndexedPricePlaces());
 		}
 		return computePriceRangeForSale(
 			getPrices(), getPriceInnerRecordHandling(), currency, atTheMoment, priceListPriority, Objects::nonNull,
-			getQueryPriceMode()
+			getQueryPriceMode(), getIndexedPricePlaces()
 		);
 	}
 
 	/**
-	 * See {@link #getPriceRangeForSale()}; this overload additionally returns the requested accompanying
-	 * prices. The accompanying-price map is computed exactly as for
-	 * {@link #getPriceForSaleWithAccompanyingPrices(AccompanyingPrice[])} — the only difference is the
-	 * additional range information.
+	 * Returns the range from {@link #getPriceRangeForSale()} together with the requested accompanying prices
+	 * for the selected selling price.
 	 *
 	 * @param accompanyingPricesRequest array of requirements for accompanying prices
+	 * @return the contextual selling-price range and requested accompanying prices, or empty when unavailable
 	 * @throws ContextMissingException when entity is not related to any {@link Query} or the query
 	 *                                 lacks price related constraints
 	 */
@@ -1610,7 +1894,7 @@ public interface PricesContract extends Versioned, Serializable {
 		// to (re)derive accompanying-price selections without a fresh full pass
 		if (context instanceof PriceForSaleContextWithCachedResult pfscwcr) {
 			return pfscwcr.computeRangeWithAccompanyingPrices(
-				getPrices(), getPriceInnerRecordHandling(), accompanyingPricesRequest
+				getPrices(), getPriceInnerRecordHandling(), getIndexedPricePlaces(), accompanyingPricesRequest
 			);
 		}
 		return computePriceRangeForSale(
@@ -1620,7 +1904,7 @@ public interface PricesContract extends Versioned, Serializable {
 			context.priceListPriority().orElseThrow(ContextMissingException::new),
 			Objects::nonNull,
 			accompanyingPricesRequest,
-			context.queryPriceMode()
+			context.queryPriceMode(), getIndexedPricePlaces()
 		);
 	}
 
@@ -1632,6 +1916,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param atTheMoment        moment when the entity is about to be sold
 	 * @param priceListPriority  identification of the price list priority
 	 * @param accompanyingPrices array of accompanying-price requirements
+	 * @return the selling-price range and accompanying prices, or empty when no selling price qualifies
 	 * @throws ContextMissingException when the prices were not fetched along with entity but might exist
 	 */
 	@Nonnull
@@ -1645,12 +1930,12 @@ public interface PricesContract extends Versioned, Serializable {
 		final PriceForSaleContext context = getPriceForSaleContext().orElse(null);
 		if (context instanceof PriceForSaleContextWithCachedResult pfscwcr && pfscwcr.matches(currency, atTheMoment, priceListPriority)) {
 			return pfscwcr.computeRangeWithAccompanyingPrices(
-				getPrices(), getPriceInnerRecordHandling(), accompanyingPrices
+				getPrices(), getPriceInnerRecordHandling(), getIndexedPricePlaces(), accompanyingPrices
 			);
 		}
 		return computePriceRangeForSale(
 			getPrices(), getPriceInnerRecordHandling(), currency, atTheMoment, priceListPriority, Objects::nonNull,
-			accompanyingPrices, getQueryPriceMode()
+			accompanyingPrices, getQueryPriceMode(), getIndexedPricePlaces()
 		);
 	}
 
@@ -1717,17 +2002,13 @@ public interface PricesContract extends Versioned, Serializable {
 	Optional<PriceContract> getPriceForSaleIfAvailable();
 
 	/**
-	 * Returns all prices for which the entity could be sold. This method can be used in context of a {@link Query}
-	 * with price related constraints so that `currency` and `priceList` priority can be extracted from the query.
-	 * The moment is either extracted from the query as well (if present) or current date and time is used.
-	 *
-	 * The method differs from {@link #getPriceForSale()} in the sense of never returning {@link ContextMissingException}
-	 * and returning list of all possibly matching selling prices (not only single one). Returned list may be also
-	 * empty if there is no such price.
+	 * Returns one selling price per sellable variant with `LOWEST_PRICE` handling, or one selling price for
+	 * the entire entity with `NONE` or `SUM` handling. Selection uses the entity's indexed precision.
 	 *
 	 * @param currency          - identification of the currency. Three-letter form according to [ISO 4217](https://en.wikipedia.org/wiki/ISO_4217)
 	 * @param atTheMoment       - identification of the moment when the entity is about to be sold
 	 * @param priceListPriority - identification of the price list (either external or internal)
+	 * @return each sellable variant's price or the entity's single selling price, with an empty list if none qualify
 	 * @throws ContextMissingException when the prices were not fetched along with entity but might exist
 	 */
 	@Nonnull
@@ -1743,7 +2024,7 @@ public interface PricesContract extends Versioned, Serializable {
 			// in case of lowest price inner record handling there might be multiple prices for sale - for each inner record id
 			return getAllPricesForSaleForLowestPrice(
 				getPrices(), PriceForSaleWithAccompanyingPrices::priceForSale, currency, atTheMoment, priceListPriority,
-				NO_ACCOMPANYING_PRICES
+				getIndexedPricePlaces(), NO_ACCOMPANYING_PRICES
 			);
 		} else {
 			// in all other cases there will be always exactly one price - the selling one
@@ -1752,17 +2033,12 @@ public interface PricesContract extends Versioned, Serializable {
 	}
 
 	/**
-	 * Returns all prices for which the entity could be sold. This method can be used in context of a {@link Query}
-	 * with price related constraints so that `currency` and `priceList` priority can be extracted from the query.
-	 * The moment is either extracted from the query as well (if present) or current date and time is used.
+	 * Returns one selling price per sellable variant with `LOWEST_PRICE` handling, or one selling price for
+	 * the entire entity with `NONE` or `SUM` handling. Selection uses the entity's indexed precision.
 	 *
-	 * The method differs from {@link #getPriceForSale()} in the sense of never returning {@link ContextMissingException}
-	 * and returning list of all possibly matching selling prices (not only single one). Returned list may be also
-	 * empty if there is no such price.
+	 * Uses the query's selling context and accompanying-price requirements.
 	 *
-	 * This method allows to calculate also additional accompanying prices that relate to the selected price for sale
-	 * and adhere to particular price inner record handling logic.
-	 *
+	 * @return each selling price with its accompanying prices, or an empty list when no price qualifies
 	 * @throws ContextMissingException when the prices were not fetched along with entity but might exist
 	 */
 	@Nonnull
@@ -1776,7 +2052,7 @@ public interface PricesContract extends Versioned, Serializable {
 				context.currency().orElseThrow(ContextMissingException::new),
 				context.atTheMoment().orElse(null),
 				context.priceListPriority().orElseThrow(ContextMissingException::new),
-				context.accompanyingPrices().orElse(NO_ACCOMPANYING_PRICES)
+				getIndexedPricePlaces(), context.accompanyingPrices().orElse(NO_ACCOMPANYING_PRICES)
 			);
 		} else {
 			// in all other cases there will be always exactly one price - the selling one
@@ -1792,13 +2068,8 @@ public interface PricesContract extends Versioned, Serializable {
 	}
 
 	/**
-	 * Returns all prices for which the entity could be sold. This method can be used in context of a {@link Query}
-	 * with price related constraints so that `currency` and `priceList` priority can be extracted from the query.
-	 * The moment is either extracted from the query as well (if present) or current date and time is used.
-	 *
-	 * The method differs from {@link #getPriceForSale()} in the sense of never returning {@link ContextMissingException}
-	 * and returning list of all possibly matching selling prices (not only single one). Returned list may be also
-	 * empty if there is no such price.
+	 * Returns one selling price per sellable variant with `LOWEST_PRICE` handling, or one selling price for
+	 * the entire entity with `NONE` or `SUM` handling. Selection uses the entity's indexed precision.
 	 *
 	 * This method allows to calculate also additional accompanying prices that relate to the selected price for sale
 	 * and adhere to particular price inner record handling logic.
@@ -1807,6 +2078,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param atTheMoment               - identification of the moment when the entity is about to be sold
 	 * @param priceListPriority         - identification of the price list (either external or internal)
 	 * @param accompanyingPricesRequest - array of requirements for calculation of accompanying prices
+	 * @return each selling price with its requested accompanying prices, or an empty list when no price qualifies
 	 * @throws ContextMissingException when the prices were not fetched along with entity but might exist
 	 */
 	@Nonnull
@@ -1820,7 +2092,8 @@ public interface PricesContract extends Versioned, Serializable {
 		if (priceInnerRecordHandling == PriceInnerRecordHandling.LOWEST_PRICE) {
 			// in case of lowest price inner record handling there might be multiple prices for sale - for each inner record id
 			return getAllPricesForSaleForLowestPrice(
-				getPrices(), Function.identity(), currency, atTheMoment, priceListPriority, accompanyingPricesRequest
+				getPrices(), Function.identity(), currency, atTheMoment, priceListPriority,
+				getIndexedPricePlaces(), accompanyingPricesRequest
 			);
 		} else {
 			// in all other cases there will be always exactly one price - the selling one
@@ -1833,13 +2106,8 @@ public interface PricesContract extends Versioned, Serializable {
 	}
 
 	/**
-	 * Returns all prices for which the entity could be sold. This method can be used in context of a {@link Query}
-	 * with price related constraints so that `currency` and `priceList` priority can be extracted from the query.
-	 * The moment is either extracted from the query as well (if present) or current date and time is used.
-	 *
-	 * The method differs from {@link #getPriceForSale()} in the sense of never returning {@link ContextMissingException}
-	 * and returning list of all possibly matching selling prices (not only single one). Returned list may be also
-	 * empty if there is no such price.
+	 * Returns one selling price per sellable variant with `LOWEST_PRICE` handling, or one selling price for
+	 * the entire entity with `NONE` or `SUM` handling. Selection uses the entity's indexed precision.
 	 *
 	 * @throws ContextMissingException when no prices were fetched along with entity but might exist, but is not thrown
 	 *                                 when some (but not all) prices were fetched along with entity
@@ -1853,7 +2121,8 @@ public interface PricesContract extends Versioned, Serializable {
 	 * {@link PriceInnerRecordHandling#LOWEST_PRICE} it is the amount of the price that stands for any of its inner
 	 * records - the very price the price for sale computation selects for that inner record. Only indexed prices in
 	 * the currency, valid at the moment and in the passed price lists take part, and the amount of the passed price
-	 * mode is compared.
+	 * mode is compared. The representatives are chosen at indexed precision, then their stored amounts or
+	 * exact bundle total are compared with the supplied bounds.
 	 *
 	 * @param from              - lower bound of the price (inclusive)
 	 * @param to                - upper bound of the price (inclusive)
@@ -1881,6 +2150,7 @@ public interface PricesContract extends Versioned, Serializable {
 			}
 			case LOWEST_PRICE -> {
 				// every inner record is represented by the very price the price for sale computation selects for it
+				final int indexedPricePlaces = getIndexedPricePlaces();
 				final Map<String, Integer> priorityIndex = getPriceListPriorityIndex(priceListPriority);
 				final int distinctInnerEstimate = Math.max(
 					2, entityPrices.size() / Math.max(1, priceListPriority.length) + 2
@@ -1891,7 +2161,10 @@ public interface PricesContract extends Versioned, Serializable {
 					if (isNotCandidate(price, currency, atTheMoment)) {
 						continue;
 					}
-					updateBestPerInner(price, innerRecordKey(price), priorityIndex, bestPerInner, bestPriorityPerInner);
+					updateBestPerInner(
+						price, innerRecordKey(price), priorityIndex, bestPerInner, bestPriorityPerInner,
+						indexedPricePlaces
+					);
 				}
 				for (final PriceContract representative : bestPerInner.values()) {
 					final BigDecimal amount = queryPriceMode == QueryPriceMode.WITHOUT_TAX ?
@@ -2120,27 +2393,44 @@ public interface PricesContract extends Versioned, Serializable {
 		/**
 		 * Computes the accompanying-price map for this computation result based on the strategy that produced
 		 * it. The candidate collection is reused — for NONE / LOWEST_PRICE the same candidate list also feeds
-		 * the shared {@link #selectAccompanyingPrices(Collection, AccompanyingPrice[])} helper; for SUM the
-		 * pre-built per-inner-record map is consumed by the SUM-specific resolver.
+		 * {@link PricesContract#selectAccompanyingPrices(Collection, AccompanyingPrice[], int)}. For SUM the
+		 * resolver uses the pre-built per-inner-record map.
+		 *
+		 * @param accompanyingPrices accompanying prices to calculate
+		 * @param indexedPricePlaces decimal places used to compare candidate amounts
+		 * @return accompanying price by requested name, with an empty value when no accompanying price is available
 		 */
 		@Nonnull
 		Map<String, Optional<PriceContract>> calculateAccompanyingPrices(
-			@Nonnull AccompanyingPrice[] accompanyingPrices
+			@Nonnull AccompanyingPrice[] accompanyingPrices,
+			int indexedPricePlaces
 		) {
 			if (accompanyingPrices.length == 0) {
 				return Collections.emptyMap();
 			}
 			return switch (this.innerRecordHandling) {
-				case NONE, LOWEST_PRICE -> selectAccompanyingPrices(this.accompanyingCandidates, accompanyingPrices);
+				case NONE, LOWEST_PRICE -> selectAccompanyingPrices(
+					this.accompanyingCandidates, accompanyingPrices, indexedPricePlaces
+				);
 				case SUM -> resolveSumAccompanyingPrices(
 					this.priceForSale,
 					this.sumAccompanyingByInner == null ? Collections.emptyMap() : this.sumAccompanyingByInner,
-					accompanyingPrices
+					accompanyingPrices, indexedPricePlaces
 				);
 				case UNKNOWN ->
 					throw new GenericEvitaInternalError("Cannot compute accompanying prices for UNKNOWN inner record handling.");
 			};
 		}
 	}
+
+	/**
+	 * @param sellingPrice the bundle selected for sale
+	 * @param referenceComponents the selected reference component prices, including selling-price substitutions
+	 * @apiNote internal — subject to change without notice
+	 */
+	record SumPriceForDiscount(
+		@Nonnull CumulatedPrice sellingPrice,
+		@Nonnull List<PriceContract> referenceComponents
+	) {}
 
 }
