@@ -126,7 +126,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	@UseDataSet(DATASET)
 	@DisplayName("Explains an own text source over multiple places")
 	void shouldKeepOneSlotWhenOwnTextSearchesTwoPlaces(@Nonnull Evita evita) {
-		final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
+		final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
 			textMatches("quartz ", inAttribute("text"), inAssociatedData("text")), entityPrimaryKeyInSet(LIVE_KEYS)
 		)), orderBy(relevanceText()), require(page(1, 1)));
 		final VerifiedInvocation invocation = verify(evita, query, 1).getFirst();
@@ -166,7 +166,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	@UseDataSet(DATASET)
 	@DisplayName("Explains both slots of a query with two text searches")
 	void shouldKeepTwoSlotsWhenSearchesHaveDifferentSelectors(@Nonnull Evita evita) {
-		final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
+		final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
 			textMatches("quartz ", inAttribute("text")), textMatches("quartz ", inAssociatedData("text")),
 			entityPrimaryKeyInSet(LIVE_KEYS)
 		)), orderBy(relevanceText()), require(page(1, 1)));
@@ -189,7 +189,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	@DisplayName("Keeps the LIVE and ARCHIVED copies inside one slot")
 	void shouldCollapseCopiesWhenBothScopesPrepareTheSameSearch(@Nonnull Evita evita) {
 		final FilterConstraint text = textMatches("quartz ", inAttribute("text"));
-		final Query query = query(collection("Base"), filterBy(scope(Scope.values()), entityLocaleEquals(Locale.ENGLISH),
+		final Query query = query(collection("Item"), filterBy(scope(Scope.values()), entityLocaleEquals(Locale.ENGLISH),
 			or(inScope(Scope.LIVE, text), inScope(Scope.ARCHIVED, text), entityPrimaryKeyInSet(ALL_KEYS))),
 			orderBy(relevanceText()), require(page(1, 1)));
 		final CombinedScores result = verify(evita, query, 1, 8).getFirst().explanation();
@@ -215,7 +215,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	@UseDataSet(DATASET)
 	@DisplayName("Explains the unmasked union and marks the rejected owner")
 	void shouldMarkOwnerWhenTheUnionScoresButNoReferenceRowMatches(@Nonnull Evita evita) {
-		final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
+		final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
 			referenceHaving("r", textMatches("quartz cobalt ", inAttribute("text"))), entityPrimaryKeyInSet(LIVE_KEYS)
 		)), orderBy(relevanceText(referenceWeight("r", attributeWeight("text", BigDecimal.ONE)))),
 			require(page(1, 1)));
@@ -253,7 +253,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	@DisplayName("Explains entityHaving and groupHaving as separate mapped slots")
 	void shouldKeepMappedSlotsWhenEntitiesAndGroupsSupplyScores(@Nonnull Evita evita) {
 		final FilterConstraint target = textMatches("quartz ", inAttribute("text"));
-		final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
+		final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
 			referenceHaving("r", entityHaving(target)), referenceHaving("grouped", groupHaving(target)),
 			entityPrimaryKeyInSet(LIVE_KEYS)
 		)), orderBy(relevanceText()), require(page(1, 1)));
@@ -284,7 +284,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	@DisplayName("Explains both scoped segments after their predicates and earlier consumption")
 	void shouldExcludeDrainedKeysWhenTheSecondTextSegmentRuns(@Nonnull Evita evita) {
 		final FilterConstraint predicate = textMatches("quartz ");
-		final Query query = query(collection("Base"), filterBy(scope(Scope.values()), entityLocaleEquals(Locale.ENGLISH)),
+		final Query query = query(collection("Item"), filterBy(scope(Scope.values()), entityLocaleEquals(Locale.ENGLISH)),
 			orderBy(inScope(Scope.LIVE, segments(
 				segment(entityHaving(predicate),
 					orderBy(relevanceText(associatedDataWeight("text", BigDecimal.valueOf(3)))), limit(1)),
@@ -308,7 +308,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	@UseDataSet(DATASET)
 	@DisplayName("Explains only the records admitted by the ordering scope after the earlier sorter")
 	void shouldExcludeArchivedAndPlacedKeysWhenOrderingOnlyLiveRecords(@Nonnull Evita evita) {
-		final Query query = query(collection("Base"), filterBy(scope(Scope.values()), entityLocaleEquals(Locale.ENGLISH),
+		final Query query = query(collection("Item"), filterBy(scope(Scope.values()), entityLocaleEquals(Locale.ENGLISH),
 			textMatches("quartz ")), orderBy(entityPrimaryKeyExact(2), inScope(Scope.LIVE, relevanceText())),
 			require(page(1, 2)));
 		assertArrayEquals(new int[]{1, 3, 4, 5, 6, 7}, verify(evita, query).getFirst().input());
@@ -324,7 +324,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	@DisplayName("Explains the relevance ordering of a query proven to prefetch")
 	void shouldScoreTheSameWhenThePrefetchPlanRuns(@Nonnull Evita evita) {
 		final PlanPreference preference = PlanPreference.PREFETCH;
-		final Query query = query(collection("Base"), filterBy(preference.filter(LIVE_KEYS,
+		final Query query = query(collection("Item"), filterBy(preference.filter(LIVE_KEYS,
 			entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")
 		)), orderBy(relevanceText()), require(page(1, 1), queryTelemetry(), preference.debug()));
 		execute(evita, query, preference);
@@ -339,7 +339,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	@UseDataSet(DATASET)
 	@DisplayName("Reports the ordering's composed, schema-equal and zero weights")
 	void shouldDescribeQueryWeightsWhenTheOrderingOverridesDifferentPlaces(@Nonnull Evita evita) {
-		final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")),
+		final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")),
 			orderBy(relevanceText(attributeWeight("text", BigDecimal.ONE),
 				associatedDataWeight("text", BigDecimal.ZERO),
 				referenceWeight("r", entityWeight(attributeWeight("text", BigDecimal.valueOf(3)))))),
@@ -365,7 +365,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	@UseDataSet(DATASET)
 	@DisplayName("Links a winning term to its lifted composition place in signed id order")
 	void shouldLinkLiftedPlacesWhenCompositionSuppliesAHit(@Nonnull Evita evita) {
-		final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
+		final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
 			textMatches("quartz "), entityPrimaryKeyInSet(LIVE_KEYS)
 		)), orderBy(relevanceText()), require(page(1, 1)));
 		final CombinedScores explanation = verify(evita, query, 5).getFirst().explanation();
@@ -390,7 +390,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	@UseDataSet(DATASET)
 	@DisplayName("Reports a prefix hit for an unfinished last word")
 	void shouldReportPrefixWhenTheLastWordIsUnfinished(@Nonnull Evita evita) {
-		final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
+		final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
 			textMatches("quar", inAttribute("text")), entityPrimaryKeyInSet(LIVE_KEYS)
 		)), orderBy(relevanceText()), require(page(1, 1)));
 		final CombinedScores explanation = verify(evita, query, 1).getFirst().explanation();
@@ -407,7 +407,7 @@ class FulltextRankExplanationFunctionalTest implements EvitaTestSupport {
 	@UseDataSet(DATASET)
 	@DisplayName("Reports a fuzzy hit and distance one for a typo")
 	void shouldReportFuzzyDistanceWhenATypoMatches(@Nonnull Evita evita) {
-		final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
+		final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(
 			textMatches("quarzz ", inAttribute("text")), entityPrimaryKeyInSet(LIVE_KEYS)
 		)), orderBy(relevanceText()), require(page(1, 1)));
 		final CombinedScores explanation = verify(evita, query, 1).getFirst().explanation();

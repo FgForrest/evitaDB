@@ -39,7 +39,7 @@ import static java.math.BigDecimal.valueOf;
 
 /** Shared fulltext datasets for place weights, composition and ranking parity. */
 final class FulltextRankingFixtures {
-	/** Primary keys of the live `Base` entities the ranking explanation data defines; shared, so never modified. */
+	/** Primary keys of the live `Item` entities the ranking explanation data defines; shared, so never modified. */
 	static final int[] LIVE_KEYS = {1, 2, 3, 4, 5, 6, 7};
 
 	/** Fixture definitions are used through their static entry points. */
@@ -65,22 +65,22 @@ final class FulltextRankingFixtures {
 				.setAttribute("text", Locale.ENGLISH, "amber 1234"));
 			session.upsertEntity(session.createNewEntity("SplitText", 3)
 				.setAttribute("text", Locale.ENGLISH, "plain"));
-			definePlaceWeights(session, new String[]{"Base"}, LIVE_KEYS);
+			definePlaceWeights(session, new String[]{"Item"}, LIVE_KEYS);
 			definePlaceIdentity(session);
-			session.upsertEntity(session.getEntity("Base", 4, entityFetchAll().getRequirements()).orElseThrow().openForWrite()
+			session.upsertEntity(session.getEntity("Item", 4, entityFetchAll().getRequirements()).orElseThrow().openForWrite()
 				.setReference("r", 104, row -> row.setAttribute("text", Locale.ENGLISH, "quartz cobalt")));
-			session.upsertEntity(session.createNewEntity("Base", 8).setScope(Scope.ARCHIVED)
+			session.upsertEntity(session.createNewEntity("Item", 8).setScope(Scope.ARCHIVED)
 				.setAttribute("text", Locale.ENGLISH, "quartz"));
-			session.getEntitySchemaOrThrow("Base").openForWrite()
-				.withReferenceToEntity("grouped", "BaseBlock", Cardinality.ZERO_OR_MORE,
+			session.getEntitySchemaOrThrow("Item").openForWrite()
+				.withReferenceToEntity("grouped", "ItemBlock", Cardinality.ZERO_OR_MORE,
 					ref -> ref.indexedForFiltering()
 						.indexedWithComponents(ReferenceIndexedComponents.REFERENCED_ENTITY,
 							ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY)
-						.withGroupTypeRelatedToEntity("BaseBlock"))
+						.withGroupTypeRelatedToEntity("ItemBlock"))
 				.updateVia(session);
-			session.upsertEntity(session.getEntity("Base", 1, entityFetchAll().getRequirements()).orElseThrow().openForWrite()
+			session.upsertEntity(session.getEntity("Item", 1, entityFetchAll().getRequirements()).orElseThrow().openForWrite()
 				.setAssociatedData("text", Locale.ENGLISH, "quartz")
-				.setReference("grouped", 106, row -> row.setGroup("BaseBlock", 104)));
+				.setReference("grouped", 106, row -> row.setGroup("ItemBlock", 104)));
 			session.upsertEntity(session.createNewEntity("PlaceTarget", 5).setScope(Scope.ARCHIVED)
 				.setAttribute("text", Locale.ENGLISH, new String[]{"violetberry violetberry violetberry"}));
 			session.upsertEntity(session.createNewEntity("PlaceOwner", 4)
@@ -135,7 +135,7 @@ final class FulltextRankingFixtures {
 		for (int kind = 0; kind <= types.length; kind++) {
 			final int placeKind = kind;
 			final String type = kind == types.length ? "Empty" : types[kind];
-			final String target = kind == types.length ? "BaseBlock" : type + "Block";
+			final String target = kind == types.length ? "ItemBlock" : type + "Block";
 			session.defineEntitySchema(type).withoutGeneratedPrimaryKey().withHierarchy().withLocale(Locale.ENGLISH)
 				.withAttribute("text", String.class, a -> a.localized().nullable()
 					.searchableInScope(Scope.values()).lengthPivot(25)
@@ -158,7 +158,7 @@ final class FulltextRankingFixtures {
 						.searchWeight(placeKind == 3 ? valueOf(3) : valueOf(1)))
 					.withAttribute("hidden", String.class, a -> a.localized().nullable())
 					.withAttribute("liveOnly", String.class, a -> a.localized().nullable().searchable()))
-				.withReferenceToEntity("s", "BaseBlock", Cardinality.ZERO_OR_MORE,
+				.withReferenceToEntity("s", "ItemBlock", Cardinality.ZERO_OR_MORE,
 					r -> r.indexedForFilteringInScope(Scope.values())
 						.searchableThroughInScope(COMPOSITION, valueOf(0.5), Scope.values()))
 				.withReferenceToEntity("raw", target, Cardinality.ZERO_OR_MORE, r -> r.indexedForFiltering())

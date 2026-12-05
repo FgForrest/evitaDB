@@ -233,7 +233,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				.setAttribute("name", Locale.ENGLISH, "archived").setReference("r", 1));
 			session.defineEntitySchema("ScopedMappedText").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
 				.withAttribute("name", String.class, attr -> attr.localized())
-				.withReferenceToEntity("r", "BaseBlock", Cardinality.ZERO_OR_MORE,
+				.withReferenceToEntity("r", "ItemBlock", Cardinality.ZERO_OR_MORE,
 					ref -> ref.indexedForFilteringAndPartitioningInScope(LIVE, ARCHIVED)
 						.indexedWithComponents(ReferenceIndexedComponents.REFERENCED_ENTITY)
 						.withAttribute("text", String.class, attr -> attr.localized().nullable().searchable()))
@@ -797,7 +797,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 					segment(orderBy(entityPrimaryKeyNatural(ASC))));
 				final RelevanceText relevance = relevanceText();
 				for (final OrderConstraint referenceChild : List.of(descending, inline)) {
-					final Query query = query(collection("Base"),
+					final Query query = query(collection("Item"),
 						filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")),
 						orderBy(referenceProperty("r", referenceChild), relevance));
 					assertRankingDemandParity(evita, session, query);
@@ -1227,7 +1227,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Numbers top-level, scoped and segmented orderings in document order")
 		void shouldNumberOrderingsInDocumentOrderWhenTheyStandInScopesAndSegments(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
-				final Query query = query(collection("Base"),
+				final Query query = query(collection("Item"),
 					filterBy(scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")),
 					orderBy(relevanceText(), inScope(LIVE, relevanceText()), inScope(ARCHIVED, relevanceText()),
 						segments(segment(orderBy(relevanceText())), segment(orderBy(relevanceText()))),
@@ -1258,7 +1258,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Detaches the ordering's positions and compares equal orderings by value")
 		void shouldDetachPositionsAndCompareByValue(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
-				final OrderingOccurrence ordering = rankingPlan(evita, session, query(collection("Base"),
+				final OrderingOccurrence ordering = rankingPlan(evita, session, query(collection("Item"),
 					filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")),
 					orderBy(relevanceText(), inScope(LIVE, relevanceText())))).getOrderingOccurrences().getLast();
 				final int[] positions = {1, 0};
@@ -1287,7 +1287,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Keeps an empty source-free ordering ahead of a scored segment")
 		void shouldKeepLaterIdsWhenASourceFreeOrderingComesFirst(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
-				final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH)),
+				final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH)),
 					orderBy(relevanceText(), segments(
 						segment(entityHaving(textMatches("quartz ")), orderBy(relevanceText())),
 						segment(orderBy(entityPrimaryKeyNatural(ASC))))));
@@ -1313,7 +1313,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Keeps reference ordering segments outside the owner's segment numbering")
 		void shouldKeepRootIdsWhenReferenceOrderingAlsoUsesSegments(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
-				final Query query = query(collection("Base"),
+				final Query query = query(collection("Item"),
 					filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")),
 					orderBy(referenceProperty("r", segments(
 						segment(orderBy(entityPrimaryKeyNatural(ASC)), limit(1)),
@@ -1339,7 +1339,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final RelevanceText shared = relevanceText();
 				final OrderBy order = orderBy(shared, shared);
 				assertSame(order.getChildren()[0], order.getChildren()[1]);
-				final List<OrderingOccurrence> orderings = rankingPlan(evita, session, query(collection("Base"),
+				final List<OrderingOccurrence> orderings = rankingPlan(evita, session, query(collection("Item"),
 					filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")), order)).getOrderingOccurrences();
 				assertEquals(2, orderings.size());
 				assertOrderingPosition(orderings, 0, null, 0);
@@ -1360,7 +1360,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final TextMatches quartz = textMatches("quartz ", inAttribute("text"));
 				final TextMatches cobalt = textMatches("cobalt ", inAttribute("scopeCounter"));
 				final TextMatches plain = textMatches("plain ", inAttribute("text"));
-				final QueryPlan plan = rankingPlan(evita, session, query(collection("Base"),
+				final QueryPlan plan = rankingPlan(evita, session, query(collection("Item"),
 					filterBy(entityLocaleEquals(Locale.ENGLISH),
 						or(quartz, cobalt, textMatches("quartz ", inAttribute("text")), not(plain))),
 					orderBy(relevanceText())));
@@ -1384,7 +1384,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		void shouldNumberSegmentPredicatesAfterEveryFilterOccurrence(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final EntityHaving first = entityHaving(or(not(textMatches("plain ")), textMatches("quartz ")));
-				final Query query = query(collection("Base"),
+				final Query query = query(collection("Item"),
 					filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("quartz "), not(textMatches("plain "))),
 					orderBy(segments(segment(first, orderBy(relevanceText())),
 						segment(entityHaving(textMatches("quartz ")), orderBy(relevanceText())))));
@@ -1415,7 +1415,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Credits only the current segment when equal predicates share a memo entry")
 		void shouldCreditOwnSegmentOnlyWhenTwoSegmentsShareOneMemoizedPredicate(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
-				final QueryPlan plan = rankingPlan(evita, session, query(collection("Base"),
+				final QueryPlan plan = rankingPlan(evita, session, query(collection("Item"),
 					filterBy(entityLocaleEquals(Locale.ENGLISH)), orderBy(segments(
 						segment(entityHaving(textMatches("quartz ")), orderBy(relevanceText()), limit(1)),
 						segment(entityHaving(textMatches("quartz ")), orderBy(relevanceText()))))));
@@ -1438,7 +1438,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Separates bound root predicates from unbound predicates in the shared nested memo")
 		void shouldKeepUnboundMemoWhenNestedPlanUsesTheSameSegmentPredicate(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
-				final Query rootQuery = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH)),
+				final Query rootQuery = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH)),
 					orderBy(segments(segment(entityHaving(textMatches("quartz ")), orderBy(relevanceText())),
 						segment(orderBy(entityPrimaryKeyNatural(ASC))))));
 				final QueryPlanningContext rootContext = rankingContext(evita, session, rootQuery, ACTIVE);
@@ -1447,7 +1447,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				assertEquals(1, predicateOf(bound).getTextMatchesOccurrences().occurrences().size());
 
 				final EntityCollection collection = (EntityCollection) evita.getCatalogInstanceOrThrowException(TEST_CATALOG)
-					.getCollectionForEntityOrThrowException("Base");
+					.getCollectionForEntityOrThrowException("Item");
 				final Query nestedQuery = query(rootQuery.getCollection(), rootQuery.getFilterBy(),
 					orderBy(segments(segment(entityHaving(textMatches("quartz ")), orderBy(entityPrimaryKeyNatural(ASC))),
 						segment(orderBy(entityPrimaryKeyNatural(ASC))))));
@@ -1477,7 +1477,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		void shouldJoinMainAndSegmentIdsWhenPredicateRepeatsMainText(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final TextMatches text = textMatches("quartz ");
-				final QueryPlan plan = rankingPlan(evita, session, query(collection("Base"),
+				final QueryPlan plan = rankingPlan(evita, session, query(collection("Item"),
 					filterBy(entityLocaleEquals(Locale.ENGLISH), text), orderBy(segments(
 						segment(entityHaving(textMatches("quartz ")), orderBy(relevanceText())),
 						segment(orderBy(entityPrimaryKeyNatural(ASC)))))));
@@ -1500,7 +1500,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final FilterConstraint emptyTarget = referenceHaving("r", entityHaving(and(
 					textMatches("plain ", inAttribute("text")), textMatches("the and of ", inAttribute("text")))));
-				final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH)),
+				final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH)),
 					orderBy(segments(
 						segment(entityHaving(or(emptyTarget, textMatches("quartz ", inAttribute("text")))),
 							orderBy(relevanceText())),
@@ -1535,7 +1535,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final FilterConstraint target = referenceHaving("r", entityHaving(or(
 					and(textMatches("plain "), textMatches("the and of ")), textMatches("quartz ")
 				)));
-				final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), target),
+				final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH), target),
 					orderBy(relevanceText(), segments(segment(entityHaving(target), orderBy(relevanceText())),
 						segment(orderBy(entityPrimaryKeyNatural(ASC))))));
 				final QueryPlan plan = rankingPlan(evita, session, query);
@@ -1578,7 +1578,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final FilterConstraint target = referenceHaving("r", entityHaving(or(
 					and(textMatches("quartz "), textMatches("the and of ")), textMatches("quartz ")
 				)));
-				final QueryPlan plan = rankingPlan(evita, session, query(collection("Base"),
+				final QueryPlan plan = rankingPlan(evita, session, query(collection("Item"),
 					filterBy(entityLocaleEquals(Locale.ENGLISH), target),
 					orderBy(relevanceText(), segments(segment(entityHaving(target), orderBy(relevanceText())),
 						segment(orderBy(entityPrimaryKeyNatural(ASC)))))));
@@ -1599,7 +1599,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Preserves the composite when equal mapped scorers survive")
 		void shouldKeepCompositeWhenEqualMappedScorersSurvive(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
-				final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH),
+				final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH),
 					referenceHaving("r", entityHaving(or(
 						and(textMatches("quartz "), entityPrimaryKeyInSet(104)), textMatches("quartz ")
 					)))), orderBy(relevanceText()));
@@ -1747,7 +1747,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 						referenceHaving("r", entityHaving(textMatches("quartz ")))),
 					orderBy(relevanceText()), require(queryTelemetry()));
 				final IndexActivity target = ((EntityCollection) evita.getCatalogInstanceOrThrowException(TEST_CATALOG)
-					.getCollectionForEntityOrThrowException("BaseBlock")).getGlobalIndex().getActivity();
+					.getCollectionForEntityOrThrowException("ItemBlock")).getGlobalIndex().getActivity();
 				assertNotNull(target);
 
 				final QueryTelemetry ordinaryTelemetry = QueryTelemetry.root(QueryPhase.OVERALL);
@@ -1817,7 +1817,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final FilterConstraint choices = or(
 					referenceHaving("r", text), referenceHaving("r", entityHaving(text)),
 					referenceHaving("grouped", groupHaving(text)), referenceHaving("r", not(negated)));
-				final QueryPlan plan = rankingPlan(evita, session, query(collection("Base"),
+				final QueryPlan plan = rankingPlan(evita, session, query(collection("Item"),
 					filterBy(entityLocaleEquals(Locale.ENGLISH), choices), orderBy(relevanceText(), segments(
 						segment(entityHaving(choices), orderBy(relevanceText())), segment(orderBy(entityPrimaryKeyNatural(ASC)))
 					))));
@@ -1863,7 +1863,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		void shouldDropOtherScopeCopyWhenOrderingIsInScope(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final TextMatches text = textMatches("quartz ", inAttribute("text"));
-				final QueryPlan plan = rankingPlan(evita, session, query(collection("Base"),
+				final QueryPlan plan = rankingPlan(evita, session, query(collection("Item"),
 					filterBy(scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH),
 						inScope(LIVE, text), inScope(ARCHIVED, text)),
 					orderBy(inScope(LIVE, relevanceText()), relevanceText())));
@@ -1882,7 +1882,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Publishes the shared empty ordering list after empty index selection")
 		void shouldPublishNoOrderingsWhenIndexSelectionIsEmpty(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
-				final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH),
+				final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH),
 					textMatches("quartz "), referenceHaving("r", entityPrimaryKeyInSet(999))),
 					orderBy(relevanceText()));
 				final QueryPlan plan = rankingPlan(evita, session, query);
@@ -1906,7 +1906,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		void shouldKeepPredicateMemoUnboundWhenRegistryIsDisabled(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final FilterConstraint target = referenceHaving("r", entityHaving(textMatches("quartz ")));
-				final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH),
+				final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH),
 					referenceHaving("r", entityPrimaryKeyInSet(999))),
 					orderBy(segments(segment(entityHaving(target), orderBy(relevanceText())),
 						segment(orderBy(entityPrimaryKeyNatural(ASC))))));
@@ -1929,7 +1929,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Keeps an unbound segment predicate for cached verification variants")
 		void shouldKeepSeparatePredicateMemoWhenCachedVariantsAreVerified(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
-				final Query query = query(collection("Base"),
+				final Query query = query(collection("Item"),
 					filterBy(entityLocaleEquals(Locale.ENGLISH), entityPrimaryKeyBetween(1, 7)),
 					orderBy(segments(segment(entityHaving(textMatches("quartz ")), orderBy(relevanceText())),
 						segment(orderBy(entityPrimaryKeyNatural(ASC))))),
@@ -1964,7 +1964,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Preserves membership, order and scores when an equal search is subtracted")
 		void shouldPreserveResultsWhenEqualSearchIsSubtracted(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
-				assertRankingDemandParity(evita, session, query(collection("Base"),
+				assertRankingDemandParity(evita, session, query(collection("Item"),
 					filterBy(entityLocaleEquals(Locale.ENGLISH),
 						or(and(textMatches("quartz "), not(textMatches("quartz "))), entityPrimaryKeyInSet(5, 6))),
 					orderBy(relevanceText()), require(page(1, 10))));
@@ -2148,7 +2148,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final QueryPlan outsideScopePlan = rankingPlan(evita, session, outsideScope);
 				verifyRecordedStatus(outsideScopePlan, observeRanking(outsideScopePlan), NOTHING_IN_SCOPE);
 
-				final Query noMatches = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH),
+				final Query noMatches = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH),
 					or(textMatches("quartz ", inAttribute("text")), entityPrimaryKeyInSet(5, 6))),
 					orderBy(segments(segment(entityHaving(entityPrimaryKeyInSet(5, 6)), orderBy(relevanceText())),
 						segment(orderBy(entityPrimaryKeyNatural(ASC))))), require(page(1, 2)));
@@ -2210,7 +2210,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		@DisplayName("Reports no candidates for an ordering whose segment predicate selects nothing")
 		void shouldReportNoCandidatesWhenSegmentPredicateSelectsNothing(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
-				final Query query = query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH),
+				final Query query = query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH),
 					or(textMatches("quartz ", inAttribute("text")), entityPrimaryKeyInSet(5, 6))),
 					orderBy(segments(segment(entityHaving(entityPrimaryKeyInSet(999)), orderBy(relevanceText())),
 						segment(orderBy(entityPrimaryKeyNatural(ASC))))),
@@ -2412,9 +2412,9 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 		final FilterConstraint direct = referenceHaving("r", textMatches("quartz ", inAttribute("text")));
 		final FilterConstraint mapped = referenceHaving("r", entityHaving(quartz));
 		return List.of(
-			query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), quartz),
+			query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH), quartz),
 				orderBy(relevanceText()), require(page(1, 3))),
-			query(collection("Base"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(direct, mapped)),
+			query(collection("Item"), filterBy(entityLocaleEquals(Locale.ENGLISH), or(direct, mapped)),
 				orderBy(relevanceText()), require(page(1, 4))),
 			query(collection("Scopes"), filterBy(scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), quartz),
 				orderBy(inScope(ARCHIVED, relevanceText()), relevanceText()), require(page(1, 4))),
