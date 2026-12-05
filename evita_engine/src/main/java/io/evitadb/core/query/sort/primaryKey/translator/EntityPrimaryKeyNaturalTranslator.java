@@ -34,6 +34,7 @@ import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.comparator.IntComparator;
 import io.evitadb.comparator.IntComparator.IntAscendingComparator;
 import io.evitadb.comparator.IntComparator.IntDescendingComparator;
+import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.sort.EntityComparator;
 import io.evitadb.core.query.sort.EntityReferenceSensitiveComparator;
 import io.evitadb.core.query.sort.NoSorter;
@@ -426,9 +427,17 @@ public class EntityPrimaryKeyNaturalTranslator
 			this.nonSortedEntities = null;
 		}
 
+		/**
+		 * Ranks the selected owners' targets before the reference primary-key comparison.
+		 *
+		 * @param entityPrimaryKeys the selected owner primary keys
+		 * @param context the active execution that carries verification into target sorting
+		 */
 		@Override
-		public void prepareForSelection(@Nonnull Bitmap entityPrimaryKeys) {
-			this.targetRanking.prepareForSelection(entityPrimaryKeys);
+		public void prepareForSelection(
+			@Nonnull Bitmap entityPrimaryKeys, @Nonnull QueryExecutionContext context
+		) {
+			this.targetRanking.prepareForSelection(entityPrimaryKeys, context);
 		}
 
 		@Nonnull
