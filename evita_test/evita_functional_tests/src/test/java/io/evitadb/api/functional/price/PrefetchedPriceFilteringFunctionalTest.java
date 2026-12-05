@@ -31,6 +31,7 @@ import io.evitadb.api.query.filter.Or;
 import io.evitadb.api.query.filter.PriceBetween;
 import io.evitadb.api.query.head.Collection;
 import io.evitadb.api.query.require.DebugMode;
+import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
@@ -281,6 +282,80 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 				or(and(entityPrimaryKeyInSet(6), priceValidIn(VALID_AT)),
 					and(entityPrimaryKeyInSet(1), priceInPriceLists(BASIC)))
 			), route), new int[] {1, 6});
+		}
+
+		/**
+		 * Checks that the validity branch can match a price outside the request's price list.
+		 */
+		@Test
+		@DisplayName("Matches a valid price outside the other branch's price list")
+		void shouldKeepPriceListsLocalToTheirBranch() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(1, 6),
+				or(
+					and(entityPrimaryKeyInSet(6), priceValidIn(VALID_AT), priceInCurrency(CZK)),
+					and(entityPrimaryKeyInSet(1), priceInPriceLists(BASIC), priceInCurrency(CZK))
+				)
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(VALIDITY_PRODUCT), filters), VALID_AT, SealedEntity.class, null
+			);
+			assertTrue(request.isSellingPriceContextAvailable());
+			assertArrayEquals(new String[] {BASIC}, request.getRequiresPriceLists());
+			assertEquals(CZK, request.getRequiresCurrency());
+			assertEquals(VALID_AT, request.getRequiresPriceValidIn());
+
+			assertPriceRouteParity(VALIDITY_PRODUCT, filters, 1, 6);
+		}
+
+		/**
+		 * Checks that a range without a local currency can match a price in a different currency.
+		 */
+		@Test
+		@DisplayName("Matches a range in a currency outside the other branch")
+		void shouldKeepCurrencyLocalToItsBranch() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(2, 3),
+				or(
+					and(priceInPriceLists(OTHER), priceBetween(BigDecimal.TEN, BigDecimal.TEN)),
+					and(entityPrimaryKeyInSet(2), priceInCurrency(CZK))
+				)
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(PRODUCT), filters), VALID_AT, SealedEntity.class, null
+			);
+			assertTrue(request.isSellingPriceContextAvailable());
+			assertArrayEquals(new String[] {OTHER}, request.getRequiresPriceLists());
+			assertEquals(CZK, request.getRequiresCurrency());
+			assertNull(request.getRequiresPriceValidIn());
+
+			assertPriceRouteParity(PRODUCT, filters, 2, 3);
+		}
+
+		/**
+		 * Checks that a range without local validity can match an expired price.
+		 */
+		@Test
+		@DisplayName("Matches a range without applying the other branch's validity moment")
+		void shouldKeepValidityLocalToItsBranch() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(4, 5),
+				or(
+					and(
+						priceInPriceLists(BASIC), priceInCurrency(CZK), priceBetween(BigDecimal.TEN, BigDecimal.TEN)
+					),
+					and(entityPrimaryKeyInSet(5), priceValidIn(VALID_AT))
+				)
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(PRODUCT), filters), VALID_AT, SealedEntity.class, null
+			);
+			assertTrue(request.isSellingPriceContextAvailable());
+			assertArrayEquals(new String[] {BASIC}, request.getRequiresPriceLists());
+			assertEquals(CZK, request.getRequiresCurrency());
+			assertEquals(VALID_AT, request.getRequiresPriceValidIn());
+
+			assertPriceRouteParity(PRODUCT, filters, 4, 5);
 		}
 
 		/**
@@ -786,6 +861,22 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 				SealedEntity.class
 			);
 		});
+	}
+
+	/**
+	 * Runs a collection query with both planning preferences and compares the matching entities.
+	 *
+	 * @param entityType collection to query
+	 * @param filters price and primary-key constraints
+	 * @param expected primary keys in the expected order
+	 */
+	private void assertPriceRouteParity(
+		@Nonnull String entityType, @Nonnull FilterBy filters, @Nonnull int... expected
+	) {
+		final EvitaResponse<SealedEntity> indexed = execute(collection(entityType), filters, PREFER_INDEX_SCAN);
+		assertRoute(PREFER_INDEX_SCAN, indexed, expected);
+		final EvitaResponse<SealedEntity> prefetched = execute(collection(entityType), filters, PREFER_PREFETCHING);
+		assertRoute(PREFER_PREFETCHING, prefetched, indexed.getPrimaryKeys());
 	}
 
 	/**
