@@ -27,6 +27,7 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.Budget
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPostingsBudget.PreparedTerm;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
@@ -149,6 +150,12 @@ final class FulltextBudgetEvidence {
 		for (int v = from; v < to; v++) {
 			final int outputIndex = output < 0 ? -1 : output + v - from;
 			final Preparation preparation = this.staged == null ? null : this.staged[word][batch][v];
+			if (outputIndex >= 0 && this.unit == BudgetUnit.TARGET_AND_OWNER_POSTINGS &&
+				(preparation == null || preparation.term() == null)) {
+				throw new GenericEvitaInternalError(
+					"Retained fulltext budget view " + word + "/" + batch + "/" + v + " has no prepared term."
+				);
+			}
 			this.views.add(new View(word, batch, v, input[v], preparation == null ? null : preparation.term(),
 				outputIndex, preparation == null ? null : preparation.lift()));
 		}

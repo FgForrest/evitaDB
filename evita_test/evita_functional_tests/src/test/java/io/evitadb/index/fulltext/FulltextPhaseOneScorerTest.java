@@ -642,8 +642,12 @@ class FulltextPhaseOneScorerTest {
 
 	/** Creates a one-word formula carrying the structural identity of the search it was prepared for. */
 	private static FulltextFormula identified(SourceIdentity identity, ExpandedTerm... expansions) {
-		return new FulltextFormula(new ExpandedTerm[][]{expansions}, null, defaultScoringPolicy(), Map.of(),
-			identity);
+		final String reference = identity.referenceContext();
+		final FulltextFieldKey field = reference == null ?
+			FulltextFieldKey.attribute("name") : FulltextFieldKey.referenceAttribute(reference, "name");
+		return new FulltextFormula(
+			new ExpandedTerm[][]{expansions}, null, defaultScoringPolicy(), Map.of(0, new Place(null, field)), identity
+		);
 	}
 
 	@Nested

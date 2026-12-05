@@ -686,19 +686,20 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 			return adepts.get().values().stream().mapToLong(CacheRecordAdept::getTimesUsed).sum();
 		}
 
-		/** A broken diagnostic input is caught at the writer after the query result was built. */
+		/** A broken diagnostic input fails the query that requested it. */
 		@Test
+		@Tag(FULLTEXT)
 		@UseDataSet(SHARED_DATA)
-		@DisplayName("Returns the query response if the explanation cannot be produced")
-		void shouldContainDiagnosticFailure(@Nonnull Evita evita) {
+		@DisplayName("Fails the query if the requested explanation cannot be produced")
+		void shouldPropagateEntityExplanationFailure(@Nonnull Evita evita) {
 			evita.queryCatalog(CATALOG, session -> {
 				final Query query = search(TARGET, null, page(1, 3));
 				final QueryPlanningContext context = context(
 					evita, CATALOG, session, query, TextMatchesOccurrenceDemand.of(EXPLAINED_ENTITIES)
 				);
-				final EvitaResponse<?> response = QueryPlanner.planQuery(context).execute();
-				assertArrayEquals(new int[]{1, 2, 3}, response.getPrimaryKeys());
-				assertNull(telemetry(response).getExplainedEntities());
+				final QueryPlan plan = QueryPlanner.planQuery(context);
+				assertEquals("Explained entities require at least one primary key.",
+					assertThrows(GenericEvitaInternalError.class, plan::execute).getMessage());
 			});
 		}
 	}

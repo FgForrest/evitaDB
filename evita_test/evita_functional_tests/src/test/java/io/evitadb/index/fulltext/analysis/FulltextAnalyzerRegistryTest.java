@@ -24,7 +24,6 @@
 
 package io.evitadb.index.fulltext.analysis;
 
-import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.builder.InternalCatalogSchemaBuilder;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -306,10 +305,8 @@ class FulltextAnalyzerRegistryTest {
 					final CompiledFulltextAnalyzer cached =
 						registry.getCompiledAnalyzer(TEXT_PHASE_SCHEMA, name, Locale.ENGLISH);
 					try (
-						final FulltextQueryVariants holder =
-							registry.compileQueryVariants(TEXT_PHASE_SCHEMA, name, Locale.ENGLISH);
-						final FulltextQueryVariants other =
-							registry.compileQueryVariants(TEXT_PHASE_SCHEMA, name, Locale.ENGLISH)
+						final FulltextQueryVariants holder = registry.compileQueryVariants(cached);
+						final FulltextQueryVariants other = registry.compileQueryVariants(cached)
 					) {
 						final FulltextAnalyzer word = chain(holder, "word");
 						final FulltextAnalyzer textSplit = chain(holder, "textSplitWord");
@@ -334,27 +331,10 @@ class FulltextAnalyzerRegistryTest {
 		@DisplayName("Refuses diagnostic compilation after registry close")
 		void shouldRefuseQueryVariantsWhenRegistryIsClosed() {
 			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
+				final CompiledFulltextAnalyzer compiled =
+					registry.getCompiledAnalyzer(TEXT_PHASE_SCHEMA, "plain", Locale.ENGLISH);
 				registry.close();
-				assertThrows(EvitaInvalidUsageException.class,
-					() -> registry.compileQueryVariants(TEXT_PHASE_SCHEMA, "plain", Locale.ENGLISH));
-			}
-		}
-
-		/** An analyzer the schema does not declare is a usage error that leaves the registry working. */
-		@Test
-		@DisplayName("Refuses diagnostic compilation of an undeclared analyzer and stays usable")
-		void shouldRejectQueryVariantsWhenAnalyzerIsUnknown() {
-			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
-				assertThrows(EvitaInvalidUsageException.class,
-					() -> registry.compileQueryVariants(TEXT_PHASE_SCHEMA, "missing", Locale.ENGLISH));
-
-				try (final FulltextQueryVariants variants =
-					registry.compileQueryVariants(TEXT_PHASE_SCHEMA, "plain", Locale.ENGLISH)) {
-					assertEquals(
-						List.of(new FulltextQueryVariant("coats", FulltextVariantOrigin.WORD, null, List.of())),
-						variants.ofWord(new String[]{"Coats"}, false)
-					);
-				}
+				assertThrows(EvitaInvalidUsageException.class, () -> registry.compileQueryVariants(compiled));
 			}
 		}
 
@@ -364,8 +344,9 @@ class FulltextAnalyzerRegistryTest {
 		void shouldRefuseLabellingWhenVariantsHolderIsClosed() {
 			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
 				for (final String name : List.of("plain", "joined")) {
-					final FulltextQueryVariants holder =
-						registry.compileQueryVariants(TEXT_PHASE_SCHEMA, name, Locale.ENGLISH);
+					final FulltextQueryVariants holder = registry.compileQueryVariants(
+						registry.getCompiledAnalyzer(TEXT_PHASE_SCHEMA, name, Locale.ENGLISH)
+					);
 
 					holder.close();
 					holder.close();
@@ -386,8 +367,10 @@ class FulltextAnalyzerRegistryTest {
 			final List<Analyzer> observed = new CopyOnWriteArrayList<>();
 			try (final FulltextAnalyzerRegistry registry =
 				recordingRegistry(observed, "compileVariantOriginWordChain")) {
-				assertThrows(IllegalStateException.class,
-					() -> registry.compileQueryVariants(TEXT_PHASE_SCHEMA, "joined", Locale.ENGLISH));
+				final CompiledFulltextAnalyzer joined =
+					registry.getCompiledAnalyzer(TEXT_PHASE_SCHEMA, "joined", Locale.ENGLISH);
+				observed.clear();
+				assertThrows(IllegalStateException.class, () -> registry.compileQueryVariants(joined));
 
 				assertEquals(1, observed.size(), "Only the raw-input chain was compiled");
 				verify(observed.get(0), times(1)).close();
@@ -446,9 +429,12 @@ class FulltextAnalyzerRegistryTest {
 		final FulltextChainCompiler compiler = mock(FulltextChainCompiler.class, withSettings()
 			.spiedInstance(new FulltextChainCompiler(steps))
 			.defaultAnswer(invocation -> {
-				if (invocation.getMethod().getName().equals(failingTextSplitMethod) &&
-					Boolean.TRUE.equals(invocation.getArgument(1))) {
-					throw new IllegalStateException("The text-split chain fails to compile.");
+				if (invocation.getMethod().getName().equals(failingTextSplitMethod)) {
+					final boolean textSplit = invocation.getArguments().length == 1
+						? !observed.isEmpty() : Boolean.TRUE.equals(invocation.getArgument(1));
+					if (textSplit) {
+						throw new IllegalStateException("The text-split chain fails to compile.");
+					}
 				}
 				final Object result = invocation.callRealMethod();
 				// a public overload calling another one returns the chain the inner call already observed

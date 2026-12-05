@@ -160,6 +160,9 @@ public class RelevanceTextSorter implements Sorter {
 		final Result selected = rankable.isEmpty() ?
 			EMPTY_SELECTION : rank(rankable.getArray(), recomputedEndIndex);
 		final int[] ranked = selected.primaryKeys();
+		Assert.isPremiseValid(selected.matchedDocuments() >= ranked.length,
+			() -> "Relevance scorer returned " + ranked.length + " selected keys for only " +
+				selected.matchedDocuments() + " matched candidates.");
 
 		// the ranking stops at the end of the page, so everything before the page start is skipped and the rest written
 		final int skippedRecords = Math.min(recomputedStartIndex, ranked.length);
@@ -172,7 +175,7 @@ public class RelevanceTextSorter implements Sorter {
 		System.arraycopy(ranked, skippedRecords, result, sortingContext.peak(), writtenRecords);
 
 		final Bitmap remainder;
-		if (selected.matchedDocuments() != ranked.length) {
+		if (selected.matchedDocuments() > ranked.length) {
 			// more entities matched than the page reaches - the page is full and nothing follows it
 			remainder = EmptyBitmap.INSTANCE;
 		} else if (ranked.length == 0) {

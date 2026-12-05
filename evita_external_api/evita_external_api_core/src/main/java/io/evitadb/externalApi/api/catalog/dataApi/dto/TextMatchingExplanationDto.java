@@ -81,8 +81,8 @@ public record TextMatchingExplanationDto(@Nonnull List<TextSearchDto> searches) 
 	 *                negation. Text under odd negation inside a reference filter gives owners no positive row score
 	 * @param outcome state reached while preparing this occurrence
 	 * @param emptyReason reason for `MATCHES_NOTHING`, including exits before preparation. Null for every other outcome
-	 * @param preparation details of the search preparation. Null when no detail was recorded, including exits before
-	 *                    preparation and outcomes `NOT_TRANSLATED`, `NO_DATA` and `DETAIL_UNAVAILABLE`
+	 * @param preparation details recorded while preparing the search. Null for pre-memo exits, reuse without evidence
+	 *                    and outcomes `NOT_TRANSLATED`, `NO_DATA` and `DETAIL_UNAVAILABLE`
 	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	public record TextSearchDto(

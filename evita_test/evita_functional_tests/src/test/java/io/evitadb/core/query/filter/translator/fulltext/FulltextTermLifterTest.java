@@ -114,6 +114,17 @@ class FulltextTermLifterTest {
 		assertSame(prepared, lifter.prepare(source, -1, Long.MAX_VALUE, null));
 	}
 
+	@Test
+	@DisplayName("Rejects an owner posting without a positive target impact")
+	void shouldRejectOwnerPostingWithoutImpact() {
+		final FulltextTermLifter lifter = new FulltextTermLifter((target, evidence) -> new BaseBitmap(7));
+		final ExpandedTerm source = term("winter", new BaseBitmap(1), ImpactView.of(new byte[]{0}));
+		final PreparedTerm prepared = lifter.prepare(source, -1, Long.MAX_VALUE, null);
+
+		assertEquals("Lifted fulltext term winter, place -1 has no valid impact for owner 7.",
+			assertThrows(GenericEvitaInternalError.class, () -> prepared.term().impacts().toArray()).getMessage());
+	}
+
 	/** A distinct expansion never repeats the target partition lookup, including an empty answer. */
 	@Test
 	@DisplayName("Looks up each distinct target only once across terms")

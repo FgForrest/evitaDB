@@ -231,7 +231,8 @@ public final class TextMatchesOccurrences {
 	 *
 	 * @param scope owner scope
 	 * @param formulas formulas prepared for distinct processing inputs
-	 * @param preparations evidence aligned with the formulas, empty when the demand did not require evidence
+	 * @param preparations evidence aligned with the formulas, empty when the demand did not require evidence.
+	 *                     Uses an explicit unavailable value for a formula memoized without evidence.
 	 */
 	public record ScopeBinding(
 		@Nonnull Scope scope, @Nonnull List<Formula> formulas, @Nonnull List<FulltextPreparationEvidence> preparations

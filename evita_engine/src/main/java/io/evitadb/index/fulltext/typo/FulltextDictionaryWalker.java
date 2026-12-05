@@ -226,7 +226,29 @@ public final class FulltextDictionaryWalker {
 	public void walkSurface(
 		@Nonnull FulltextIndex index, long wordPhase, @Nonnull SurfaceMatchVisitor visitor
 	) {
-		final SurfaceFormCursor cursor = index.surfaceFormCursor(wordPhase, this.frozenPrefix);
+		walkSurface(index.surfaceFormCursor(wordPhase, this.frozenPrefix), visitor);
+	}
+
+	/**
+	 * Walks a surface phase selected from current fields, requiring the phase's registered prefix - where the walk
+	 * above visits nothing for an unknown phase, a missing prefix here is a broken premise.
+	 * @param index dictionary owning the phase-bounded cursor
+	 * @param wordPhase persistent index word-phase fingerprint
+	 * @param visitor receives accepted surface pairs and their folded distance
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the word phase has no registered surface prefix
+	 */
+	public void walkRequiredSurface(
+		@Nonnull FulltextIndex index, long wordPhase, @Nonnull SurfaceMatchVisitor visitor
+	) {
+		walkSurface(index.requiredSurfaceFormCursor(wordPhase, this.frozenPrefix, false), visitor);
+	}
+
+	/**
+	 * Drives the automaton over an already bounded surface cursor, seeking past rejected scalar ranges.
+	 * @param cursor phase-bounded surface cursor to walk
+	 * @param visitor receives accepted surface pairs and their folded distance
+	 */
+	private void walkSurface(@Nonnull SurfaceFormCursor cursor, @Nonnull SurfaceMatchVisitor visitor) {
 		while (cursor.next()) {
 			final CharSequence folded = cursor.foldedCharacters();
 			if (accepts(folded, 0)) {

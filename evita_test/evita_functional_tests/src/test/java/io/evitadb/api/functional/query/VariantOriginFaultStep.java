@@ -37,20 +37,23 @@ import java.io.Serializable;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
  * A real query-side words step that passes every word through, except in the chains created while a fault is armed.
  * The production chains of a field are compiled and cached before a test arms a fault, while the text-matching record
- * compiles its diagnostic word chain anew for every recorded preparation, so an armed fault reaches only the
- * diagnostic analysis. Only the variant-origin fixture places the step, and its tests run one at a time.
+ * skips the analyzed replay because this factory is an extension. An armed fault detects an attempt to compile
+ * or run a fresh operation. Only the variant-origin fixture places the step.
  */
 public final class VariantOriginFaultStep implements FulltextWordsAnalysisStepFactory {
 	/** Name the fixture analyzer uses to place the step. */
 	static final String NAME = "test-variant-origin-fault";
 	/** Fault given to the operations created from now on. */
 	private static final AtomicReference<Fault> ARMED = new AtomicReference<>(Fault.NONE);
+	/** Operations created while the last armed fault was in force, so a test can tell an unreached fault apart. */
+	private static final AtomicInteger ARMED_CREATIONS = new AtomicInteger();
 
 	/** Creates the provider discovered by ServiceLoader in the functional-test classpath. */
 	public VariantOriginFaultStep() {
@@ -64,12 +67,21 @@ public final class VariantOriginFaultStep implements FulltextWordsAnalysisStepFa
 	 * @return the result of the action
 	 */
 	static <T> T withFault(@Nonnull Fault fault, @Nonnull Supplier<T> action) {
+		ARMED_CREATIONS.set(0);
 		ARMED.set(fault);
 		try {
 			return action.get();
 		} finally {
 			ARMED.set(Fault.NONE);
 		}
+	}
+
+	/**
+	 * Reports how many operations were created while the fault of the last {@link #withFault} call was armed.
+	 * @return the creations counted since that call started
+	 */
+	static int armedCreations() {
+		return ARMED_CREATIONS.get();
 	}
 
 	@Nonnull
@@ -111,9 +123,28 @@ public final class VariantOriginFaultStep implements FulltextWordsAnalysisStepFa
 	public FulltextWordsAnalysisOperation create(
 		@Nonnull Map<String, Serializable> parameters, @Nonnull FulltextAnalysisContext context
 	) {
-		return switch (ARMED.get()) {
+		final Fault fault = ARMED.get();
+		if (fault != Fault.NONE) {
+			ARMED_CREATIONS.incrementAndGet();
+		}
+		return switch (fault) {
 			case NONE -> (words, side) -> words;
 			case FAIL_TO_COMPILE -> throw new IllegalStateException("The armed fault refuses to build the chain.");
+			case FAIL_DURING_REPLAY -> (words, side) -> new TokenFilter(words) {
+				@Override
+				public boolean incrementToken() {
+					throw new IllegalStateException("The armed fault refuses to emit a token.");
+				}
+			};
+			case DROP_TERMS -> (words, side) -> new TokenFilter(words) {
+				@Override
+				public boolean incrementToken() throws IOException {
+					while (this.input.incrementToken()) {
+						// Consume the input without forwarding any tokens.
+					}
+					return false;
+				}
+			};
 			case ALTER_TERMS -> (words, side) -> new TokenFilter(words) {
 				private final CharTermAttribute term = addAttribute(CharTermAttribute.class);
 
@@ -136,6 +167,10 @@ public final class VariantOriginFaultStep implements FulltextWordsAnalysisStepFa
 		/** Refuse to create the operation, so the chain fails to compile. */
 		FAIL_TO_COMPILE,
 		/** Append a character to every word, so the chain's terms differ from those of the production chain. */
-		ALTER_TERMS
+		ALTER_TERMS,
+		/** Emit no terms, so a chain run with this operation would lose every word. */
+		DROP_TERMS,
+		/** Fail on the first token, so a chain run with this operation fails after it was built. */
+		FAIL_DURING_REPLAY
 	}
 }

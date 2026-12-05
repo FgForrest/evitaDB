@@ -138,7 +138,7 @@ public interface TextMatchingExplanationDescriptor {
 		PropertyDescriptor PREPARATION = PropertyDescriptor.builder()
 			.name("preparation")
 			.description("""
-				Search preparation details. Absent when no detail was recorded, including exits before preparation
+				Search preparation details. Absent for pre-memo exits, reused formulas without evidence
 				and outcomes `NOT_TRANSLATED`, `NO_DATA` and `DETAIL_UNAVAILABLE`.
 				""")
 			.type(nullableRef(SearchPreparationDescriptor.THIS))

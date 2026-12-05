@@ -154,6 +154,46 @@ class FulltextIndexStoragePartSerializerTest {
 		this.headerKryo = KryoFactory.createKryo(CatalogHeaderKryoConfigurer.INSTANCE);
 	}
 
+	@Test
+	@DisplayName("Rejects duplicate word phase fingerprints in a persisted root")
+	void shouldRejectDuplicateWordPhaseFingerprint() {
+		try (final Output bytes = new Output(128)) {
+			bytes.writeInt(7);
+			bytes.writeVarLong(0, true);
+			this.indexKryo.writeObject(bytes, ENGLISH);
+			bytes.writeVarInt(0, true);
+			PagedStreamMetadataSerializer.writeBody(bytes, 0, new int[]{0});
+			bytes.writeVarInt(2, true);
+			bytes.writeLong(37L);
+			bytes.writeVarInt(0, true);
+			bytes.writeLong(37L);
+			bytes.writeVarInt(1, true);
+			PagedStreamMetadataSerializer.writeBody(bytes, 0, new int[]{0});
+
+			assertEquals("Fulltext index 7, locale en contains duplicate word-phase fingerprint 37.",
+				assertThrows(GenericEvitaInternalError.class, () ->
+					new FulltextIndexStoragePartSerializer(this.keyCompressor).read(
+						this.indexKryo, new Input(bytes.toBytes()), FulltextIndexStoragePart.class)).getMessage());
+		}
+	}
+
+	@Test
+	@DisplayName("Rejects a sparse length key whose delta overflows its low 16 bits")
+	void shouldRejectSparseLengthKeyOverflow() {
+		try (final Output bytes = new Output(32)) {
+			bytes.writeVarInt(7, true);
+			bytes.writeVarInt(9, true);
+			bytes.writeVarInt(1, true);
+			bytes.writeVarInt(65536, true);
+			bytes.writeByte(1);
+
+			assertEquals("Fulltext length stream 7, block 9 has a low key outside 0..65535 at slot 0.",
+				assertThrows(GenericEvitaInternalError.class, () ->
+					new FulltextFieldLengthBlockPartSerializer().read(
+						this.indexKryo, new Input(bytes.toBytes()), FulltextFieldLengthBlockPart.class)).getMessage());
+		}
+	}
+
 	/** Real registered Kryo coverage for compressed reference buckets and relational loader validation. */
 	@Nested
 	@DisplayName("Reference value pages")

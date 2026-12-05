@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.builder.InternalCatalogSchemaBuilder;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextTermReach.Kind;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextIndex;
@@ -56,6 +57,8 @@ import java.util.*;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.core.query.filter.translator.fulltext.FulltextSurfaceTestSupport.*;
 import static io.evitadb.core.query.filter.translator.fulltext.FulltextExpansionTestSupport.*;
+import static io.evitadb.index.fulltext.FulltextIndexTestSupport.exactAnalyzer;
+import static io.evitadb.index.fulltext.FulltextIndexTestSupport.forgetWordPhase;
 import static io.evitadb.test.TestTags.*;
 import static io.evitadb.test.fulltext.FulltextAnalysisTestSupport.collectTerms;
 import static org.junit.jupiter.api.Assertions.*;
@@ -68,6 +71,26 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class FulltextSurfaceExpansionTest {
 	/** Effective production cap shared by both dictionaries. */
 	private static final int CAP = effectiveTermsPerLeg();
+
+	/** A current field always has its phase registered, so expanding over a lost phase is a broken premise. */
+	@Test
+	@DisplayName("Rejects a current field that lost its surface dictionary prefix")
+	void shouldRejectMissingSurfacePrefix() {
+		final FulltextIndex index = new FulltextIndex();
+		index.addValue(FulltextFieldKey.attribute("title"), 1, exactAnalyzer(), 25, null, "amber");
+		final long phase = index.getWordPhaseId(0);
+		forgetWordPhase(index, phase);
+		final FulltextTermExpansion expansion = new FulltextTermExpansion(
+			new FulltextTypoParameters(new FulltextOptions())
+		);
+
+		assertEquals("Current fulltext word phase " + phase + " has no surface dictionary prefix.",
+			assertThrows(GenericEvitaInternalError.class, () -> expansion.expand(
+				index, new int[]{0}, new float[]{1f}, new String[]{"amber"}, new String[]{"amber"},
+				new String[0], false, null
+			)).getMessage());
+	}
+
 	/** Lane recall and matching class through real index analysis. */
 	@Nested
 	@DisplayName("English stemming recall")

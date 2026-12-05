@@ -68,6 +68,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.IntSupplier;
 import java.util.function.LongConsumer;
+import java.util.function.ObjLongConsumer;
 import java.util.function.Predicate;
 import java.util.function.ToLongFunction;
 
@@ -197,6 +198,10 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 * what a value lifecycle sink has to tell apart, since only the second one is a programming error.
 	 */
 	public static final int NO_DELETED_BUCKET = -1;
+	/** A checked removal found no matching record. */
+	private static final int NO_MATCHING_RECORD = -2;
+	/** A checked insertion found the record already present. */
+	private static final int RECORD_ALREADY_PRESENT = -2;
 	/**
 	 * Sentinel that identifies an unavailable leaf version. `0` is safe as the "no answer"
 	 * value because a leaf's version id comes from {@link TransactionalObjectVersion#SEQUENCE}, which never hands one
@@ -1688,7 +1693,19 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 			!this.impactCarrying,
 			"An impact-carrying tree takes every record through addRecord(value, pk, impact)!"
 		);
-		return addRecordReportingValueBirth(value, pk, ImpactRecords.NO_IMPACT);
+		return addRecordReportingValueBirth(value, pk, ImpactRecords.NO_IMPACT, false);
+	}
+
+	/**
+	 * Inserts a record and reports whether it was absent in the bucket resolved by the insertion.
+	 *
+	 * @param value value identifying the bucket
+	 * @param pk record id to add
+	 * @return true when the record was added
+	 */
+	public boolean addRecordIfAbsent(@Nonnull K value, int pk) {
+		Assert.isPremiseValid(!this.impactCarrying, "A checked insertion without an impact requires a plain tree!");
+		return addRecordReportingValueBirth(value, pk, ImpactRecords.NO_IMPACT, true) != RECORD_ALREADY_PRESENT;
 	}
 
 	/**
@@ -1703,7 +1720,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 */
 	public void addRecord(@Nonnull K value, int pk, byte impact) {
 		Assert.isPremiseValid(this.impactCarrying, "Impacts are accepted only on an impact-carrying tree!");
-		addRecordReportingValueBirth(value, pk, Byte.toUnsignedInt(impact));
+		addRecordReportingValueBirth(value, pk, Byte.toUnsignedInt(impact), false);
 	}
 
 	/**
@@ -1713,10 +1730,11 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 * @param value  the value identifying the bucket
 	 * @param pk     the record id to add
 	 * @param impact the record's impact, or {@link ImpactRecords#NO_IMPACT}
-	 * @return the id minted for the newly created bucket, `0` when a bucket was created on a tree that carries no
-	 *         value ids, or {@link #NO_CREATED_BUCKET} when the record joined an existing bucket
+	 * @param checkAbsent whether to report an already present record
+	 * @return the id minted for the newly created bucket, `0` on a tree with no ids, {@link #NO_CREATED_BUCKET}
+	 *         when the record joined an existing bucket, or {@link #RECORD_ALREADY_PRESENT} for a checked duplicate
 	 */
-	private int addRecordReportingValueBirth(@Nonnull K value, int pk, int impact) {
+	private int addRecordReportingValueBirth(@Nonnull K value, int pk, int impact, boolean checkAbsent) {
 		Assert.isPremiseValid(!this.longPayload, "Int record-set API is not available on a long-payload tree!");
 		// the cursor path exists ONLY to cascade a split upward, yet it used to be allocated on every insert. The
 		// descent below reaches the same leaf and resolves the boundary asserts' operands without capturing anything,
@@ -1726,7 +1744,10 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		// captured BEFORE mutating: the split machinery replaces this leaf in its parent, so the path has to reflect
 		// the pre-mutation tree
 		final Cursor<K> cursor = leaf.isNearlyFull() ? createCursor(value) : null;
-		final int insertedAt = leaf.addRecord(value, pk, impact);
+		final int insertedAt = leaf.addRecord(value, pk, impact, checkAbsent);
+		if (insertedAt == RECORD_ALREADY_PRESENT) {
+			return RECORD_ALREADY_PRESENT;
+		}
 		int bornValueId = NO_CREATED_BUCKET;
 		if (insertedAt != NO_NEW_BUCKET) {
 			bornValueId = stampValueId(leaf, insertedAt);
@@ -1839,14 +1860,38 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 */
 	@Override
 	public int removeRecordReportingValueDeath(@Nonnull K value, @Nonnull int... pks) {
+		return removeRecords(value, false, pks);
+	}
+
+	/**
+	 * Removes one record and reports whether it was present. The leaf checks membership on the removal's descent.
+	 *
+	 * @param value value identifying the bucket
+	 * @param pk record id to remove
+	 * @return true when the record was removed
+	 */
+	public boolean removeRecordIfPresent(@Nonnull K value, int pk) {
+		return removeRecords(value, true, pk) != NO_MATCHING_RECORD;
+	}
+
+	/**
+	 * The shared body of the unchecked and checked removals.
+	 *
+	 * @param value         the value identifying the bucket
+	 * @param checkPresence whether a missing value or a missing first record is reported instead of ignored
+	 * @param pks           the record ids to remove; must be non-empty
+	 * @return the dead value's stable id, `0` on a tree with no ids, {@link #NO_DELETED_BUCKET} when no bucket died,
+	 *         or {@link #NO_MATCHING_RECORD} when a checked removal found nothing to remove
+	 */
+	private int removeRecords(@Nonnull K value, boolean checkPresence, @Nonnull int... pks) {
 		Assert.isPremiseValid(!this.longPayload, "Int record-set API is not available on a long-payload tree!");
 		Assert.isTrue(pks.length > 0, "Record ids must be not null and non-empty!");
 		final Cursor<K> cursor = createCursor(value);
 		final BPlusLeafTreeNode<K> leaf = cursor.leafNode();
 
 		final boolean headRemoved = leaf.size() > 1 && value.equals(leaf.keyAt(0));
-		final int dyingValueId = leaf.removeRecords(value, pks);
-		if (dyingValueId != NO_DELETED_BUCKET) {
+		final int dyingValueId = leaf.removeRecords(value, checkPresence, pks);
+		if (dyingValueId >= 0) {
 			decrementBucketCount();
 			// register the dirtied leaf as a dirty-scope token for this transaction: a removal
 			// narrows the leaf's key range, but a later reverted layer could restore the wider pre-transaction range
@@ -1971,6 +2016,20 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	}
 
 	/**
+	 * Reads a long payload without constructing an optional for each lookup.
+	 *
+	 * @param value value identifying the bucket
+	 * @param defaultValue payload returned when the bucket is absent
+	 * @return the stored payload or the supplied default
+	 */
+	public long getLongRecordEqualTo(@Nonnull K value, long defaultValue) {
+		Assert.isPremiseValid(this.longPayload, "Long-payload API is only available on a long-payload tree!");
+		final BPlusLeafTreeNode<K> leaf = findLeafNode(value);
+		final int index = leaf.getValueIndex(value);
+		return index < 0 ? defaultValue : leaf.longRecordAt(index);
+	}
+
+	/**
 	 * Removes the value→`long` bucket identified by the given value (deleting the whole bucket), rebalancing the tree as
 	 * needed. Only available on a tree built via {@link #withLongPayload}.
 	 *
@@ -1979,12 +2038,23 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 */
 	@Override
 	public boolean removeLongRecord(@Nonnull K value) {
+		return removeLongRecord(value, null);
+	}
+
+	/**
+	 * Removes a scalar bucket, optionally verifying the payload at the resolved slot before deletion.
+	 *
+	 * @param value the value identifying the bucket
+	 * @param validatePayload receives the key and previous payload if the bucket exists
+	 * @return true if a bucket was removed
+	 */
+	public boolean removeLongRecord(@Nonnull K value, @Nullable ObjLongConsumer<K> validatePayload) {
 		Assert.isPremiseValid(this.longPayload, "Long-payload API is only available on a long-payload tree!");
 		final Cursor<K> cursor = createCursor(value);
 		final BPlusLeafTreeNode<K> leaf = cursor.leafNode();
 
 		final boolean headRemoved = leaf.size() > 1 && value.equals(leaf.keyAt(0));
-		if (leaf.removeLongRecord(value)) {
+		if (leaf.removeLongRecord(value, validatePayload)) {
 			decrementBucketCount();
 			// register the dirtied leaf as a dirty-scope token for this transaction: a removal
 			// narrows the leaf's key range, but a later reverted layer could restore the wider pre-transaction range
@@ -7145,6 +7215,21 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		 * existing bucket
 		 */
 		public int addRecord(@Nonnull M value, int pk, int impact) {
+			return addRecord(value, pk, impact, false);
+		}
+
+		/**
+		 * Adds a record like {@link #addRecord(Comparable, int, int)} and, when asked, reports a record the bucket
+		 * already held instead of treating the add as done.
+		 *
+		 * @param value       the value identifying the bucket
+		 * @param pk          the record id to add
+		 * @param impact      the record's impact widened to `0..255`, or {@link ImpactRecords#NO_IMPACT}
+		 * @param checkAbsent whether a record the bucket already holds is reported
+		 * @return the slot index of a new bucket, {@link #NO_NEW_BUCKET} when the record joined an existing bucket, or
+		 * {@link #RECORD_ALREADY_PRESENT} when `checkAbsent` is set and the bucket already held the record
+		 */
+		private int addRecord(@Nonnull M value, int pk, int impact, boolean checkAbsent) {
 			final BPlusLeafTreeNode<M> layer = perOperationWriteLayer(this, this.transactionalLayer);
 			// adding a record mutates this leaf's page: flag it for re-emission (the layer is created above regardless,
 			// so a rare no-op add over-reports at worst — never under-reports)
@@ -7161,8 +7246,8 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 				final InsertionPosition insertionPosition =
 					this.keys.findKeyPosition(value, 0, this.peek + 1, this.comparator);
 				if (insertionPosition.alreadyPresent()) {
-					addToExistingBucket(insertionPosition.position(), value, pk, impact);
-					return NO_NEW_BUCKET;
+					final boolean added = addToExistingBucket(insertionPosition.position(), value, pk, impact);
+					return checkAbsent && !added ? RECORD_ALREADY_PRESENT : NO_NEW_BUCKET;
 				}
 				journalBucketInsertionIfOpen(value);
 				insertNewSingleBucket(insertionPosition.position(), value, pk, impactSlotOf(impact));
@@ -7185,8 +7270,8 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 				final boolean alreadyPresent = insertionPosition.alreadyPresent();
 				decoupleTransactionalArrays(!alreadyPresent);
 				if (alreadyPresent) {
-					layer.addToExistingBucket(position, value, pk, impact);
-					return NO_NEW_BUCKET;
+					final boolean added = layer.addToExistingBucket(position, value, pk, impact);
+					return checkAbsent && !added ? RECORD_ALREADY_PRESENT : NO_NEW_BUCKET;
 				}
 				layer.insertNewSingleBucket(position, value, pk, impactSlotOf(impact));
 				return position;
@@ -7256,16 +7341,20 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 
 		/**
 		 * Removes the whole `long` payload bucket identified by `value`. Mirrors
-		 * {@link #removeRecords(Comparable, int...)}'s transactional / non-transactional branching but always deletes the
+		 * {@link #removeRecords(Comparable, boolean, int...)}'s transactional branching but always deletes the
 		 * entire (single) bucket. See {@link TransactionalBucketBPlusTree#removeLongRecord(Comparable)}.
 		 *
 		 * @param value the value identifying the bucket to remove
+		 * @param validatePayload receives the current payload before it is deleted, when supplied
 		 * @return true if a bucket was deleted, false when the value was absent
 		 */
-		public boolean removeLongRecord(@Nonnull M value) {
+		private boolean removeLongRecord(@Nonnull M value, @Nullable ObjLongConsumer<M> validatePayload) {
 			final InsertionPosition insertionPosition = findPositionInCurrentState(value);
 			if (!insertionPosition.alreadyPresent()) {
 				return false;
+			}
+			if (validatePayload != null) {
+				validatePayload.accept(value, longRecordAt(insertionPosition.position()));
 			}
 			final BPlusLeafTreeNode<M> layer = writeLayer(this, this.transactionalLayer);
 			// removing a record mutates this leaf's page: flag it for re-emission
@@ -7336,14 +7425,19 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		 * {@link TransactionalBucketBPlusTree#removeRecord(Comparable, int...)}.
 		 *
 		 * @param value the value identifying the bucket
-		 * @param pks   the record ids to remove; must be non-empty
+		 * @param checkPresence whether to report a missing single record
+		 * @param pks the record ids to remove; must be non-empty
 		 * @return the deleted bucket's value id (`0` when this leaf carries no id column), or
-		 * {@link #NO_DELETED_BUCKET} when no bucket was deleted
+		 * {@link #NO_DELETED_BUCKET} when the bucket survived, or {@link #NO_MATCHING_RECORD} when a checked
+		 * removal found no matching record
 		 */
-		public int removeRecords(@Nonnull M value, @Nonnull int... pks) {
+		private int removeRecords(@Nonnull M value, boolean checkPresence, @Nonnull int... pks) {
 			final InsertionPosition insertionPosition = findPositionInCurrentState(value);
 			if (!insertionPosition.alreadyPresent()) {
-				return NO_DELETED_BUCKET;
+				return checkPresence ? NO_MATCHING_RECORD : NO_DELETED_BUCKET;
+			}
+			if (checkPresence && !containsRecord(insertionPosition.position(), pks[0])) {
+				return NO_MATCHING_RECORD;
 			}
 			final BPlusLeafTreeNode<M> layer = perOperationWriteLayer(this, this.transactionalLayer);
 			// removing records mutates this leaf's page: flag it for re-emission
@@ -7355,6 +7449,22 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 				layer.dirty = true;
 				return layer.removeFromBucket(insertionPosition.position(), value, pks);
 			}
+		}
+
+		/**
+		 * Checks a record at a resolved bucket of the leaf's current state - the transaction's layer when one is open -
+		 * without constructing a posting view.
+		 *
+		 * @param position the slot of the bucket, resolved in the same current state
+		 * @param pk       the record id looked for
+		 * @return whether the bucket holds the record
+		 */
+		private boolean containsRecord(int position, int pk) {
+			final BPlusLeafTreeNode<M> layer = this.transactionalLayer
+				? Transaction.getTransactionalMemoryLayerIfExists(this) : null;
+			final BPlusLeafTreeNode<M> current = layer == null ? this : layer;
+			final Object overflow = current.overflow == null ? null : current.overflow.recordsAt(position);
+			return overflow == null ? current.records.intAt(position) == pk : OverflowRecords.contains(overflow, pk);
 		}
 
 		/**
@@ -7393,8 +7503,9 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		 * @param value  the bucket's key, by which the journalled inverse re-finds this slot at replay time
 		 * @param pk     the record id to add
 		 * @param impact the record's impact, or {@link ImpactRecords#NO_IMPACT} on a tree that carries none
+		 * @return true when the key gained a record ID
 		 */
-		private void addToExistingBucket(int index, @Nonnull M value, int pk, int impact) {
+		private boolean addToExistingBucket(int index, @Nonnull M value, int pk, int impact) {
 			final Object bucketRecords = this.overflow == null ? null : this.overflow.recordsAt(index);
 			final Object bucketImpacts = this.impacts == null ? null : this.impacts.recordsAt(index);
 			if (bucketRecords != null) {
@@ -7403,10 +7514,8 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 				// a diff layer on (inside a transaction) - see ImpactRecords
 				final Object updatedImpacts = this.impacts == null
 					? null : ImpactRecords.add(bucketImpacts, bucketRecords, pk, impact);
-				// multi bucket - the tier decides whether this is an in-place bitmap add or a replacement array, and
-				// the result is stored back unconditionally because the two arms answer differently
-				final Object updated = OverflowRecords.add(bucketRecords, pk);
-				if (updated != bucketRecords) {
+				final Object updated = OverflowRecords.addIfAbsent(bucketRecords, pk);
+				if (updated != null && updated != bucketRecords) {
 					// the tier answered with a DIFFERENT record set, so nothing has journalled this write: only the
 					// bitmap arm journals itself, and it is precisely the arm that answers with the same instance
 					journalBucketRecordsIfOpen(value, bucketRecords);
@@ -7419,7 +7528,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 					journalBucketImpactsIfOpen(value, bucketImpacts);
 					this.impacts.setAt(index, updatedImpacts);
 				}
-				return;
+				return updated != null;
 			}
 			// single bucket
 			final int held = this.records.intAt(index);
@@ -7432,7 +7541,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 						this.impacts.setAt(index, replaced);
 					}
 				}
-				return;
+				return false;
 			}
 			// second distinct record - promote out of the primitive tier into a sorted two-element array. The record
 			// set is built BEFORE anything is journalled or written, so the only allocation left after the inverse is
@@ -7445,6 +7554,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 			if (this.impacts != null) {
 				this.impacts.setAt(index, promotedImpacts);
 			}
+			return true;
 		}
 
 		/**
@@ -7513,7 +7623,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		 *
 		 * @param index the bucket index
 		 * @param value the bucket's key, by which the journalled inverse re-finds this slot at replay time
-		 * @param pks   the record ids to remove; must be non-empty
+		 * @param pks the record ids to remove; must be non-empty
 		 * @return the deleted bucket's value id (`0` when this leaf carries no id column), or
 		 * {@link #NO_DELETED_BUCKET} when the bucket survived
 		 */

@@ -23,11 +23,20 @@
 
 package io.evitadb.core.query.sort.fulltext;
 
+import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
+import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.sort.NoSorter;
+import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedRecordsProvider;
+import io.evitadb.core.query.sort.Sorter;
+import io.evitadb.core.query.sort.Sorter.SortingContext;
+import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter;
+import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter.MergeMode;
 import io.evitadb.core.query.sort.primaryKey.sorter.ReversedPrimaryKeySorter;
 import io.evitadb.core.query.sort.segment.sorter.SegmentSorter;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 import io.evitadb.utils.ArrayUtils;
@@ -36,6 +45,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 
@@ -267,6 +278,57 @@ class RankingCollectorTest {
 
 		assertNull(collector.getSegmentInvocation(0));
 		assertTrue(collector.getPlacements().isEmpty());
+	}
+
+	@Test
+	@DisplayName("Rejects a sorter that decreases the skipped count")
+	void shouldRejectRegressingSorterCounters() {
+		final SortingContext before = new SortingContext(null, EmptyBitmap.INSTANCE, 2, 4, 0, 2);
+		final SortingContext after = new SortingContext(null, EmptyBitmap.INSTANCE, 2, 4, 0, 1);
+
+		assertEquals("Sorter 3 decreased the execution position or skipped count.",
+			assertThrows(GenericEvitaInternalError.class,
+				() -> SorterInvocation.between(3, before, after)).getMessage());
+	}
+
+	@Test
+	@DisplayName("Rejects a placement from a top-level segment without an ordinal")
+	void shouldRejectInvokedSegmentWithoutOrdinal() {
+		final SegmentOccurrence occurrence = collectorSegmentOccurrence(List.of());
+		final SorterOrigin origin = new SorterOrigin(occurrence.sorter(), occurrence.segment(), null, null);
+		final RankingCollector collector = new RankingCollector(List.of(), List.of(origin), List.of());
+		collector.setRankingPageLength(1);
+		collector.record(new SorterInvocation(0, 0, 0, 1, 0));
+
+		assertEquals("Invoked segment sorter at position 0 has no planned segment ordinal.",
+			assertThrows(GenericEvitaInternalError.class, collector::getPlacements).getMessage());
+	}
+
+	@Test
+	@DisplayName("Rejects an indexed attribute sorter with no corresponding schema attribute")
+	void shouldRejectMissingIndexedSorterAttribute() {
+		final Sorter sorter = new PreSortedRecordsSorter(MergeMode.APPEND_ALL, null, ASC,
+			() -> new SortedRecordsProvider[0]);
+		final SorterOrigin origin = new SorterOrigin(sorter, attributeNatural("name"), null, null);
+
+		assertEquals("Indexed sorter for attribute name has no attribute in entity schema Article.",
+			assertThrows(GenericEvitaInternalError.class,
+				() -> origin.findAttributeValues(new int[]{1}, EntitySchema._internalBuild("Article"))).getMessage());
+	}
+
+	@Test
+	@DisplayName("Rejects an untracked non-default top-level sorter")
+	void shouldRejectUntrackedRootSorter() {
+		final OrderingOccurrenceRegistry registry = new OrderingOccurrenceRegistry(
+			OrderingOccurrences.enumerateOrderings(null, 0)
+		);
+		final Deque<Sorter> root = new ArrayDeque<>();
+		registry.trackSorterDeque(root);
+		root.add(ReversedPrimaryKeySorter.INSTANCE);
+
+		assertEquals("Top-level sorter at position 0 has no recorded origin.",
+			assertThrows(GenericEvitaInternalError.class,
+				() -> registry.freeze(EmptyFormula.INSTANCE, TextMatchesOccurrences.EMPTY, root)).getMessage());
 	}
 
 	/** The reader rejects missing page coverage, gaps, and invalid sorter positions. */

@@ -36,47 +36,51 @@ import java.util.Set;
 /**
  * Owns the diagnostic query chains used to label terms in one query preparation.
  * {@link FulltextAnalyzerRegistry#compileQueryVariants} creates a holder for one analyzer and query preparation; the
- * caller owns it and closes it after use.
+ * caller owns it and closes it after use. A word chain holding an extension is not replayed, so the holder may hold
+ * no chain for it and {@link #ofWord} then returns null.
  */
 public final class FulltextQueryVariants implements AutoCloseable {
-	/** Diagnostic word chain that includes the query text phase. */
-	@Nonnull private final FulltextAnalyzer word;
-	/** Diagnostic word chain for terms that already passed the query text phase. */
-	@Nonnull private final FulltextAnalyzer textSplitWord;
+	/** Diagnostic word chain that includes the query text phase, null when that chain holds an extension. */
+	@Nullable private final FulltextAnalyzer word;
+	/**
+	 * Diagnostic word chain for terms that already passed the query text phase, null when that chain holds an
+	 * extension.
+	 */
+	@Nullable private final FulltextAnalyzer textSplitWord;
 
 	/**
 	 * Takes ownership of the diagnostic chains.
-	 * @param word word chain including query text operations
-	 * @param textSplitWord word chain omitting query text operations, possibly the same instance
+	 * @param word word chain including query text operations, null when unavailable
+	 * @param textSplitWord word chain omitting query text operations, possibly the same instance or null
 	 */
-	FulltextQueryVariants(@Nonnull FulltextAnalyzer word, @Nonnull FulltextAnalyzer textSplitWord) {
+	FulltextQueryVariants(@Nullable FulltextAnalyzer word, @Nullable FulltextAnalyzer textSplitWord) {
 		this.word = word;
 		this.textSplitWord = textSplitWord;
 	}
 
 	/**
 	 * Labels the alternatives of one shared word or part in production lookup order.
-	 * If a diagnostic pass fails or diverges, variants of that word or part have unknown origin.
+	 * Origin capture requires successful matching word passes over built-in operations.
 	 * @param terms every input term of the word or part
 	 * @param textSplit whether the inputs already passed the query text phase
-	 * @return distinct, nonempty variants in first-emission order
+	 * @return distinct, nonempty variants in first-emission order, or null when replay is unavailable
 	 */
-	@Nonnull
+	@Nullable
 	public List<FulltextQueryVariant> ofWord(@Nonnull String[] terms, boolean textSplit) {
-		return assemble(textSplit ? this.textSplitWord : this.word, terms, false);
+		final FulltextAnalyzer chain = textSplit ? this.textSplitWord : this.word;
+		return chain == null ? null : assemble(chain, terms, false);
 	}
 
 	/**
 	 * Labels the terms produced by a production surface or unfinished fragment chain using token types.
-	 * Surface and fragment variants carry no synonym spellings. When the token type cannot be read, every variant of
-	 * the word or part has unknown origin.
+	 * Surface and fragment variants carry no synonym spellings. Reading an installed token type can fail the query.
 	 * @param chain the production surface or fragment chain, still owned by its registry
 	 * @param terms every input term of one word or part
-	 * @return distinct, nonempty variants in first-emission order
+	 * @return distinct, nonempty variants in first-emission order, or null when replay is unavailable
 	 */
-	@Nonnull
+	@Nullable
 	public static List<FulltextQueryVariant> ofUnstemmed(@Nonnull FulltextAnalyzer chain, @Nonnull String[] terms) {
-		return assemble(chain, terms, true);
+		return chain.isBuiltInReplayChain() ? assemble(chain, terms, true) : null;
 	}
 
 	/**
@@ -93,9 +97,8 @@ public final class FulltextQueryVariants implements AutoCloseable {
 		@Nonnull FulltextAnalyzer chain, @Nonnull String[] terms, boolean unstemmed
 	) {
 		final Map<String, VariantOriginAccumulator> variants = CollectionUtils.createLinkedHashMap(4);
-		boolean aligned = true;
 		for (final String term : terms) {
-			aligned &= chain.analyzeVariants(term, (value, synonym, provenance, stemmed, preStem, spelling, start, end, inc) -> {
+			chain.analyzeVariants(term, (value, synonym, provenance, stemmed, preStem, spelling, start, end, inc) -> {
 				if (!value.isEmpty()) {
 					variants.computeIfAbsent(value, ignored -> new VariantOriginAccumulator())
 						.add(value, synonym, provenance, stemmed, preStem, unstemmed ? null : spelling, unstemmed);
@@ -103,26 +106,20 @@ public final class FulltextQueryVariants implements AutoCloseable {
 			});
 		}
 		final List<FulltextQueryVariant> result = new ArrayList<>(variants.size());
-		final boolean trusted = aligned;
-		variants.forEach((term, variant) -> result.add(
-			trusted ? variant.finish(term) : new FulltextQueryVariant(term, null, null, List.of())
-		));
+		variants.forEach((term, variant) -> result.add(variant.finish(term)));
 		return List.copyOf(result);
 	}
 
 	/**
-	 * Attempts both diagnostic closes, closing a shared chain only once. A runtime exception, assertion error or
-	 * linkage error from either close is swallowed, because diagnostic cleanup must not fail the caller's query.
+	 * Attempts both diagnostic closes, closing a shared chain once and propagating any failure.
 	 */
 	@Override
 	public void close() {
 		final FulltextAnalyzer first = this.word;
 		try (first) {
-			if (this.textSplitWord != first) {
+			if (this.textSplitWord != null && this.textSplitWord != first) {
 				this.textSplitWord.close();
 			}
-		} catch (RuntimeException | AssertionError | LinkageError failure) {
-			// The holder owns diagnostic resources only; cleanup cannot fail the caller's query.
 		}
 	}
 

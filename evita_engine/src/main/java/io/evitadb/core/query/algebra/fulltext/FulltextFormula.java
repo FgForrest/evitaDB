@@ -30,6 +30,7 @@ import io.evitadb.core.query.algebra.NonCacheableFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.FormulaScores;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.PlaceWeight;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.WeightOrigin;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
@@ -295,6 +296,7 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 	 * @param keys ascending, distinct keys to explain
 	 * @param weights overrides of the requesting relevance ordering
 	 * @return scores and breakdown aligned with the explained keys
+	 * @throws GenericEvitaInternalError when a formula with a query origin lacks the logical place of an expansion
 	 */
 	@Nonnull
 	@Override
@@ -311,7 +313,7 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 		final int[] placeIds = breakdown.placeIds();
 		final Place[] alignedPlaces = new Place[placeIds.length];
 		for (int i = 0; i < placeIds.length; i++) {
-			alignedPlaces[i] = this.places.get(placeIds[i]);
+			alignedPlaces[i] = logicalPlace(placeIds[i], "explained");
 		}
 		return new FormulaScores(this, keys, composites, breakdown, alignedPlaces);
 	}
@@ -322,13 +324,14 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 	 *
 	 * @param weights overrides of the requesting relevance ordering
 	 * @return place weights in ascending place id, including places without retained terms
+	 * @throws GenericEvitaInternalError when a formula with a query origin lacks the logical place of a retained term
 	 */
 	@Nonnull
 	public List<PlaceWeight> describePlaces(@Nonnull Map<Place, Float> weights) {
 		final Map<Integer, Float> retainedWeights = new TreeMap<>();
 		for (final ExpandedTerm[] token : this.tokens) {
 			for (final ExpandedTerm term : token) {
-				final Place place = this.places.get(term.placeId());
+				final Place place = logicalPlace(term.placeId(), "retained");
 				final float weight = place == null ? term.weight() : weights.getOrDefault(place, term.weight());
 				retainedWeights.putIfAbsent(term.placeId(), weight);
 			}
@@ -478,7 +481,7 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 			card.append(" d").append(term.distance());
 		}
 		card.append(' ');
-		final Place place = this.places.get(term.placeId());
+		final Place place = logicalPlace(term.placeId(), "retained");
 		if (place == null) {
 			card.append("place ").append(term.placeId());
 		} else {
@@ -739,7 +742,7 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 			final Expansion[] tokenExpansions = new Expansion[token.length];
 			for (int j = 0; j < token.length; j++) {
 				final ExpandedTerm term = token[j];
-				final Place place = this.places.get(term.placeId());
+				final Place place = logicalPlace(term.placeId(), "scoring");
 				final float weight = place == null ? term.weight() : weights.getOrDefault(place, term.weight());
 				tokenExpansions[j] = new Expansion(term.postings(), term.impacts(), term.distance(), term.exactness(),
 					term.placeId(), weight);
@@ -749,4 +752,23 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 		return expansions;
 	}
 
+	/**
+	 * Resolves the logical place of an expansion. Every place id of a formula built for a query occurrence must have
+	 * one; a standalone formula without a source identity may lack it.
+	 *
+	 * @param id place id carried by the expansion
+	 * @param usage what the place is resolved for, named in the failure message
+	 * @return the logical place, null only for a formula without a source identity
+	 * @throws GenericEvitaInternalError when a formula with a source identity lacks the place
+	 */
+	@Nullable
+	private Place logicalPlace(int id, @Nonnull String usage) {
+		final Place place = this.places.get(id);
+		if (place == null && this.sourceIdentity != null) {
+			throw new GenericEvitaInternalError("Fulltext formula for " + this.sourceIdentity.collection() +
+				", locale " + this.sourceIdentity.locale() + ", search " + this.sourceIdentity.origin().getText() +
+				" has no logical place for " + usage + " place id " + id + ".");
+		}
+		return place;
+	}
 }

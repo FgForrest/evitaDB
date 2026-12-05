@@ -28,6 +28,7 @@ import com.carrotsearch.hppc.IntLongHashMap;
 import com.carrotsearch.hppc.IntObjectHashMap;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPostingsBudget.PreparedTerm;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
@@ -128,7 +129,7 @@ final class FulltextTermLifter {
 			provenance = 31 * provenance + target;
 			provenance = 31 * provenance + this.ownerHashesByTarget.get(target);
 		}
-		final ImpactView impacts = ImpactView.deferred(postings.size(), () -> impacts(term, postings));
+		final ImpactView impacts = ImpactView.deferred(postings.size(), () -> impacts(term, postings, placeId));
 		final PreparedTerm result = new PreparedTerm(new ExpandedTerm(
 			placeId, term.term(), postings, impacts, term.distance(), term.exactness(), placeId, term.weight(),
 			provenance == 0L ? 1L : provenance), cost);
@@ -171,10 +172,11 @@ final class FulltextTermLifter {
 	 * Aggregates the maximum unsigned raw impact per owner, in the lifted posting order.
 	 * @param term original target expansion
 	 * @param postings lifted owner postings
+	 * @param placeId destination place used by the scorer
 	 * @return aligned impact maxima, computed only for a scoring query
 	 */
 	@Nonnull
-	private byte[] impacts(@Nonnull ExpandedTerm term, @Nonnull Bitmap postings) {
+	private byte[] impacts(@Nonnull ExpandedTerm term, @Nonnull Bitmap postings, int placeId) {
 		final IntIntHashMap maxima = new IntIntHashMap(postings.size());
 		final ImpactView.Reader reader = term.impacts().reader();
 		final OfInt targets = term.postings().iterator();
@@ -194,7 +196,13 @@ final class FulltextTermLifter {
 		final OfInt owners = postings.iterator();
 		int index = 0;
 		while (owners.hasNext()) {
-			result[index++] = (byte) maxima.get(owners.nextInt());
+			final int owner = owners.nextInt();
+			final int impact = maxima.get(owner);
+			if (impact <= 0 || impact > 255) {
+				throw new GenericEvitaInternalError("Lifted fulltext term " + term.term() + ", place " + placeId +
+					" has no valid impact for owner " + owner + ".");
+			}
+			result[index++] = (byte) impact;
 		}
 		return result;
 	}

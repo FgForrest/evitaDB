@@ -103,6 +103,7 @@ import io.evitadb.core.query.sort.generic.PrefetchedRecordsSorter;
 import io.evitadb.core.query.sort.reference.sorter.PickFirstReferenceSorter;
 import io.evitadb.core.query.sort.segment.sorter.SegmentSorter;
 import io.evitadb.dataType.Scope;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.EntityIndexKey;
 import io.evitadb.index.IndexActivity;
@@ -494,11 +495,11 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 			});
 		}
 
-		/** Only the natural order of an attribute the entity schema declares is reported. */
+		/** A resolved indexed attribute order must name an attribute or compound in the entity schema. */
 		@Test
 		@UseDataSet(DATASET)
-		@DisplayName("Omits values for another origin or an undeclared attribute on a resolved index sorter")
-		void shouldReportNoValueWhenOriginIsNotADeclaredAttributeOrder(@Nonnull Evita evita) {
+		@DisplayName("Rejects an undeclared attribute on a resolved index sorter")
+		void shouldRejectUndeclaredAttributeOnResolvedIndexSorter(@Nonnull Evita evita) {
 			evita.queryCatalog(TEST_CATALOG, session -> {
 				final Query query = attributeValueQuery(INDEX_SCAN, orderBy(attributeNatural("code")), LIVE);
 				assertRankingDemandParity(evita, session, query);
@@ -509,11 +510,13 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				final EntitySchemaContract schema = context.getSchema();
 				assertTrue(Arrays.stream(origin.findAttributeValues(pageKeys, schema)).allMatch(Objects::nonNull));
 				assertFalse(schema.getAttribute("missing").isPresent());
-				for (final OrderConstraint other : List.of(entityPrimaryKeyNatural(ASC), attributeNatural("missing"))) {
-					assertArrayEquals(new Serializable[pageKeys.length],
-						new SorterOrigin(origin.sorter(), other, null, null).findAttributeValues(pageKeys, schema),
-						other::toString);
-				}
+				final SorterOrigin primaryKey =
+					new SorterOrigin(origin.sorter(), entityPrimaryKeyNatural(ASC), null, null);
+				assertArrayEquals(new Serializable[pageKeys.length], primaryKey.findAttributeValues(pageKeys, schema));
+				final SorterOrigin missing = new SorterOrigin(origin.sorter(), attributeNatural("missing"), null, null);
+				assertEquals("Indexed sorter for attribute missing has no attribute in entity schema IndexedSortText.",
+					assertThrows(GenericEvitaInternalError.class,
+						() -> missing.findAttributeValues(pageKeys, schema)).getMessage());
 			});
 		}
 

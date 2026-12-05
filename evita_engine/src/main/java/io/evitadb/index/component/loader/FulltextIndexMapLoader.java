@@ -23,6 +23,7 @@
 
 package io.evitadb.index.component.loader;
 
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.fulltext.FieldLengthTable;
 import io.evitadb.index.fulltext.FieldLengthTable.LengthBlock;
 import io.evitadb.index.fulltext.FulltextIndex;
@@ -96,16 +97,18 @@ public final class FulltextIndexMapLoader implements ComponentLoader {
 	 * @param locale  the locale of the index
 	 * @return the restored index, clean
 	 * @throws io.evitadb.exception.GenericEvitaInternalError  when the root, a dictionary page or a length block it
-	 *                                                         lists is not found in persistent storage
+	 *                                                         lists is not found in persistent storage, or when a
+	 *                                                         stored identity disagrees with the one requested
 	 */
 	@Nonnull
 	private static FulltextIndex loadIndex(@Nonnull LoadContext context, @Nonnull Locale locale) {
 		final StoragePartPersistenceService<?> service = context.storagePartService();
 		final KeyCompressor keyCompressor = service.getReadOnlyKeyCompressor();
 		final int entityIndexId = context.entityIndexId();
+		final long rootId = FulltextIndexStoragePart.computeUniquePartId(entityIndexId, locale, keyCompressor);
 		final FulltextIndexStoragePart root = service.getStoragePart(
 			context.catalogVersion(),
-			FulltextIndexStoragePart.computeUniquePartId(entityIndexId, locale, keyCompressor),
+			rootId,
 			FulltextIndexStoragePart.class
 		);
 		isPremiseValid(
@@ -113,6 +116,11 @@ public final class FulltextIndexMapLoader implements ComponentLoader {
 			() -> "Fulltext index of entity index `" + entityIndexId + "` and locale `" + locale +
 				"` was not found in persistent storage!"
 		);
+
+		final Long storedRootId = root.getStoragePartPK();
+		isPremiseValid(root.getEntityIndexPrimaryKey() == entityIndexId && root.getLocale().equals(locale) &&
+			storedRootId != null && storedRootId == rootId,
+			() -> "Fulltext root identity does not match entity index " + entityIndexId + ", locale " + locale + ".");
 
 		final int[] pageSequences = root.getDictionaryPageSequences();
 		final DictionaryPage[] pages = loadDictionaryPages(context, service, keyCompressor, pageSequences, locale);
@@ -144,7 +152,8 @@ public final class FulltextIndexMapLoader implements ComponentLoader {
 	 * @param pageSequences the page sequences the root lists, in key order
 	 * @param locale        the locale of the index
 	 * @return the pages, the i-th for the i-th sequence
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when a listed page is not found in persistent storage
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when a listed page is not found in persistent storage or
+	 *                                                        carries a different stream id or page sequence
 	 */
 	@Nonnull
 	private static DictionaryPage[] loadDictionaryPages(
@@ -171,6 +180,9 @@ public final class FulltextIndexMapLoader implements ComponentLoader {
 				() -> "Dictionary page " + pageSequence + " of the fulltext index of entity index `" + entityIndexId +
 					"` and locale `" + locale + "` was not found in persistent storage!"
 			);
+			isPremiseValid(page.getStreamId() == dictionaryStreamId && page.getPageSequence() == pageSequence,
+				() -> "Fulltext dictionary stream " + dictionaryStreamId + " page " + pageSequence +
+					" has mismatched stored identity.");
 			pages[i] = new DictionaryPage(page.getPageSequence(), page.getBuckets(), page.getImpacts());
 		}
 		return pages;
@@ -185,7 +197,8 @@ public final class FulltextIndexMapLoader implements ComponentLoader {
 	 * @param sequences leaf sequences in key order
 	 * @param locale index partition locale
 	 * @return aligned surface pages
-	 * @throws io.evitadb.exception.GenericEvitaInternalError when a listed page is not found in persistent storage
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when a listed page is not found in persistent storage or
+	 *                                                        carries a different stream id or page sequence
 	 */
 	@Nonnull
 	private static SurfaceFormPage[] loadSurfacePages(
@@ -204,6 +217,8 @@ public final class FulltextIndexMapLoader implements ComponentLoader {
 				() -> "Surface dictionary page " + sequence + " of the fulltext index of entity index `" +
 					context.entityIndexId() + "` and locale `" + locale + "` was not found in persistent storage!"
 			);
+			isPremiseValid(part.getStreamId() == stream && part.getPageSequence() == sequence,
+				() -> "Fulltext surface stream " + stream + " page " + sequence + " has mismatched stored identity.");
 			pages[i] = part.getPage();
 		}
 		return pages;
@@ -219,7 +234,8 @@ public final class FulltextIndexMapLoader implements ComponentLoader {
 	 * @param locale        the locale of the index
 	 * @return the fields in field-id order, retired ones included
 	 * @throws io.evitadb.exception.GenericEvitaInternalError when a listed length block is not found in persistent
-	 *                                                        storage
+	 *                                                        storage or carries a different stream id, page sequence
+	 *                                                        or block key
 	 */
 	@Nonnull
 	private static List<Field> loadFields(
@@ -257,7 +273,15 @@ public final class FulltextIndexMapLoader implements ComponentLoader {
 						"entity index `" + entityIndexId + "` and locale `" + locale + "` was not found in persistent " +
 						"storage!"
 				);
-				blocks[i] = block.getBlock();
+				final LengthBlock stored = block.getBlock();
+				if (block.getStreamId() != lengthStreamId || block.getPageSequence() != pageSequence ||
+					stored.blockKey() != blockKey) {
+					throw new GenericEvitaInternalError(
+						"Fulltext length block " + blockKey + " for field " + fieldId + ", entity index " +
+							entityIndexId + ", locale " + locale + " has mismatched stored identity."
+					);
+				}
+				blocks[i] = stored;
 			}
 			fields.add(
 				new Field(

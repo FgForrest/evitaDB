@@ -53,6 +53,12 @@ public final class FulltextPreparationEvidence {
 	/** Completed explanations shared across preparations that stop before consulting the formula memo. */
 	private static final Map<EmptyReason, FulltextPreparationEvidence> SHARED_EMPTY = sharedEmptyReasons();
 
+	/**
+	 * Explicit absence for a formula memoized without evidence. It is never filled, so its accessors refuse to read it;
+	 * `TextMatchesIdRegistry` maps it to null instead of publishing it as evidence.
+	 */
+	static final FulltextPreparationEvidence UNAVAILABLE = new FulltextPreparationEvidence();
+
 	/** Whether the preparation has finished. */
 	private boolean filled;
 	/** Reason the preparation returned an empty formula, null for a prepared search. */
@@ -66,10 +72,9 @@ public final class FulltextPreparationEvidence {
 	/** Original word positions in compacted formula order. */
 	@Nonnull private List<Integer> originalWordByCompactedIndex = List.of();
 
-	/**
-	 * Expansions and passes of this preparation, null when the preparation recorded no expansion detail or its
-	 * evidence could not be reconciled.
-	 */
+	/** Whether the preparation requested expansion and budget data. */
+	private boolean expansionRequested;
+	/** Expansions and passes, absent when only the base facts were captured. */
 	@Nullable private SearchExpansion searchExpansion;
 
 	/** Creates an unfilled value for a memo key. */
@@ -151,7 +156,7 @@ public final class FulltextPreparationEvidence {
 	 * @param places places in group and field order
 	 * @param words words in original split order
 	 * @param originalWordByCompactedIndex original word position for each retained formula word
-	 * @param searchExpansion expansions and budget passes, or null if unavailable
+	 * @param searchExpansion expansions and budget passes requested for this preparation
 	 */
 	void fill(
 		@Nullable EmptyReason emptyReason,
@@ -165,9 +170,19 @@ public final class FulltextPreparationEvidence {
 		this.searchExpansion = searchExpansion;
 	}
 
+	/** Records the expansion demand before preparation starts. */
+	void requestExpansion() {
+		this.expansionRequested = true;
+	}
+
+	/** Whether expansion detail was requested for this preparation. */
+	boolean isExpansionRequested() {
+		return this.expansionRequested;
+	}
+
 	/**
 	 * Returns the expansion facts together with their place and budget metadata.
-	 * @return expansion detail, or null when unavailable
+	 * @return expansion detail, or null when it was not supplied
 	 */
 	@Nullable
 	SearchExpansion searchExpansion() {

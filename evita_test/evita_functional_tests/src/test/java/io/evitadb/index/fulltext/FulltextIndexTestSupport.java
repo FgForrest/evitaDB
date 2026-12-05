@@ -60,6 +60,7 @@ import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeMap;
 
+import static io.evitadb.index.IndexHeapSizeAssertions.readField;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -374,6 +375,17 @@ public final class FulltextIndexTestSupport {
 		ServiceLoader.load(AnalysisStepFactory.class).forEach(factories::add);
 		factories.addAll(List.of(testSteps));
 		return new FulltextAnalyzerRegistry(new AnalysisStepRegistry(factories));
+	}
+
+	/**
+	 * Makes the index forget the short id of a word phase its current fields still use - a state no production path
+	 * produces, which the guards on phase lookups exist to refuse. The id map is private, so it is reached by name.
+	 *
+	 * @param index the index to corrupt
+	 * @param wordPhase the persistent word-phase fingerprint whose short id is dropped
+	 */
+	public static void forgetWordPhase(@Nonnull FulltextIndex index, long wordPhase) {
+		((Map<?, ?>) readField(index, "wordPhaseIds")).remove(wordPhase);
 	}
 
 	/**

@@ -37,6 +37,7 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.KeyCompressor;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FulltextIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FulltextIndexStoragePart.FieldEntry;
 import io.evitadb.store.index.serializer.PagedStreamMetadataSerializer.PagedStreamMetadata;
+import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 
 import javax.annotation.Nonnull;
@@ -164,7 +165,10 @@ public class FulltextIndexStoragePartSerializer extends Serializer<FulltextIndex
 		final int phaseCount = input.readVarInt(true);
 		final Map<Long, Integer> phases = CollectionUtils.createHashMap(phaseCount);
 		for (int i = 0; i < phaseCount; i++) {
-			phases.put(input.readLong(), input.readVarInt(true));
+			final long fingerprint = input.readLong();
+			final Integer previous = phases.putIfAbsent(fingerprint, input.readVarInt(true));
+			Assert.isPremiseValid(previous == null, () -> "Fulltext index " + entityIndexPrimaryKey +
+				", locale " + locale + " contains duplicate word-phase fingerprint " + fingerprint + ".");
 		}
 		final PagedStreamMetadata surface = PagedStreamMetadataSerializer.readBody(input);
 		return new FulltextIndexStoragePart(

@@ -149,9 +149,8 @@ public final class TextMatchesOccurrenceBinder {
 	 * {@link #freeze()} has published the snapshot. Preparation evidence is borrowed from the root's side table
 	 * and is read-only.
 	 *
-	 * Whether evidence is supplied follows the root demand, which is fixed for the query, so a binder receives an
-	 * evidence map on every call or on none. Evidence after a call without it fails the alignment premise of
-	 * {@link ScopeBinding}, and a call without it after evidence drops the evidence bound earlier in that scope.
+	 * The fixed root demand determines whether each call supplies an evidence map. A formula memoized
+	 * without evidence has an explicit entry in a capturing call.
 	 *
 	 * @param formulasByScope prepared formulas, including explicit empty results
 	 * @param evidenceByScope evidence of the supplied scopes, null when the demand does not require evidence
@@ -166,9 +165,14 @@ public final class TextMatchesOccurrenceBinder {
 			for (final TextMatchesOccurrence occurrence : this.occurrences) {
 				if (occurrence.isAt(current.path)) {
 					final List<Binding> entries = bindingsOf(occurrence);
-					formulasByScope.forEach((scope, formula) ->
-						addFormula(entries, scope, formula, evidenceByScope == null ? null : evidenceByScope.get(scope))
-					);
+					formulasByScope.forEach((scope, formula) -> {
+						final FulltextPreparationEvidence evidence =
+							evidenceByScope == null ? null : evidenceByScope.get(scope);
+						Assert.isPremiseValid(evidenceByScope == null || evidence != null,
+							() -> "Text occurrence " + occurrence.id() +
+								" has a formula without a preparation-evidence entry for scope " + scope + ".");
+						addFormula(entries, scope, formula, evidence);
+					});
 					return;
 				}
 			}
@@ -370,6 +374,8 @@ public final class TextMatchesOccurrenceBinder {
 			if (entry instanceof ScopeBinding binding && binding.scope() == scope) {
 				previous = binding.formulas();
 				previousPreparations = binding.preparations();
+				Assert.isPremiseValid(previousPreparations.isEmpty() == (evidence == null),
+					() -> "Fulltext scope " + scope + " mixed formula bindings with and without preparation evidence.");
 				for (int i = 0; i < previous.size(); i++) {
 					if (previous.get(i) == formula &&
 						evidence == (previousPreparations.isEmpty() ? null : previousPreparations.get(i))) {

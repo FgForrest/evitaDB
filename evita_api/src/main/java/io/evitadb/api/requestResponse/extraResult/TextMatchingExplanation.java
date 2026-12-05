@@ -400,7 +400,8 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 	/**
 	 * Recorded preparation detail of one search. The `preparation` component of {@link TextSearch} is null exactly
 	 * when no preparation detail was recorded. This covers `NOT_TRANSLATED`, `NO_DATA`, `DETAIL_UNAVAILABLE`,
-	 * early exits before the preparation memo and degraded reads with missing or unfilled evidence.
+	 * early exits before the preparation memo, and reuse of a formula memoized without preparation evidence.
+	 * Inconsistent preparation data fails the query that requested this record.
 	 *
 	 * Group ids are zero-based within the search and place ids are zero-based within the source occurrence.
 	 * Word ids are zero-based positions in the shared split, including dropped words.
@@ -642,7 +643,9 @@ public record TextMatchingExplanation(@Nonnull List<TextSearch> searches) implem
 	}
 
 	/**
-	 * One input to the expansion of a typed word or part.
+	 * One input to the expansion of a typed word or part. Its origin is unavailable when the word analysis chain holds
+	 * an extension, which the diagnostic replay does not run. A failed or divergent replay fails the query that
+	 * requested this record.
 	 *
 	 * @param part zero for the original word or k for its kth part
 	 * @param lane which query analysis supplied the input to expansion

@@ -42,6 +42,7 @@ import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.fulltext.OrderingOccurrences.OrderingPosition;
 import io.evitadb.core.query.sort.fulltext.OrderingOccurrences.SegmentPosition;
+import io.evitadb.core.query.sort.primaryKey.sorter.TranslatedPrimaryKeySorter;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
@@ -256,7 +257,11 @@ public final class OrderingOccurrenceRegistry {
 						collectSlotIds(key, ordering.scopes(), mainScorers, mainBindings,
 							mainBindings.occurrences(), occurrenceIds);
 					}
-					if (sources.segmentSources().contains(key) && scored != null && predicate != null) {
+					if (sources.segmentSources().contains(key)) {
+						if (scored == null || predicate == null) {
+							throw new GenericEvitaInternalError("Relevance ordering " + ordering.id() +
+								", slot " + i + " has a segment score source without its captured predicate.");
+						}
 						final Map<FulltextFormula, List<ScoringOccurrence>> local = segmentScorers.computeIfAbsent(
 							scored, filter -> filter.getTextMatchesOccurrences()
 								.findScoringOccurrences(filter.getInnerFormulas()[0])
@@ -281,6 +286,8 @@ public final class OrderingOccurrenceRegistry {
 	 *
 	 * @param sorters final top-level sorters in execution order
 	 * @return shared read-only list of top-level origins with the fallback last
+	 * @throws GenericEvitaInternalError when a top-level sorter other than the two built-in fallbacks has no recorded
+	 *                                   origin, or more origins were recorded than sorters planned
 	 */
 	@Nonnull
 	private List<SorterOrigin> freezeSorterOrigins(@Nonnull Collection<Sorter> sorters) {
@@ -290,7 +297,12 @@ public final class OrderingOccurrenceRegistry {
 		final List<SorterOrigin> origins = new ArrayList<>(sorters.size() + 1);
 		for (final Sorter sorter : sorters) {
 			final int index = origins.size();
-			origins.add(originFor(sorter, index < recorded.size() ? recorded.get(index) : null));
+			final boolean hasOrigin = index < recorded.size();
+			Assert.isPremiseValid(
+				hasOrigin || sorter == NoSorter.INSTANCE || sorter == TranslatedPrimaryKeySorter.INSTANCE,
+				() -> "Top-level sorter at position " + index + " has no recorded origin."
+			);
+			origins.add(originFor(sorter, hasOrigin ? recorded.get(index) : null));
 		}
 		origins.add(originFor(NoSorter.INSTANCE, null));
 		return List.copyOf(origins);

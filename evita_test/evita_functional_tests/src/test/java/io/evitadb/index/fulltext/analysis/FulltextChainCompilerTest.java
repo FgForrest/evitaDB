@@ -28,6 +28,7 @@ import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
 import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
 import io.evitadb.api.requestResponse.schema.CatalogEvolutionMode;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
+import io.evitadb.api.requestResponse.schema.FulltextAnalyzerSchemaContract;
 import io.evitadb.api.requestResponse.schema.analysis.AnalysisStep;
 import io.evitadb.api.requestResponse.schema.analysis.FulltextResourceContent;
 import io.evitadb.api.requestResponse.schema.analysis.WordList;
@@ -35,7 +36,9 @@ import io.evitadb.api.requestResponse.schema.builder.InternalCatalogSchemaBuilde
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesTranslator;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.analysis.AnalysisStepRegistry;
+import io.evitadb.index.analysis.LowercaseAnalysisStepFactory;
 import io.evitadb.spi.analysis.AnalysisStepFactory;
 import io.evitadb.spi.analysis.AnalysisStepParameterDescriptor;
 import io.evitadb.spi.analysis.FulltextAnalysisContext;
@@ -59,6 +62,7 @@ import org.apache.lucene.analysis.TokenFilter;
 import org.apache.lucene.analysis.TokenStream;
 import org.apache.lucene.analysis.charfilter.MappingCharFilter;
 import org.apache.lucene.analysis.charfilter.NormalizeCharMap;
+import org.apache.lucene.analysis.core.KeywordAnalyzer;
 import org.apache.lucene.analysis.pattern.PatternReplaceFilter;
 import org.apache.lucene.analysis.synonym.SynonymGraphFilter;
 import org.apache.lucene.analysis.tokenattributes.CharTermAttribute;
@@ -75,6 +79,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -104,8 +110,8 @@ import java.util.regex.Pattern;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
+import static io.evitadb.test.fulltext.FulltextAnalysisTestSupport.SCHEMA;
 import static io.evitadb.test.fulltext.FulltextAnalysisTestSupport.collectTerms;
-import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -116,6 +122,11 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 
 /**
  * Verifies the step-list chains {@link FulltextChainCompiler} builds: the built-in `text` analyzer must produce in
@@ -960,16 +971,13 @@ class FulltextChainCompilerTest {
 					final CompiledFulltextAnalyzer production = registry.getCompiledAnalyzer(
 						schema, name, Locale.ENGLISH
 					);
-					final ResolvedFulltextAnalyzer resolved = ResolvedFulltextAnalyzer.resolve(schema, name, Locale.ENGLISH);
 					final boolean queryText = name.equals("joined-variants");
 					assertEquals(queryText, production.word() != production.textSplitWord());
-					try (final FulltextQueryVariants variants = registry.compileQueryVariants(
-						schema, name, Locale.ENGLISH
-					)) {
+					try (final FulltextQueryVariants variants = registry.compileQueryVariants(production)) {
 						final String[] raw = {"jac-kets", "", "the", "coats", "Coats", "jackets"};
 						final String[] split = {"jackets", "", "the", "coats", "Coats", "jackets"};
-						assertDiagnosticTokens(production.word(), resolved, false, raw);
-						assertDiagnosticTokens(production.textSplitWord(), resolved, true, split);
+						assertDiagnosticTokens(production.word(), raw);
+						assertDiagnosticTokens(production.textSplitWord(), split);
 						assertVariantTerms(production.word(), raw, variants.ofWord(raw, false));
 						assertVariantTerms(production.textSplitWord(), split, variants.ofWord(split, true));
 						assertUnstemmedTerms(production.surface(), raw);
@@ -987,7 +995,7 @@ class FulltextChainCompilerTest {
 		void shouldReportProvenanceUnavailableWhenOperationClearsAttributes() {
 			final RewriteTokenState step = new RewriteTokenState(false);
 			final ResolvedFulltextAnalyzer resolved = stepProfile(step);
-			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(step));
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(builtInWords(step)));
 			try (
 				final FulltextAnalyzer production = new FulltextAnalyzer(
 					resolved.analyzer(), compiler.compileWordChain(resolved, new ArrayList<>())
@@ -1005,10 +1013,10 @@ class FulltextChainCompilerTest {
 		/** The token type alone can identify a synonym emitted by a provider. */
 		@Test
 		@DisplayName("Reports a synonym without a spelling when only its type is supplied")
-		void shouldGiveNoSpellingWhenThirdPartyStepTypesSynonym() {
+		void shouldGiveNoSpellingWhenFilterTypesSynonym() {
 			final RewriteTokenState step = new RewriteTokenState(true);
 			final ResolvedFulltextAnalyzer resolved = stepProfile(step);
-			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(step));
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(builtInWords(step)));
 			try (
 				final FulltextAnalyzer production = new FulltextAnalyzer(
 					resolved.analyzer(), compiler.compileWordChain(resolved, new ArrayList<>())
@@ -1030,7 +1038,7 @@ class FulltextChainCompilerTest {
 		@DisplayName("Labels a term reached both as a typed word and as a stem a word in either arrival order")
 		void shouldPreferWordOverStemWhenOrdinaryRoutesConvergeInEitherOrder() {
 			final RetypeSynonymsAsWords step = new RetypeSynonymsAsWords();
-			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(step));
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(builtInWords(step)));
 			final ResolvedFulltextAnalyzer resolved = new ResolvedFulltextAnalyzer(
 				"retyped-synonyms", List.of(), SPLITTING,
 				List.of(lowercase(), englishStemming(), synonyms(resource("group")), wordsStep(step.getName())),
@@ -1126,7 +1134,7 @@ class FulltextChainCompilerTest {
 		@DisplayName("Recognizes a comparison that becomes equal only after downstream normalization")
 		void shouldKeepStemUnchangedWhenDownstreamStepMakesInputsEqual() {
 			final TrailingPluralNormalization step = new TrailingPluralNormalization();
-			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(step));
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(builtInWords(step)));
 			final ResolvedFulltextAnalyzer resolved = new ResolvedFulltextAnalyzer(
 				"suffix-comparison", List.of(), SPLITTING,
 				List.of(lowercase(), englishStemming(), wordsStep(step.getName())),
@@ -1158,30 +1166,17 @@ class FulltextChainCompilerTest {
 				final FulltextAnalyzer production = new FulltextAnalyzer(
 					resolved.analyzer(), compiler.compileWordChain(resolved, new ArrayList<>())
 				);
-				final FulltextAnalyzer diagnostic = new FulltextAnalyzer(
-					resolved.analyzer(), compiler.compileVariantOriginWordChain(resolved, false)
-				);
 				final FulltextQueryVariants variants = diagnosticVariants(compiler, resolved)
 			) {
 				final List<String> expected = List.of("coat@0-5+1");
 				assertEquals(expected, terms(production, "coats"));
-				assertEquals(expected, terms(diagnostic, "coats"));
-				final List<String> typed = new ArrayList<>(1);
-				diagnostic.analyzeVariants("coats", (term, synonym, provenance, stemmed, preStem, spelling,
-					start, end, increment) -> {
-					typed.add(term + "@" + start + "-" + end + "+" + increment);
-					assertFalse(provenance);
-					assertNull(stemmed);
-				});
-				assertEquals(expected, typed);
-				assertEquals(List.of(new FulltextQueryVariant("coat", null, null, List.of())),
-					variants.ofWord(new String[]{"coats"}, false));
+				assertNull(variants.ofWord(new String[]{"coats"}, false));
 			}
 		}
 
 		/** The production surface reader must preserve the reusable attribute layout. */
 		@Test
-		@DisplayName("Uses an ordinary origin when a cached stream has no type without adding it")
+		@DisplayName("Skips replay when a cached surface stream uses an extension")
 		void shouldLeaveAttributesUntouchedWhenCachedSurfaceHasNoType() {
 			final StateCopyingWords step = new StateCopyingWords(false);
 			final CatalogSchemaContract schema = new InternalCatalogSchemaBuilder(EMPTY_CATALOG)
@@ -1197,8 +1192,7 @@ class FulltextChainCompilerTest {
 				final List<Class<? extends Attribute>> before = new ArrayList<>();
 				stream.getAttributeClassesIterator().forEachRemaining(before::add);
 
-				assertEquals(List.of(new FulltextQueryVariant("coats", FulltextVariantOrigin.WORD, null, List.of())),
-					FulltextQueryVariants.ofUnstemmed(surface, new String[]{"Coats"}));
+				assertNull(FulltextQueryVariants.ofUnstemmed(surface, new String[]{"Coats"}));
 
 				assertSame(stream, step.output);
 				final List<Class<? extends Attribute>> after = new ArrayList<>();
@@ -1212,14 +1206,16 @@ class FulltextChainCompilerTest {
 		@DisplayName("Closes stemmer normalization and suppresses close failure beneath the wrapping failure")
 		void shouldCloseNormalizationWhenLaterOperationFailsToWrap() {
 			final FailingVariantWords stemmer = new FailingVariantWords();
-			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(stemmer, new FailToWrap()));
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(
+				registryWith(builtInWords(stemmer), builtInWords(new FailToWrap()))
+			);
 			final ResolvedFulltextAnalyzer resolved = new ResolvedFulltextAnalyzer(
 				"close-normalization", List.of(), SPLITTING,
 				List.of(wordsStep(stemmer.getName()), wordsStep(FailToWrap.NAME)),
 				new FulltextAnalysisContext(Locale.ENGLISH, Map.of())
 			);
 			try (final FulltextAnalyzer diagnostic = new FulltextAnalyzer(
-				resolved.analyzer(), compiler.compileVariantOriginWordChain(resolved, false)
+				resolved.analyzer(), compileReplay(compiler, resolved)
 			)) {
 				final EvitaInvalidUsageException failure = assertThrows(EvitaInvalidUsageException.class,
 					() -> terms(diagnostic, "coats"));
@@ -1229,10 +1225,37 @@ class FulltextChainCompilerTest {
 			}
 		}
 
+		@Test
+		@DisplayName("Skips origin replay for an extension requiring the stemmer's keyword attribute")
+		void shouldSkipReplayWithAttributeDependentSuffix() {
+			assertSkipsExtensionReplay(new ReplaySensitiveWords(false));
+		}
+
+		@Test
+		@DisplayName("Skips origin replay for an extension using a cloned attribute source")
+		void shouldSkipReplayWithClonedAttributes() {
+			assertSkipsExtensionReplay(new ReplaySensitiveWords(true));
+		}
+
+		private void assertSkipsExtensionReplay(@Nonnull ReplaySensitiveWords step) {
+			final ResolvedFulltextAnalyzer resolved = stepProfile(step);
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(step));
+			try (
+				final FulltextAnalyzer production = new FulltextAnalyzer(
+					resolved.analyzer(), compiler.compileWordChain(resolved, new ArrayList<>())
+				);
+				final FulltextQueryVariants variants = diagnosticVariants(compiler, resolved)
+			) {
+				assertEquals(List.of("coat@0-5+1"), terms(production, "coats"));
+				assertNull(variants.ofWord(new String[]{"coats"}, false));
+				assertEquals(1, step.wrapCount, "Only normal word analysis should wrap the extension.");
+			}
+		}
+
 		/** A shared output can conceal an incompatible private destination for full token state. */
 		@Test
-		@DisplayName("Keeps production variants when a provider restores state into a private scratch source")
-		void shouldKeepUnknownOriginWhenOperationUsesPrivateScratch() {
+		@DisplayName("Keeps query tokens when a provider uses private token state")
+		void shouldKeepQueryTokensWithoutReplayWhenProviderUsesPrivateState() {
 			final ScratchTransferWords step = new ScratchTransferWords(false);
 			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(step));
 			final ResolvedFulltextAnalyzer resolved = new ResolvedFulltextAnalyzer(
@@ -1247,17 +1270,43 @@ class FulltextChainCompilerTest {
 				final FulltextQueryVariants variants = diagnosticVariants(compiler, resolved)
 			) {
 				assertEquals(List.of("coat@0-5+1"), terms(production, "coats"));
-				assertEquals(List.of(new FulltextQueryVariant("coat", null, null, List.of())),
+				assertNull(variants.ofWord(new String[]{"coats"}, false));
+			}
+		}
+
+		@Test
+		@DisplayName("Keeps a stem with an unavailable comparison when its lookup suffix is empty")
+		void shouldAcceptEmptyVariantLookupSuffixWithoutTermAttribute() {
+			final LookupSuffixWords step = new LookupSuffixWords(false);
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(builtInWords(step)));
+			final ResolvedFulltextAnalyzer resolved = stepProfile(step);
+			try (final FulltextQueryVariants variants = diagnosticVariants(compiler, resolved)) {
+				assertEquals(List.of(new FulltextQueryVariant("coat", FulltextVariantOrigin.STEM, null, List.of())),
 					variants.ofWord(new String[]{"coats"}, false));
+				assertTrue(step.ended.get(), "The empty lookup suffix must finish its stream.");
+			}
+		}
+
+		@Test
+		@DisplayName("Rejects a token emitted by a variant lookup suffix without a term attribute")
+		void shouldRejectVariantLookupSuffixEmittingWithoutTermAttribute() {
+			final LookupSuffixWords step = new LookupSuffixWords(true);
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(builtInWords(step)));
+			final ResolvedFulltextAnalyzer resolved = stepProfile(step);
+			try (final FulltextQueryVariants variants = diagnosticVariants(compiler, resolved)) {
+				final GenericEvitaInternalError failure = assertThrows(GenericEvitaInternalError.class,
+					() -> variants.ofWord(new String[]{"coats"}, false));
+				assertEquals("Fulltext variant lookup suffix emitted a token without CharTermAttribute.",
+					failure.getMessage());
 			}
 		}
 
 		/** The normalizer belongs to diagnostics even when its close fails after the main stream succeeded. */
 		@Test
-		@DisplayName("Keeps the production term when only diagnostic normalization close fails")
-		void shouldKeepUnknownOriginWhenNormalizationCloseFails() {
+		@DisplayName("Fails diagnostics when normalization close fails")
+		void shouldFailWhenNormalizationCloseFails() {
 			final FailingVariantWords stemmer = new FailingVariantWords();
-			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(stemmer));
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(builtInWords(stemmer)));
 			final ResolvedFulltextAnalyzer resolved = new ResolvedFulltextAnalyzer(
 				"close-normalization", List.of(), SPLITTING, List.of(wordsStep(stemmer.getName())),
 				new FulltextAnalysisContext(Locale.ENGLISH, Map.of())
@@ -1269,16 +1318,18 @@ class FulltextChainCompilerTest {
 				final FulltextQueryVariants variants = diagnosticVariants(compiler, resolved)
 			) {
 				assertEquals(List.of("coats@0-5+1"), terms(production, "coats"));
-				assertEquals(List.of(new FulltextQueryVariant("coats", null, null, List.of())),
-					variants.ofWord(new String[]{"coats"}, false));
+				final GenericEvitaInternalError failure = assertThrows(GenericEvitaInternalError.class,
+					() -> variants.ofWord(new String[]{"coats"}, false));
+				assertEquals("Failed to analyse text with analyzer `close-normalization`: Normalization close failed.",
+					failure.getMessage());
 				assertTrue(stemmer.closed.get());
 			}
 		}
 
 		/** A fresh independent component emits offsets only when its private word driver requests them. */
 		@Test
-		@DisplayName("Requests standard coordinates before reset on a fresh diagnostic word stream")
-		void shouldMatchProductionCoordinatesWhenProviderNeedsOffsetRequest() {
+		@DisplayName("Keeps ordinary coordinates when an extension needs requested offsets")
+		void shouldKeepOrdinaryCoordinatesWhenProviderNeedsOffsetRequest() {
 			final DemandOffsetsWords step = new DemandOffsetsWords(false);
 			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(step));
 			final ResolvedFulltextAnalyzer resolved = new ResolvedFulltextAnalyzer(
@@ -1289,69 +1340,155 @@ class FulltextChainCompilerTest {
 				final FulltextAnalyzer production = new FulltextAnalyzer(
 					resolved.analyzer(), compiler.compileWordChain(resolved, new ArrayList<>())
 				);
-				final FulltextAnalyzer diagnostic = new FulltextAnalyzer(
-					resolved.analyzer(), compiler.compileVariantOriginWordChain(resolved, false)
-				)
+				final FulltextQueryVariants variants = diagnosticVariants(compiler, resolved)
 			) {
 				final List<String> expected = List.of("coats@0-5+1");
 				assertEquals(expected, terms(production, "coats"));
-				final List<String> typed = new ArrayList<>(1);
-				final boolean aligned = diagnostic.analyzeVariants("coats",
-					(term, synonym, provenance, stemmed, preStem, spelling,
-						start, end, increment) -> typed.add(term + "@" + start + "-" + end + "+" + increment));
-				assertTrue(aligned);
-				assertEquals(expected, typed);
+				assertNull(variants.ofWord(new String[]{"coats"}, false));
 			}
 		}
 
 		/** A provider may expose a type attribute that ordinary analysis never reads. */
 		@Test
-		@DisplayName("Retains ordinary words when the optional type attribute throws")
-		void shouldKeepUnknownOriginWhenOptionalTypeCannotBeRead() {
+		@DisplayName("Skips replay when an extension exposes an unreadable type")
+		void shouldSkipReplayWhenExtensionExposesUnreadableType() {
 			final DemandOffsetsWords step = new DemandOffsetsWords(true);
 			final CatalogSchemaContract schema = new InternalCatalogSchemaBuilder(EMPTY_CATALOG)
 				.withFulltextAnalyzer("unreadable-type", a -> a.words(wordsStep(step.getName())))
 				.toInstance();
-			try (
-				final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(registryWith(step));
-				final FulltextQueryVariants variants = registry.compileQueryVariants(schema, "unreadable-type", Locale.ENGLISH)
-			) {
+			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(registryWith(step))) {
 				final CompiledFulltextAnalyzer production =
 					registry.getCompiledAnalyzer(schema, "unreadable-type", Locale.ENGLISH);
-				final String[] inputs = {"coats"};
-				final List<FulltextQueryVariant> unknown = List.of(new FulltextQueryVariant("coats", null, null, List.of()));
-				assertEquals(List.of("coats@0-5+1"), terms(production.word(), "coats"));
-				assertEquals(List.of("coats@0-5+1"), terms(production.surface(), "coats"));
-				assertAll(
-					() -> assertEquals(unknown, variants.ofWord(inputs, false)),
-					() -> assertEquals(unknown, FulltextQueryVariants.ofUnstemmed(production.surface(), inputs))
-				);
+				try (final FulltextQueryVariants variants = registry.compileQueryVariants(production)) {
+					final String[] inputs = {"coats"};
+					assertEquals(List.of("coats@0-5+1"), terms(production.word(), "coats"));
+					assertEquals(List.of("coats@0-5+1"), terms(production.surface(), "coats"));
+					assertNull(variants.ofWord(inputs, false));
+					assertNull(FulltextQueryVariants.ofUnstemmed(production.surface(), inputs));
+				}
 			}
 		}
 
 		/** A diagnostic-only coordinate change invalidates provenance for the word. */
 		@Test
-		@DisplayName("Uses production coordinates and unknown origin when diagnostic tokens diverge")
-		void shouldKeepUnknownOriginWhenDiagnosticCoordinatesDiverge() {
+		@DisplayName("Fails diagnostics when the token coordinates diverge")
+		void shouldFailWhenDiagnosticCoordinatesDiverge() {
 			final ScratchTransferWords step = new ScratchTransferWords(true);
-			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(step));
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(builtInWords(step)));
 			final ResolvedFulltextAnalyzer resolved = new ResolvedFulltextAnalyzer(
 				"coordinate-divergence", List.of(), SPLITTING,
 				List.of(lowercase(), englishStemming(), wordsStep(step.getName())),
 				new FulltextAnalysisContext(Locale.ENGLISH, Map.of())
 			);
-			try (
-				final FulltextAnalyzer diagnostic = new FulltextAnalyzer(
-					resolved.analyzer(), compiler.compileVariantOriginWordChain(resolved, false)
+			try (final FulltextQueryVariants variants = diagnosticVariants(compiler, resolved)) {
+				final GenericEvitaInternalError failure = assertThrows(GenericEvitaInternalError.class,
+					() -> variants.ofWord(new String[]{"coats"}, false));
+				assertEquals(
+					"Fulltext diagnostic and ordinary token streams diverged for analyzer coordinate-divergence.",
+					failure.getMessage()
 				);
-				final FulltextQueryVariants variants = diagnosticVariants(compiler, resolved)
+			}
+		}
+
+		/** A failure only the diagnostic stream meets is a broken replay, not an ordinary analysis failure. */
+		@Test
+		@DisplayName("Wraps a failure of the diagnostic stream and passes an evitaDB error through unchanged")
+		void shouldWrapDiagnosticStreamFailure() {
+			final IllegalStateException failure = new IllegalStateException("The diagnostic stream fails.");
+			final DiagnosticFailureWords failing = new DiagnosticFailureWords(failure);
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(builtInWords(failing)));
+			try (final FulltextQueryVariants variants = diagnosticVariants(compiler, stepProfile(failing))) {
+				final GenericEvitaInternalError wrapped = assertThrows(GenericEvitaInternalError.class,
+					() -> variants.ofWord(new String[]{"coats"}, false));
+
+				assertEquals("Fulltext diagnostic word analysis failed for analyzer variant-test.",
+					wrapped.getMessage());
+				assertSame(failure, wrapped.getCause());
+			}
+
+			final EvitaInvalidUsageException usage = new EvitaInvalidUsageException("The diagnostic input is refused.");
+			final DiagnosticFailureWords refusing = new DiagnosticFailureWords(usage);
+			final FulltextChainCompiler refusingCompiler =
+				new FulltextChainCompiler(registryWith(builtInWords(refusing)));
+			try (final FulltextQueryVariants variants = diagnosticVariants(refusingCompiler, stepProfile(refusing))) {
+				assertSame(usage, assertThrows(EvitaInvalidUsageException.class,
+					() -> variants.ofWord(new String[]{"coats"}, false)));
+			}
+		}
+
+		/** A replayed built-in chain reads the token type, so a type that cannot be read fails the record. */
+		@Test
+		@DisplayName("Wraps a token type the replayed stream cannot read")
+		void shouldWrapUnreadableTokenTypeOfReplayedStream() {
+			final DemandOffsetsWords step = new DemandOffsetsWords(true);
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(registryWith(builtInWords(step)));
+			try (final FulltextQueryVariants variants = diagnosticVariants(compiler, stepProfile(step))) {
+				final GenericEvitaInternalError failure = assertThrows(GenericEvitaInternalError.class,
+					() -> variants.ofWord(new String[]{"coats"}, false));
+
+				assertEquals("Cannot read fulltext token type for analyzer variant-test.", failure.getMessage());
+				assertEquals("Token type is unreadable.", failure.getCause().getMessage());
+			}
+		}
+
+		/** Only the prepared query word chain carries the operations a replay may reuse. */
+		@Test
+		@DisplayName("Refuses to replay a chain that is not a compiled keyword word chain")
+		void shouldRejectReplayOfChainThatIsNotCompiledKeywordWordChain() {
+			final ResolvedFulltextAnalyzer resolved = new ResolvedFulltextAnalyzer(
+				"standard", List.of(), SPLITTING, List.of(lowercase()),
+				new FulltextAnalysisContext(Locale.ENGLISH, Map.of())
+			);
+			final FulltextChainCompiler compiler = FulltextChainCompilerTest.this.compiler;
+			try (
+				final Analyzer tokenized = compiler.compile(resolved, FulltextAnalysisSide.QUERY);
+				final Analyzer foreign = new KeywordAnalyzer()
 			) {
-				final List<String> typed = new ArrayList<>(1);
-				diagnostic.analyzeVariants("coats", (term, synonym, provenance, stemmed, preStem, spelling,
-					start, end, increment) -> typed.add(term + "@" + start + "-" + end + "+" + increment));
-				assertEquals(List.of("coat@0-5+1"), typed);
-				assertEquals(List.of(new FulltextQueryVariant("coat", null, null, List.of())),
-					variants.ofWord(new String[]{"coats"}, false));
+				for (final Analyzer chain : List.of(tokenized, foreign)) {
+					assertEquals("Fulltext variant replay requires a compiled keyword word chain.",
+						assertThrows(GenericEvitaInternalError.class,
+							() -> compiler.compileVariantOriginWordChain(chain)).getMessage());
+				}
+			}
+		}
+
+		/**
+		 * The replay recognizes built-in factories by class; a built-in step missing from that list would silently
+		 * drop every origin of the analyzers that place it.
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {"cs", "sk", "pl", "ro", "en", "de"})
+		@DisplayName("Replays the word chains of both built-in analyzers in every built-in language")
+		void shouldReplayBuiltInAnalyzersInEveryBuiltInLanguage(@Nonnull String language) {
+			final Locale locale = Locale.forLanguageTag(language);
+			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
+				for (final String name : List.of(FulltextAnalyzerSchemaContract.TEXT,
+					FulltextAnalyzerSchemaContract.HTML_TEXT)) {
+					final CompiledFulltextAnalyzer compiled = registry.getCompiledAnalyzer(SCHEMA, name, locale);
+					try (final FulltextQueryVariants variants = registry.compileQueryVariants(compiled)) {
+						assertNotNull(variants.ofWord(new String[]{"words"}, false), name);
+						assertNotNull(variants.ofWord(new String[]{"words"}, true), name);
+					}
+				}
+			}
+		}
+
+		/** ASCII folding is a built-in step no built-in analyzer places. */
+		@Test
+		@DisplayName("Replays a word chain that folds to ASCII")
+		void shouldReplayAsciiFoldingChain() {
+			final CatalogSchemaContract schema = new InternalCatalogSchemaBuilder(EMPTY_CATALOG)
+				.withFulltextAnalyzer("folded", a -> a.words(lowercase(), asciiFolding()))
+				.toInstance();
+			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
+				final CompiledFulltextAnalyzer compiled =
+					registry.getCompiledAnalyzer(schema, "folded", Locale.ENGLISH);
+				try (final FulltextQueryVariants variants = registry.compileQueryVariants(compiled)) {
+					assertEquals(
+						List.of(new FulltextQueryVariant("cafe", FulltextVariantOrigin.WORD, null, List.of())),
+						variants.ofWord(new String[]{"Café"}, false)
+					);
+				}
 			}
 		}
 
@@ -1380,9 +1517,11 @@ class FulltextChainCompilerTest {
 		 */
 		private void assertReaderCleanup(boolean diagnostic, boolean textStepFails) {
 			final TrackedQueryText step = new TrackedQueryText();
-			final FulltextChainCompiler compiler = new FulltextChainCompiler(
-				registryWith(step, new FailToWrap(), new FailToWrapText())
-			);
+			final FailToWrap wordsFailure = new FailToWrap();
+			final FailToWrapText textFailure = new FailToWrapText();
+			final FulltextChainCompiler compiler = new FulltextChainCompiler(diagnostic
+				? registryWith(builtInText(step), builtInWords(wordsFailure), builtInText(textFailure))
+				: registryWith(step, wordsFailure, textFailure));
 			final ResolvedFulltextAnalyzer resolved = new ResolvedFulltextAnalyzer("reader-cleanup",
 				textStepFails
 					? List.of(textStep(step.getName()), textStep(FailToWrapText.NAME))
@@ -1391,7 +1530,7 @@ class FulltextChainCompilerTest {
 				new FulltextAnalysisContext(Locale.ENGLISH, Map.of())
 			);
 			try (final FulltextAnalyzer chain = new FulltextAnalyzer(resolved.analyzer(), diagnostic
-				? compiler.compileVariantOriginWordChain(resolved, false)
+				? compileReplay(compiler, resolved)
 				: compiler.compileWordChain(resolved, new ArrayList<>()))) {
 				assertWrappedReaderClosed(step, () -> terms(chain, "coats"));
 				if (diagnostic) {
@@ -1413,7 +1552,7 @@ class FulltextChainCompilerTest {
 
 		/** Builds the English profile used with each test-only words operation. */
 		@Nonnull
-		private ResolvedFulltextAnalyzer stepProfile(@Nonnull RewriteTokenState step) {
+		private ResolvedFulltextAnalyzer stepProfile(@Nonnull FulltextWordsAnalysisStepFactory step) {
 			return new ResolvedFulltextAnalyzer(
 				"variant-test", List.of(), SPLITTING,
 				List.of(lowercase(), englishStemming(), wordsStep(step.getName())),
@@ -1421,25 +1560,32 @@ class FulltextChainCompilerTest {
 			);
 		}
 
+		/** Creates a replay from a prepared word chain and releases that chain's stream resources. */
+		@Nullable
+		private Analyzer compileReplay(
+			@Nonnull FulltextChainCompiler compiler, @Nonnull ResolvedFulltextAnalyzer resolved
+		) {
+			try (final Analyzer prepared = compiler.compileWordChain(resolved, new ArrayList<>())) {
+				return compiler.compileVariantOriginWordChain(prepared);
+			}
+		}
+
 		/** Compiles the single diagnostic chain owned by a no-text-step holder. */
 		@Nonnull
 		private FulltextQueryVariants diagnosticVariants(
 			@Nonnull FulltextChainCompiler compiler, @Nonnull ResolvedFulltextAnalyzer resolved
 		) {
-			final FulltextAnalyzer diagnostic = new FulltextAnalyzer(
-				resolved.analyzer(), compiler.compileVariantOriginWordChain(resolved, false)
-			);
+			final Analyzer chain = compileReplay(compiler, resolved);
+			final FulltextAnalyzer diagnostic = chain == null ? null : new FulltextAnalyzer(resolved.analyzer(), chain);
 			return new FulltextQueryVariants(diagnostic, diagnostic);
 		}
 
 		/** Compares token order and coordinates for a profile with synonyms, stop words and optional text steps. */
-		private void assertDiagnosticTokens(
-			@Nonnull FulltextAnalyzer production, @Nonnull ResolvedFulltextAnalyzer resolved, boolean textSplit,
-			@Nonnull String[] inputs
-		) {
-			try (final FulltextAnalyzer diagnostic = new FulltextAnalyzer(resolved.analyzer(),
-				FulltextChainCompilerTest.this.compiler.compileVariantOriginWordChain(resolved, textSplit)
+		private void assertDiagnosticTokens(@Nonnull FulltextAnalyzer production, @Nonnull String[] inputs) {
+			try (final FulltextAnalyzer diagnostic = production.compileVariantOriginWordChain(
+				FulltextChainCompilerTest.this.compiler
 			)) {
+				assertNotNull(diagnostic);
 				for (final String input : inputs) {
 					final List<String> expected = terms(production, input);
 					final List<String> typed = new ArrayList<>(expected.size());
@@ -1472,6 +1618,34 @@ class FulltextChainCompilerTest {
 			assertArrayEquals(terms.toArray(String[]::new),
 				variants.stream().map(FulltextQueryVariant::term).toArray(String[]::new));
 		}
+	}
+
+	/**
+	 * Injects a fault or token-state change at a built-in words factory. The spy exists only because the replay runs
+	 * built-in factories alone and recognizes them by class, which a test step cannot extend.
+	 */
+	@Nonnull
+	private static FulltextWordsAnalysisStepFactory builtInWords(@Nonnull FulltextWordsAnalysisStepFactory fault) {
+		final LowercaseAnalysisStepFactory factory = spy(new LowercaseAnalysisStepFactory());
+		doReturn(fault.getName()).when(factory).getName();
+		doReturn(fault.getSides()).when(factory).getSides();
+		doAnswer(call -> fault.create(call.getArgument(0), call.getArgument(1)))
+			.when(factory).create(anyMap(), any(FulltextAnalysisContext.class));
+		return factory;
+	}
+
+	/**
+	 * Injects a reader wrapping or close failure at a built-in text factory. The spy exists only because the replay
+	 * runs built-in factories alone and recognizes them by class, which a test step cannot extend.
+	 */
+	@Nonnull
+	private static FulltextTextAnalysisStepFactory builtInText(@Nonnull FulltextTextAnalysisStepFactory fault) {
+		final HtmlStripAnalysisStepFactory factory = spy(new HtmlStripAnalysisStepFactory());
+		doReturn(fault.getName()).when(factory).getName();
+		doReturn(fault.getSides()).when(factory).getSides();
+		doAnswer(call -> fault.create(call.getArgument(0), call.getArgument(1)))
+			.when(factory).create(anyMap(), any(FulltextAnalysisContext.class));
+		return factory;
 	}
 
 	/** Drops a final s so the lookup space can collapse terms that differ at the stemmer boundary. */
@@ -1588,6 +1762,132 @@ class FulltextChainCompilerTest {
 		}
 	}
 
+	/** Preserves normal word analysis and supplies a separate stream for suffix lookup. */
+	private static final class LookupSuffixWords extends TestStep implements FulltextWordsAnalysisStepFactory {
+		private final boolean emit;
+		private final AtomicBoolean ended = new AtomicBoolean();
+
+		private LookupSuffixWords(boolean emit) {
+			this.emit = emit;
+		}
+
+		@Nonnull
+		@Override
+		public String getName() {
+			return "test-lookup-suffix";
+		}
+
+		@Nonnull
+		@Override
+		public Set<FulltextAnalysisSide> getSides() {
+			return Set.of(FulltextAnalysisSide.QUERY);
+		}
+
+		@Nonnull
+		@Override
+		public FulltextWordsAnalysisOperation create(
+			@Nonnull Map<String, Serializable> parameters, @Nonnull FulltextAnalysisContext context
+		) {
+			return (words, side) -> {
+				if (words.hasAttribute(KeywordAttribute.class)) {
+					return words;
+				}
+				return new TokenStream() {
+					private boolean emitted;
+
+					@Override
+					public boolean incrementToken() {
+						if (this.emitted || !LookupSuffixWords.this.emit) {
+							return false;
+						}
+						this.emitted = true;
+						return true;
+					}
+
+					@Override
+					public void reset() throws IOException {
+						super.reset();
+						this.emitted = false;
+					}
+
+					@Override
+					public void end() throws IOException {
+						super.end();
+						LookupSuffixWords.this.ended.set(true);
+					}
+
+					@Override
+					public void close() throws IOException {
+						words.close();
+					}
+				};
+			};
+		}
+	}
+
+	/** Exercises state owned by the real stemmer and a provider with its own destination. */
+	private static final class ReplaySensitiveWords extends TestStep implements FulltextWordsAnalysisStepFactory {
+		private final boolean cloned;
+		private int wrapCount;
+
+		private ReplaySensitiveWords(boolean cloned) {
+			this.cloned = cloned;
+		}
+
+		@Nonnull
+		@Override
+		public String getName() {
+			return "test-replay-sensitive";
+		}
+
+		@Nonnull
+		@Override
+		public Set<FulltextAnalysisSide> getSides() {
+			return Set.of(FulltextAnalysisSide.QUERY);
+		}
+
+		@Nonnull
+		@Override
+		public FulltextWordsAnalysisOperation create(
+			@Nonnull Map<String, Serializable> parameters, @Nonnull FulltextAnalysisContext context
+		) {
+			return (words, side) -> {
+				this.wrapCount++;
+				if (!words.hasAttribute(KeywordAttribute.class)) {
+					throw new IllegalStateException("The stemmer must install KeywordAttribute before this operation.");
+				}
+				if (!this.cloned) {
+					return words;
+				}
+				return new TokenStream(words.cloneAttributes()) {
+					@Override
+					public boolean incrementToken() throws IOException {
+						if (!words.incrementToken()) {
+							return false;
+						}
+						restoreState(words.captureState());
+						return true;
+					}
+
+					@Override
+					public void reset() throws IOException {
+						words.reset();
+					}
+
+					@Override
+					public void end() throws IOException {
+						words.end();
+					}
+
+					@Override
+					public void close() throws IOException {
+						words.close();
+					}
+				};
+			};
+		}
+	}
+
 	/** Transfers full state through private scratch while leaving the output source shared. */
 	private static final class ScratchTransferWords extends TestStep implements FulltextWordsAnalysisStepFactory {
 		/** Whether to change the coordinates on the diagnostic path. */
@@ -1640,6 +1940,52 @@ class FulltextChainCompilerTest {
 						return true;
 					}
 				};
+			};
+		}
+	}
+
+	/** Fails on the first token of a diagnostic stream and passes every token of an ordinary one. */
+	private static final class DiagnosticFailureWords extends TestStep implements FulltextWordsAnalysisStepFactory {
+		/** The failure thrown from the diagnostic stream. */
+		private final RuntimeException failure;
+
+		/** Selects the failure the diagnostic stream throws. */
+		private DiagnosticFailureWords(@Nonnull RuntimeException failure) {
+			this.failure = failure;
+		}
+
+		/** Supplies the registration name. */
+		@Nonnull
+		@Override
+		public String getName() {
+			return "test-diagnostic-failure";
+		}
+
+		/** Applies only during query analysis. */
+		@Nonnull
+		@Override
+		public Set<FulltextAnalysisSide> getSides() {
+			return Set.of(FulltextAnalysisSide.QUERY);
+		}
+
+		/** Creates a filter that tells the diagnostic stream by its origin attribute. */
+		@Nonnull
+		@Override
+		public FulltextWordsAnalysisOperation create(
+			@Nonnull Map<String, Serializable> parameters, @Nonnull FulltextAnalysisContext context
+		) {
+			return (words, side) -> new TokenFilter(words) {
+				/** Throws once a diagnostic token arrives. */
+				@Override
+				public boolean incrementToken() throws IOException {
+					if (!this.input.incrementToken()) {
+						return false;
+					}
+					if (hasAttribute(FulltextVariantOriginAttribute.class)) {
+						throw DiagnosticFailureWords.this.failure;
+					}
+					return true;
+				}
 			};
 		}
 	}

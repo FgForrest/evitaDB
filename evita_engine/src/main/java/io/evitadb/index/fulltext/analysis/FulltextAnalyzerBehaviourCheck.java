@@ -40,6 +40,7 @@ import io.evitadb.api.requestResponse.schema.analysis.SynonymGroup;
 import io.evitadb.api.requestResponse.schema.analysis.SynonymList;
 import io.evitadb.api.requestResponse.schema.analysis.WordList;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesTranslator;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.index.fulltext.FulltextFieldDefinition;
 import io.evitadb.index.fulltext.FulltextFieldKey;
@@ -599,6 +600,8 @@ public final class FulltextAnalyzerBehaviourCheck {
 	 * @param resolved resolved definition
 	 * @param compiled cached index and query chains
 	 * @return the first protected-word failure, or null
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when a protected-word resource the definition already
+	 *                                                        validated does not resolve to a word list
 	 */
 	@Nullable
 	private static String checkProtected(
@@ -620,7 +623,9 @@ public final class FulltextAnalyzerBehaviourCheck {
 				for (final String name : resources) {
 					final FulltextResourceContent content = resolved.context().getResource(name);
 					if (!(content instanceof WordList words)) {
-						continue;
+						throw new GenericEvitaInternalError("Validated analyzer " + resolved.analyzer() +
+							" resolved protected-word resource " + name + " as " +
+							(content == null ? "null" : content.getClass().getSimpleName()) + ", expected WordList.");
 					}
 					for (final String word : words.words()) {
 						if (checked++ >= MAX_PROTECTED_WORDS) {

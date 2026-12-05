@@ -81,8 +81,12 @@ public final class TextMatchesIdRegistry {
 			for (final Map.Entry<Scope, SearchOutcome> entry : outcomes.entrySet()) {
 				final FulltextPreparationEvidence evidence =
 					selectRepresentative(bindings, entry.getKey(), entry.getValue());
-				if (evidence != null && evidence.isFilled()) {
-					preparations.put(entry.getKey(), evidence);
+				if (evidence != null) {
+					final Scope scope = entry.getKey();
+					Assert.isPremiseValid(evidence.isFilled(),
+						() -> "Fulltext preparation evidence for source " + source + ", scope " + scope +
+							" was published before it was filled.");
+					preparations.put(scope, evidence);
 					for (final PreparationPlace place : evidence.places()) {
 						placeIds.computeIfAbsent(place.place(), ignored -> placeIds.size());
 					}
@@ -215,7 +219,7 @@ public final class TextMatchesIdRegistry {
 				for (int i = 0; i < prepared.formulas().size(); i++) {
 					if (prepared.formulas().get(i) instanceof FulltextFormula formula) {
 						final FulltextPreparationEvidence evidence =
-							prepared.preparations().isEmpty() ? null : prepared.preparations().get(i);
+							preparationAt(prepared, i);
 						final PendingFormulaBinding entry = pending.computeIfAbsent(
 							formula, ignored -> new PendingFormulaBinding(new ArrayList<>(), prepared.scope(), evidence)
 						);
@@ -264,7 +268,9 @@ public final class TextMatchesIdRegistry {
 	 * @param bindings published bindings of one occurrence
 	 * @param scope owner scope whose search is being described
 	 * @param outcome outcome determined from all bindings in the scope
-	 * @return selected pair's evidence, null when the search has no applicable or recorded pair
+	 * @return selected pair's evidence, null for `DETAIL_UNAVAILABLE` or when the selected pair has no evidence or
+	 *         only the unavailable marker
+	 * @throws GenericEvitaInternalError when no binding of the scope supplies a pair matching the outcome
 	 */
 	@Nullable
 	private static FulltextPreparationEvidence selectRepresentative(
@@ -278,12 +284,29 @@ public final class TextMatchesIdRegistry {
 				for (int i = 0; i < prepared.formulas().size(); i++) {
 					if (outcome == SearchOutcome.MATCHES_NOTHING ||
 						prepared.formulas().get(i) != EmptyFormula.INSTANCE) {
-						return prepared.preparations().isEmpty() ? null : prepared.preparations().get(i);
+						return preparationAt(prepared, i);
 					}
 				}
 			}
 		}
-		return null;
+		throw new GenericEvitaInternalError(
+			"Fulltext source scope " + scope + " has outcome " + outcome + " but no matching formula binding."
+		);
+	}
+
+	/**
+	 * Reads the evidence paired with one formula of a binding.
+	 *
+	 * @param binding the scope binding holding the formula
+	 * @param index position of the formula within the binding
+	 * @return the paired evidence, null when the binding was captured without evidence or the pair holds
+	 *         {@link FulltextPreparationEvidence#UNAVAILABLE}
+	 */
+	@Nullable
+	private static FulltextPreparationEvidence preparationAt(@Nonnull ScopeBinding binding, int index) {
+		final FulltextPreparationEvidence evidence =
+			binding.preparations().isEmpty() ? null : binding.preparations().get(index);
+		return evidence == FulltextPreparationEvidence.UNAVAILABLE ? null : evidence;
 	}
 
 	/**

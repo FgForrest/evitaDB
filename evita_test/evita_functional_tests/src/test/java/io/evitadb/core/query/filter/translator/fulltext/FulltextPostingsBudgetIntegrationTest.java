@@ -777,6 +777,7 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 		for (int i = 0; i < terms.length; i++) {
 			keys[i] = FulltextTermKeys.encode(fields[i], terms[i]);
 			impacts[i] = new byte[postings[i].size()];
+			Arrays.fill(impacts[i], (byte) 1);
 		}
 		tree.bulkLoadPage(keys, new long[terms.length], Arrays.copyOf(postings, postings.length, Object[].class), null,
 			impacts, terms.length);

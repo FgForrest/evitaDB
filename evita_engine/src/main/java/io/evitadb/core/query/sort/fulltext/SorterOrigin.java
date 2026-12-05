@@ -29,6 +29,7 @@ import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter;
+import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -77,6 +78,8 @@ public record SorterOrigin(
 	 * @param placedKeys page keys in this sorter's placement range
 	 * @param entitySchema schema of the ordered entities
 	 * @return stored keys aligned with `placedKeys`, with null entries where no value is reportable
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the attribute of an index-backed sorter is missing
+	 *                                                        in the entity schema
 	 */
 	@Nonnull
 	public Serializable[] findAttributeValues(@Nonnull int[] placedKeys, @Nonnull EntitySchemaContract entitySchema) {
@@ -89,7 +92,10 @@ public record SorterOrigin(
 			return new Serializable[placedKeys.length];
 		}
 		final AttributeSchemaContract attributeSchema = entitySchema.getAttribute(attributeName).orElse(null);
-		if (attributeSchema == null || !REPORTABLE_ATTRIBUTE_TYPES.contains(attributeSchema.getPlainType())) {
+		Assert.isPremiseValid(attributeSchema != null,
+			() -> "Indexed sorter for attribute " + attributeName + " has no attribute in entity schema " +
+				entitySchema.getName() + ".");
+		if (!REPORTABLE_ATTRIBUTE_TYPES.contains(attributeSchema.getPlainType())) {
 			return new Serializable[placedKeys.length];
 		}
 		return indexSorter.findSortValues(placedKeys);
