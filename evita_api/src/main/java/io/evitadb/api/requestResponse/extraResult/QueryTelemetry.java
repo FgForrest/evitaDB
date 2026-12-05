@@ -497,8 +497,8 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 
 	/**
 	 * Renders the telemetry tree rooted at this step as an indented profile, with a timing line for each phase.
-	 * A phase carrying a text matching record also shows its available metrics and formula plan. The remote APIs
-	 * render the tree from their own DTOs.
+	 * A phase carrying a text matching record also shows its available metrics and formula plan. A phase with
+	 * ranking evidence shows its ranking block. The remote APIs render the tree from their own DTOs.
 	 *
 	 * @return a string representation of this step and everything nested below it
 	 */
@@ -509,11 +509,12 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 
 	/**
 	 * Renders the step and its children, with five spaces for each telemetry level. A step carrying a text matching
-	 * record also renders its available metrics and formula plan before the record. The explained keys follow
-	 * the text matching block when present.
+	 * record also renders its available metrics and formula plan before the record. The ranking block and the
+	 * explained keys follow the text matching block, if any.
 	 *
 	 * @param indent the number of spaces to indent the string
 	 * @return a string representation of the QueryTelemetry object
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when a ranking record in the tree contradicts itself
 	 */
 	@Nonnull
 	public String toString(int indent) {
@@ -541,6 +542,10 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 			}
 			sb.append(detailIndent).append("· textMatching:\n");
 			sb.append(explanation.toString().indent(indent + 5));
+		}
+		if (this.ranking != null) {
+			sb.append(" ".repeat(indent + 3)).append("· ranking:\n");
+			sb.append(this.ranking.toString().indent(indent + 5));
 		}
 		if (this.explainedEntities != null) {
 			sb.append(" ".repeat(indent + 3)).append("· explainedEntities:\n");

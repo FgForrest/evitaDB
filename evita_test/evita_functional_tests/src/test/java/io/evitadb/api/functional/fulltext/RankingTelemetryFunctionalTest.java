@@ -694,6 +694,171 @@ class RankingTelemetryFunctionalTest implements EvitaTestSupport {
 		}
 	}
 
+	/** Pins the text form of the ranking produced by the real sorters. */
+	@Nested
+	@DisplayName("Text form")
+	class RankingTextForm {
+
+		/** A complete relevance page displays each strength comparison and the tied pair's primary keys. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Prints the full relevance page and its primary-key tie")
+		void shouldPrintRankedPageWhenQualityAndStrengthTie(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = rankedPage(require(queryTelemetry(textRanking())));
+				final RankingExplanation record = ranking(run(session, query));
+				final List<RankingEntity> rows = record.entities();
+				assertEquals(List.of(1, 2, 3, 4, 5), rows.stream().map(RankingEntity::primaryKey).toList());
+				final List<String> totals = rows.stream().map(row -> points(row.text().strength().total())).toList();
+				assertEquals(totals.get(2), totals.get(3));
+				final String expected = """
+					ranking · %d entities on the page · %d ordering
+					%s
+					entities
+					%s
+					    same quality, decided by strength: %s vs %s
+					%s
+					    same quality, decided by strength: %s vs %s
+					%s
+					    same quality and strength, decided by primary key: #%d before #%d
+					%s
+					    same quality, decided by strength: %s vs %s
+					%s
+					""".formatted(
+					rows.size(), record.orderings().size(), quartzRankingFields(record.orderings().getFirst()),
+					expectedQuartzRankingRow(rows.get(0)), totals.get(0), totals.get(1),
+					expectedQuartzRankingRow(rows.get(1)), totals.get(1), totals.get(2),
+					expectedQuartzRankingRow(rows.get(2)), rows.get(2).primaryKey(), rows.get(3).primaryKey(),
+					expectedQuartzRankingRow(rows.get(3)), totals.get(3), totals.get(4),
+					expectedQuartzRankingRow(rows.get(4))
+				).stripTrailing();
+				assertEquals(expected, record.toString());
+			});
+		}
+
+		/** The second segment displays attribute positions and has no relevance comparison with the first. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Prints attribute values after the relevance segment")
+		void shouldPrintAttributeRowsWhenSegmentChanges(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query query = segmented(require(queryTelemetry(textRanking())));
+				final RankingExplanation record = ranking(run(session, query));
+				final List<RankingEntity> rows = record.entities();
+				assertEquals(List.of(1, 2, 5, 4, 3), rows.stream().map(RankingEntity::primaryKey).toList());
+				final RankingSegment firstSegment = record.segments().getFirst();
+				final RankingSegment secondSegment = record.segments().getLast();
+				final RankingOrdering ordering = record.orderings().getFirst();
+				final RankingEntity firstAttribute = rows.get(2);
+				final RankingEntity secondAttribute = rows.get(3);
+				final RankingEntity thirdAttribute = rows.get(4);
+				final String expected = """
+					ranking · %d entities on the page · %d segments · %d ordering
+					segment %d · %s · limit %d · positions %d-%d · took %d, complete · orderings %s
+					segment %d · %s · positions %d-%d · took %d, complete · orderings %s
+					%s
+					entities
+					%s
+					    same quality, decided by strength: %s vs %s
+					%s
+					  %d. #%d · segment %d · code %d (value '%s')
+					  %d. #%d · segment %d · code %d (value '%s')
+					  %d. #%d · segment %d · code %d (value '%s')
+					""".formatted(
+					rows.size(), record.segments().size(), record.orderings().size(),
+					firstSegment.segment(), firstSegment.orderBy(), firstSegment.limit(),
+					firstSegment.firstPosition(), firstSegment.firstPosition() + firstSegment.entitiesTaken() - 1,
+					firstSegment.entitiesTaken(), firstSegment.orderings(),
+					secondSegment.segment(), secondSegment.orderBy(), secondSegment.firstPosition(),
+					secondSegment.firstPosition() + secondSegment.entitiesTaken() - 1,
+					secondSegment.entitiesTaken(), secondSegment.orderings(), quartzRankingFields(ordering),
+					expectedQuartzRankingRow(rows.get(0)),
+					points(rows.get(0).text().strength().total()), points(rows.get(1).text().strength().total()),
+					expectedQuartzRankingRow(rows.get(1)),
+					firstAttribute.position(), firstAttribute.primaryKey(), firstAttribute.segment(),
+					firstAttribute.attribute().position(), firstAttribute.attribute().value(),
+					secondAttribute.position(), secondAttribute.primaryKey(), secondAttribute.segment(),
+					secondAttribute.attribute().position(), secondAttribute.attribute().value(),
+					thirdAttribute.position(), thirdAttribute.primaryKey(), thirdAttribute.segment(),
+					thirdAttribute.attribute().position(), thirdAttribute.attribute().value()
+				).stripTrailing();
+				assertEquals(expected, record.toString());
+			});
+		}
+
+		/** The telemetry text of a real response carries the record's own text as one block under the sort step. */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Prints the record's text under its sort step in the telemetry tree")
+		void shouldIndentRecordTextWhenTelemetryTreeIsPrinted(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final EvitaResponse<EntityReference> response =
+					run(session, rankedPage(require(queryTelemetry(textRanking()))));
+				final List<String> lines = response.getExtraResult(QueryTelemetry.class).toString().lines().toList();
+				final List<Integer> headers = IntStream.range(0, lines.size())
+					.filter(i -> lines.get(i).strip().equals("· ranking:")).boxed().toList();
+				assertEquals(1, headers.size(), "The tree must print exactly one ranking block");
+				final int header = headers.getFirst();
+				// the block is indented two columns past the header's bullet
+				final int indent = lines.get(header).indexOf('·') + 2;
+				final List<String> block = ranking(response).toString().indent(indent).lines().toList();
+				assertEquals(block, lines.subList(header + 1, header + 1 + block.size()));
+			});
+		}
+	}
+
+	/** Supplies the shared fixture's one-ordering golden, filled from that ordering's recorded numbers. */
+	@Nonnull
+	private static String quartzRankingFields(@Nonnull RankingOrdering ordering) {
+		final RankingStep step = ordering.steps().getFirst();
+		final TextPolicy policy = step.policy();
+		final PolicyPlace place = policy.places().getFirst();
+		return """
+			relevanceText · ordering %d · RANKED%s · sources %s
+			  path: %s
+			  TEXT · %d in · %d out
+			  weights: text ×%s (schema) [source %d, place %d]
+			  strength rule: best + %s × the rest · reference target × %s · engine rounds to 1/8 point and caps
+			""".formatted(
+			ordering.ordering(), ordering.segment() == null ? "" : " · segment " + ordering.segment(),
+			ordering.sources(), ordering.path(), step.entitiesIn(), step.entitiesOut(), place.weight().toPlainString(),
+			place.source(), place.place(), policy.otherPlacesShare().toPlainString(),
+			policy.referenceTargetFactor().toPlainString()
+		).stripTrailing();
+	}
+
+	/** Supplies a golden row for this fixture's exact word, one source and one place. */
+	@Nonnull
+	private static String expectedQuartzRankingRow(@Nonnull RankingEntity entity) {
+		final TextRank rank = entity.text();
+		final TextQuality quality = rank.quality();
+		final TextStrength strength = rank.strength();
+		final SourceStrength source = strength.sources().getFirst();
+		final PlaceStrength place = source.places().getFirst();
+		final PlaceTerm term = place.terms().getFirst();
+		final WordMatch word = quality.words().getFirst();
+		return """
+			  %d. #%d%s · ordering %d rank %d · words %d/%d, exact · quality sources %s
+			    strength %s · best source %s · other sources %s
+			    source %s %s (best)
+			      text [place %d] · raw %d · ×%s · %s · terms: word %d %s %d*
+			    words: word %d "%s" EXACT
+			""".formatted(
+			entity.position(), entity.primaryKey(), entity.segment() == null ? "" : " · segment " + entity.segment(),
+			entity.ordering(), rank.rank(), quality.wordsMatched(), quality.wordsAsked(), quality.sources(),
+			points(strength.total()), points(strength.best()), points(strength.others()), source.sources(),
+			points(source.strength()), place.place(), place.raw(), place.weight().toPlainString(),
+			points(place.units()),
+			term.word() + 1, term.term(), term.impact(), word.word() + 1, word.text()
+		).stripTrailing();
+	}
+
+	/** Formats a recorded strength as the ranking text prints it. */
+	@Nonnull
+	private static String points(@Nonnull BigDecimal value) {
+		return value.stripTrailingZeros().toPlainString();
+	}
+
 	/** Executes the public query with an entity-reference response. */
 	@Nonnull
 	private static EvitaResponse<EntityReference> run(@Nonnull EvitaSessionContract session, @Nonnull Query query) {
