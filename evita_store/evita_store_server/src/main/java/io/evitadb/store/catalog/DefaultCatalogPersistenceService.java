@@ -184,6 +184,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.Serializable;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -3142,10 +3143,18 @@ public class DefaultCatalogPersistenceService
 		// whichever collection currently carries the new name - as a replace once did - names the file after a
 		// different collection, which is wrong as soon as that collection is itself being renamed in the same
 		// transaction (a swap, a chain) or is gone from the header already.
+		final int nextFileIndex = replacedEntityTypeFileReference.fileIndex() + 1;
+		// A refused batch or crash may have left an unpublished destination at this generation.
+		final boolean destinationExists = Files.exists(
+			this.catalogStoragePath.resolve(getEntityCollectionDataStoreFileName(
+				newEntityType, entityTypePrimaryKey, nextFileIndex
+			)),
+			LinkOption.NOFOLLOW_LINKS
+		);
 		final CollectionFileReference newEntityTypeFileIndex = new CollectionFileReference(
 			newEntityType,
 			entityTypePrimaryKey,
-			replacedEntityTypeFileReference.fileIndex() + 1,
+			destinationExists ? findFirstAvailableFileIndex(newEntityType, entityTypePrimaryKey) : nextFileIndex,
 			null
 		);
 		final Path newFilePath = newEntityTypeFileIndex.toFilePath(this.catalogStoragePath);
@@ -3160,24 +3169,39 @@ public class DefaultCatalogPersistenceService
 		);
 
 		final File newFile = newFilePath.toFile();
-		final EntityCollectionFileHeader newEntityCollectionHeader;
+		final DefaultEntityCollectionPersistenceService renamedPersistenceService;
+		boolean destinationCreated = false;
 		try {
-			// now copy living snapshot of the entity collection to a new file
+			destinationCreated = newFile.createNewFile();
 			Assert.isPremiseValid(
-				newFile.createNewFile(), "Cannot create new entity collection file: `" + newFilePath + "`!");
+				destinationCreated, "Cannot create new entity collection file: `" + newFilePath + "`!");
+			final EntityCollectionFileHeader newEntityCollectionHeader;
 			try (final OutputStream fos = new BufferedOutputStream(
 				new FileOutputStream(newFile), COMPACTION_OUTPUT_BUFFER_SIZE
 			)) {
 				newEntityCollectionHeader = entityPersistenceService.copySnapshotTo(
 					catalogVersion, newEntityTypeFileIndex, fos, null);
 			}
-		} catch (RuntimeException | IOException ex) {
-			// delete non-finished damaged file if exists
-			if (newFile.exists()) {
+			renamedPersistenceService = this.entityCollectionPersistenceServices.compute(
+				newEntityTypeFileIndex,
+				(eType, oldValue) -> {
+					Assert.isPremiseValid(
+						oldValue == null,
+						"Entity collection persistence service for `" + newEntityType +
+							"` already exists in catalog `" + this.catalogName + "`!"
+					);
+					return createEntityCollectionPersistenceService(newEntityCollectionHeader);
+				}
+			);
+		} catch (RuntimeException | IOException | Error ex) {
+			// A failed exclusive create can leave an existing file in place. Delete only the file this call created.
+			if (destinationCreated) {
 				Assert.isPremiseValid(newFile.delete(), "Cannot remove unfinished file: `" + newFilePath + "`!");
 			}
 			if (ex instanceof RuntimeException runtimeException) {
 				throw runtimeException;
+			} else if (ex instanceof Error error) {
+				throw error;
 			} else {
 				throw new GenericEvitaInternalError(
 					"Unexpected error during the entity collection renaming: " + ex.getMessage(),
@@ -3187,16 +3211,6 @@ public class DefaultCatalogPersistenceService
 			}
 		}
 
-		final DefaultEntityCollectionPersistenceService renamedPersistenceService = this.entityCollectionPersistenceServices.compute(
-			newEntityTypeFileIndex,
-			(eType, oldValue) -> {
-				Assert.isPremiseValid(
-					oldValue == null,
-					"Entity collection persistence service for `" + newEntityType + "` already exists in catalog `" + this.catalogName + "`!"
-				);
-				return createEntityCollectionPersistenceService(newEntityCollectionHeader);
-			}
-		);
 		retireDataFile(
 			catalogVersion,
 			catalogVersion - 1L,

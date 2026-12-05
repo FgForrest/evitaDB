@@ -56,6 +56,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import javax.annotation.Nonnull;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.activateWithConflictRetry;
+import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier;
 import static io.evitadb.test.TestTags.ATTRIBUTE;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.SCHEMA;
@@ -306,13 +308,14 @@ class CatalogSchemaCascadeTest implements EvitaTestSupport {
 		assertTrue(productSchema().getAttribute(ATTRIBUTE_TEMPORARY).isEmpty());
 	}
 
-	@DisplayName("refuse to change a global attribute in an entity after removing it in the same update")
+	/** Recovers the published global attribute after the cascade removes it and the following edit refuses. */
+	@DisplayName("recover a global attribute after refusing its entity change in the same batch as removal")
 	@Test
 	void shouldRefuseChangingGlobalAttributeInEntityAfterRemovingIt() {
 		// the removal takes the attribute from the entity right away - as the replay of the WAL does, which applies
 		// every mutation as an update of its own - so the change that follows has nothing to change
-		assertThrows(
-			InvalidSchemaMutationException.class,
+		final InvalidSchemaMutationException refusal = assertRefusalRaisesTheBarrier(
+			this.evita, TEST_CATALOG, InvalidSchemaMutationException.class,
 			() -> updateCatalogSchema(
 				new RemoveAttributeSchemaMutation(ATTRIBUTE_CODE),
 				new ModifyEntitySchemaMutation(
@@ -320,15 +323,11 @@ class CatalogSchemaCascadeTest implements EvitaTestSupport {
 				)
 			)
 		);
+		assertTrue(refusal.getMessage().contains("`" + ATTRIBUTE_CODE + "`"), refusal::getMessage);
 
-		// the refused update leaves the catalog schema as it was before it
-		final CatalogSchemaContract catalogSchema = this.evita.queryCatalog(
-			TEST_CATALOG,
-			session -> {
-				return session.getCatalogSchema();
-			}
-		);
-		assertTrue(catalogSchema.getAttribute(ATTRIBUTE_CODE).isPresent());
+		activateWithConflictRetry(this.evita, TEST_CATALOG);
+		assertTrue(catalogSchema().getAttribute(ATTRIBUTE_CODE).isPresent());
+		assertTrue(productSchema().getAttribute(ATTRIBUTE_CODE).isPresent());
 	}
 
 	@DisplayName("roll back a transaction that caught the refusal of a schema update, and keep the catalog replayable")

@@ -12,12 +12,20 @@ Bulk indexing is used for rapid indexing of large volumes of source data from an
 
 1. Only a single client (single session) can be open at a time.
 2. There are no transactions - a group of writes cannot be committed or discarded as a unit. A *single* entity write is still atomic on its own, so an error part-way through one leaves nothing behind (see [Atomicity of individual writes](#atomicity-of-individual-writes)).
-3. All changes to indexes are kept in memory and written when the session closes; in case of a database crash, everything written since the last session close is lost.
+3. Index changes are buffered until a successful warm-up flush. Closing the session flushes them, and a validated
+   collection create, removal, or rename can also flush them mid-session. Recovery starts at the most recent
+   successful flush.
 4. A failure that cannot be reverted returns the catalog to the last state it published and makes it inactive (see [Failures that cannot be reverted](#failures-that-cannot-be-reverted)).
 
 <Note type="info">
 
-How much data you write between session closes is a deliberate trade-off. Closing the session is the only moment when index changes reach the disk, so frequent closes act as checkpoints — the work completed so far is durable, and a crash costs you at most the block still in progress. You pay for that in throughput: every close has to collect and persist the modified parts of each index the block touched, and the more data the catalog already holds, the more that costs — so the price is paid repeatedly and rises as the import progresses. Writing the whole dataset within a single session avoids almost all of that cost and gives the fastest possible import, but it keeps the entire result in flight: nothing is durable until the end, the memory held by the pending index changes grows for the whole duration, and anything that loses the session — a crash, an out-of-memory condition — puts you back at the beginning. A single rejected entity write is not such a failure: it is reverted on its own and the import simply continues (see [Atomicity of individual writes](#atomicity-of-individual-writes)). Prefer one large block for imports short enough to simply repeat, and periodic closes for imports long enough that losing all the work would hurt.
+How much data you write between flushes is a trade-off. Closing the session periodically publishes completed blocks
+and limits how much a crash can cost. A validated collection DDL operation can also publish the work buffered so far.
+Each flush collects and writes the modified parts of the indexes it touched, and that work costs more as the catalog
+grows. One long session with no intermediate flush can give the fastest import, with more pending index changes in
+memory and more work to replay after a failure. A single rejected entity write is reverted on its own and the import
+continues. Prefer one large block for imports short enough to repeat and periodic closes for longer imports. See
+[Atomicity of individual writes](#atomicity-of-individual-writes).
 
 </Note>
 
@@ -43,10 +51,14 @@ One thing is deliberately not rewound: the primary key drawn for a failed entity
 
 A [single failed write](#atomicity-of-individual-writes) is reverted on its own and costs you nothing beyond that one entity. Some failures reach further than one entity, and the bulk indexing phase answers all of them the same way — by returning the catalog to the last state it published.
 
-Four failures behave like this:
+The following failures behave like this:
 
 - **A schema change refused by validation.** The catalog schema is validated as a whole when a session closes, because a schema is routinely built across several steps whose intermediate states are allowed not to validate — a reflected reference may be declared before the reference it reflects, for instance. By the time the refusal is known, the change has already been applied to every entity collection it touches.
 - **An indexing expression that cannot be compiled.** At the end of each schema change, evitaDB compiles the `facetedPartially`, `bucketedPartially`, `assignedWhen` and histogram value expressions of every entity type the change touched into the triggers that keep the indexes current. Some definitions are refused only there — a histogram value reading an attribute the referenced entity type does not have, a numeric default its attribute type cannot hold, or a condition that cannot be translated into a filter. By then the change has been applied to every entity collection it touches.
+- **A schema batch refused after changing a collection.** If the batch has already changed a collection schema
+  or its effective normalization, or created, removed, or renamed a collection, warm-up stops publishing when the
+  refusal happens. Activation reloads the last published state, including changes an earlier validated DDL flush
+  published. A refusal before the first collection change leaves the session usable.
 - **A failure while writing the collected changes** at session close.
 - **A failed revert of a single entity write**, where the revert itself throws.
 
@@ -60,7 +72,9 @@ The bulk indexing phase earns its speed by leaving out the machinery a narrower 
 
 There is no transaction to roll back. A schema change is applied to each entity collection separately, together with the structural work it implies — root nodes for an entity that becomes hierarchical, reference indexes, capability registries — and only then is the catalog validated as a whole. Sending a corrective schema change afterwards repeats that work on top of what already ran rather than reversing it, and nothing guarantees the result matches what a clean path would have produced. Reloading the last published state is the only recovery that is consistent by construction.
 
-It also costs less than it may appear. Nothing written since the last session close was durable in the first place, so what the reload discards is exactly the work you had not yet checkpointed. How large that is, is the trade-off described at the top of this chapter: frequent session closes make each failure cheap and the import slower, while a single long session makes the import as fast as possible and each failure expensive.
+Reload discards the work buffered since the most recent successful warm-up flush. That flush may come from a session
+close or a validated inline DDL operation. Frequent closes reduce how much work a failure leaves to replay, while
+larger blocks reduce the overhead of repeated flushes.
 
 ## Full reindex of the live catalog
 

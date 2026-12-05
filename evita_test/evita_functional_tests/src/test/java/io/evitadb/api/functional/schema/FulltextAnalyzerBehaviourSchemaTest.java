@@ -39,9 +39,12 @@ import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaEditor.CatalogSchemaBuilder;
+import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
 import io.evitadb.api.requestResponse.schema.EvolutionMode;
+import io.evitadb.api.requestResponse.schema.FulltextAnalyzerSchemaContract;
 import io.evitadb.api.requestResponse.schema.FulltextAnalyzerSchemaEditor;
+import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.analysis.SynonymGroup;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.RemoveAttributeSchemaMutation;
@@ -460,28 +463,38 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 		}
 
 		/**
-		 * The locale change alone remains admissible whether a later mutation in the batch succeeds or fails.
-		 * @param failLater whether to fail a following catalog mutation without reverting the entity schema
+		 * A locale-only edit leaves the analyzer untouched when accepted and stays unpublished after a late refusal.
+		 * @param failLater whether to refuse a following catalog mutation
 		 */
 		@ParameterizedTest(name = "failLater={0}")
 		@ValueSource(booleans = {false, true})
-		@DisplayName("AllowLocale leaves its analyzer untouched even when a later mutation fails")
+		@DisplayName("AllowLocale leaves its analyzer untouched and publishes only when the batch succeeds")
 		void shouldAllowLocaleOnlyChange(boolean failLater) {
 			prepareLocaleSensitiveAnalyzer();
+			final FulltextAnalyzerSchemaContract analyzer =
+				catalog().getSchema().getFulltextAnalyzer("localeSensitive").orElseThrow();
 			final Locale czech = Locale.forLanguageTag("cs");
 			final ModifyEntitySchemaMutation addLocale =
 				new ModifyEntitySchemaMutation("Item", new AllowLocaleInEntitySchemaMutation(czech));
-			engine.updateCatalog(TEST_CATALOG, session -> {
-				if (failLater) {
-					assertThrows(EntityTypeAlreadyPresentInCatalogSchemaException.class,
-						() -> session.updateCatalogSchema(addLocale, new CreateEntitySchemaMutation("Item")));
-				} else {
+			if (failLater) {
+				CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+					engine, TEST_CATALOG, EntityTypeAlreadyPresentInCatalogSchemaException.class,
+					() -> engine.updateCatalog(TEST_CATALOG, session -> {
+						session.updateCatalogSchema(addLocale, new CreateEntitySchemaMutation("Item"));
+					})
+				);
+			} else {
+				engine.updateCatalog(TEST_CATALOG, session -> {
 					session.updateCatalogSchema(addLocale);
-				}
-				assertTrue(session.getEntitySchemaOrThrowException("Item").getLocales().contains(czech));
-			});
+					assertTrue(session.getEntitySchemaOrThrowException("Item").getLocales().contains(czech));
+				});
+			}
 			reopen();
-			assertTrue(catalog().getSchema().getEntitySchema("Item").orElseThrow().getLocales().contains(czech));
+			final SealedCatalogSchema reopened = catalog().getSchema();
+			final EntitySchemaContract item = reopened.getEntitySchema("Item").orElseThrow();
+			assertEquals(!failLater, item.getLocales().contains(czech));
+			assertEquals(analyzer, reopened.getFulltextAnalyzer("localeSensitive").orElseThrow());
+			assertEquals("localeSensitive", item.getAttribute("name").orElseThrow().getAnalyzer());
 		}
 
 		/** A new field in an already-used locale must check its assignment independently of other fields. */
@@ -504,33 +517,56 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 			}), "localeSensitive", "language `cs`", "Hrnek");
 		}
 
-		/** The retained field binding of a failed warm-up batch is still an explicit author edit. */
-		@Test
-		@DisplayName("Final validation checks a retained analyzer binding after a failed warm-up batch")
-		void shouldRefuseRetainedFieldBindingAfterFailedBatch() {
+		/**
+		 * An invalid analyzer assignment never reaches the disk, whether a later mutation refuses its batch or the
+		 * final validation refuses the batch after it succeeded: both raise the barrier, and the reopened field keeps
+		 * its original analyzer.
+		 *
+		 * @param refuseBatch whether a later mutation of the same batch refuses it, rather than the final validation
+		 */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("An invalid analyzer assignment remains unpublished after batch or final validation refusal")
+		void shouldKeepOriginalFieldBindingAfterRefusal(boolean refuseBatch) {
 			engine.updateCatalog(TEST_CATALOG, session -> {
 				session.getCatalogSchema().openForWrite()
 					.withFulltextAnalyzer("caseSensitive", a -> a.words()).updateVia(session);
 				session.defineEntitySchema("Item").withLocale(Locale.ENGLISH)
 					.withAttribute("name", String.class, a -> a.localized().searchable()).updateVia(session);
 			});
-			final EvitaSessionContract session = engine.createReadWriteSession(TEST_CATALOG);
-			final ModifyEntitySchemaMutation attach = session.getEntitySchemaOrThrowException("Item").openForWrite()
-				.withAttribute("name", String.class, a -> a.analyzer("caseSensitive")).toMutation().orElseThrow();
-			assertThrows(EntityTypeAlreadyPresentInCatalogSchemaException.class,
-				() -> session.updateCatalogSchema(attach, new CreateEntitySchemaMutation("Item")));
-			assertEquals("caseSensitive", session.getEntitySchemaOrThrowException("Item")
-				.getAttribute("name").orElseThrow().getAnalyzer());
-			final InvalidSchemaMutationException refusal =
+			if (refuseBatch) {
 				CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
-					engine, TEST_CATALOG, InvalidSchemaMutationException.class, session::close
+					engine, TEST_CATALOG, EntityTypeAlreadyPresentInCatalogSchemaException.class,
+					() -> engine.updateCatalog(TEST_CATALOG, session -> {
+						session.updateCatalogSchema(
+							bindCaseSensitiveAnalyzer(session), new CreateEntitySchemaMutation("Item")
+						);
+					})
 				);
-			for (final String fragment : List.of("`caseSensitive`", "language `en`", "lower-cased", "Cup")) {
-				assertTrue(refusal.getMessage().contains(fragment), refusal.getMessage());
+			} else {
+				final InvalidSchemaMutationException refusal =
+					CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+						engine, TEST_CATALOG, InvalidSchemaMutationException.class,
+						() -> engine.updateCatalog(TEST_CATALOG, session -> {
+							session.updateCatalogSchema(bindCaseSensitiveAnalyzer(session));
+							assertEquals("caseSensitive", session.getEntitySchemaOrThrowException("Item")
+								.getAttribute("name").orElseThrow().getAnalyzer());
+						})
+					);
+				for (final String fragment : List.of("`caseSensitive`", "language `en`", "lower-cased", "Cup")) {
+					assertTrue(refusal.getMessage().contains(fragment), refusal.getMessage());
+				}
 			}
 			reopen();
 			assertEquals("text", catalog().getSchema().getEntitySchema("Item").orElseThrow()
 				.getAttribute("name").orElseThrow().getAnalyzer());
+		}
+
+		/** Creates the mutation assigning the case-sensitive analyzer to the existing localized field. */
+		@Nonnull
+		private ModifyEntitySchemaMutation bindCaseSensitiveAnalyzer(@Nonnull EvitaSessionContract session) {
+			return session.getEntitySchemaOrThrowException("Item").openForWrite()
+				.withAttribute("name", String.class, a -> a.analyzer("caseSensitive")).toMutation().orElseThrow();
 		}
 
 		/** Replacing a base actually used by an inherited phase changes its declaration dependency. */
@@ -835,40 +871,46 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 			}
 		}
 
-		/** A later refused mutation restores the catalog schema part for the next flush. */
+		/** A late refusal reloads the catalog edit and new collection published by the inline flush. */
 		@Test
-		@DisplayName("The next flush uses the restored schema after a mid-call publication")
-		void shouldBufferRestoredSchemaAfterPartlyPublishedBatch() throws IOException {
+		@DisplayName("A late DDL refusal reloads the prefix published by the inline flush")
+		void shouldReloadPublishedPrefixAfterLateDdlRefusal() {
 			prepareCollections();
-			try (final EvitaSessionContract session = engine.createReadWriteSession(TEST_CATALOG)) {
-				assertThrows(EntityTypeAlreadyPresentInCatalogSchemaException.class, () -> session.updateCatalogSchema(
-					new ModifyCatalogSchemaDescriptionMutation("Published prefix"),
-					new CreateEntitySchemaMutation("Created"),
-					new CreateEntitySchemaMutation("Original")
-				));
-				assertStorageSnapshot(Set.of("Original", "Removable", "Created"), "Published prefix");
-				assertNull(session.getCatalogSchema().getDescription());
-			}
+			assertLateDdlRefusalRaisesTheBarrier();
 			reopen();
-			assertNull(catalog().getSchema().getDescription());
+			assertEquals("Published prefix", catalog().getSchema().getDescription());
 			assertEquals(Set.of("Original", "Removable", "Created"), catalog().getEntityTypes());
 		}
 
-		/** A later call that reaches the schema version a failed batch published mid-call must still be published. */
+		/** A corrected schema change can publish over the recovered prefix after activation. */
 		@Test
-		@DisplayName("Close publishes a schema change made after a partly published failed batch")
-		void shouldPublishSchemaChangedAfterPartlyPublishedFailedBatch() {
+		@DisplayName("Close publishes the corrected schema over the recovered DDL prefix")
+		void shouldPublishCorrectedSchemaAfterReactivatingRefusedBatch() {
 			prepareCollections();
-			try (final EvitaSessionContract session = engine.createReadWriteSession(TEST_CATALOG)) {
-				assertThrows(EntityTypeAlreadyPresentInCatalogSchemaException.class, () -> session.updateCatalogSchema(
-					new ModifyCatalogSchemaDescriptionMutation("Published prefix"),
-					new CreateEntitySchemaMutation("Created"),
-					new CreateEntitySchemaMutation("Original")
-				));
+			assertLateDdlRefusalRaisesTheBarrier();
+			CatalogUnpublishableBarrierAssertions.activateWithConflictRetry(engine, TEST_CATALOG);
+			assertEquals("Published prefix", catalog().getSchema().getDescription());
+			engine.updateCatalog(TEST_CATALOG, session -> {
 				session.updateCatalogSchema(new ModifyCatalogSchemaDescriptionMutation("After failure"));
-			}
+			});
 			reopen();
 			assertEquals("After failure", catalog().getSchema().getDescription());
+			assertEquals(Set.of("Original", "Removable", "Created"), catalog().getEntityTypes());
+		}
+
+		/** Refuses after an inline flush and a subsequent unpublished catalog edit. */
+		private void assertLateDdlRefusalRaisesTheBarrier() {
+			CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+				engine, TEST_CATALOG, EntityTypeAlreadyPresentInCatalogSchemaException.class,
+				() -> engine.updateCatalog(TEST_CATALOG, session -> {
+					session.updateCatalogSchema(
+						new ModifyCatalogSchemaDescriptionMutation("Published prefix"),
+						new CreateEntitySchemaMutation("Created"),
+						new ModifyCatalogSchemaDescriptionMutation("Unpublished suffix"),
+						new CreateEntitySchemaMutation("Original")
+					);
+				})
+			);
 		}
 
 		/** A failing write of the restored schema must not replace the batch failure or skip the restoration. */
@@ -897,76 +939,90 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 			}
 		}
 
-		/**
-		 * The cascade of a global attribute removal writes the catalog schema part of the batch so far - the analyzer
-		 * the batch declared included - before a later mutation fails. When the write of the restored schema fails as
-		 * well, that part is the newest one in the catalog file, and no probe has validated it: every route validates
-		 * the restored schema held in memory. Whichever route publishes next must store the schema it validated.
-		 * @param route the publication after the failed batch: the session close, the session go-live, or the
-		 *              catalog termination after a failed session drain
-		 * @param compileInvalid whether the batch's analyzer fails compilation instead of a behavior rule
-		 * @param failRestoreWrite whether the write of the restored schema fails, once
-		 */
-		@ParameterizedTest(name = "{0}, compile-invalid={1}, fail-restore-write={2}")
-		@CsvSource({
-			"close,false,false", "close,false,true", "close,true,true", "goLive,false,true", "goLive,true,true",
-			"termination,false,true", "termination,true,true"
-		})
-		@DisplayName("Publication after a failed batch stores the validated schema, not the part its cascade wrote")
-		void shouldPublishValidatedSchemaAfterFailedBatchCascade(
-			@Nonnull String route, boolean compileInvalid, boolean failRestoreWrite
-		) {
+		/** A late refusal after a nested cascade preserves the published analyzer and collection declaration. */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("A late refusal after a cascade leaves the analyzer and the cascade unpublished")
+		void shouldKeepPublishedSchemaAfterFailedBatchCascade(boolean compileInvalid) {
 			prepareCollections();
 			engine.updateCatalog(TEST_CATALOG, session -> {
 				session.getCatalogSchema().openForWrite().withAttribute("code", String.class).updateVia(session);
 				session.getEntitySchemaOrThrowException("Original").openForWrite().withGlobalAttribute("code")
 					.updateVia(session);
 			});
-			final Catalog catalog = catalog();
-			final DataStoreMemoryBuffer original = failRestoredSchemaWrite(catalog, failRestoreWrite);
 			final Consumer<FulltextAnalyzerSchemaEditor> analyzer = compileInvalid ?
 				a -> a.words(asciiFolding(), czechStemming()) : a -> a.words().samples("Upper");
+			CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+				engine, TEST_CATALOG, EntityTypeAlreadyPresentInCatalogSchemaException.class,
+				() -> engine.updateCatalog(TEST_CATALOG, session -> {
+					session.upsertEntity(session.createNewEntity("Removable", 1));
+					final LocalCatalogSchemaMutation[] batch = ArrayUtils.mergeArrays(
+						session.getCatalogSchema().openForWrite().withFulltextAnalyzer("plain", analyzer)
+							.toMutation().orElseThrow().getSchemaMutations(),
+						new LocalCatalogSchemaMutation[]{
+							new RemoveAttributeSchemaMutation("code"), new CreateEntitySchemaMutation("Original")
+						}
+					);
+					session.updateCatalogSchema(batch);
+				})
+			);
+			reopen();
+			assertEquals(CatalogState.WARMING_UP, engine.getCatalogState(TEST_CATALOG).orElseThrow());
+			assertTrue(catalog().getSchema().getFulltextAnalyzer("plain").isEmpty());
+			assertTrue(catalog().getSchema().getAttribute("code").isPresent());
+			assertTrue(catalog().getEntitySchema("Original").orElseThrow().getAttribute("code").isPresent());
+			assertTrue(engine.queryCatalog(TEST_CATALOG, reader -> {
+				return reader.getEntity("Removable", 1);
+			}).isEmpty(), "The refused writer's data must remain unpublished");
+		}
+
+		/** Each warm-up publication route can retry a restored-schema write after a recoverable refusal. */
+		@ParameterizedTest
+		@ValueSource(strings = {"close", "goLive", "termination"})
+		@DisplayName("Publication retries the restored schema after a refusal before any exchange")
+		void shouldPublishValidatedSchemaAfterRecoverableRefusal(@Nonnull String route) {
+			prepareCollections();
+			final Catalog catalog = catalog();
+			final int restoredVersion = catalog.getSchema().version();
+			failRestoredSchemaWrite(catalog, true);
 			final EvitaSessionContract session = engine.createReadWriteSession(TEST_CATALOG);
-			try {
-				final LocalCatalogSchemaMutation[] batch = ArrayUtils.mergeArrays(
-					session.getCatalogSchema().openForWrite().withFulltextAnalyzer("plain", analyzer)
-						.toMutation().orElseThrow().getSchemaMutations(),
-					new LocalCatalogSchemaMutation[]{
-						new RemoveAttributeSchemaMutation("code"), new CreateEntitySchemaMutation("Original")
-					}
-				);
-				final EntityTypeAlreadyPresentInCatalogSchemaException failure = assertThrows(
-					EntityTypeAlreadyPresentInCatalogSchemaException.class, () -> session.updateCatalogSchema(batch));
-				assertEquals(failRestoreWrite ? 1 : 0, failure.getSuppressed().length);
-				assertTrue(session.getCatalogSchema().getAttribute("code").isPresent());
-			} finally {
-				setFieldValue(catalog, "dataStoreBuffer", original);
-			}
-			// unpublished work of the same writer: the stored catalog holds it only when the route did publish
+			final LocalCatalogSchemaMutation[] batch = ArrayUtils.mergeArrays(
+				session.getCatalogSchema().openForWrite()
+					.withFulltextAnalyzer("plain", a -> a.words().samples("Upper"))
+					.toMutation().orElseThrow().getSchemaMutations(),
+				new LocalCatalogSchemaMutation[]{new CreateEntitySchemaMutation("Original")}
+			);
+			final EntityTypeAlreadyPresentInCatalogSchemaException failure = assertThrows(
+				EntityTypeAlreadyPresentInCatalogSchemaException.class, () -> session.updateCatalogSchema(batch)
+			);
+			assertEquals(1, failure.getSuppressed().length);
+			assertInstanceOf(UncheckedIOException.class, failure.getSuppressed()[0]);
+			assertTrue(catalog.isPublishable());
 			session.upsertEntity(session.createNewEntity("Removable", 1));
 			switch (route) {
 				case "close" -> session.close();
 				case "goLive" -> session.goLiveAndClose();
-				case "termination" -> failSessionDrain();
+				case "termination" -> {
+					failSessionDrain();
+					reopen();
+				}
 				default -> throw new IllegalArgumentException(route);
 			}
-			reopen();
+			assertRetriedRestoredSchema(catalog, restoredVersion);
+			if (!"termination".equals(route)) {
+				reopen();
+			}
 			assertEquals("goLive".equals(route) ? CatalogState.ALIVE : CatalogState.WARMING_UP,
 				engine.getCatalogState(TEST_CATALOG).orElseThrow());
 			assertTrue(catalog().getSchema().getFulltextAnalyzer("plain").isEmpty());
-			assertTrue(catalog().getSchema().getAttribute("code").isPresent());
-			assertTrue(
-				engine.queryCatalog(TEST_CATALOG, reader -> {
-					return reader.getEntity("Removable", 1);
-				}).isPresent(),
-				"the route published nothing, so the stored schema proves nothing about it"
-			);
+			assertTrue(engine.queryCatalog(TEST_CATALOG, reader -> {
+				return reader.getEntity("Removable", 1);
+			}).isPresent(), "The publication must include the writer's subsequent entity");
 		}
 
 		/**
-		 * The write of the restored schema can fail with an {@link Error} as well as with an exception. The part the
-		 * batch's cascade wrote is then the newest one in the catalog file just the same, so the close must store the
-		 * restored schema it validated instead of publishing that part.
+		 * A recoverable refusal preserves the original error even when writing the restored schema throws an
+		 * {@link Error}. Closing the session must retry the restored schema write.
 		 */
 		@Test
 		@DisplayName("Close stores the validated schema when the write of the restored schema throws an error")
@@ -974,35 +1030,29 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 			prepareCollections();
 			engine.updateCatalog(TEST_CATALOG, session -> {
 				session.getCatalogSchema().openForWrite().withAttribute("code", String.class).updateVia(session);
-				session.getEntitySchemaOrThrowException("Original").openForWrite().withGlobalAttribute("code")
-					.updateVia(session);
 			});
 			final Catalog catalog = catalog();
-			final DataStoreMemoryBuffer original =
-				failRestoredSchemaWrite(catalog, new AtomicInteger(1), SimulatedWriteError::new);
+			final int restoredVersion = catalog.getSchema().version();
+			failRestoredSchemaWrite(catalog, new AtomicInteger(1), SimulatedWriteError::new);
 			final EvitaSessionContract session = engine.createReadWriteSession(TEST_CATALOG);
-			try {
-				final LocalCatalogSchemaMutation[] batch = ArrayUtils.mergeArrays(
-					session.getCatalogSchema().openForWrite()
-						.withFulltextAnalyzer("plain", a -> a.words().samples("Upper"))
-						.toMutation().orElseThrow().getSchemaMutations(),
-					new LocalCatalogSchemaMutation[]{
-						new RemoveAttributeSchemaMutation("code"), new CreateEntitySchemaMutation("Original")
-					}
-				);
-				final Throwable failure = assertThrows(Throwable.class, () -> session.updateCatalogSchema(batch));
-				assertTrue(
-					Stream.iterate(failure, Objects::nonNull, Throwable::getCause)
-						.anyMatch(SimulatedWriteError.class::isInstance),
-					() -> "the batch failed for another reason: " + failure
-				);
-				assertTrue(session.getCatalogSchema().getAttribute("code").isPresent());
-			} finally {
-				setFieldValue(catalog, "dataStoreBuffer", original);
-			}
+			final LocalCatalogSchemaMutation[] batch = ArrayUtils.mergeArrays(
+				session.getCatalogSchema().openForWrite()
+					.withFulltextAnalyzer("plain", a -> a.words().samples("Upper"))
+					.toMutation().orElseThrow().getSchemaMutations(),
+				new LocalCatalogSchemaMutation[]{
+					new RemoveAttributeSchemaMutation("code"), new CreateEntitySchemaMutation("Original")
+				}
+			);
+			final EntityTypeAlreadyPresentInCatalogSchemaException failure = assertThrows(
+				EntityTypeAlreadyPresentInCatalogSchemaException.class, () -> session.updateCatalogSchema(batch)
+			);
+			assertEquals(1, failure.getSuppressed().length);
+			assertInstanceOf(SimulatedWriteError.class, failure.getSuppressed()[0]);
+			assertTrue(session.getCatalogSchema().getAttribute("code").isPresent());
 			// unpublished work of the same writer: the stored catalog holds it only when the close did publish
 			session.upsertEntity(session.createNewEntity("Removable", 1));
 			session.close();
+			assertRetriedRestoredSchema(catalog, restoredVersion);
 			reopen();
 			assertEquals(CatalogState.WARMING_UP, engine.getCatalogState(TEST_CATALOG).orElseThrow());
 			assertTrue(catalog().getSchema().getFulltextAnalyzer("plain").isEmpty());
@@ -1016,9 +1066,8 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 		}
 
 		/**
-		 * Termination writes the restored schema once more before it publishes. When that write fails as well, the
-		 * newest catalog schema part is still the one the batch's cascade wrote, so termination must keep the last
-		 * published state rather than publish that part.
+		 * Termination retries the write of the restored schema after a recoverable refusal. If it fails again,
+		 * termination keeps the last published state.
 		 */
 		@Test
 		@DisplayName("Termination publishes nothing when the write of the restored schema fails again")
@@ -1026,8 +1075,6 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 			prepareCollections();
 			engine.updateCatalog(TEST_CATALOG, session -> {
 				session.getCatalogSchema().openForWrite().withAttribute("code", String.class).updateVia(session);
-				session.getEntitySchemaOrThrowException("Original").openForWrite().withGlobalAttribute("code")
-					.updateVia(session);
 			});
 			final AtomicInteger failures = new AtomicInteger(2);
 			// the failing buffer stays installed, so that the write termination repeats fails too
@@ -1088,27 +1135,17 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 			assertEquals("Later", catalog().getSchema().getDescription());
 		}
 
-		/** The failed batch's prefix published mid-call is superseded even when the restored schema's write fails. */
+		/** A late refusal bypasses the recoverable batch's compensating schema write. */
 		@Test
-		@DisplayName("Close stores the restored schema after a mid-call publication when its own write failed")
-		void shouldPublishRestoredSchemaAfterPartlyPublishedBatchWhenItsWriteFailed() {
+		@DisplayName("A late DDL refusal does not write a restored schema")
+		void shouldSkipRestoredSchemaWriteAfterLateDdlRefusal() {
 			prepareCollections();
-			final Catalog catalog = catalog();
-			final DataStoreMemoryBuffer original = failRestoredSchemaWrite(catalog, true);
-			try (final EvitaSessionContract session = engine.createReadWriteSession(TEST_CATALOG)) {
-				final EntityTypeAlreadyPresentInCatalogSchemaException failure = assertThrows(
-					EntityTypeAlreadyPresentInCatalogSchemaException.class, () -> session.updateCatalogSchema(
-						new ModifyCatalogSchemaDescriptionMutation("Published prefix"),
-						new CreateEntitySchemaMutation("Created"),
-						new CreateEntitySchemaMutation("Original")
-					));
-				assertEquals(1, failure.getSuppressed().length);
-				assertNull(session.getCatalogSchema().getDescription());
-			} finally {
-				setFieldValue(catalog, "dataStoreBuffer", original);
-			}
+			final AtomicInteger failures = new AtomicInteger(1);
+			failRestoredSchemaWrite(catalog(), failures, SimulatedWriteError::new);
+			assertLateDdlRefusalRaisesTheBarrier();
+			assertEquals(1, failures.get(), "The fenced batch must skip restoration");
 			reopen();
-			assertNull(catalog().getSchema().getDescription());
+			assertEquals("Published prefix", catalog().getSchema().getDescription());
 			assertEquals(Set.of("Original", "Removable", "Created"), catalog().getEntityTypes());
 		}
 
@@ -1554,6 +1591,16 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 		}).when(failingWrite).update(anyLong(), any(CatalogSchemaStoragePart.class));
 		setFieldValue(catalog, "dataStoreBuffer", failingWrite);
 		return original;
+	}
+
+	/** Verifies the initial failure and a subsequent write of the same restored schema through the real buffer. */
+	private static void assertRetriedRestoredSchema(@Nonnull Catalog catalog, int restoredVersion) {
+		final DataStoreMemoryBuffer failingWrite = getNonnullFieldValue(catalog, "dataStoreBuffer");
+		verify(failingWrite, atLeast(2)).update(anyLong(), argThat(
+			part -> part instanceof CatalogSchemaStoragePart schemaPart &&
+				schemaPart.catalogSchema().version() == restoredVersion &&
+				schemaPart.catalogSchema().getFulltextAnalyzer("plain").isEmpty()
+		));
 	}
 
 	/** Injects the failure at the drain boundary while leaving shutdown, the writer and storage real. */

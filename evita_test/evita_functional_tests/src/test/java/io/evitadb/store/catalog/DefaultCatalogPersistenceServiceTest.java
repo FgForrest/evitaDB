@@ -128,6 +128,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.ThrowingSupplier;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
@@ -384,6 +385,128 @@ class DefaultCatalogPersistenceServiceTest implements EvitaTestSupport {
 		assertEntityCollectionsHaveIdenticalContent(ioService, SEALED_CATALOG_SCHEMA, productCollection, ioService.getEntityCollectionHeader(0L, entityTypesIndex.get(Entities.PRODUCT).entityTypePrimaryKey()));
 
 		ioService.close();
+	}
+
+	/** Collection rename allocation against an existing destination generation. */
+	@Nested
+	@DisplayName("Collection rename file generations")
+	class CollectionRenameFileGenerationTest {
+		private static final String SOURCE_NAME = "RenameSource";
+		private static final String TARGET_NAME = "RenameTarget";
+
+		/** A live rename chooses a new generation and preserves the existing file byte for byte. */
+		@Test
+		@DisplayName("should skip an occupied destination generation when renaming an ALIVE collection")
+		void shouldUseFreeGenerationForAliveRename() throws IOException {
+			final TestPaths paths = createTestPaths("CollectionRenameFileGenerationAlive");
+			try (final Evita engine = new Evita(newTestEvitaConfigurationBuilder(paths).build())) {
+				final OccupiedDestination occupied = occupyRenameDestination(engine, true);
+				assertRenameSkipsOccupiedGeneration(
+					occupied,
+					() -> occupied.storage().replaceCollectionWith(
+						occupied.renameVersion(), SOURCE_NAME, occupied.source().entityTypePrimaryKey(), TARGET_NAME
+					).getEntityCollectionHeader()
+				);
+			} finally {
+				cleanupTestPaths(paths);
+			}
+		}
+
+		/** A warm-up rename runs through a session and publishes the generation it picked past the occupied one. */
+		@Test
+		@DisplayName("should skip an occupied destination generation when renaming a WARMING_UP collection")
+		void shouldUseFreeGenerationForWarmUpRename() throws IOException {
+			final TestPaths paths = createTestPaths("CollectionRenameFileGenerationWarmUp");
+			try (final Evita engine = new Evita(newTestEvitaConfigurationBuilder(paths).build())) {
+				final OccupiedDestination occupied = occupyRenameDestination(engine, false);
+				assertRenameSkipsOccupiedGeneration(
+					occupied,
+					() -> {
+						engine.updateCatalog(TEST_CATALOG, session -> {
+							assertTrue(session.renameCollection(SOURCE_NAME, TARGET_NAME));
+						});
+						final Catalog catalog = (Catalog) engine.getCatalogInstanceOrThrowException(TEST_CATALOG);
+						assertEquals(CatalogState.WARMING_UP, catalog.getCatalogState());
+						return (EntityCollectionFileHeader) catalog.getCollectionForEntityOrThrowException(TARGET_NAME)
+							.getEntityCollectionHeader();
+					}
+				);
+			} finally {
+				cleanupTestPaths(paths);
+			}
+		}
+
+		/**
+		 * Publishes one source collection with one entity and writes a foreign file at the generation its rename would
+		 * take next.
+		 *
+		 * @param engine the engine the catalog is defined in
+		 * @param goLive whether the catalog goes live before the file is placed
+		 * @return the storage, the rename version and the occupied destination
+		 */
+		@Nonnull
+		private OccupiedDestination occupyRenameDestination(@Nonnull Evita engine, boolean goLive) throws IOException {
+			engine.defineCatalog(TEST_CATALOG);
+			engine.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema(SOURCE_NAME).updateVia(session);
+				session.createNewEntity(SOURCE_NAME, 1).upsertVia(session);
+				if (goLive) {
+					session.goLiveAndClose();
+				}
+			});
+			final Catalog catalog = (Catalog) engine.getCatalogInstanceOrThrowException(TEST_CATALOG);
+			assertEquals(goLive ? CatalogState.ALIVE : CatalogState.WARMING_UP, catalog.getCatalogState());
+			final DefaultCatalogPersistenceService storage =
+				ReflectionUtils.getNonnullFieldValue(catalog, "persistenceService");
+			// a live rename writes the next catalog version, a warm-up rename stays at version zero
+			final long renameVersion = goLive ? catalog.getVersion() + 1 : catalog.getVersion();
+			final CollectionFileReference source = storage.getCatalogHeader(renameVersion)
+				.getEntityTypeFileIndexIfExists(SOURCE_NAME).orElseThrow();
+			final Path file = new CollectionFileReference(
+				TARGET_NAME, source.entityTypePrimaryKey(), source.fileIndex() + 1, null
+			).toFilePath(storage.getCatalogStoragePath());
+			final byte[] bytes = {1, 2, 3};
+			Files.write(file, bytes, StandardOpenOption.CREATE_NEW);
+			return new OccupiedDestination(storage, renameVersion, source, file, bytes);
+		}
+
+		/**
+		 * Runs the rename and asserts that it took the generation after the occupied one, and that the foreign file
+		 * kept its bytes - both reported even when the rename itself fails.
+		 *
+		 * @param occupied the occupied destination
+		 * @param rename   performs the rename and returns the header of the renamed collection
+		 */
+		private void assertRenameSkipsOccupiedGeneration(
+			@Nonnull OccupiedDestination occupied, @Nonnull ThrowingSupplier<EntityCollectionFileHeader> rename
+		) {
+			assertAll(
+				() -> {
+					final EntityCollectionFileHeader renamed = rename.get();
+					assertEquals(TARGET_NAME, renamed.entityType());
+					assertEquals(occupied.source().fileIndex() + 2, renamed.entityTypeFileIndex());
+				},
+				() -> assertArrayEquals(occupied.bytes(), Files.readAllBytes(occupied.file()))
+			);
+		}
+
+		/**
+		 * A foreign file at the generation a rename of the source collection would take next.
+		 *
+		 * @param storage       the catalog's storage service
+		 * @param renameVersion the catalog version the rename writes
+		 * @param source        the published data file of the source collection
+		 * @param file          the foreign file at the next generation under the target name
+		 * @param bytes         the content of the foreign file
+		 */
+		private record OccupiedDestination(
+			@Nonnull DefaultCatalogPersistenceService storage,
+			long renameVersion,
+			@Nonnull CollectionFileReference source,
+			@Nonnull Path file,
+			@Nonnull byte[] bytes
+		) {
+		}
 	}
 
 	@Test
