@@ -673,19 +673,19 @@ class PickFirstReferenceSorterTest {
 			OrderDirection.ASC
 		);
 
-		final SortResult sorted = sort(
-			sorter, new SortingContext(indexFixture.createExecutionContext(), new BaseBitmap(1, 2), 0, 2, 0, 0), 2
-		);
-
-		assertAll(
-			() -> assertArrayEquals(new int[]{2, 1}, sorted.written()),
-			() -> assertEquals(0, values.valueIdReads, "The unselected owner's row must not be read."),
-			() -> assertTrue(
-				Arrays.stream(indexFixture.resolver(false, Scope.LIVE).resolve(new BaseBitmap(1, 2)).indexes())
-					.anyMatch(VirtualReferencePartition.class::isInstance),
-				"The virtual partition must have been handed over."
-			)
-		);
+		try (final QueryExecutionContext execution = indexFixture.createExecutionContext()) {
+			final Bitmap selection = new BaseBitmap(1, 2);
+			final SortResult sorted = sort(sorter, new SortingContext(execution, selection, 0, 2, 0, 0), 2);
+			assertAll(
+				() -> assertArrayEquals(new int[]{2, 1}, sorted.written()),
+				() -> assertEquals(0, values.valueIdReads, "The unselected owner's row must not be read."),
+				() -> assertTrue(
+					Arrays.stream(indexFixture.resolver(false, Scope.LIVE).resolve(selection, execution).indexes())
+						.anyMatch(VirtualReferencePartition.class::isInstance),
+					"The virtual partition must have been handed over."
+				)
+			);
+		}
 	}
 
 	@ParameterizedTest(name = "{0}, values 1..{1}")
@@ -1178,7 +1178,8 @@ class PickFirstReferenceSorterTest {
 				queryContext, true, null,
 				(type, entity) -> {
 					throw new UnsupportedOperationException("No entity is converted in this test.");
-				}
+				},
+				false
 			);
 		}
 

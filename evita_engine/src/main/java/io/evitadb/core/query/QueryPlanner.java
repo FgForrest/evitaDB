@@ -290,6 +290,31 @@ public class QueryPlanner {
 	}
 
 	/**
+	 * Plans the ordering requested by an active reference fetch. Unlike
+	 * {@link #planNestedQuery(QueryPlanningContext, Supplier)} it takes the execution that requested the fetch,
+	 * because whether the fetch serves plan verification is decided by that execution: for a verification dry run
+	 * the nested planning runs with live telemetry suspended, otherwise the two overloads are identical.
+	 *
+	 * @param context planning context targeting the referenced collection
+	 * @param nestedQueryDescription description of the nested ordering
+	 * @param execution execution that requested the fetch
+	 * @return the nested query plan
+	 */
+	@Nonnull
+	public static QueryPlan planNestedQuery(
+		@Nonnull QueryPlanningContext context,
+		@Nonnull Supplier<String> nestedQueryDescription,
+		@Nonnull QueryExecutionContext execution
+	) {
+		if (execution.isDryRun()) {
+			try (final QueryPlanningContext.VerificationScope ignored = context.suppressVerificationTelemetry()) {
+				return planNestedQuery(context, nestedQueryDescription);
+			}
+		}
+		return planNestedQuery(context, nestedQueryDescription);
+	}
+
+	/**
 	 * Plans the query of an entity type over an empty global index of every requested scope and throws the plan away.
 	 * It is called when the index selection proves that the query matches nothing - the entity type holds no entity of
 	 * the requested scopes, or a constraint the selection resolves matches no entity - and the query is about to be
@@ -786,6 +811,9 @@ public class QueryPlanner {
 	 * All executions share one frozen random seed, without which any query using randomized ordering would
 	 * legitimately differ between runs and fail the comparison.
 	 *
+	 * The whole operation - building the plans and their cacheable variants included - runs inside
+	 * {@link QueryPlanningContext#suppressVerificationTelemetry()}, so none of it reaches the live telemetry tree.
+	 *
 	 * @param context           planning context of the query
 	 * @param targetIndexes     candidate index sets, needed when cacheable variants have to be built
 	 * @param queryPlanBuilders all plans to be verified, the main one included
@@ -798,47 +826,56 @@ public class QueryPlanner {
 		@Nonnull List<QueryPlanBuilder> queryPlanBuilders,
 		@Nonnull QueryPlanBuilder mainBuilder
 	) {
-		// execute the main - bitmap preferring, no caching plan
-		final byte[] frozenRandom = RandomUtils.getFrozenRandom();
-		final QueryPlan mainPlan = mainBuilder.build();
-		final EvitaResponse<EntityClassifier> mainResponse = mainPlan.execute(frozenRandom);
+		try (final QueryPlanningContext.VerificationScope ignored = context.suppressVerificationTelemetry()) {
+			// execute the main - bitmap preferring, no caching plan
+			final byte[] frozenRandom = RandomUtils.getFrozenRandom();
+			final QueryPlan mainPlan = mainBuilder.build();
+			final EvitaResponse<EntityClassifier> mainResponse = mainPlan.execute(frozenRandom);
 
-		queryPlanBuilders
-			.stream()
-			.flatMap(
-				sourceBuilder -> Stream.concat(
-					// if the builder is not the main one, add it to verified list
-					sourceBuilder == mainBuilder ? Stream.empty() : Stream.of(sourceBuilder),
-					// for each builder generate cacheable variants and add them to verified list if the debug option is on
-					context.isDebugModeEnabled(DebugMode.VERIFY_POSSIBLE_CACHING_TREES) ?
-						generateCacheableVariantTrees(context, targetIndexes, sourceBuilder).stream() : Stream.empty()
+			queryPlanBuilders
+				.stream()
+				.flatMap(
+					sourceBuilder -> Stream.concat(
+						// if the builder is not the main one, add it to verified list
+						sourceBuilder == mainBuilder ? Stream.empty() : Stream.of(sourceBuilder),
+						// add the builder's cacheable variants when the debug option is on
+						context.isDebugModeEnabled(DebugMode.VERIFY_POSSIBLE_CACHING_TREES) ?
+							generateCacheableVariantTrees(context, targetIndexes, sourceBuilder).stream() :
+							Stream.empty()
+					)
 				)
-			)
-			.forEach(
-				alternativeBuilder ->
-					Stream.of(
-							Stream.of(BitmapFavouringNoCachePolicy.INSTANCE),
-							// if the debug for testing prefetch is on, add the prefetching policy
-							context.isDebugModeEnabled(DebugMode.PREFER_PREFETCHING) ?
-								Stream.of(PrefetchFavouringNoCachePolicy.INSTANCE) : Stream.empty(),
-							// if the debug for testing caching trees is on, add the caching policy
-							context.isDebugModeEnabled(DebugMode.VERIFY_POSSIBLE_CACHING_TREES) ?
-								Stream.of(CacheEnforcingPolicy.INSTANCE) : Stream.empty()
-						)
-						.flatMap(Function.identity())
-						.forEach(
-							cachePolicy -> {
-								final EvitaResponse<EntityClassifier> alternativeResponse = alternativeBuilder.build().execute(frozenRandom);
-								Assert.isPremiseValid(
-									mainResponse.equals(alternativeResponse),
-									() -> new InconsistentResultsException(mainBuilder, mainResponse, alternativeBuilder, alternativeResponse)
-								);
-								if (log.isDebugEnabled()) {
-									log.debug("Results consistent for: {} and {}", mainBuilder.getDescription(), alternativeBuilder.getDescription());
+				.forEach(
+					alternativeBuilder ->
+						Stream.of(
+								Stream.of(BitmapFavouringNoCachePolicy.INSTANCE),
+								// if the debug for testing prefetch is on, add the prefetching policy
+								context.isDebugModeEnabled(DebugMode.PREFER_PREFETCHING) ?
+									Stream.of(PrefetchFavouringNoCachePolicy.INSTANCE) : Stream.empty(),
+								// if the debug for testing caching trees is on, add the caching policy
+								context.isDebugModeEnabled(DebugMode.VERIFY_POSSIBLE_CACHING_TREES) ?
+									Stream.of(CacheEnforcingPolicy.INSTANCE) : Stream.empty()
+							)
+							.flatMap(Function.identity())
+							.forEach(
+								cachePolicy -> {
+									final EvitaResponse<EntityClassifier> alternativeResponse =
+										alternativeBuilder.build().execute(frozenRandom);
+									Assert.isPremiseValid(
+										mainResponse.equals(alternativeResponse),
+										() -> new InconsistentResultsException(
+											mainBuilder, mainResponse, alternativeBuilder, alternativeResponse
+										)
+									);
+									if (log.isDebugEnabled()) {
+										log.debug(
+											"Results consistent for: {} and {}",
+											mainBuilder.getDescription(), alternativeBuilder.getDescription()
+										);
+									}
 								}
-							}
-						)
-			);
+							)
+				);
+		}
 	}
 
 	/*

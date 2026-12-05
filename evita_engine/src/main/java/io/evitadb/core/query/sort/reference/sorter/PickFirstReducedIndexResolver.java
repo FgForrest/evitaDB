@@ -29,6 +29,7 @@ import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.query.order.PickFirstByEntityProperty;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.sort.NestedContextSorter;
 import io.evitadb.dataType.Scope;
@@ -116,7 +117,10 @@ import java.util.function.Supplier;
  *
  * One instance is created per query plan and lives only as long as it. The last resolution is memoized by the
  * identity of the selection bitmap, which is safe because the indexes it reads are the snapshot of the query that
- * created the instance.
+ * created the instance. When a target sorter runs, the memo is also keyed by whether the resolution was computed
+ * for a verification dry run: verification and the live execution may resolve the very same selection bitmap, and
+ * a resolution computed during verification must not stand in for the live target sort, which records the
+ * telemetry the client receives.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -150,6 +154,12 @@ public final class PickFirstReducedIndexResolver {
 	 * The selection {@link #memoizedResult} was resolved for, compared by identity.
 	 */
 	@Nullable private Bitmap memoizedSelection;
+	/**
+	 * Whether {@link #memoizedResult} was computed for a verification dry run, compared together with
+	 * {@link #memoizedSelection}. Always `false` without a {@link #targetSorter}: the plain primary key order runs no
+	 * nested sort, so verification and the live execution share its resolution.
+	 */
+	private boolean memoizedDryRun;
 	/**
 	 * The last resolution.
 	 */
@@ -259,14 +269,17 @@ public final class PickFirstReducedIndexResolver {
 
 	/**
 	 * Resolves the partitions that may hold a row of the selected owners, in target order: a superset of those
-	 * that do under the plain primary key order, exactly those that do under any other target order.
+	 * that do under the plain primary key order, exactly those that do under any other target order. A target
+	 * sorter runs in the calling execution, so a verification dry run records no telemetry.
 	 *
 	 * @param selection primary keys of the owners being sorted
+	 * @param context the execution invoking target ordering
 	 * @return the partitions and the rank function of their targets
 	 */
 	@Nonnull
-	public ResolvedReducedIndexes resolve(@Nonnull Bitmap selection) {
-		if (this.memoizedResult != null && this.memoizedSelection == selection) {
+	public ResolvedReducedIndexes resolve(@Nonnull Bitmap selection, @Nonnull QueryExecutionContext context) {
+		final boolean dryRun = this.targetSorter != null && context.isDryRun();
+		if (this.memoizedResult != null && this.memoizedSelection == selection && this.memoizedDryRun == dryRun) {
 			return this.memoizedResult;
 		}
 		final PersistentRoaringBitmap selected = RoaringBitmapBackedBitmap.getRoaringBitmap(selection);
@@ -293,8 +306,9 @@ public final class PickFirstReducedIndexResolver {
 				}
 			}
 		}
-		final ResolvedReducedIndexes result = order(found);
+		final ResolvedReducedIndexes result = order(found, context);
 		this.memoizedSelection = selection;
+		this.memoizedDryRun = dryRun;
 		this.memoizedResult = result;
 		return result;
 	}
@@ -302,15 +316,18 @@ public final class PickFirstReducedIndexResolver {
 	/**
 	 * Returns the rank of the targets referenced by the selected owners - the order the prefetch route considers the
 	 * references of an owner in. The plain primary key order is answered without touching any index; any other order
-	 * is computed over the targets of the resolved indexes, exactly as {@link #resolve(Bitmap)} computes it for the
-	 * index route, so both routes rank the targets alike even for orders that depend on the ranked set as a whole.
+	 * is computed in the calling execution over the targets of the resolved indexes, sharing the resolution of
+	 * {@link #resolve(Bitmap, QueryExecutionContext)} with the index route, so both routes rank the targets alike
+	 * even for orders that depend on the ranked set as a whole.
 	 *
 	 * @param selection primary keys of the owners being sorted
+	 * @param context the execution invoking target ordering
 	 * @return function returning a lower number for a target that comes first
 	 */
 	@Nonnull
-	public IntUnaryOperator getTargetRank(@Nonnull Bitmap selection) {
-		return this.targetSorter == null ? createTargetRank(ArrayUtils.EMPTY_INT_ARRAY) : resolve(selection).targetRank();
+	public IntUnaryOperator getTargetRank(@Nonnull Bitmap selection, @Nonnull QueryExecutionContext context) {
+		return this.targetSorter == null ?
+			createTargetRank(ArrayUtils.EMPTY_INT_ARRAY) : resolve(selection, context).targetRank();
 	}
 
 	/**
@@ -415,10 +432,13 @@ public final class PickFirstReducedIndexResolver {
 	 * representative attribute values.
 	 *
 	 * @param found the partitions in any order
+	 * @param context the execution invoking target ordering
 	 * @return the ordered partitions along with the rank function of the targets
 	 */
 	@Nonnull
-	private ResolvedReducedIndexes order(@Nonnull List<ReferencePartition> found) {
+	private ResolvedReducedIndexes order(
+		@Nonnull List<ReferencePartition> found, @Nonnull QueryExecutionContext context
+	) {
 		if (this.targetSorter == null) {
 			// the plain primary key order needs no grouping: one sort by target, then by representative values
 			final ReferencePartition[] ordered = found.toArray(ReferencePartition[]::new);
@@ -446,7 +466,7 @@ public final class PickFirstReducedIndexResolver {
 			}
 			sameTarget.add(index);
 		}
-		final int[] orderedTargets = orderTargets(new BaseBitmap(targetWriter.get()));
+		final int[] orderedTargets = orderTargets(new BaseBitmap(targetWriter.get()), context);
 		final ReferencePartition[] ordered = new ReferencePartition[found.size()];
 		int peak = 0;
 		for (int target : orderedTargets) {
@@ -469,16 +489,17 @@ public final class PickFirstReducedIndexResolver {
 	 * Orders the targets by the ordering specification.
 	 *
 	 * @param targets primary keys of the targets
+	 * @param context the execution invoking target ordering
 	 * @return the targets in target order
 	 */
 	@Nonnull
-	private int[] orderTargets(@Nonnull Bitmap targets) {
+	private int[] orderTargets(@Nonnull Bitmap targets, @Nonnull QueryExecutionContext context) {
 		if (targets.isEmpty()) {
 			return ArrayUtils.EMPTY_INT_ARRAY;
 		} else if (this.targetSorter == null) {
 			return this.targetsDescending ? ArrayUtils.reverse(targets.getArray()) : targets.getArray();
 		} else {
-			return this.targetSorter.sortAndSlice(targets);
+			return this.targetSorter.sortAndSlice(targets, context);
 		}
 	}
 
