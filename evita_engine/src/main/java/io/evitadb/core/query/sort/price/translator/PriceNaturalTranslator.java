@@ -51,8 +51,6 @@ import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import java.io.Serial;
-import java.io.Serializable;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -118,12 +116,12 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 	}
 
 	/**
-	 * Sorts prefetched entities by their index-equivalent selling amount. The stable sort preserves
-	 * ascending query entity-key order for equal amounts in both directions, as the index sorter does.
+	 * Sorts prefetched entities by their index-equivalent selling amount and memoizes that amount for the query.
+	 * The stable sort preserves ascending query entity-key order for equal amounts in both directions,
+	 * as the index sorter does.
 	 */
 	@RequiredArgsConstructor
-	private static class PriceForSaleEntityComparator implements EntityComparator, Serializable {
-		@Serial private static final long serialVersionUID = 5350421028034052368L;
+	private static class PriceForSaleEntityComparator implements EntityComparator {
 		private final QueryPriceMode queryPriceMode;
 		private final OrderDirection direction;
 		@Nullable private final Predicate<EntityContract> hasPriceRecord;
