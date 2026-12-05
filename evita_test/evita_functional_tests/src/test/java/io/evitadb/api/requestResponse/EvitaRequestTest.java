@@ -56,6 +56,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.io.Serializable;
@@ -1186,6 +1188,131 @@ class EvitaRequestTest {
 				new String[]{"basic", "vip"},
 				request.getRequiresPriceLists()
 			);
+		}
+
+		/**
+		 * Verifies that equal currencies in separate branches resolve to one context with cached list priority.
+		 */
+		@Test
+		@Tag(PRICE)
+		@DisplayName("Resolves equal currencies and caches price-list priority")
+		void shouldResolveSellingPriceContextWhenCurrenciesAgree() {
+			final Currency eur = Currency.getInstance("EUR");
+			final EvitaRequest request = createRequest(query(
+				collection("product"),
+				filterBy(
+					priceInPriceLists("vip", "basic"),
+					or(
+						and(attributeEquals("code", "a"), priceInCurrency(eur)),
+						and(attributeEquals("code", "b"), priceInCurrency(eur))
+					)
+				)
+			));
+
+			assertTrue(request.isSellingPriceContextAvailable());
+			assertSame(eur, request.getRequiresCurrency());
+			assertTrue(request.isRequiresPriceLists());
+			final String[] priceLists = request.getRequiresPriceLists();
+			assertArrayEquals(new String[]{"vip", "basic"}, priceLists);
+			assertSame(priceLists, request.getRequiresPriceLists());
+			assertTrue(request.isSellingPriceContextAvailable());
+
+			final EvitaRequest fetchRequest = request.deriveCopyWith("product", entityFetch());
+			assertTrue(fetchRequest.isSellingPriceContextAvailable());
+			assertSame(eur, fetchRequest.getRequiresCurrency());
+			assertSame(priceLists, fetchRequest.getRequiresPriceLists());
+		}
+
+		/**
+		 * Verifies that the context probe leaves currency validation to the strict accessor.
+		 */
+		@Test
+		@Tag(PRICE)
+		@DisplayName("Rejects conflicting currencies on every strict read")
+		void shouldKeepCurrencyValidationWhenCurrenciesConflict() {
+			final EvitaRequest request = createRequest(query(
+				collection("product"),
+				filterBy(priceInPriceLists("basic"), or(priceInCurrency("EUR"), priceInCurrency("CZK")))
+			));
+
+			for (int attempt = 0; attempt < 2; attempt++) {
+				assertFalse(request.isSellingPriceContextAvailable());
+				assertEquals(
+					"Query can not contain more than one currency filtering constraints!",
+					assertThrows(EvitaInvalidUsageException.class, request::getRequiresCurrency).getMessage()
+				);
+			}
+		}
+
+		/**
+		 * Verifies that two distinct constraint occurrences are rejected even when their lists are identical.
+		 *
+		 * @param secondList price list in the second branch
+		 */
+		@ParameterizedTest(name = "Second list is {0}")
+		@ValueSource(strings = {"basic", "vip"})
+		@Tag(PRICE)
+		@DisplayName("Rejects multiple price-list constraints on every strict read")
+		void shouldKeepPriceListValidationWhenSeveralConstraintsExist(@Nonnull String secondList) {
+			final EvitaRequest request = createRequest(query(
+				collection("product"),
+				filterBy(
+					priceInCurrency("EUR"),
+					or(
+						and(attributeEquals("code", "a"), priceInPriceLists("basic")),
+						and(attributeEquals("code", "b"), priceInPriceLists(secondList))
+					)
+				)
+			));
+			final String message = "Query can not contain more than one price in price lists filter constraints!";
+
+			assertFalse(request.isSellingPriceContextAvailable());
+			assertEquals(
+				message, assertThrows(EvitaInvalidUsageException.class, request::isRequiresPriceLists).getMessage()
+			);
+			assertFalse(request.isSellingPriceContextAvailable());
+			assertEquals(
+				message, assertThrows(EvitaInvalidUsageException.class, request::getRequiresPriceLists).getMessage()
+			);
+		}
+
+		/**
+		 * Verifies that a price-list constraint alone does not supply a selling-price context.
+		 */
+		@Test
+		@Tag(PRICE)
+		@DisplayName("Leaves the selling-price context unavailable when currency is absent")
+		void shouldLeaveSellingPriceContextUnavailableWhenCurrencyIsMissing() {
+			final EvitaRequest request = createRequest(query(
+				collection("product"), filterBy(priceInPriceLists("basic"))
+			));
+
+			assertFalse(request.isSellingPriceContextAvailable());
+			assertNull(request.getRequiresCurrency());
+			assertTrue(request.isRequiresPriceLists());
+			assertArrayEquals(new String[]{"basic"}, request.getRequiresPriceLists());
+		}
+
+		/**
+		 * Verifies that the strict presence accessor distinguishes omitted lists from an explicit empty constraint.
+		 */
+		@Test
+		@Tag(PRICE)
+		@DisplayName("Requires nonempty price lists for a selling-price context")
+		void shouldLeaveSellingPriceContextUnavailableWhenPriceListsAreMissingOrEmpty() {
+			final EvitaRequest withoutLists = createRequest(query(
+				collection("product"), filterBy(priceInCurrency("EUR"))
+			));
+			final EvitaRequest withEmptyLists = createRequest(query(
+				collection("product"), filterBy(priceInCurrency("EUR"), priceInPriceLists())
+			));
+
+			assertFalse(withoutLists.isSellingPriceContextAvailable());
+			assertFalse(withoutLists.isRequiresPriceLists());
+			assertEquals(0, withoutLists.getRequiresPriceLists().length);
+			assertFalse(withEmptyLists.isSellingPriceContextAvailable());
+			assertTrue(withEmptyLists.isRequiresPriceLists());
+			assertEquals(0, withEmptyLists.getRequiresPriceLists().length);
 		}
 
 		/**

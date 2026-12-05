@@ -55,6 +55,7 @@ import static io.evitadb.test.TestTags.ORDER;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies {@link PickFirstReducedIndexResolver} against real reduced indexes and a real
@@ -354,8 +355,20 @@ class PickFirstReducedIndexResolverTest {
 		final IntUnaryOperator ascending = fixture.resolver(false, Scope.LIVE).getTargetRank(selection);
 		final IntUnaryOperator descending = fixture.resolver(true, Scope.LIVE).getTargetRank(selection);
 
-		assertEquals(5, ascending.applyAsInt(5));
-		assertEquals(-5, descending.applyAsInt(5));
+		// ranks are only compared, so the test pins their order over the whole signed range, not their values
+		final int[] keysInAscendingOrder = {Integer.MIN_VALUE, -1, 0, 5, Integer.MAX_VALUE};
+		for (int i = 1; i < keysInAscendingOrder.length; i++) {
+			final int previous = keysInAscendingOrder[i - 1];
+			final int next = keysInAscendingOrder[i];
+			assertTrue(
+				ascending.applyAsInt(previous) < ascending.applyAsInt(next),
+				"Ascending rank of " + previous + " must precede the rank of " + next
+			);
+			assertTrue(
+				descending.applyAsInt(next) < descending.applyAsInt(previous),
+				"Descending rank of " + next + " must precede the rank of " + previous
+			);
+		}
 		assertEquals(0, fixture.lookups());
 	}
 

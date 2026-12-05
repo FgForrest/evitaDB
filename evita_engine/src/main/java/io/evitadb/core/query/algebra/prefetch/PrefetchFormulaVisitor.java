@@ -24,6 +24,7 @@
 package io.evitadb.core.query.algebra.prefetch;
 
 import io.evitadb.api.index.EntityIndexType;
+import io.evitadb.api.query.filter.HierarchyFilterConstraint;
 import io.evitadb.api.query.require.DefaultPrefetchRequirementCollector;
 import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.EntityFetchRequire;
@@ -37,16 +38,19 @@ import io.evitadb.core.query.algebra.FormulaPostProcessor;
 import io.evitadb.core.query.algebra.FormulaVisitor;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.filter.FilterByVisitor;
+import io.evitadb.core.query.filter.FilterByVisitor.ReducedIndexCandidates;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.AbstractReducedEntityIndex;
 import io.evitadb.index.EntityIndexKey;
 import io.evitadb.index.ReferencedTypeEntityIndex;
+import io.evitadb.index.VirtualReferencePartitionIndex;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.NumberUtils;
 import lombok.Getter;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 
@@ -56,6 +60,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 import static java.util.Optional.empty;
 import static java.util.Optional.of;
@@ -142,6 +147,13 @@ public class PrefetchFormulaVisitor implements FormulaVisitor, FormulaPostProces
 		this.requirements.addRequirementsToPrefetch(requirement);
 	}
 
+	/**
+	 * Builds a prefetch order from explicit entity references and conjunctive entity keys. When the cost check
+	 * admits prefetching from conjunctive keys for a narrowed target, restricts the combined keys to the
+	 * owners of its reduced indexes.
+	 *
+	 * @return the prefetch order, or empty when no prefetch is chosen
+	 */
 	@Nonnull
 	@Override
 	public Optional<PrefetchOrder> createPrefetcherIfNeededOrWorthwhile() {
@@ -181,8 +193,10 @@ public class PrefetchFormulaVisitor implements FormulaVisitor, FormulaPostProces
 					final List<?> indexes = this.targetIndexes.getIndexes();
 					final PersistentRoaringBitmap[] indexBitmaps = new PersistentRoaringBitmap[indexes.size()];
 					final EntitySchemaContract entitySchema = this.queryContext.getSchema();
-					// partitions narrowed to one plan almost always share a single (reference, scope) pair, so the
-					// premise below is checked once per distinct pair instead of once per partition
+					final boolean hasPartitionDiscovery = this.targetIndexes.getReducedIndexCandidates() != null ||
+						this.targetIndexes.getRepresentedConstraint() instanceof HierarchyFilterConstraint;
+					// Reuse the schema and whole-registry fallback checks across consecutive partitions
+					// of the same reference in the same scope.
 					String lastCheckedReferenceName = null;
 					Scope lastCheckedScope = null;
 					for (int i = 0; i < indexes.size(); i++) {
@@ -198,17 +212,18 @@ public class PrefetchFormulaVisitor implements FormulaVisitor, FormulaPostProces
 								() -> "Prefetch narrowed to reduced index `" + reducedIndex.getIndexKey() + "` of a " +
 									"reference that is not indexed for partitioning!"
 							);
-							// every partition of a narrowed set is read through its index object here, which a registry
-							// row has none of - so the registry of the reference in the scope must hold no row. A
-							// reference indexed for partitioning creates none, but the rows of its former indexing for
-							// filtering only survive a raise of its indexing: the premise then fails loudly for every
-							// narrowed set of the reference in the scope, whether or not one of its own partitions is a
-							// row, instead of leaving a row's owner silently out of the prefetch
-							Assert.isPremiseValid(
-								hasNoVirtualPartition(referenceName, scope),
-								() -> "Prefetch narrowed to reduced index `" + reducedIndex.getIndexKey() + "` of a " +
-									"reference whose single-owner partitions are registered as virtual ones!"
-							);
+							// A matched registry row has no index object, so the intersection could drop its owner.
+							// Check discovery once across all target scopes, or check the whole registry for each
+							// represented reference and scope when discovery metadata is absent.
+							if (i == 0 || !hasPartitionDiscovery) {
+								Assert.isPremiseValid(
+									this.hasNoVirtualPartition(referenceName, scope),
+									() -> "Prefetch narrowed to reduced index `" + reducedIndex.getIndexKey() + "` " +
+										(hasPartitionDiscovery
+											? "whose discovery matched a virtual reference partition!"
+											: "whose reference registry contains virtual partitions!")
+								);
+							}
 							lastCheckedReferenceName = referenceName;
 							lastCheckedScope = scope;
 						}
@@ -329,16 +344,22 @@ public class PrefetchFormulaVisitor implements FormulaVisitor, FormulaPostProces
 	}
 
 	/**
-	 * Returns TRUE when the registry of single-owner partitions of the reference in the scope holds nothing. A
-	 * reference indexed for partitioning, the only kind a narrowed index set is built for, registers no row, but the
-	 * rows it held while indexed for filtering only stay in the registry after its indexing is raised, and then this
-	 * is FALSE.
+	 * Checks the original reference candidates or the resolved hierarchy nodes for rows that can survive a raise
+	 * to partitioning. If the target carries no discovery metadata, checks the entire registry of the given
+	 * reference and scope.
 	 *
-	 * @param referenceName the reference
-	 * @param scope         the scope
-	 * @return TRUE when no partition of the reference in the scope is registered as a virtual one
+	 * @param referenceName the reference whose registry is checked for hierarchy and fallback targets
+	 * @param scope         the scope whose registry is checked in the fallback
+	 * @return true if no registry row matches discovery, or if the fallback registry is absent or empty
 	 */
 	private boolean hasNoVirtualPartition(@Nonnull String referenceName, @Nonnull Scope scope) {
+		final ReducedIndexCandidates candidates = this.targetIndexes.getReducedIndexCandidates();
+		if (candidates != null) {
+			return candidates.splitter().apply(candidates.primaryKeys()).getVirtualCount() == 0;
+		}
+		if (this.targetIndexes.getRepresentedConstraint() instanceof HierarchyFilterConstraint hierarchy) {
+			return this.hasNoVirtualHierarchyPartition(referenceName, hierarchy);
+		}
 		return this.queryContext
 			.getIndexIfExists(
 				new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, scope, referenceName),
@@ -346,6 +367,58 @@ public class PrefetchFormulaVisitor implements FormulaVisitor, FormulaPostProces
 			)
 			.map(typeIndex -> typeIndex.getVirtualReferencePartitionIndex().isEmpty())
 			.orElse(true);
+	}
+
+	/**
+	 * Scans the owner rows of each target scope's registry for a referenced entity that matches a resolved hierarchy
+	 * node in any target scope. Loads the memoized node bitmaps when the first row is available.
+	 *
+	 * @param referenceName the reference whose owner rows are scanned
+	 * @param hierarchy     the constraint whose resolved nodes are checked
+	 * @return true if none of the scanned rows references a resolved node
+	 */
+	private boolean hasNoVirtualHierarchyPartition(
+		@Nonnull String referenceName, @Nonnull HierarchyFilterConstraint hierarchy
+	) {
+		final Set<Scope> scopes = this.targetIndexes.getScopes();
+		Bitmap[] requestedNodes = null;
+		for (final Scope scope : scopes) {
+			final ReferencedTypeEntityIndex typeIndex = this.queryContext.getIndexIfExists(
+				new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, scope, referenceName),
+				ReferencedTypeEntityIndex.class
+			).orElse(null);
+			if (typeIndex == null) {
+				continue;
+			}
+			final VirtualReferencePartitionIndex registry = typeIndex.getVirtualReferencePartitionIndex();
+			if (registry.isEmpty()) {
+				continue;
+			}
+			final VirtualReferencePartitionIndex.PartitionOwnerCursor cursor = registry.seekPartitionOwner(0);
+			if (!cursor.next()) {
+				continue;
+			}
+			if (requestedNodes == null) {
+				// Each registry can match nodes selected in any of the target scopes.
+				requestedNodes = new Bitmap[scopes.size()];
+				final EntitySchemaContract entitySchema = this.queryContext.getSchema();
+				int i = 0;
+				for (final Scope nodeScope : scopes) {
+					requestedNodes[i++] = this.queryContext.getResolvedHierarchyNodes(
+						entitySchema, hierarchy, nodeScope
+					);
+				}
+			}
+			do {
+				final int targetPrimaryKey = NumberUtils.unpackLow(cursor.ownerAndTarget());
+				for (final Bitmap nodes : requestedNodes) {
+					if (nodes.contains(targetPrimaryKey)) {
+						return false;
+					}
+				}
+			} while (cursor.next());
+		}
+		return true;
 	}
 
 	/**

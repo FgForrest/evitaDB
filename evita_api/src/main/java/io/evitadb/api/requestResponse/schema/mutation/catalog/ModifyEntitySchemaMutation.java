@@ -157,16 +157,17 @@ public class ModifyEntitySchemaMutation
 		return this.name;
 	}
 
+	/** Captures the collection edit and traverses its children under the same collection name. */
 	@Nonnull
 	@Override
 	public Stream<ChangeCatalogCapture> toChangeCatalogCapture(
 		@Nonnull MutationPredicate predicate,
-		@Nonnull ChangeCaptureContent content
+		@Nonnull ChangeCaptureContent content,
+		@Nullable String enclosingEntityType
 	) {
-		predicate.getContext().setEntityType(this.name);
 		return CatalogSchemaMutation.concatWithChildMutations(
-			CombinableCatalogSchemaMutation.super.toChangeCatalogCapture(predicate, content),
-			this.schemaMutations, predicate, content
+			CombinableCatalogSchemaMutation.super.toChangeCatalogCapture(predicate, content, enclosingEntityType),
+			this.schemaMutations, this.name, predicate, content
 		);
 	}
 

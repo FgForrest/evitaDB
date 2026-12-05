@@ -1,0 +1,850 @@
+/*
+ *
+ *                         _ _        ____  ____
+ *               _____   _(_) |_ __ _|  _ \| __ )
+ *              / _ \ \ / / | __/ _` | | | |  _ \
+ *             |  __/\ V /| | || (_| | |_| | |_) |
+ *              \___| \_/ |_|\__\__,_|____/|____/
+ *
+ *   Copyright (c) 2026
+ *
+ *   Licensed under the Business Source License, Version 1.1 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *   https://github.com/FgForrest/evitaDB/blob/master/LICENSE
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ */
+
+package io.evitadb.api.functional.price;
+
+import io.evitadb.api.configuration.CacheOptions;
+import io.evitadb.api.query.Query;
+import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.filter.FilterBy;
+import io.evitadb.api.query.filter.Or;
+import io.evitadb.api.query.filter.PriceBetween;
+import io.evitadb.api.query.head.Collection;
+import io.evitadb.api.query.require.DebugMode;
+import io.evitadb.api.requestResponse.EvitaResponse;
+import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
+import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.structure.Entity;
+import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
+import io.evitadb.api.requestResponse.extraResult.PriceHistogram;
+import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
+import io.evitadb.core.Evita;
+import io.evitadb.core.query.response.ServerEntityDecorator;
+import io.evitadb.dataType.DateTimeRange;
+import io.evitadb.dataType.Scope;
+import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.utils.PlanPreference;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.Currency;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.*;
+import static io.evitadb.api.query.require.DebugMode.PREFER_INDEX_SCAN;
+import static io.evitadb.api.query.require.DebugMode.PREFER_PREFETCHING;
+import static io.evitadb.test.TestTags.CACHE;
+import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FILTER;
+import static io.evitadb.test.TestTags.PRICE;
+import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Exercises price filters with an additional fetched price list and with a reused heap-cache price predicate.
+ *
+ * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+ */
+@DisplayName("Price filtering with an additional fetched price list")
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Tag(ENGINE)
+@Tag(FILTER)
+@Tag(PRICE)
+class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
+	private static final String CATALOG = "prefetchedPriceFiltering";
+	private static final String ARCHIVE_CATALOG = "catalogWidePriceFiltering";
+	private static final String PRODUCT = "Product";
+	private static final String ARCHIVE_ITEM = "ArchiveItem";
+	private static final String VALIDITY_PRODUCT = "ValidityProduct";
+	private static final String HISTOGRAM_PRODUCT = "HistogramProduct";
+	private static final String URL = "url";
+	private static final String BASIC = "basic";
+	private static final String OTHER = "other";
+	private static final String SECONDARY = "secondary";
+	private static final String APPROVAL = "approval";
+	private static final Currency CZK = Currency.getInstance("CZK");
+	private static final Currency EUR = Currency.getInstance("EUR");
+	private static final OffsetDateTime VALID_AT = OffsetDateTime.parse("2026-03-01T00:00:00Z");
+	private static final int[] BASIC_PRODUCT = {2};
+	private static final String SELECTION_FORMULA_DESCRIPTION = "APPLY PREDICATE ON PREFETCHED ENTITIES IF POSSIBLE";
+
+	private TestPaths paths;
+	private Evita evita;
+
+	/**
+	 * Creates collection fixtures for price filters and a separate catalog for the cross-collection lookup.
+	 */
+	@BeforeAll
+	void setUp() {
+		this.paths = createTestPaths(getClass().getSimpleName());
+		this.evita = new Evita(newTestEvitaConfigurationBuilder(this.paths).build());
+		this.evita.defineCatalog(CATALOG).updateViaNewSession(this.evita);
+		this.evita.updateCatalog(CATALOG, session -> {
+			session.getCatalogSchema().openForWrite()
+				.withAttribute(URL, String.class, attribute -> attribute.uniqueGlobally())
+				.updateVia(session);
+			session.defineEntitySchema(PRODUCT)
+				.withoutGeneratedPrimaryKey()
+				.withPrice()
+				.withGlobalAttribute(URL)
+				.updateVia(session);
+			session.upsertEntity(session.createNewEntity(PRODUCT, 1)
+				.setAttribute(URL, "/product-1")
+				.setPrice(1, OTHER, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true));
+			session.upsertEntity(session.createNewEntity(PRODUCT, 2)
+				.setAttribute(URL, "/product-2")
+				.setPrice(1, BASIC, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true)
+				.setPrice(2, OTHER, CZK, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true));
+			session.upsertEntity(session.createNewEntity(PRODUCT, 3)
+				.setAttribute(URL, "/product-3")
+				.setPrice(1, OTHER, EUR, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true));
+			session.upsertEntity(session.createNewEntity(PRODUCT, 4)
+				.setAttribute(URL, "/product-4")
+				.setPrice(1, BASIC, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN,
+					DateTimeRange.until(VALID_AT.minusDays(1)), true));
+
+			final BigDecimal twenty = BigDecimal.valueOf(20);
+			final DateTimeRange expired = DateTimeRange.until(VALID_AT.minusDays(1));
+			session.upsertEntity(session.createNewEntity(PRODUCT, 5)
+				.setAttribute(URL, "/product-5")
+				.setPrice(1, BASIC, CZK, twenty, BigDecimal.ZERO, twenty, true));
+			session.upsertEntity(session.createNewEntity(PRODUCT, 11)
+				.setAttribute(URL, "/p11")
+				.setPrice(1, BASIC, CZK, twenty, BigDecimal.ZERO, twenty, DateTimeRange.since(VALID_AT), true)
+				.setPrice(2, SECONDARY, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, expired, true));
+			session.upsertEntity(session.createNewEntity(PRODUCT, 12)
+				.setAttribute(URL, "/p12")
+				.setPriceInnerRecordHandling(PriceInnerRecordHandling.SUM)
+				.setPrice(1, BASIC, CZK, 1, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, expired, true)
+				.setPrice(2, BASIC, CZK, 2, twenty, BigDecimal.ZERO, twenty, true));
+			session.upsertEntity(session.createNewEntity(PRODUCT, 13)
+				.setAttribute(URL, "/p13")
+				.setPrice(1, BASIC, CZK, twenty, BigDecimal.ZERO, twenty, true));
+			final BigDecimal four = BigDecimal.valueOf(4);
+			final BigDecimal six = BigDecimal.valueOf(6);
+			session.upsertEntity(session.createNewEntity(PRODUCT, 14)
+				.setAttribute(URL, "/p14")
+				.setPriceInnerRecordHandling(PriceInnerRecordHandling.SUM)
+				.setPrice(1, BASIC, CZK, 1, four, BigDecimal.ZERO, four, true)
+				.setPrice(2, BASIC, CZK, 2, six, BigDecimal.ZERO, six, true)
+				.setPrice(3, OTHER, CZK, 3, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true));
+
+			session.defineEntitySchema(VALIDITY_PRODUCT).withoutGeneratedPrimaryKey().withPrice().updateVia(session);
+			session.upsertEntity(session.createNewEntity(VALIDITY_PRODUCT, 1)
+				.setPrice(1, BASIC, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true));
+			session.upsertEntity(session.createNewEntity(VALIDITY_PRODUCT, 6)
+				.setPrice(1, BASIC, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN,
+					DateTimeRange.until(VALID_AT.minusDays(1)), true)
+				.setPrice(2, APPROVAL, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN,
+					DateTimeRange.since(VALID_AT), true));
+
+			session.defineEntitySchema(HISTOGRAM_PRODUCT).withoutGeneratedPrimaryKey().withPrice().updateVia(session);
+			session.upsertEntity(session.createNewEntity(HISTOGRAM_PRODUCT, 3)
+				.setPrice(1, OTHER, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true));
+			final BigDecimal expiredPrice = BigDecimal.valueOf(5);
+			final BigDecimal validPrice = BigDecimal.valueOf(12);
+			session.upsertEntity(session.createNewEntity(HISTOGRAM_PRODUCT, 6)
+				.setPriceInnerRecordHandling(PriceInnerRecordHandling.NONE)
+				.setPrice(1, BASIC, CZK, expiredPrice, BigDecimal.ZERO, expiredPrice,
+					DateTimeRange.until(VALID_AT.minusDays(1)), true)
+				.setPrice(2, BASIC, CZK, validPrice, BigDecimal.ZERO, validPrice,
+					DateTimeRange.since(VALID_AT), true));
+		});
+		this.evita.defineCatalog(ARCHIVE_CATALOG).updateViaNewSession(this.evita);
+		this.evita.updateCatalog(ARCHIVE_CATALOG, session -> {
+			session.getCatalogSchema().openForWrite()
+				.withAttribute(URL, String.class, attribute -> attribute.uniqueGlobally())
+				.updateVia(session);
+			session.defineEntitySchema(PRODUCT)
+				.withoutGeneratedPrimaryKey().withPrice().withGlobalAttribute(URL).updateVia(session);
+			session.defineEntitySchema(ARCHIVE_ITEM)
+				.withoutGeneratedPrimaryKey().withPriceIndexedInScope(Scope.ARCHIVED).withGlobalAttribute(URL)
+				.updateVia(session);
+			final BigDecimal twenty = BigDecimal.valueOf(20);
+			session.upsertEntity(session.createNewEntity(PRODUCT, 1)
+				.setAttribute(URL, "/p1")
+				.setPrice(1, BASIC, CZK, twenty, BigDecimal.ZERO, twenty, true));
+			session.upsertEntity(session.createNewEntity(ARCHIVE_ITEM, 2)
+				.setAttribute(URL, "/a2")
+				.setPrice(1, APPROVAL, CZK, twenty, BigDecimal.ZERO, twenty, true));
+		});
+	}
+
+	/**
+	 * Closes the catalog and removes its test data.
+	 */
+	@AfterAll
+	void tearDown() {
+		this.evita.close();
+		cleanupTestPaths(this.paths);
+	}
+
+	/**
+	 * Tests the routes for which the query explicitly names the collection.
+	 */
+	@Nested
+	@DisplayName("Forced query routes")
+	class ForcedRoutes {
+
+		/**
+		 * Verifies list membership when no currency establishes a selling-price context.
+		 *
+		 * @param route query route to exercise
+		 */
+		@DisplayName("Matches the filtered price list without a currency")
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
+		void shouldMatchOnlyFilteredPriceList(@Nonnull DebugMode route) {
+			assertIndexedPriceFilter(route, execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(1, 2), priceInPriceLists(BASIC)
+			), route), BASIC_PRODUCT);
+		}
+
+		/**
+		 * Verifies that an additional price in a different currency cannot satisfy a currency constraint.
+		 *
+		 * @param route query route to exercise
+		 */
+		@DisplayName("Matches the filtered currency across price lists")
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
+		void shouldMatchOnlyFilteredCurrency(@Nonnull DebugMode route) {
+			assertRoute(route, execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(2, 3), priceInCurrency(CZK)
+			), route), BASIC_PRODUCT);
+		}
+
+		/**
+		 * Checks that only prices in the filtered list that are valid at the given moment match.
+		 *
+		 * @param route query route to exercise
+		 */
+		@DisplayName("Matches valid prices in the filtered price list")
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
+		void shouldMatchValidPricesInFilteredList(@Nonnull DebugMode route) {
+			assertIndexedPriceFilter(route, execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(1, 2, 4), priceInPriceLists(BASIC), priceValidIn(VALID_AT)
+			), route), BASIC_PRODUCT);
+		}
+
+		/**
+		 * Verifies that a valid price in a list outside the filtered and fetched lists can satisfy its own branch.
+		 *
+		 * @param route query route to exercise
+		 */
+		@DisplayName("Evaluates validity independently of a price list in another branch")
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
+		void shouldKeepValidityIndependentOfPriceListInAnotherBranch(@Nonnull DebugMode route) {
+			assertIndexedPriceFilter(route, execute(collection(VALIDITY_PRODUCT), filterBy(
+				entityPrimaryKeyInSet(1, 6),
+				or(and(entityPrimaryKeyInSet(6), priceValidIn(VALID_AT)),
+					and(entityPrimaryKeyInSet(1), priceInPriceLists(BASIC)))
+			), route), new int[] {1, 6});
+		}
+
+		/**
+		 * Verifies that the histogram uses the valid selling price when validity and price lists
+		 * are in separate branches.
+		 *
+		 * @param route query route to exercise
+		 */
+		@DisplayName("Uses the valid selling price in the histogram across disjunctive filters")
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
+		void shouldUseValidSellingPriceInHistogramAcrossBranches(@Nonnull DebugMode route) {
+			final EvitaResponse<SealedEntity> response = execute(collection(HISTOGRAM_PRODUCT), filterBy(
+				entityPrimaryKeyInSet(3, 6),
+				or(and(entityPrimaryKeyInSet(6), priceValidIn(VALID_AT)),
+					and(priceInCurrency(CZK), priceInPriceLists(BASIC)))
+			), route, priceHistogram(10));
+			assertRoute(route, response, new int[] {6});
+			final PriceHistogram histogram = response.getExtraResult(PriceHistogram.class);
+			assertNotNull(histogram);
+			assertEquals(1, histogram.getOverallCount());
+			assertEquals(1, histogram.getBuckets().length);
+			assertEquals(1, histogram.getBuckets()[0].occurrences());
+			assertEquals(BigDecimal.valueOf(12), histogram.getMin().stripTrailingZeros());
+			assertEquals(BigDecimal.valueOf(12), histogram.getMax().stripTrailingZeros());
+		}
+
+		/**
+		 * Checks that the range excludes an in-range price in the additional list and an out-of-range basic price.
+		 *
+		 * @param route query route to exercise
+		 */
+		@DisplayName("Matches prices in range in the filtered price list")
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
+		void shouldMatchPricesInRangeInFilteredList(@Nonnull DebugMode route) {
+			assertIndexedPriceFilter(route, execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(1, 2, 5), priceInPriceLists(BASIC), priceBetween(BigDecimal.TEN, BigDecimal.TEN)
+			), route), BASIC_PRODUCT);
+		}
+
+		/**
+		 * Checks that the range uses the sum of the two prices in the selected list.
+		 *
+		 * @param route query route to request
+		 */
+		@DisplayName("Matches the sum in the filtered list without a currency")
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
+		void shouldMatchSumInFilteredPriceList(@Nonnull DebugMode route) {
+			assertIndexedPriceFilter(route, execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(14), priceInPriceLists(BASIC), priceBetween(BigDecimal.TEN, BigDecimal.TEN)
+			), route), new int[] {14});
+		}
+
+		/**
+		 * Verifies that the lower-priority price of ten cannot satisfy the range branch for product 11.
+		 *
+		 * @param route query route to request
+		 */
+		@DisplayName("Uses list priority in the range disjunct")
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
+		void shouldUseListPriorityInRangeDisjunct(@Nonnull DebugMode route) {
+			assertIndexedPriceFilter(route, execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(11, 13), rangeOrValidity()
+			), route), new int[] {13});
+		}
+
+		/**
+		 * Checks that negating the indexed range retains both products, including the bundle with an expired price.
+		 *
+		 * @param route query route to request
+		 */
+		@DisplayName("Uses the indexed range inside a negation")
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
+		void shouldUseRangeInsideNegation(@Nonnull DebugMode route) {
+			assertIndexedPriceFilter(route, execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(12, 13),
+				not(and(priceInPriceLists(BASIC), priceBetween(BigDecimal.TEN, BigDecimal.TEN))),
+				or(entityPrimaryKeyInSet(12, 13), priceValidIn(VALID_AT))
+			), route), new int[] {12, 13});
+		}
+
+		/**
+		 * Checks that the indexed range inside `userFilter` rejects both products, despite the expired price of ten.
+		 *
+		 * @param route query route to request
+		 */
+		@DisplayName("Uses the indexed range inside a user filter")
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
+		void shouldUseRangeInsideUserFilter(@Nonnull DebugMode route) {
+			assertIndexedPriceFilter(route, execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(12, 13), priceInPriceLists(BASIC),
+				userFilter(priceBetween(BigDecimal.TEN, BigDecimal.TEN)),
+				or(entityPrimaryKeyInSet(12, 13), priceValidIn(VALID_AT))
+			), route), new int[0]);
+		}
+
+		/**
+		 * Checks that defining a selling-price context still limits the filter to the selected list.
+		 *
+		 * @param route query route to exercise
+		 */
+		@DisplayName("Matches the filtered price list with a currency")
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
+		void shouldMatchFilteredPriceListWithCurrency(@Nonnull DebugMode route) {
+			final EvitaResponse<SealedEntity> response = execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(1, 2), priceInPriceLists(BASIC), priceInCurrency(CZK)
+			), route);
+			assertRoute(route, response, BASIC_PRODUCT);
+			if (route == PREFER_PREFETCHING) {
+				assertTrue(hasSelectionFormula(response), "The list filter offers a prefetched alternative");
+			}
+		}
+
+		/**
+		 * Checks that a complete context lets the validity translator use a prefetched selling-price filter.
+		 */
+		@Test
+		@DisplayName("Uses the prefetched validity filter with a complete selling-price context")
+		void shouldUsePrefetchedValidityFilterWhenSellingPriceContextIsAvailable() {
+			final EvitaResponse<SealedEntity> response = execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(1, 2, 4), priceInPriceLists(BASIC), priceInCurrency(CZK), priceValidIn(VALID_AT)
+			), PREFER_PREFETCHING);
+
+			assertAll(
+				() -> assertRoute(PREFER_PREFETCHING, response, BASIC_PRODUCT),
+				() -> assertTrue(hasSelectionFormula(response), "The validity filter offers a prefetched alternative")
+			);
+		}
+
+		/**
+		 * Checks that a complete context lets the range translator apply the amount predicate to the selling price.
+		 */
+		@Test
+		@DisplayName("Uses the prefetched range filter with a complete selling-price context")
+		void shouldUsePrefetchedRangeFilterWhenSellingPriceContextIsAvailable() {
+			final EvitaResponse<SealedEntity> response = execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(1, 2, 5), priceInPriceLists(BASIC), priceInCurrency(CZK),
+				priceBetween(BigDecimal.TEN, BigDecimal.TEN)
+			), PREFER_PREFETCHING);
+
+			assertAll(
+				() -> assertRoute(PREFER_PREFETCHING, response, BASIC_PRODUCT),
+				() -> assertTrue(hasSelectionFormula(response), "The range filter offers a prefetched alternative")
+			);
+		}
+
+		/**
+		 * Checks the contents of the response independently of whether filtering widens.
+		 *
+		 * @param route query route to exercise
+		 */
+		@DisplayName("Returns the additionally fetched prices on the matching entity")
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
+		void shouldReturnAdditionalPricesOnMatchingEntity(@Nonnull DebugMode route) {
+			final EvitaResponse<SealedEntity> response = execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(2), priceInPriceLists(BASIC)
+			), route);
+			assertIndexedPriceFilter(route, response, BASIC_PRODUCT);
+			assertEquals(
+				Set.of(BASIC, OTHER),
+				response.getRecordData().getFirst().getPrices().stream()
+					.map(PriceContract::priceList)
+					.collect(Collectors.toSet())
+			);
+		}
+	}
+
+	/**
+	 * Builds the disjunction shared by the forced and default planning policy cases.
+	 *
+	 * @return the range on prioritized lists or validity branch for product 13
+	 */
+	@Nonnull
+	private static Or rangeOrValidity() {
+		return or(
+			and(priceInPriceLists(BASIC, SECONDARY), priceBetween(BigDecimal.TEN, BigDecimal.TEN)),
+			and(entityPrimaryKeyInSet(13), priceValidIn(VALID_AT))
+		);
+	}
+
+	/**
+	 * Tests collection lookups that prefetch under the default planning policy.
+	 */
+	@Nested
+	@DisplayName("Globally unique lookups with a named collection")
+	class DefaultPlanLookups {
+		/**
+		 * A globally unique attribute lookup drives prefetching under the default policy.
+		 */
+		@DisplayName("Matches the filtered price list")
+		@Test
+		void shouldMatchFilteredListWithGlobalLookup() {
+			final EvitaResponse<SealedEntity> response = execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(1, 2), attributeInSet(URL, "/product-1", "/product-2"), priceInPriceLists(BASIC)
+			), null);
+			assertIndexedPriceFilter(PREFER_PREFETCHING, response, BASIC_PRODUCT);
+		}
+
+		/**
+		 * Checks that list priority still applies to the range when the default plan prefetches from a unique lookup.
+		 */
+		@DisplayName("Uses list priority in the range disjunct")
+		@Test
+		void shouldUseListPriorityInRangeDisjunctWithGlobalLookup() {
+			final EvitaResponse<SealedEntity> response = execute(collection(PRODUCT), filterBy(
+				entityPrimaryKeyInSet(11, 13), attributeInSet(URL, "/p11", "/p13"), rangeOrValidity()
+			), null);
+			assertIndexedPriceFilter(PREFER_PREFETCHING, response, new int[] {13});
+		}
+	}
+
+	/**
+	 * Tests catalog-wide price membership against prefetched decorators.
+	 */
+	@Nested
+	@DisplayName("Catalog-wide price lookups")
+	class CatalogWideLookups {
+		/**
+		 * The catalog-wide lookup evaluates the price constraint against the fetched entity bodies.
+		 */
+		@DisplayName("Matches the filtered price list")
+		@Test
+		void shouldMatchFilteredListWithoutCollection() {
+			final EvitaResponse<SealedEntity> response = execute(null, filterBy(
+				attributeInSet(URL, "/product-1", "/product-2"), priceInPriceLists(BASIC)
+			), null);
+			assertRoute(PREFER_PREFETCHING, response, BASIC_PRODUCT);
+		}
+
+		/**
+		 * Checks that the validity branch cannot see a price hidden by the decorator in the catalog-wide lookup.
+		 */
+		@DisplayName("Uses only visible prices for membership")
+		@Test
+		void shouldUseOnlyVisiblePricesWhenFilteringWithoutCollection() {
+			final EvitaResponse<SealedEntity> response = execute(ARCHIVE_CATALOG, null, filterBy(
+				attributeInSet(URL, "/p1", "/a2"),
+				or(and(attributeInSet(URL, "/a2"), priceValidIn(VALID_AT)),
+					and(attributeInSet(URL, "/p1"), priceInPriceLists(BASIC)))
+			), null, null);
+			assertTrue(PlanPreference.prefetched(response));
+			assertEquals(
+				List.of(new EntityReference(PRODUCT, 1)),
+				response.getRecordData().stream()
+					.map(entity -> new EntityReference(entity.getType(), entity.getPrimaryKeyOrThrowException()))
+					.toList()
+			);
+		}
+
+		/**
+		 * Checks catalog-wide membership when a valid price in the additional list is visible.
+		 */
+		@Test
+		@DisplayName("Matches a valid basic price when the additional list also has a valid price")
+		void shouldMatchValidPricesInFilteredListWhenCollectionIsUnknown() {
+			final EvitaResponse<SealedEntity> response = execute(null, filterBy(
+				attributeInSet(URL, "/product-1", "/product-2", "/product-4"),
+				priceInPriceLists(BASIC), priceValidIn(VALID_AT)
+			), null);
+
+			assertRoute(PREFER_PREFETCHING, response, BASIC_PRODUCT);
+		}
+	}
+
+	/**
+	 * Exercises prefetching in read-only sessions where a heap-cache hit can reuse an earlier price predicate.
+	 */
+	@Nested
+	@Tag(CACHE)
+	@DisplayName("Price filtering with the heap entity cache enabled")
+	@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+	class HeapCacheRoutes {
+		private static final String CACHE_CATALOG = "cachedPriceFiltering";
+		private static final String PREMIUM = "premium";
+
+		private TestPaths cachePaths;
+		private Evita cachedEvita;
+
+		/**
+		 * Creates a committed catalog with two products and enables periodic cache admission.
+		 */
+		@BeforeAll
+		void setUpCache() {
+			this.cachePaths = createTestPaths(getClass().getSimpleName());
+			final CacheOptions cacheOptions = CacheOptions.builder()
+				.enabled(true)
+				.reevaluateEachSeconds(1)
+				.anteroomRecordCount(10_000)
+				.minimalComplexityThreshold(1)
+				.minimalUsageThreshold(1)
+				.cacheSizeInBytes(1_000_000L)
+				.build();
+			this.cachedEvita = new Evita(newTestEvitaConfigurationBuilder(this.cachePaths).cache(cacheOptions).build());
+			this.cachedEvita.defineCatalog(CACHE_CATALOG).updateViaNewSession(this.cachedEvita);
+			this.cachedEvita.updateCatalog(CACHE_CATALOG, session -> {
+				session.getCatalogSchema().openForWrite()
+					.withAttribute(URL, String.class, attribute -> attribute.uniqueGlobally())
+					.updateVia(session);
+				session.defineEntitySchema(PRODUCT)
+					.withoutGeneratedPrimaryKey().withPrice().withGlobalAttribute(URL).updateVia(session);
+				session.upsertEntity(session.createNewEntity(PRODUCT, 1)
+					.setAttribute(URL, "/p1")
+					.setPrice(1, BASIC, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true)
+					.setPrice(2, PREMIUM, CZK, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true));
+				session.upsertEntity(session.createNewEntity(PRODUCT, 2)
+					.setAttribute(URL, "/p2")
+					.setPrice(1, BASIC, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true)
+					.setPrice(2, BASIC, EUR, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true));
+			});
+			this.cachedEvita.makeCatalogAlive(CACHE_CATALOG);
+		}
+
+		/**
+		 * Closes the isolated cache fixture and removes its data.
+		 */
+		@AfterAll
+		void tearDownCache() {
+			this.cachedEvita.close();
+			cleanupTestPaths(this.cachePaths);
+		}
+
+		/**
+		 * Checks that a catalog-wide premium lookup returns the same product after a basic lookup warms the cache.
+		 */
+		@Test
+		@DisplayName("Matches the premium list with a cold cache and after a basic lookup")
+		void shouldMatchCatalogWidePriceListAfterAnotherListWarmsCache() {
+			final Query lookup = query(
+				filterBy(attributeInSet(URL, "/p1"), priceInPriceLists(PREMIUM)),
+				require(entityFetch(priceContentRespectingFilter()), queryTelemetry(plan()))
+			);
+			final EvitaResponse<SealedEntity> cold = read(lookup);
+			assertCatalogWideMatch(cold, "Cold cache");
+
+			final Entity cachedBody = warmCache(query(
+				collection(PRODUCT),
+				filterBy(attributeInSet(URL, "/p1"), entityPrimaryKeyInSet(1), priceInPriceLists(BASIC)),
+				require(entityFetch(priceContentRespectingFilter()), queryTelemetry(plan()))
+			));
+			assertNotSame(cachedBody, loadedBody(cold), "The first lookup read a fresh body");
+			final EvitaResponse<SealedEntity> hot = read(lookup);
+			assertCatalogWideMatch(hot, "Hot cache");
+			assertSame(cachedBody, loadedBody(hot), "The hot lookup reused the cached body");
+		}
+
+		/**
+		 * Checks that a range query still uses the EUR index after a CZK lookup warms the cache.
+		 */
+		@Test
+		@DisplayName("Uses the EUR price index after a CZK lookup warms the cache")
+		void shouldUsePriceRangeIndexAfterAnotherCurrencyWarmsCache() {
+			final Entity cachedBody = warmCache(currencyQuery(CZK, null, PREFER_PREFETCHING));
+			final PriceBetween one = priceBetween(BigDecimal.ONE, BigDecimal.ONE);
+			final EvitaResponse<SealedEntity> indexed = read(currencyQuery(EUR, one, PREFER_INDEX_SCAN));
+			assertIndexedPriceFilter(PREFER_INDEX_SCAN, indexed, BASIC_PRODUCT);
+
+			final EvitaResponse<SealedEntity> prefetched = read(currencyQuery(EUR, one, PREFER_PREFETCHING));
+			assertIndexedPriceFilter(PREFER_PREFETCHING, prefetched, indexed.getPrimaryKeys());
+			assertSame(cachedBody, loadedBody(prefetched), "The EUR lookup reused the cached body");
+		}
+
+		/**
+		 * Submits the warming query until two read-only sessions reuse the same underlying entity body.
+		 *
+		 * @param warmingQuery the query whose price criteria should be cached
+		 * @return the body reused by the entity cache
+		 */
+		@Nonnull
+		private Entity warmCache(@Nonnull Query warmingQuery) {
+			return await("heap entity cache hit").pollInterval(Duration.ofMillis(25)).atMost(Duration.ofSeconds(30))
+				.until(() -> {
+					final Entity first = loadedBody(read(warmingQuery));
+					return first == loadedBody(read(warmingQuery)) ? first : null;
+				}, Objects::nonNull);
+		}
+
+		/**
+		 * Executes the query in a new read-only session.
+		 *
+		 * @param query query to execute
+		 * @return the entities and query plan
+		 */
+		@Nonnull
+		private EvitaResponse<SealedEntity> read(@Nonnull Query query) {
+			return this.cachedEvita.queryCatalog(CACHE_CATALOG, session -> {
+				return session.query(query, SealedEntity.class);
+			});
+		}
+
+		/**
+		 * Builds a collection query for product 2 with currency and an optional price range.
+		 * The global URL lookup forces entity prefetch, so the index control identifies the same product by key.
+		 *
+		 * @param currency currency to filter by
+		 * @param range optional price range
+		 * @param route query route to request
+		 * @return the query with the price fetch and formula telemetry
+		 */
+		@Nonnull
+		private static Query currencyQuery(
+			@Nonnull Currency currency, @Nullable PriceBetween range, @Nonnull DebugMode route
+		) {
+			return query(collection(PRODUCT), filterBy(
+				route == PREFER_INDEX_SCAN ? null : attributeInSet(URL, "/p2"), entityPrimaryKeyInSet(2),
+				priceInPriceLists(BASIC), priceInCurrency(currency), range
+			), require(entityFetch(priceContentRespectingFilter()), queryTelemetry(plan()), debug(route)));
+		}
+
+		/**
+		 * Checks the product identity returned by the prefetched catalog-wide lookup.
+		 *
+		 * @param response query result with telemetry
+		 * @param cacheState description of the cache state for assertion messages
+		 */
+		private static void assertCatalogWideMatch(
+			@Nonnull EvitaResponse<SealedEntity> response, @Nonnull String cacheState
+		) {
+			assertTrue(PlanPreference.prefetched(response), cacheState);
+			assertEquals(List.of(new EntityReference(PRODUCT, 1)), response.getRecordData().stream()
+				.map(entity -> new EntityReference(entity.getType(), entity.getPrimaryKeyOrThrowException()))
+				.toList(), cacheState);
+		}
+
+		/**
+		 * Gets the underlying body held by the single returned server decorator.
+		 *
+		 * @param response query result containing one product
+		 * @return the entity body read from storage or reused from the heap cache
+		 */
+		@Nonnull
+		private static Entity loadedBody(@Nonnull EvitaResponse<SealedEntity> response) {
+			assertEquals(1, response.getRecordData().size());
+			return assertInstanceOf(ServerEntityDecorator.class, response.getRecordData().getFirst())
+				.getDelegate();
+		}
+	}
+
+	/**
+	 * Executes a query that requests the additional price list and records the chosen plan.
+	 *
+	 * @param collection target collection, or null for a catalog-wide lookup
+	 * @param filterBy   filter with the price constraints under test
+	 * @param route      query route to request, or null for the default policy
+	 * @return the entities and query telemetry
+	 */
+	@Nonnull
+	private EvitaResponse<SealedEntity> execute(
+		@Nullable Collection collection, @Nonnull FilterBy filterBy, @Nullable DebugMode route
+	) {
+		return execute(collection, filterBy, route, null);
+	}
+
+	/**
+	 * Executes a query with an optional extra result alongside the price fetch and plan telemetry.
+	 *
+	 * @param collection  target collection, or null for a catalog-wide lookup
+	 * @param filterBy    filter with the price constraints under test
+	 * @param route       query route to request, or null for the default policy
+	 * @param extraResult optional extra-result requirement
+	 * @return the entities, query telemetry and requested extra result
+	 */
+	@Nonnull
+	private EvitaResponse<SealedEntity> execute(
+		@Nullable Collection collection, @Nonnull FilterBy filterBy, @Nullable DebugMode route,
+		@Nullable RequireConstraint extraResult
+	) {
+		return execute(CATALOG, collection, filterBy, route, extraResult);
+	}
+
+	/**
+	 * Executes a price query in the specified test catalog.
+	 *
+	 * @param catalog     target catalog
+	 * @param collection  target collection, or null for a catalog-wide lookup
+	 * @param filterBy    filter with the price constraints under test
+	 * @param route       query route to request, or null for the default policy
+	 * @param extraResult optional extra-result requirement
+	 * @return the entities, query telemetry and requested extra result
+	 */
+	@Nonnull
+	private EvitaResponse<SealedEntity> execute(
+		@Nonnull String catalog, @Nullable Collection collection, @Nonnull FilterBy filterBy, @Nullable DebugMode route,
+		@Nullable RequireConstraint extraResult
+	) {
+		return this.evita.queryCatalog(catalog, session -> {
+			return session.query(
+				query(
+					collection, filterBy,
+					require(
+						entityFetch(priceContentRespectingFilter(OTHER)),
+						extraResult,
+						queryTelemetry(plan()),
+						route == null ? null : debug(route)
+					)
+				),
+				SealedEntity.class
+			);
+		});
+	}
+
+	/**
+	 * Verifies whether the plan fetched entities ahead of filtering and returned the expected keys.
+	 *
+	 * @param route    expected execution route
+	 * @param response query result with telemetry
+	 * @param expected primary keys in the expected order
+	 */
+	private static void assertRoute(
+		@Nonnull DebugMode route, @Nonnull EvitaResponse<SealedEntity> response, @Nonnull int[] expected
+	) {
+		assertAll(
+			() -> assertEquals(route == PREFER_PREFETCHING, PlanPreference.prefetched(response), route.name()),
+			() -> assertArrayEquals(
+				expected, response.getPrimaryKeys(),
+				() -> route + " answered " + Arrays.toString(response.getPrimaryKeys())
+			)
+		);
+	}
+
+	/**
+	 * Checks that the executed collection formula relies on the index for price filtering.
+	 *
+	 * @param route    expected execution route
+	 * @param response query result with formula plan telemetry
+	 * @param expected primary keys in the expected order
+	 */
+	private static void assertIndexedPriceFilter(
+		@Nonnull DebugMode route, @Nonnull EvitaResponse<SealedEntity> response, @Nonnull int[] expected
+	) {
+		assertAll(
+			() -> assertRoute(route, response, expected),
+			() -> assertFalse(hasSelectionFormula(response), route + " offered a prefetched price filter")
+		);
+	}
+
+	/**
+	 * Checks the executed formula plan for a selection node with a prefetched alternative.
+	 *
+	 * @param response query result with formula plan telemetry
+	 * @return whether the executed plan contains a selection node
+	 */
+	private static boolean hasSelectionFormula(@Nonnull EvitaResponse<SealedEntity> response) {
+		final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
+		assertNotNull(telemetry);
+		final FormulaPlan executedPlan = telemetry.getPlan();
+		assertNotNull(executedPlan);
+		return hasSelectionFormula(executedPlan);
+	}
+
+	/**
+	 * Finds a selection node by its plan description.
+	 *
+	 * @param plan formula plan or a child node
+	 * @return whether the subtree contains a selection node
+	 */
+	private static boolean hasSelectionFormula(@Nonnull FormulaPlan plan) {
+		return SELECTION_FORMULA_DESCRIPTION.equals(plan.description()) ||
+			plan.children().stream().anyMatch(PrefetchedPriceFilteringFunctionalTest::hasSelectionFormula);
+	}
+}

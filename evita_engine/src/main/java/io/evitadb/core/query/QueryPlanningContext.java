@@ -627,6 +627,15 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
+	 * Indicates that the query is planned in an enclosing query's context.
+	 *
+	 * @return true for a nested query
+	 */
+	public boolean isNestedQuery() {
+		return this.parentContext != null;
+	}
+
+	/**
 	 * Shortcut for {@link EvitaRequest#getRequestedScopes()}.
 	 *
 	 * @return scopes an `inScope` of the filter may name
