@@ -48,6 +48,7 @@ import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter;
 import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter.MergeMode;
 import io.evitadb.core.query.sort.generic.PrefetchedRecordsSorter;
 import io.evitadb.core.query.sort.primaryKey.comparator.ReferencePrimaryKeyComparator;
+import io.evitadb.core.query.sort.primaryKey.sorter.AscendingPrimaryKeySorter;
 import io.evitadb.core.query.sort.primaryKey.sorter.ReversedPrimaryKeySorter;
 import io.evitadb.core.query.sort.reference.sorter.PickFirstReducedIndexResolver;
 import io.evitadb.core.query.sort.reference.sorter.PickFirstReferenceSorter;
@@ -99,9 +100,12 @@ public class EntityPrimaryKeyNaturalTranslator
 		final ReferenceSchema referenceSchema = processingScope.referenceSchema();
 		final PickFirstReducedIndexResolver pickFirstIndexResolver = orderByVisitor.getPickFirstIndexResolver();
 		if (referenceSchema == null) {
-			final Bitmap recordsOfNarrowedScopes = orderByVisitor.getRecordsOfNarrowedScopes();
+			final boolean withinSegment = orderByVisitor.isWithinSegment();
+			final boolean leadingAscending = orderDirection == OrderDirection.ASC &&
+				!withinSegment && orderByVisitor.isFollowedByAnotherOrder();
+			final Bitmap recordsOfNarrowedScopes = orderByVisitor.getRecordsOfNarrowedScopes(leadingAscending);
 			if (recordsOfNarrowedScopes != null) {
-				// an order in an `inScope` container sorts only the entities of its scope, at its declared position
+				// the scope wrapper ranks only the keys belonging to the ordered scopes
 				return Stream.of(
 					new ScopedSorter(
 						recordsOfNarrowedScopes,
@@ -110,11 +114,17 @@ public class EntityPrimaryKeyNaturalTranslator
 				);
 			} else if (orderDirection == OrderDirection.DESC) {
 				return Stream.of(ReversedPrimaryKeySorter.INSTANCE);
-			} else if (orderByVisitor.isWithinSegment()) {
-				// a segment chain has no default sorter, so the ascending order is registered at its declared position
-				return Stream.of(NoSorter.INSTANCE);
+			} else if (withinSegment) {
+				// a segment slices its own records, so the key needs an explicit sorter there; a nested or scoped
+				// segment keeps the plain slice of the remaining records
+				return Stream.of(
+					orderByVisitor.getQueryContext().isNestedQuery() || orderByVisitor.isOrderingScopeNarrowed() ?
+						NoSorter.INSTANCE : AscendingPrimaryKeySorter.INSTANCE
+				);
+			} else if (leadingAscending && !orderByVisitor.isOrderingScopeNarrowed()) {
+				return Stream.of(AscendingPrimaryKeySorter.INSTANCE);
 			} else {
-				// the default sorter appended to every chain applies the ascending order
+				// terminal keys and scoped catalog keys without a scope bitmap use the default ascending fallback
 				return Stream.empty();
 			}
 		} else if (pickFirstIndexResolver != null) {
