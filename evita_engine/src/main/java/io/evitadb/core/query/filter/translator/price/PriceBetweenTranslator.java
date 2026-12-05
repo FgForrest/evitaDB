@@ -56,6 +56,15 @@ import static java.util.Optional.ofNullable;
  */
 public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTranslator<PriceBetween> {
 
+	/**
+	 * Builds the range filter with the price lists, currency and validity of the constraint's conjunction.
+	 * The planner can add a prefetched alternative when the decorators carry this request's selling-price context.
+	 *
+	 * @param priceBetween    the price range constraint
+	 * @param filterByVisitor visitor resolving the conjunction and available indexes
+	 * @return the range filter, or an empty formula when the list constraint explicitly specifies no lists
+	 * @throws ContextMissingException when the conjunction provides no price-list constraint
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(@Nonnull PriceBetween priceBetween, @Nonnull FilterByVisitor filterByVisitor) {
@@ -117,12 +126,14 @@ public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTransl
 			// tag with PriceBetweenFormula so UserFilterRelaxer can peel it from the price-histogram
 			// baseline; placed inside SelectionFormula so prefetch trees still expose it via getDelegate()
 			final Formula taggedFilteringFormula = new PriceBetweenFormula(filteringFormula);
-			if (filterByVisitor.isPrefetchPossible()) {
+			if (isSellingPricePrefetchPossible(filterByVisitor)) {
 				return new SelectionFormula(
 					taggedFilteringFormula,
 					new SellingPriceAvailableBitmapFilter(
 						filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists(),
-						new PriceContractPredicate(priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces)
+						new PriceContractPredicate(
+							priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces
+						)
 					)
 				);
 			} else {

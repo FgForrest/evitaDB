@@ -49,6 +49,7 @@ import io.evitadb.core.query.sort.attribute.translator.AttributeSetExactTranslat
 import io.evitadb.core.query.sort.attribute.translator.AttributeSetInFilterTranslator;
 import io.evitadb.core.query.sort.price.translator.PriceDiscountTranslator;
 import io.evitadb.core.query.sort.price.translator.PriceNaturalTranslator;
+import io.evitadb.core.query.sort.primaryKey.sorter.AscendingPrimaryKeySorter;
 import io.evitadb.core.query.sort.primaryKey.translator.EntityPrimaryKeyExactTranslator;
 import io.evitadb.core.query.sort.primaryKey.translator.EntityPrimaryKeyInFilterTranslator;
 import io.evitadb.core.query.sort.primaryKey.translator.EntityPrimaryKeyNaturalTranslator;
@@ -148,6 +149,13 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 * Set while the sorters of a segment ordering are being created - see {@link #isWithinSegment()}.
 	 */
 	private boolean withinSegment;
+	/**
+	 * Whether another order follows the constraint being visited, in its own container or after an enclosing one.
+	 * Only {@link #visitChildren(OrderConstraint[])} sets it, for each child it dispatches, and restores the previous
+	 * value afterwards. The chains of a segment and of a reference ordering inherit the value of their enclosing
+	 * constraint although their sorters are collected separately, so there it can be true with nothing following.
+	 */
+	@Getter private boolean followedByAnotherOrder;
 
 	/**
 	 * Method creates the {@link Sorter} implementation that could be used for sorting primary keys of entities
@@ -261,9 +269,7 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 				nestedQueryContext.getCatalogSchema(), entityCollection.getSchema(), null, nestedQueryContext
 			),
 			() -> {
-				for (OrderConstraint innerConstraint : orderBy.getChildren()) {
-					innerConstraint.accept(orderByVisitor);
-				}
+				orderByVisitor.visitChildren(orderBy.getChildren());
 				// create a deferred sorter that will log the execution time to query telemetry
 				return orderByVisitor.getSorters();
 			}
@@ -336,15 +342,15 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 			return List.of(NoSorter.INSTANCE);
 		} else {
 			final List<Sorter> sorters = new ArrayList<>(currentSorters.size() + 1);
-			boolean defaultSorterPresent = false;
+			boolean ascendingKeySorterPresent = false;
 			for (Sorter nextSorter : currentSorters) {
-				if (nextSorter instanceof NoSorter) {
-					defaultSorterPresent = true;
+				if (nextSorter instanceof NoSorter || nextSorter instanceof AscendingPrimaryKeySorter) {
+					ascendingKeySorterPresent = true;
 				}
 				sorters.add(nextSorter);
 			}
-			if (!defaultSorterPresent) {
-				// if there is no default sorter, we need to add it to the end of the list
+			if (!ascendingKeySorterPresent) {
+				// only an unscoped ascending key sorter accounts for every remaining record
 				sorters.add(NoSorter.INSTANCE);
 			}
 			return sorters;
@@ -526,6 +532,15 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	}
 
 	/**
+	 * Reports whether the current ordering applies to a subset of the queried scopes.
+	 *
+	 * @return true when an ordering scope restricts the queried scopes
+	 */
+	public boolean isOrderingScopeNarrowed() {
+		return !getProcessingScope().getScopes().containsAll(this.queryContext.getScopes());
+	}
+
+	/**
 	 * Returns the primary keys of the records of the ordered scopes when an `inScope` container narrows them below the
 	 * scopes of the query, and `null` when the ordering applies to every queried scope. An entity-level ordering whose
 	 * sorter cannot tell the scopes apart (primary key and price orders) wraps it in a {@link ScopedSorter} with these
@@ -537,11 +552,26 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 */
 	@Nullable
 	public Bitmap getRecordsOfNarrowedScopes() {
+		return getRecordsOfNarrowedScopes(false);
+	}
+
+	/**
+	 * Returns the primary keys of the records of the ordered scopes when a sorter needs its input restricted to them:
+	 * when an `inScope` container narrows the queried scopes, and with `constrainNestedInput` also in a nested query
+	 * whose ordering covers all of its scopes, because a nested sorter can receive reference keys selected outside
+	 * its planning scopes.
+	 *
+	 * @param constrainNestedInput whether a nested query restricts the input of its sorter to the ordered scopes
+	 *                             even when they are not narrowed
+	 * @return the ordered scope keys, or `null` when no restriction applies or the query has no collection
+	 */
+	@Nullable
+	public Bitmap getRecordsOfNarrowedScopes(boolean constrainNestedInput) {
 		final ProcessingScope processingScope = getProcessingScope();
 		final Set<Scope> orderedScopes = processingScope.getScopes();
 		if (
 			!this.queryContext.isEntityTypeKnown() ||
-				orderedScopes.containsAll(this.queryContext.getScopes())
+				!isOrderingScopeNarrowed() && !(constrainNestedInput && this.queryContext.isNestedQuery())
 		) {
 			return null;
 		}
@@ -681,6 +711,24 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 		return ofNullable(getProcessingScope().locale()).orElseGet(this.queryContext::getLocale);
 	}
 
+	/**
+	 * Visits children in order, preserving the position of each child relative to its siblings and the constraints
+	 * following its container in the same sorter chain.
+	 *
+	 * @param children the declared ordering constraints
+	 */
+	public void visitChildren(@Nonnull OrderConstraint[] children) {
+		final boolean followedByOuterOrder = this.followedByAnotherOrder;
+		try {
+			for (int i = 0; i < children.length; i++) {
+				this.followedByAnotherOrder = followedByOuterOrder || i < children.length - 1;
+				children[i].accept(this);
+			}
+		} finally {
+			this.followedByAnotherOrder = followedByOuterOrder;
+		}
+	}
+
 	@Override
 	public void visit(@Nonnull Constraint<?> constraint) {
 		final OrderConstraint orderConstraint = (OrderConstraint) constraint;
@@ -698,9 +746,7 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 			@SuppressWarnings("unchecked") final ConstraintContainer<OrderConstraint> container = (ConstraintContainer<OrderConstraint>) orderConstraint;
 			// process children constraints
 			if (!(translator instanceof SelfTraversingTranslator)) {
-				for (OrderConstraint subConstraint : container) {
-					subConstraint.accept(this);
-				}
+				visitChildren(container.getChildren());
 			}
 			// process the container query itself
 			currentSorters = translator.createSorter(orderConstraint, this);

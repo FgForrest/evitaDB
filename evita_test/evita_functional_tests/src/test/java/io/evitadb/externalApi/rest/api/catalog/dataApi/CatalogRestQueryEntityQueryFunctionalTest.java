@@ -78,6 +78,7 @@ import io.evitadb.test.tester.RestTester;
 import io.evitadb.test.tester.RestTester.Request;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.MapBuilder;
+import org.hamcrest.Matchers;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -5443,7 +5444,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			.statusCode(200)
 			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
 			// the root is the zero point every other node is expressed against, so it reports exactly 0
-			.body(telemetryPath(QueryTelemetryDescriptor.START), equalTo(0))
+			.body(telemetryPath(QueryTelemetryDescriptor.START), equalTo("0"))
 			.body(telemetryPath(QueryTelemetryDescriptor.SPENT_TIME), notNullValue())
 			.body(telemetryPath(QueryTelemetryDescriptor.SELF_TIME), notNullValue())
 			.body(telemetryPath(QueryTelemetryDescriptor.FORMATTED_SPENT_TIME), notNullValue())
@@ -5454,7 +5455,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			// the page size is the one metric this query pins exactly; the rest depend on the data and the plan
 			.body(
 				telemetryPath(QueryTelemetryDescriptor.METRICS, QueryTelemetryMetricsDescriptor.RECORDS_RETURNED),
-				equalTo(5)
+				equalTo("5")
 			)
 			.body(
 				telemetryPath(QueryTelemetryDescriptor.METRICS, QueryTelemetryMetricsDescriptor.ACTUAL_CARDINALITY),
@@ -5474,10 +5475,14 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 				telemetryPath(QueryTelemetryDescriptor.METRICS, QueryTelemetryMetricsDescriptor.PREFETCHED),
 				instanceOf(Boolean.class)
 			)
-			// metrics describe the query as a whole and belong to the root alone
+			// The measurements and wall-clock anchor are present only on the root step.
+			.body(telemetryPath(QueryTelemetryDescriptor.STEPS) + "[0]", instanceOf(Map.class))
 			.body(
-				telemetryPath(QueryTelemetryDescriptor.STEPS) + "[0]." + QueryTelemetryDescriptor.METRICS.name(),
-				nullValue()
+				telemetryPath(QueryTelemetryDescriptor.STEPS) + "[0]",
+				allOf(
+					Matchers.not(hasKey(QueryTelemetryDescriptor.METRICS.name())),
+					Matchers.not(hasKey(QueryTelemetryDescriptor.STARTED_AT.name()))
+				)
 			);
 	}
 
@@ -5520,7 +5525,10 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			.body(telemetryPath(QueryTelemetryDescriptor.PLAN, FormulaPlanDescriptor.ACTUAL_COST), notNullValue())
 			.body(telemetryPath(QueryTelemetryDescriptor.PLAN, FormulaPlanDescriptor.RESULT_COUNT), notNullValue())
 			// nothing precedes the plan root, so it can never be a back-reference into an earlier node
-			.body(telemetryPath(QueryTelemetryDescriptor.PLAN, FormulaPlanDescriptor.REF_TO), nullValue())
+			.body(
+				telemetryPath(QueryTelemetryDescriptor.PLAN),
+				Matchers.not(hasKey(FormulaPlanDescriptor.REF_TO.name()))
+			)
 			// REST nests the plan rather than flattening it - the property GraphQL deliberately does not have
 			.body(
 				telemetryPath(QueryTelemetryDescriptor.PLAN, FormulaPlanDescriptor.CHILDREN),
@@ -5551,7 +5559,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			.executeAndThen()
 			.statusCode(200)
 			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
-			.body(telemetryPath(QueryTelemetryDescriptor.PLAN), nullValue());
+			.body(telemetryPath(), Matchers.not(hasKey(QueryTelemetryDescriptor.PLAN.name())));
 	}
 
 	@Test

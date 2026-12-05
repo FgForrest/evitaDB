@@ -44,7 +44,7 @@ public interface NamedSchemaWithDeprecationDescriptor extends NamedSchemaDescrip
 			Deprecation notice contains information about planned removal of this entity from the model / client API.
 			This allows to plan and evolve the schema allowing clients to adapt early to planned breaking changes.
 			
-			If notice is `null`, this schema is considered not deprecated.
+			The notice has a value only for a deprecated schema.
 			""")
 		.type(nullable(String.class))
 		.build();

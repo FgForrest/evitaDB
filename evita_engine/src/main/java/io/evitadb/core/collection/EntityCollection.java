@@ -58,6 +58,9 @@ import io.evitadb.api.requestResponse.data.mutation.EntityMutation;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
 import io.evitadb.api.requestResponse.data.mutation.EntityRemoveMutation;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
+import io.evitadb.api.requestResponse.data.mutation.LocalMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMutation;
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.mutation.scope.SetEntityScopeMutation;
 import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
@@ -4305,7 +4308,8 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Validates and applies an upsert with the collector of its root mutation.
+	 * Validates and applies an upsert with the collector of its root mutation. Session writes validate inserted
+	 * reference keys before evolving the schema. Replay can apply legacy zero-target inserts.
 	 *
 	 * @param session the session, or null for internal replay
 	 * @param entityMutation the entity upsert
@@ -4335,18 +4339,22 @@ public final class EntityCollection implements
 				"Entity type `" + entityType + "` is not matching the entity collection type `" + this.getEntityType() + "`!"
 			)
 		);
-		// evitaDB reserves this primary key and never assigns it, which is what lets indexes use it as an
-		// unambiguous "no entity" sentinel (see EvitaDataTypes#RESERVED_PRIMARY_KEY). Reject it at the single point
-		// where entities enter the engine, so no index can ever come to hold it.
+		// evitaDB reserves this primary key and never assigns it to an entity, which is what lets indexes use it as a
+		// "no entity" sentinel (see EvitaDataTypes#RESERVED_PRIMARY_KEY) - reference rows stored before new references
+		// to it were refused may still target it. Reject it at the single point where entities enter the engine, so it
+		// cannot be indexed as an entity's own primary key.
 		final Integer mutatedPrimaryKey = entityMutation.getEntityPrimaryKey();
 		Assert.isTrue(
 			mutatedPrimaryKey == null || mutatedPrimaryKey != EvitaDataTypes.RESERVED_PRIMARY_KEY,
 			() -> new InvalidMutationException(
 				"Primary key `" + EvitaDataTypes.RESERVED_PRIMARY_KEY + "` is reserved by evitaDB and cannot be " +
-					"assigned to an entity of type `" + entityType + "` - use a positive primary key, or let " +
+					"assigned to an entity of type `" + entityType + "` - use a non-zero primary key, or let " +
 					"evitaDB assign one automatically."
 			)
 		);
+		if (session != null) {
+			verifyInsertedReferencePrimaryKeys(entityMutation);
+		}
 		entityMutation.verifyOrEvolveSchema(catalogSchema, getSchema(), this.emptyOnStart && isEmpty())
 			.ifPresent(
 				it -> {
@@ -4402,6 +4410,48 @@ public final class EntityCollection implements
 				collector,
 				returnType
 			);
+		}
+	}
+
+	/**
+	 * Rejects new references to the key reserved to mean no entity. Only session writes are checked: write-ahead
+	 * log replay must still apply inserts committed before the refusal existed. Attribute updates and removals
+	 * remain available for existing references to that key, because only an insert is refused.
+	 *
+	 * @param entityMutation the upsert submitted by the session
+	 * @throws InvalidMutationException when an insert targets the reserved primary key
+	 */
+	private static void verifyInsertedReferencePrimaryKeys(@Nonnull EntityMutation entityMutation) {
+		final List<? extends LocalMutation<?, ?>> localMutations = entityMutation.getLocalMutations();
+		// indexed traversal allocates no iterator, but stays linear only on a random-access list
+		if (localMutations instanceof RandomAccess) {
+			final int mutationCount = localMutations.size();
+			for (int i = 0; i < mutationCount; i++) {
+				verifyInsertedReferencePrimaryKey(localMutations.get(i));
+			}
+		} else {
+			for (final LocalMutation<?, ?> mutation : localMutations) {
+				verifyInsertedReferencePrimaryKey(mutation);
+			}
+		}
+	}
+
+	/**
+	 * Checks the target key of a reference insert.
+	 *
+	 * @param mutation the local mutation to validate
+	 * @throws InvalidMutationException when the mutation inserts a reference to the reserved primary key
+	 */
+	private static void verifyInsertedReferencePrimaryKey(@Nonnull LocalMutation<?, ?> mutation) {
+		if (mutation instanceof InsertReferenceMutation insert) {
+			final ReferenceKey referenceKey = insert.getReferenceKey();
+			if (referenceKey.primaryKey() == EvitaDataTypes.RESERVED_PRIMARY_KEY) {
+				throw new InvalidMutationException(
+					"Reference `" + referenceKey.referenceName() + "` cannot target primary key `" +
+						EvitaDataTypes.RESERVED_PRIMARY_KEY + "` because evitaDB reserves it to mean \"no entity\". " +
+						"Use a non-zero primary key."
+				);
+			}
 		}
 	}
 
