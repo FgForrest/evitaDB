@@ -39,43 +39,46 @@ import java.util.Currency;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 import static java.util.Optional.ofNullable;
 
 /**
- * Request-scoped cache for an entity's selling price, range and accompanying prices. These lookups share
- * the inner-record computation when they use the same indexed precision. That computation and the assembled
- * selling price with its accompanying prices each occupy a single slot.
+ * Request-scoped cache for one entity's selling price, range and accompanying prices. It keeps two slots:
  *
- * A caller-supplied selling-price seed is retained separately. It supplies selling and accompanying prices at
- * the originating precision, or at every precision if the caller supplied it without one. The deprecated
- * selling-price methods always accept the seed. Range lookups compute their bounds from the stored prices.
+ * - the rich computation, one entry tagged with the precision it compared amounts at. A call at another
+ *   precision replaces it, so alternating full-precision and indexed calls on one context recompute each time.
+ *   The prefetch filter and the price sorters share the indexed entry, while the response decorator computes
+ *   its full-precision selection in a fresh context, so the engine and the response do not evict each other.
+ * - the assembled full-precision result of {@link #compute}, which a caller already holding it - the gRPC
+ *   client - seeds at construction.
  *
- * The cached computation uses the context's currency, validity and price lists. Lookups that apply a custom
- * selling-price predicate compute directly from the stored prices.
+ * The cache computes with the no-op `Objects::nonNull` predicate, so a caller that filters the selling price by
+ * its own predicate must compute without the cache, as the predicate overloads of {@link PricesContract} do.
+ * Nothing checks that later calls pass the prices and inner-record handling of the first one - a stored entry
+ * is returned regardless of the arguments - so a context must serve one entity only.
  */
 public class PriceForSaleContextWithCachedResult implements PriceForSaleContext {
 	/**
-	 * Identifies a seed whose originating precision was not supplied by the caller.
+	 * Precision that compares the stored decimals without rounding, used by every entity-facing selection.
 	 */
-	private static final int UNKNOWN_SEED_PRECISION = Integer.MIN_VALUE;
+	static final int FULL_PRECISION = Integer.MAX_VALUE;
 
 	/**
-	 * A populated cache slot, including a computed absence of a selling price.
+	 * A populated entry for the rich computation, including a computed absence of a selling price.
 	 *
-	 * @param value computed or seeded value
-	 * @param indexedPricePlaces precision of the cached value
-	 * @param <T> type of the cached value
+	 * @param precision decimal places used for comparisons
+	 * @param value computation result, or `null` when no selling price qualifies
 	 */
-	private record ComputedHolder<T>(@Nullable T value, int indexedPricePlaces) {
+	private record ComputedHolder(int precision, @Nullable PriceForSaleComputationResult value) {
+	}
 
-		/**
-		 * @param requestedPrecision precision requested by the caller
-		 * @return whether the stored precision matches or the value was seeded without a precision
-		 */
-		private boolean appliesAt(int requestedPrecision) {
-			return this.indexedPricePlaces == requestedPrecision || this.indexedPricePlaces == UNKNOWN_SEED_PRECISION;
-		}
+	/**
+	 * A full-precision selling price with its accompanying prices.
+	 *
+	 * @param value assembled or seeded result, or `null` when no selling price qualifies
+	 */
+	private record AssembledResult(@Nullable PriceForSaleWithAccompanyingPrices value) {
 	}
 
 	/**
@@ -99,27 +102,18 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 	 */
 	@Nonnull private final QueryPriceMode queryPriceMode;
 	/**
-	 * Rich computation cache populated lazily when the requested precision differs from its single entry.
-	 * Drives {@link #computePriceForSale}, {@link #computeRange}, and
-	 * {@link #computeRangeWithAccompanyingPrices}. Declared `volatile` so the field reference is safely
-	 * published to concurrent readers — multiple GraphQL / REST data fetchers may evaluate fields on the same
-	 * {@link io.evitadb.api.requestResponse.data.structure.EntityDecorator} in parallel.
+	 * Rich computation cached at its comparison precision. The range views, the indexed selection and a selling
+	 * price not yet assembled derive from it. The volatile slot safely publishes the computed value to concurrent
+	 * readers, including parallel data fetchers for the same entity.
 	 */
-	private volatile ComputedHolder<PriceForSaleComputationResult> cachedComputation;
+	@Nullable private volatile ComputedHolder cachedComputation;
 	/**
-	 * Cache for the assembled {@link PriceForSaleWithAccompanyingPrices} returned by {@link #compute}. Declared
-	 * `volatile` for the same safe-publication reason as {@link #cachedComputation}.
+	 * Full-precision result returned by {@link #compute}: seeded at construction with a result received from the
+	 * server, otherwise stored by the first {@link #compute} call.
 	 */
-	private volatile ComputedHolder<PriceForSaleWithAccompanyingPrices> cachedResult;
+	@Nullable private volatile AssembledResult cachedResult;
 	/**
-	 * Selling price and accompanying prices supplied by the caller, retained across computations.
-	 */
-	@Nullable private final ComputedHolder<PriceForSaleWithAccompanyingPrices> seededResult;
-	/**
-	 * Lazily computed `priceList -> priority` lookup derived from {@link #priceListPriority}. The map is a pure
-	 * function of the priority array, so building it once per cache instance avoids the otherwise-repeated
-	 * {@link PricesContract#getPriceListPriorityIndex} allocation inside the engine's hot path. Declared
-	 * `volatile` for safe publication to concurrent readers.
+	 * Lazily computed `priceList -> priority` lookup derived from {@link #priceListPriority}.
 	 */
 	@Nullable private volatile Map<String, Integer> cachedPriorityIndex;
 
@@ -161,31 +155,11 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 		@Nullable AccompanyingPrice[] accompanyingPrices,
 		@Nonnull QueryPriceMode queryPriceMode
 	) {
-		this(priceListPriority, currency, atTheMoment, accompanyingPrices, null, queryPriceMode);
-	}
-
-	/**
-	 * @param priceListPriority price lists in priority order
-	 * @param currency currency of the selling price
-	 * @param atTheMoment moment the prices must be valid at
-	 * @param accompanyingPrices accompanying prices to compute with the selling price
-	 * @param seededResult optional seed with its originating precision
-	 * @param queryPriceMode price mode used for selling-price and range selection
-	 */
-	private PriceForSaleContextWithCachedResult(
-		@Nullable String[] priceListPriority,
-		@Nullable Currency currency,
-		@Nullable OffsetDateTime atTheMoment,
-		@Nullable AccompanyingPrice[] accompanyingPrices,
-		@Nullable ComputedHolder<PriceForSaleWithAccompanyingPrices> seededResult,
-		@Nonnull QueryPriceMode queryPriceMode
-	) {
 		this.priceListPriority = priceListPriority;
 		this.currency = currency;
 		this.atTheMoment = atTheMoment;
 		this.accompanyingPrices = accompanyingPrices;
 		this.queryPriceMode = queryPriceMode;
-		this.seededResult = seededResult;
 	}
 
 	/**
@@ -199,7 +173,7 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 	 * @deprecated a context computes in the price mode of the query it serves, so evitaDB itself never calls this
 	 * constructor; it is retained only because it shipped in `2026.2`. Use
 	 * {@link #PriceForSaleContextWithCachedResult(String[], Currency, OffsetDateTime, AccompanyingPrice[],
-	 * QueryPriceMode, PriceForSaleWithAccompanyingPrices, int)} with the price mode and indexed precision.
+	 * QueryPriceMode, PriceForSaleWithAccompanyingPrices)} and pass the price mode explicitly.
 	 */
 	@Deprecated(since = "2026.3")
 	public PriceForSaleContextWithCachedResult(
@@ -216,8 +190,8 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 	}
 
 	/**
-	 * Creates a context in the passed price mode pre-seeded with the price for sale computed elsewhere. The mode still
-	 * decides the price range. The seed applies regardless of the requested indexed precision.
+	 * Creates a context seeded with full-precision selling and accompanying prices. The stored prices supply
+	 * the range bounds in the given price mode.
 	 *
 	 * @param priceListPriority                  price lists in the order of their priority
 	 * @param currency                           currency of the price for sale
@@ -226,11 +200,7 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 	 * @param queryPriceMode                     price mode whose amounts decide the price for sale and the range
 	 *                                           bounds
 	 * @param priceForSaleWithAccompanyingPrices the already computed price for sale with its accompanying prices
-	 * @deprecated supply the originating schema's indexed precision to
-	 * {@link #PriceForSaleContextWithCachedResult(String[], Currency, OffsetDateTime, AccompanyingPrice[],
-	 * QueryPriceMode, PriceForSaleWithAccompanyingPrices, int)}.
 	 */
-	@Deprecated(since = "2026.3")
 	public PriceForSaleContextWithCachedResult(
 		@Nullable String[] priceListPriority,
 		@Nullable Currency currency,
@@ -239,38 +209,8 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 		@Nonnull QueryPriceMode queryPriceMode,
 		@Nonnull PriceForSaleWithAccompanyingPrices priceForSaleWithAccompanyingPrices
 	) {
-		this(
-			priceListPriority, currency, atTheMoment, accompanyingPrices, queryPriceMode,
-			priceForSaleWithAccompanyingPrices, UNKNOWN_SEED_PRECISION
-		);
-	}
-
-	/**
-	 * Creates a context in the passed price mode pre-seeded with the price for sale computed elsewhere. The mode still
-	 * decides the price range. The seed is reused only at the given indexed precision.
-	 *
-	 * @param priceListPriority                  price lists in the order of their priority
-	 * @param currency                           currency of the price for sale
-	 * @param atTheMoment                        moment the prices must be valid at, `null` ignores the validity
-	 * @param accompanyingPrices                 accompanying prices computed together with the price for sale
-	 * @param queryPriceMode                     price mode whose amounts decide the price for sale and the range
-	 *                                           bounds
-	 * @param priceForSaleWithAccompanyingPrices the already computed price for sale with its accompanying prices
-	 * @param indexedPricePlaces                 indexed precision at which the seed was calculated
-	 */
-	public PriceForSaleContextWithCachedResult(
-		@Nullable String[] priceListPriority,
-		@Nullable Currency currency,
-		@Nullable OffsetDateTime atTheMoment,
-		@Nullable AccompanyingPrice[] accompanyingPrices,
-		@Nonnull QueryPriceMode queryPriceMode,
-		@Nonnull PriceForSaleWithAccompanyingPrices priceForSaleWithAccompanyingPrices,
-		int indexedPricePlaces
-	) {
-		this(
-			priceListPriority, currency, atTheMoment, accompanyingPrices,
-			new ComputedHolder<>(priceForSaleWithAccompanyingPrices, indexedPricePlaces), queryPriceMode
-		);
+		this(priceListPriority, currency, atTheMoment, accompanyingPrices, queryPriceMode);
+		this.cachedResult = new AssembledResult(priceForSaleWithAccompanyingPrices);
 	}
 
 	@Nonnull
@@ -308,7 +248,7 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 	 *
 	 * @param currency the currency to compare with the instance's currency, must not be null
 	 * @param atTheMoment the date and time to compare with the instance's date and time, can be null
-	 * @param priceListPriority the price list priorities to compare with the instance's price list priorities, must not be null
+	 * @param priceListPriority the price lists in priority order
 	 * @return true if all provided parameters match the instance's attributes; false otherwise
 	 */
 	public boolean matches(
@@ -322,96 +262,53 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 	}
 
 	/**
-	 * Returns the seeded selling and accompanying prices when available. Otherwise compares stored amounts
-	 * at full precision.
+	 * Selects the selling price and accompanying prices at full stored precision. The first call stores the
+	 * assembled result; later calls, and every call on a seeded context, return it without reading the arguments.
+	 * Concurrent first calls may each assemble it, which only repeats deterministic work.
 	 *
 	 * @param prices prices available on the entity
-	 * @param innerRecordHandling the inner-record handling strategy
-	 * @return the selected price and its accompanying prices, or empty when no selling price exists
-	 * @deprecated use {@link PricesContract#getPriceForSaleWithAccompanyingPricesIfAvailable()}, which uses the
-	 * entity schema's indexed precision.
+	 * @param innerRecordHandling the entity's inner-record handling strategy
+	 * @return the selling and accompanying prices, or empty when no selling price qualifies
 	 */
-	@Deprecated(since = "2026.3")
 	@Nonnull
 	public Optional<PriceForSaleWithAccompanyingPrices> compute(
 		@Nonnull Collection<PriceContract> prices,
 		@Nonnull PriceInnerRecordHandling innerRecordHandling
 	) {
-		return this.seededResult == null ?
-			compute(prices, innerRecordHandling, Integer.MAX_VALUE) : ofNullable(this.seededResult.value());
-	}
-
-	/**
-	 * Computes the selling price with accompanying prices. Computing the result at another precision replaces
-	 * the cached assembled result. A seed applies at its own precision or at every precision when it was supplied
-	 * without one. All calls on this context must use the same prices and inner-record handling.
-	 *
-	 * @param prices prices available on the entity
-	 * @param innerRecordHandling the inner-record handling strategy
-	 * @param indexedPricePlaces decimal places used to compare amounts
-	 * @return the selected price and its accompanying prices, or empty when no selling price exists
-	 */
-	@Nonnull
-	Optional<PriceForSaleWithAccompanyingPrices> compute(
-		@Nonnull Collection<PriceContract> prices,
-		@Nonnull PriceInnerRecordHandling innerRecordHandling,
-		int indexedPricePlaces
-	) {
-		final ComputedHolder<PriceForSaleWithAccompanyingPrices> snapshot = findAssembledResult(indexedPricePlaces);
+		final AssembledResult snapshot = this.cachedResult;
 		if (snapshot != null) {
 			return ofNullable(snapshot.value());
 		}
 		final PriceForSaleComputationResult computation =
-			ensureComputation(prices, innerRecordHandling, indexedPricePlaces);
+			ensureComputation(prices, innerRecordHandling, FULL_PRECISION, null);
 		final PriceForSaleWithAccompanyingPrices result = computation == null
 			? null
 			: new PriceForSaleWithAccompanyingPrices(
 				computation.priceForSale(),
 				computation.calculateAccompanyingPrices(
 					ofNullable(this.accompanyingPrices)
-						.orElse(PricesContract.NO_ACCOMPANYING_PRICES),
-					indexedPricePlaces
+						.orElse(PricesContract.NO_ACCOMPANYING_PRICES)
 				)
 			);
-		this.cachedResult = new ComputedHolder<>(result, indexedPricePlaces);
+		this.cachedResult = new AssembledResult(result);
 		return ofNullable(result);
 	}
 
 	/**
-	 * Selects the range bounds using the stored amounts at full precision.
+	 * Selects the selling-price range at full stored precision. The bounds and the selling price of the range come
+	 * from the rich computation over the stored prices, never from a seeded or assembled result.
 	 *
 	 * @param prices prices available on the entity
-	 * @param innerRecordHandling the inner-record handling strategy
+	 * @param innerRecordHandling the entity's inner-record handling strategy
 	 * @return an Optional containing the computed PriceRangeForSale or empty if no valid selling price exists
-	 * @deprecated use {@link PricesContract#getPriceRangeForSaleIfAvailable()}, which uses the entity schema's
-	 * indexed precision.
 	 */
-	@Deprecated(since = "2026.3")
 	@Nonnull
 	public Optional<PriceRangeForSale> computeRange(
 		@Nonnull Collection<PriceContract> prices,
 		@Nonnull PriceInnerRecordHandling innerRecordHandling
 	) {
-		return computeRange(prices, innerRecordHandling, Integer.MAX_VALUE);
-	}
-
-	/**
-	 * Returns the price-for-sale range from the inner-record computation for the requested precision.
-	 * A selling-price seed carries only selling and accompanying prices, so the range computes its own detail.
-	 *
-	 * @param prices prices available on the entity
-	 * @param innerRecordHandling the inner-record handling strategy
-	 * @param indexedPricePlaces decimal places used to compare amounts
-	 * @return an Optional containing the computed PriceRangeForSale or empty if no valid selling price exists
-	 */
-	@Nonnull
-	Optional<PriceRangeForSale> computeRange(
-		@Nonnull Collection<PriceContract> prices,
-		@Nonnull PriceInnerRecordHandling innerRecordHandling,
-		int indexedPricePlaces
-	) {
 		final PriceForSaleComputationResult computation =
-			ensureComputation(prices, innerRecordHandling, indexedPricePlaces);
+			ensureComputation(prices, innerRecordHandling, FULL_PRECISION, null);
 		if (computation == null) {
 			return Optional.empty();
 		}
@@ -425,49 +322,24 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 	}
 
 	/**
-	 * Selects the range bounds and accompanying prices using the stored amounts at full precision.
+	 * Selects the selling-price range and requested accompanying prices at full stored precision. Like
+	 * {@link #computeRange}, it reads the rich computation and never a seeded or assembled result.
 	 *
 	 * @param prices prices available on the entity
-	 * @param innerRecordHandling the inner-record handling strategy
+	 * @param innerRecordHandling the entity's inner-record handling strategy
 	 * @param requestedAccompanyingPrices array of accompanying-price requirements; may differ from the
 	 *                                    requirements stored in the context (the rich cache is independent
 	 *                                    of any specific accompanying-price set)
 	 * @return an Optional containing the computed PriceRangeForSaleWithAccompanyingPrices or empty
-	 * @deprecated use {@link PricesContract#getPriceRangeForSaleWithAccompanyingPrices(AccompanyingPrice[])},
-	 * which uses the entity schema's indexed precision.
 	 */
-	@Deprecated(since = "2026.3")
 	@Nonnull
 	public Optional<PriceRangeForSaleWithAccompanyingPrices> computeRangeWithAccompanyingPrices(
 		@Nonnull Collection<PriceContract> prices,
 		@Nonnull PriceInnerRecordHandling innerRecordHandling,
 		@Nonnull AccompanyingPrice[] requestedAccompanyingPrices
 	) {
-		return computeRangeWithAccompanyingPrices(
-			prices, innerRecordHandling, Integer.MAX_VALUE, requestedAccompanyingPrices
-		);
-	}
-
-	/**
-	 * Computes the requested accompanying prices from the same inner-record detail as the selling-price range.
-	 *
-	 * @param requestedAccompanyingPrices array of accompanying-price requirements; may differ from the
-	 *                                    requirements stored in the context (the rich cache is independent
-	 *                                    of any specific accompanying-price set)
-	 * @param prices prices available on the entity
-	 * @param innerRecordHandling the inner-record handling strategy
-	 * @param indexedPricePlaces decimal places used to compare amounts
-	 * @return an Optional containing the computed PriceRangeForSaleWithAccompanyingPrices or empty
-	 */
-	@Nonnull
-	Optional<PriceRangeForSaleWithAccompanyingPrices> computeRangeWithAccompanyingPrices(
-		@Nonnull Collection<PriceContract> prices,
-		@Nonnull PriceInnerRecordHandling innerRecordHandling,
-		int indexedPricePlaces,
-		@Nonnull AccompanyingPrice[] requestedAccompanyingPrices
-	) {
 		final PriceForSaleComputationResult computation =
-			ensureComputation(prices, innerRecordHandling, indexedPricePlaces);
+			ensureComputation(prices, innerRecordHandling, FULL_PRECISION, null);
 		if (computation == null) {
 			return Optional.empty();
 		}
@@ -478,100 +350,87 @@ public class PriceForSaleContextWithCachedResult implements PriceForSaleContext 
 					computation.highestPrice(),
 					computation.priceForSale()
 				),
-				computation.calculateAccompanyingPrices(requestedAccompanyingPrices, indexedPricePlaces)
+				computation.calculateAccompanyingPrices(requestedAccompanyingPrices)
 			)
 		);
 	}
 
 	/**
-	 * Returns the seeded selling price when available. Otherwise compares stored amounts at full precision.
+	 * Selects the selling price at full stored precision. A seed or an assembled result supplies the price when
+	 * available. Otherwise the rich computation provides it.
 	 *
 	 * @param prices prices available on the entity
-	 * @param innerRecordHandling the inner-record handling strategy
-	 * @return the selected selling price, or empty when the entity cannot be sold
-	 * @deprecated use {@link PricesContract#getPriceForSaleIfAvailable()}, which uses the entity schema's
-	 * indexed precision.
+	 * @param innerRecordHandling the entity's inner-record handling strategy
+	 * @return the selling price, or empty when no selling price qualifies
 	 */
-	@Deprecated(since = "2026.3")
 	@Nonnull
 	public Optional<PriceContract> computePriceForSale(
 		@Nonnull Collection<PriceContract> prices,
 		@Nonnull PriceInnerRecordHandling innerRecordHandling
 	) {
-		return this.seededResult == null ?
-			computePriceForSale(prices, innerRecordHandling, Integer.MAX_VALUE) :
-			ofNullable(this.seededResult.value()).map(PriceForSaleWithAccompanyingPrices::priceForSale);
-	}
-
-	/**
-	 * Uses a seed with matching or unknown precision, then the assembled result at the requested precision.
-	 * If neither applies, it selects the selling price from the inner-record computation.
-	 *
-	 * @param prices prices available on the entity
-	 * @param innerRecordHandling the inner-record handling strategy
-	 * @param indexedPricePlaces decimal places used to compare amounts
-	 * @return the selected price for sale, or empty when the entity cannot be sold
-	 */
-	@Nonnull
-	Optional<PriceContract> computePriceForSale(
-		@Nonnull Collection<PriceContract> prices,
-		@Nonnull PriceInnerRecordHandling innerRecordHandling,
-		int indexedPricePlaces
-	) {
-		final ComputedHolder<PriceForSaleWithAccompanyingPrices> snapshot = findAssembledResult(indexedPricePlaces);
+		final AssembledResult snapshot = this.cachedResult;
 		if (snapshot != null) {
 			return ofNullable(snapshot.value())
 				.map(PriceForSaleWithAccompanyingPrices::priceForSale);
 		}
 		final PriceForSaleComputationResult computation =
-			ensureComputation(prices, innerRecordHandling, indexedPricePlaces);
+			ensureComputation(prices, innerRecordHandling, FULL_PRECISION, null);
 		return ofNullable(computation).map(PriceForSaleComputationResult::priceForSale);
 	}
 
 	/**
-	 * @param indexedPricePlaces requested comparison precision
-	 * @return the applicable seed or cached result, or `null` when neither applies
+	 * Selects the index-equivalent selling price for engine operations. It reads only the rich computation, so a
+	 * seed never answers it, and it replaces an entry computed at another precision. A call with a representative
+	 * observer always runs the selection, so the observer receives each `LOWEST_PRICE` variant's representative on
+	 * every call.
+	 *
+	 * @param prices prices available on the entity
+	 * @param innerRecordHandling the entity's inner-record handling strategy
+	 * @param indexedPricePlaces decimal places stored in the price index
+	 * @param representativeObserver optional observer of LOWEST_PRICE representatives
+	 * @return the index-equivalent selling price, or empty when no selling price qualifies
 	 */
-	@Nullable
-	private ComputedHolder<PriceForSaleWithAccompanyingPrices> findAssembledResult(int indexedPricePlaces) {
-		if (this.seededResult != null && this.seededResult.appliesAt(indexedPricePlaces)) {
-			return this.seededResult;
-		}
-		final ComputedHolder<PriceForSaleWithAccompanyingPrices> snapshot = this.cachedResult;
-		return snapshot != null && snapshot.indexedPricePlaces() == indexedPricePlaces ? snapshot : null;
+	@Nonnull
+	public Optional<PriceContract> computeIndexedPriceForSale(
+		@Nonnull Collection<PriceContract> prices,
+		@Nonnull PriceInnerRecordHandling innerRecordHandling,
+		int indexedPricePlaces,
+		@Nullable Consumer<PriceContract> representativeObserver
+	) {
+		return ofNullable(ensureComputation(prices, innerRecordHandling, indexedPricePlaces, representativeObserver))
+			.map(PriceForSaleComputationResult::priceForSale);
 	}
 
 	/**
-	 * Reads the computation slot or replaces it with the result for the requested precision. The volatile slot
-	 * publishes the value safely. Concurrent calls may compute the same result and the last update wins.
+	 * Reuses a result computed at the requested precision or replaces the entry with a fresh computation.
+	 * A call with an observer always runs the selection pass to visit each representative. Concurrent calls may
+	 * compute independently and publish the last completed entry; the result is deterministic for its input, so
+	 * the duplicate work is wasteful but not incorrect.
 	 *
 	 * @param prices prices available on the entity
-	 * @param innerRecordHandling the inner-record handling strategy
-	 * @param indexedPricePlaces decimal places used to compare amounts
-	 * @return the computation result, or `null` when no price can be selected
+	 * @param innerRecordHandling the entity's inner-record handling strategy
+	 * @param precision decimal places used for comparisons
+	 * @param representativeObserver optional observer of LOWEST_PRICE representatives
+	 * @return the computation result, or `null` when no selling price qualifies
 	 */
 	@Nullable
 	private PriceForSaleComputationResult ensureComputation(
 		@Nonnull Collection<PriceContract> prices,
 		@Nonnull PriceInnerRecordHandling innerRecordHandling,
-		int indexedPricePlaces
+		int precision,
+		@Nullable Consumer<PriceContract> representativeObserver
 	) {
-		final ComputedHolder<PriceForSaleComputationResult> snapshot = this.cachedComputation;
-		if (snapshot != null && snapshot.indexedPricePlaces() == indexedPricePlaces) {
+		final ComputedHolder snapshot = this.cachedComputation;
+		if (representativeObserver == null && snapshot != null && snapshot.precision() == precision) {
 			return snapshot.value();
 		}
-		final PriceForSaleComputationResult computation = PricesContract.computePriceForSaleResult(
-			prices,
-			innerRecordHandling,
-			ofNullable(this.currency).orElseThrow(ContextMissingException::new),
-			this.atTheMoment,
-			ensurePriorityIndex(),
-			Objects::nonNull,
-			this.queryPriceMode,
-			indexedPricePlaces
+
+		final PriceForSaleComputationResult result = PriceForSaleComputationResult.computeCached(
+			prices, innerRecordHandling, ofNullable(this.currency).orElseThrow(ContextMissingException::new),
+			this.atTheMoment, ensurePriorityIndex(), this.queryPriceMode, precision, representativeObserver
 		);
-		this.cachedComputation = new ComputedHolder<>(computation, indexedPricePlaces);
-		return computation;
+		this.cachedComputation = new ComputedHolder(precision, result);
+		return result;
 	}
 
 	/**

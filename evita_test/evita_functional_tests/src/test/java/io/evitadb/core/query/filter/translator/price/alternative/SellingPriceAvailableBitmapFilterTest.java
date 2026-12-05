@@ -43,6 +43,7 @@ import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.price.model.priceRecord.CumulatedVirtualPriceRecord;
 import io.evitadb.index.price.model.priceRecord.PriceRecord;
+import io.evitadb.index.price.model.priceRecord.PriceRecordInnerRecordSpecific;
 import io.evitadb.test.Entities;
 import io.evitadb.test.TestConstants;
 import org.junit.jupiter.api.Assertions;
@@ -56,6 +57,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Currency;
@@ -73,6 +75,8 @@ import static java.util.Optional.of;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FILTER;
 import static io.evitadb.test.TestTags.PRICE;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 
 /**
  * This test verifies behaviour of {@link SellingPriceAvailableBitmapFilter}.
@@ -368,6 +372,74 @@ class SellingPriceAvailableBitmapFilterTest {
 		final PriceRecord plain = Assertions.assertInstanceOf(PriceRecord.class, sum.innerRecordPrices().get(0));
 		Assertions.assertEquals(101, plain.priceWithoutTax());
 		Assertions.assertEquals(-101, sum.innerRecordPrices().get(1).priceWithoutTax());
+	}
+
+	/**
+	 * The variants tie on their net amount at two decimal places, so without tax the lower price ID sells; their
+	 * indexed gross amounts differ, so with tax the cheaper gross sells. `PRODUCT_SCHEMA` indexes prices at the
+	 * default two decimal places, which the amounts rely on.
+	 *
+	 * @param mode price mode the query filters and sorts by
+	 */
+	@ParameterizedTest
+	@EnumSource(QueryPriceMode.class)
+	@DisplayName("emits the index-equivalent variant and both histogram observations")
+	void shouldEmitIndexEquivalentVariantInEachPriceMode(@Nonnull QueryPriceMode mode) {
+		final SealedEntity product = new InitialEntityBuilder(PRODUCT_SCHEMA, 1)
+			.setPriceInnerRecordHandling(PriceInnerRecordHandling.LOWEST_PRICE)
+			.setPrice(
+				1, PRICE_LIST_BASIC, CZK, 1, new BigDecimal("1.013"), BigDecimal.valueOf(21),
+				new BigDecimal("1.22573"), true
+			)
+			.setPrice(
+				2, PRICE_LIST_BASIC, CZK, 2, new BigDecimal("1.009"), BigDecimal.valueOf(21),
+				new BigDecimal("1.22089"), true
+			)
+			.toInstance();
+		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(
+			null, PricePredicate.ALL_CONTRACT_FILTER, true
+		);
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(priceInCurrency(CZK), priceInPriceLists(PRICE_LIST_BASIC)),
+				require(filter.getEntityRequire(), priceType(mode))
+			),
+			Map.of(1, product)
+		) {
+			@Nonnull
+			@Override
+			public QueryPriceMode getQueryPriceMode() {
+				return mode;
+			}
+		};
+		final boolean withTax = mode == QueryPriceMode.WITH_TAX;
+		final int expectedVariant = withTax ? 2 : 1;
+		Assertions.assertArrayEquals(new int[]{1}, filter.filter(context).getArray());
+		final ResolvedFilteredPriceRecords records = Assertions.assertInstanceOf(
+			ResolvedFilteredPriceRecords.class, filter.getFilteredPriceRecords(context)
+		);
+		final PriceRecordInnerRecordSpecific sellingPrice = Assertions.assertInstanceOf(
+			PriceRecordInnerRecordSpecific.class, records.getPriceRecords()[0]
+		);
+		Assertions.assertAll(
+			() -> Assertions.assertEquals(expectedVariant, sellingPrice.priceId()),
+			() -> Assertions.assertEquals(expectedVariant, sellingPrice.innerRecordId()),
+			() -> Assertions.assertEquals(101, sellingPrice.priceWithoutTax()),
+			() -> Assertions.assertEquals(withTax ? 122 : 123, sellingPrice.priceWithTax())
+		);
+		final ResolvedFilteredPriceRecords histogram = Assertions.assertInstanceOf(
+			ResolvedFilteredPriceRecords.class, filter.getFilteredPriceRecordsForHistogram(context)
+		);
+		assertThat(
+			Arrays.stream(histogram.getPriceRecords())
+				.map(price -> List.of(
+					price.innerRecordId(), price.priceId(), price.priceWithoutTax(), price.priceWithTax()
+				))
+				.toList(),
+			containsInAnyOrder(List.of(1, 1, 101, 123), List.of(2, 2, 101, 122))
+		);
 	}
 
 	/**

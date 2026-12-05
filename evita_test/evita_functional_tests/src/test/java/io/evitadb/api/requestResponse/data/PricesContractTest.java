@@ -2069,13 +2069,13 @@ class PricesContractTest extends AbstractBuilderTest {
 			() -> assertNull(
 				PricesContract.computePriceForSale(
 					List.of(withoutInnerRecord, ofInnerRecord), PriceInnerRecordHandling.LOWEST_PRICE,
-					EUR, null, new String[]{BASIC, VIP}, Objects::nonNull, QueryPriceMode.WITHOUT_TAX, 2
+					EUR, null, new String[]{BASIC, VIP}, Objects::nonNull, QueryPriceMode.WITHOUT_TAX
 				).orElseThrow().innerRecordId()
 			),
 			() -> assertNull(
 				PricesContract.computePriceForSale(
 					List.of(ofInnerRecord, withoutInnerRecord), PriceInnerRecordHandling.LOWEST_PRICE,
-					EUR, null, new String[]{BASIC, VIP}, Objects::nonNull, QueryPriceMode.WITHOUT_TAX, 2
+					EUR, null, new String[]{BASIC, VIP}, Objects::nonNull, QueryPriceMode.WITHOUT_TAX
 				).orElseThrow().innerRecordId()
 			),
 			() -> assertThrows(
@@ -2282,8 +2282,8 @@ class PricesContractTest extends AbstractBuilderTest {
 		 * Unindexed accompanying amounts can exceed the range of an indexed price.
 		 */
 		@Test
-		@DisplayName("resolves an accompanying price tie above the integer range at full precision")
-		void shouldKeepFullPrecisionWhenUnindexedReferenceAmountsTie() {
+		@DisplayName("selects the lower stored accompanying amount above the integer range")
+		void shouldSelectLowerUnindexedReferenceAmount() {
 			final PriceContract higher = price(11, REFERENCE, null, "90000000.013", FIRST_HALF_OF_2010, false);
 			final PriceContract lower = price(12, REFERENCE, null, "90000000.009", SECOND_HALF_OF_2010, false);
 			final PricesContract prices = new Prices(
@@ -2293,7 +2293,33 @@ class PricesContractTest extends AbstractBuilderTest {
 			final PriceForSaleWithAccompanyingPrices result = prices.getPriceForSaleWithAccompanyingPrices(
 				CZK, null, new String[]{BASIC}, new AccompanyingPrice[]{new AccompanyingPrice("ref", REFERENCE)}
 			).orElseThrow();
-			assertSame(higher, result.getAccompanyingPrice("ref").orElseThrow());
+			assertSame(lower, result.getAccompanyingPrice("ref").orElseThrow());
+		}
+
+		/**
+		 * The two reference quotes of inner record 1 tie when rounded to two decimal places, and the higher stored
+		 * amount carries the lower price id, so a selection at indexed precision would sum the other quote.
+		 */
+		@Test
+		@DisplayName("sums the lower stored accompanying amount of a bundle component")
+		void shouldSumLowerStoredAccompanyingAmountOfBundleComponent() {
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1,
+				List.of(
+					price(1, BASIC, 1, "100", null, true),
+					price(3, BASIC, 2, "50", null, true),
+					price(11, REFERENCE, 1, "1.013", FIRST_HALF_OF_2010, false),
+					price(12, REFERENCE, 1, "1.009", SECOND_HALF_OF_2010, false),
+					price(13, REFERENCE, 2, "60", null, false)
+				),
+				PriceInnerRecordHandling.SUM, true
+			);
+
+			final PriceContract reference = prices.getPriceForSaleWithAccompanyingPrices(
+				CZK, null, new String[]{BASIC}, new AccompanyingPrice[]{new AccompanyingPrice("ref", REFERENCE)}
+			).orElseThrow().getAccompanyingPrice("ref").orElseThrow();
+
+			assertEquals(0, new BigDecimal("61.009").compareTo(reference.priceWithoutTax()));
 		}
 
 		@Test

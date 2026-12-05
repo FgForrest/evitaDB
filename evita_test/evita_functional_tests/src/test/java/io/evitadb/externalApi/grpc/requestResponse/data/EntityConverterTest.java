@@ -312,9 +312,8 @@ class EntityConverterTest {
 	class PriceRangeRoundTripTests {
 
 		@Test
-		@DisplayName("Released cache methods preserve a selling price received without raw prices")
-		@SuppressWarnings("deprecation")
-		void shouldPreserveWireSellingPriceWhenReleasedCacheMethodsAreCalled() {
+		@DisplayName("preserves a full-precision wire seed for reporting when there are no raw prices")
+		void shouldPreserveFullPrecisionWireSeedWithoutRawPrices() {
 			final BigDecimal net = new BigDecimal("1.013");
 			final Price sellingPrice = new Price(
 				new Price.PriceKey(1, "standard", EUR), null,
@@ -347,19 +346,23 @@ class EntityConverterTest {
 				PriceForSaleContextWithCachedResult.class, client.getPriceForSaleContext().orElseThrow()
 			);
 			assertAll(
+				() -> assertTrue(
+					context.computeIndexedPriceForSale(List.of(), PriceInnerRecordHandling.NONE, 2, null).isEmpty(),
+					"The full-precision wire seed cannot answer an indexed lookup"
+				),
 				() -> assertEquals(
 					expected, context.computePriceForSale(List.of(), PriceInnerRecordHandling.NONE)
 						.map(PriceContract::priceWithoutTax),
-					"Released computePriceForSale must return the wire seed"
+					"computePriceForSale must return the wire seed"
 				),
 				() -> assertEquals(
 					expected, context.compute(List.of(), PriceInnerRecordHandling.NONE)
 						.map(it -> it.priceForSale().priceWithoutTax()),
-					"Released compute must return the wire seed"
+					"compute must return the wire seed"
 				),
 				() -> assertEquals(
 					expected, client.getPriceForSale().map(PriceContract::priceWithoutTax),
-					"Released compute must preserve the wire seed for subsequent entity reads"
+					"compute must preserve the wire seed for subsequent entity reads"
 				)
 			);
 		}

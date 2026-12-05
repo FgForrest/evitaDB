@@ -326,26 +326,27 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		}
 
 		/**
-		 * @param entity the entity whose discount is needed
+		 * @param prefetchedEntity the prefetched entity whose discount is needed, always a
+		 *                         {@link ServerEntityDecorator}
 		 * @return indexed discount, or the missing discount marker
 		 */
-		private int computeDiscount(@Nonnull EntityContract entity) {
-			if (this.hasPriceRecord != null && !this.hasPriceRecord.test(entity)) {
+		private int computeDiscount(@Nonnull EntityContract prefetchedEntity) {
+			if (this.hasPriceRecord != null && !this.hasPriceRecord.test(prefetchedEntity)) {
 				return MISSING_DISCOUNT;
 			}
+			final ServerEntityDecorator entity = (ServerEntityDecorator) prefetchedEntity;
 			final PriceInnerRecordHandling handling = entity.getPriceInnerRecordHandling();
 			if (handling == PriceInnerRecordHandling.SUM) {
 				return computeSumDiscount(entity);
 			}
-			final PriceContract sellingPrice = entity.getPriceForSaleIfAvailable().orElse(null);
+			final PriceContract sellingPrice = entity.getIndexedPriceForSale(null).orElse(null);
 			if (sellingPrice == null) {
 				return MISSING_DISCOUNT;
 			}
 			final PriceForSaleContext context =
 				entity.getPriceForSaleContext().orElseThrow(ContextMissingException::new);
-			final int indexedPricePlaces = entity.getIndexedPricePlaces();
-			final Collection<PriceContract> storedPrices = entity instanceof ServerEntityDecorator sed ?
-				sed.getDelegate().getPrices() : entity.getPrices();
+			final int indexedPricePlaces = entity.getSchema().getIndexedPricePlaces();
+			final Collection<PriceContract> storedPrices = entity.getDelegate().getPrices();
 			final PriceContract reference = PricesContract.getIndexedReferencePrice(
 				sellingPrice, storedPrices, handling,
 				context.currency().orElseThrow(ContextMissingException::new), context.atTheMoment().orElse(null),
@@ -364,20 +365,19 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		}
 
 		/**
-		 * Selects selling and reference components in one pass through the bundle's stored prices.
+		 * Selects index-equivalent selling and reference components in one pass through the bundle's stored prices.
 		 *
 		 * @param entity the bundle to sort
 		 * @return indexed discount, or the missing discount marker
 		 */
-		private int computeSumDiscount(@Nonnull EntityContract entity) {
+		private int computeSumDiscount(@Nonnull ServerEntityDecorator entity) {
 			final PriceForSaleContext context = entity.getPriceForSaleContext().orElse(null);
 			if (context == null) {
 				return MISSING_DISCOUNT;
 			}
-			final int indexedPricePlaces = entity.getIndexedPricePlaces();
+			final int indexedPricePlaces = entity.getSchema().getIndexedPricePlaces();
 			// The decorator can hide references fetched with the stored entity.
-			final Collection<PriceContract> storedPrices = entity instanceof ServerEntityDecorator sed ?
-				sed.getDelegate().getPrices() : entity.getPrices();
+			final Collection<PriceContract> storedPrices = entity.getDelegate().getPrices();
 			final SumPriceForDiscount prices = PricesContract.computeSumPriceForDiscount(
 				storedPrices, context.currency().orElseThrow(ContextMissingException::new),
 				context.atTheMoment().orElse(null),

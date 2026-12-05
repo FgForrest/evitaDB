@@ -1169,9 +1169,8 @@ class PriceContractSerializablePredicateTest {
 		 */
 		@ParameterizedTest
 		@ValueSource(ints = {2, 4})
-		@DisplayName("a seed with unknown precision supplies the selling price of an entity without raw prices")
-		@SuppressWarnings("deprecation")
-		void shouldKeepSeededSellingPriceAtSchemaPrecision(int indexedPricePlaces) {
+		@DisplayName("a full-precision seed supplies the selling price of an entity without raw prices")
+		void shouldKeepFullPrecisionSeedWithNoStoredPrices(int indexedPricePlaces) {
 			final Currency eur = Currency.getInstance("EUR");
 			final OffsetDateTime now = OffsetDateTime.now();
 			final EntitySchemaContract schema = new SetEntitySchemaWithPriceMutation(

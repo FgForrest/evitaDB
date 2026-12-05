@@ -29,7 +29,8 @@ The <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query
 allows output entities to be sorted by their [selling price](../../deep-dive/price-for-sale-calculation.md)
 in their natural numeric order. It requires only the order direction and the price constraints in the `filterBy` section
 of the query. The price variant (with or without tax) is determined by the [`priceType`](../requirements/price.md#price-type)
-requirement of the query (price with tax is used by default).
+requirement of the query (price with tax is used by default). Ordering uses amounts indexed at
+the schema's `indexedPricePlaces`.
 
 To sort products by their selling price (currently considering only `basic` price list and `EUR`), we can use
 the following query:
@@ -103,9 +104,9 @@ requirement of the query (price with tax is used by default).
 
 </NoteTitle>
 
-The discount is the amount by which the reference price exceeds the selling price, compared at indexed precision
-in the query's [price type](../requirements/price.md#price-type). The reference uses the first matching price list
-in the constraint, following the [selling-price selection rules](../../deep-dive/price-for-sale-calculation.md).
+Discount ordering subtracts the indexed selling amount from the indexed reference amount in the query's
+[price type](../requirements/price.md#price-type). The engine selects the reference from the first matching price
+list in the constraint. The entity reports selling and accompanying prices at full stored precision.
 
 If the reference price is not found, the entity / product is considered not sortable by this constraint and will be 
 sorted by the next sort constraint in the query (or by its primary key in ascending order at the end of the list).

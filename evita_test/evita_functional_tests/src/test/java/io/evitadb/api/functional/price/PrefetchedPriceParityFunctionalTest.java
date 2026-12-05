@@ -692,6 +692,7 @@ class PrefetchedPriceParityFunctionalTest {
 	 * The returned entity's stored prices, selling price and accompanying price retain decimal precision.
 	 *
 	 * @param key selected product
+	 * @param priceId expected stored selling quote
 	 * @param net expected decimal selling price excluding VAT
 	 * @param gross expected decimal selling price including VAT
 	 * @param reference expected decimal accompanying price excluding VAT
@@ -699,12 +700,12 @@ class PrefetchedPriceParityFunctionalTest {
 	 */
 	@ParameterizedTest(name = "public decimal prices for product {0}")
 	@CsvSource({
-		"11, 1.013, 1.22573, 1.103", "21, 1.013, 1.22573, 1.103", "31, 1.843, 2.23003, 1.933"
+		"11, 2, 1.009, 1.22089, 1.103", "21, 3, 1.008, 1.21968, 1.201", "31, 2, 1.839, 2.22519, 1.933"
 	})
 	@UseDataSet(VAT_PRICES)
 	@DisplayName("returns decimal prices and accompanying prices on both routes")
 	void shouldKeepFullPrecisionWhenFetchingPrices(
-		int key, @Nonnull BigDecimal net, @Nonnull BigDecimal gross, @Nonnull BigDecimal reference,
+		int key, int priceId, @Nonnull BigDecimal net, @Nonnull BigDecimal gross, @Nonnull BigDecimal reference,
 		@Nonnull Evita evita
 	) {
 		final Query request = query(
@@ -722,10 +723,11 @@ class PrefetchedPriceParityFunctionalTest {
 			final PriceContract accompanying = entity.getPriceForSaleWithAccompanyingPrices(
 				new AccompanyingPrice[]{ new AccompanyingPrice(REFERENCE, new String[]{ REFERENCE }) }
 			).orElseThrow().accompanyingPrices().get(REFERENCE).orElseThrow();
-			final PriceContract tiedWinner = selling instanceof CumulatedPrice sum ?
+			final PriceContract expected = entity.getPrice(priceId, STANDARD, EUR).orElseThrow();
+			final PriceContract selected = selling instanceof CumulatedPrice sum ?
 				sum.innerRecordPrices().get(1) : selling;
 			assertAll(
-				() -> assertEquals(raw, tiedWinner, "Chosen stored quote"),
+				() -> assertEquals(expected, selected, "Chosen stored quote"),
 				() -> assertEquals(0, net.compareTo(selling.priceWithoutTax()), "Decimal selling net"),
 				() -> assertEquals(0, gross.compareTo(selling.priceWithTax()), "Decimal selling gross"),
 				() -> assertEquals(0, reference.compareTo(accompanying.priceWithoutTax()), "Decimal reference"),

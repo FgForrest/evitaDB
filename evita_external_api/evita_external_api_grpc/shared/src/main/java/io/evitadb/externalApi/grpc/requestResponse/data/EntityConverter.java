@@ -183,13 +183,13 @@ public class EntityConverter {
 							Optional.empty()
 					);
 				}
+				// The wire result is the full-precision selling price reported by the entity.
 				pricePredicate = new PriceContractSerializablePredicate(
 					evitaRequest,
 					new PriceForSaleWithAccompanyingPrices(
 						toPrice(grpcEntity.getPriceForSale()),
 						accompanyingPrices
-					),
-					entitySchema.getIndexedPricePlaces()
+					)
 				);
 			} else {
 				pricePredicate = new PriceContractSerializablePredicate(evitaRequest, false);

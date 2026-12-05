@@ -235,14 +235,6 @@ public class Prices implements PricesContract, Versioned, ContentComparator<Pric
 		return matchingPrices.isEmpty() ? Optional.empty() : Optional.of(matchingPrices.get(0));
 	}
 
-	/**
-	 * @return the number of decimal places indexed by the entity schema
-	 */
-	@Override
-	public int getIndexedPricePlaces() {
-		return this.entitySchema.getIndexedPricePlaces();
-	}
-
 	@Override
 	public boolean pricesAvailable() {
 		return this.withPrice;

@@ -37,6 +37,7 @@ import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder.LookUp;
+import io.evitadb.core.query.response.ServerEntityDecorator;
 import io.evitadb.core.query.sort.EntityComparator;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.OrderByVisitor;
@@ -117,7 +118,7 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 	}
 
 	/**
-	 * Sorts prefetched entities by the indexed amount of the entity's selling price. The stable sort preserves
+	 * Sorts prefetched entities by their index-equivalent selling amount. The stable sort preserves
 	 * ascending query entity-key order for equal amounts in both directions, as the index sorter does.
 	 */
 	@RequiredArgsConstructor
@@ -131,7 +132,7 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 		/**
 		 * Classifies the entity and reuses the filter's indexed selling price when available.
 		 *
-		 * @param entity the entity to classify
+		 * @param entity the prefetched entity to classify, always a {@link ServerEntityDecorator}
 		 * @return whether the entity has a selling price
 		 */
 		@Override
@@ -144,12 +145,13 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 			if (record != null) {
 				amount = PricePredicate.toIndexedPrice(record, this.queryPriceMode);
 			} else {
-				final Optional<PriceContract> priceForSale = entity.getPriceForSaleIfAvailable();
+				final ServerEntityDecorator decorator = (ServerEntityDecorator) entity;
+				final Optional<PriceContract> priceForSale = decorator.getIndexedPriceForSale(null);
 				if (priceForSale.isEmpty()) {
 					return false;
 				}
 				amount = PricePredicate.toIndexedPrice(
-					priceForSale.get(), entity.getIndexedPricePlaces(), this.queryPriceMode
+					priceForSale.get(), decorator.getSchema().getIndexedPricePlaces(), this.queryPriceMode
 				);
 			}
 			this.memoizedPrices.put(entity.getPrimaryKeyOrThrowException(), amount);

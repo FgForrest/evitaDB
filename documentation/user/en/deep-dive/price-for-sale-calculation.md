@@ -90,20 +90,21 @@ as long as neither of them is moved.
 
 An entity may still have several prices in one price list with non-overlapping validity spans. When the evitaDB
 [query](../query/basics.md) is missing the [`priceValidIn`](../query/filtering/price.md#price-valid-in) constraint that
-defines the exact time for the price evaluation, all of them are candidates. The lowest net amount at the schema's
-indexed price precision wins, with ties going to the lower price id. This comparison uses net prices in either
-[price type](../query/requirements/price.md#price-type). Specify the evaluation date and time when the catalog contains
-time-dependent prices.
+defines the exact time for price evaluation, all of them are candidates. The entity selects the lowest stored net
+amount, with exact ties going to the lower price ID. This comparison uses net prices in either
+[price type](../query/requirements/price.md#price-type). Specify the evaluation date and time when the catalog
+contains time-dependent prices.
 
 </Note>
 
 A price list named more than once in the [`priceInPriceLists`](../query/filtering/price.md#price-in-price-lists)
 constraint keeps the priority of its first position.
 
-Price selection compares amounts at the schema's `indexedPricePlaces`, rounding to the nearest indexed unit with
-ties away from zero. Variant selection and price range bounds compare amounts in the
-[price type](../query/requirements/price.md#price-type) of the query, with tax by default. A fetched entity reports
-the selected prices at their full stored precision and the exact sum of the selected prices for a bundle.
+An entity compares amounts at full stored precision when it reports the selling price, accompanying prices and
+price range. Variant selection and range bounds use the [price type](../query/requirements/price.md#price-type)
+of the query, with tax by default. A bundle reports the exact sum of its selected prices. Query filtering,
+ordering and price histograms use amounts indexed at the schema's `indexedPricePlaces`. When amounts differ
+only below that precision, filtering and ordering may use a different price from the one the entity reports.
 
 You need to think carefully about how to model price lists and priorities in evitaDB. One of the more intuitive
 approaches is to convert price lists from <Term>ERP</Term> (in a 1:1 ratio) to evitaDB. That's usually fine - but
@@ -239,9 +240,9 @@ with variants must have a price inner entity reference handling mode
 set to `LOWEST_PRICE`.
 
 In this product setup, the selling price is selected as the lowest selling price of all variants, compared in the price
-type of the query at the schema's indexed precision. When two variants have the same indexed amount, the lower price
-id wins, then the lower inner entity id. A product matches a price range when any variant's indexed selling amount
-falls in the range. Ordering uses the lowest selling amount across all variants.
+type of the query at full stored precision. When two variants have the same amount, the lower price ID wins,
+followed by the lower inner record ID. A product matches a price filter when any variant's indexed selling amount
+falls in the range. Ordering uses the lowest indexed selling amount across all variants.
 
 The entity will also provide calculated prices for each of the product variants, selecting the first price ranked by
 priority for each inner entity identifier. This information can be used to display the price range for the product with

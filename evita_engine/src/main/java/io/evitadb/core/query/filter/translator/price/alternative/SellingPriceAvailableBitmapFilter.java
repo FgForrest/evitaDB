@@ -68,7 +68,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.function.Predicate;
+import java.util.function.Consumer;
 
 /**
  * Evaluates the requested price predicate on prefetched entities. The fetch supplies prices for the request's
@@ -359,11 +359,11 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 						lowestPriceMatcher = new LowestPriceMatcher(this.filter, this.collectPerInnerRecordPrices);
 					}
 					lowestPriceMatcher.startEntity(primaryKey, indexedPricePlaces);
-					sellingPrice = entity.getPriceForSale(lowestPriceMatcher);
+					sellingPrice = entity.getIndexedPriceForSale(lowestPriceMatcher);
 					matches = lowestPriceMatcher.matches;
 				} else {
-					sellingPrice = entity.getPriceForSale(this.filter);
-					matches = sellingPrice.isPresent();
+					sellingPrice = entity.getIndexedPriceForSale(null);
+					matches = sellingPrice.isPresent() && this.filter.test(sellingPrice.get());
 				}
 				if (matches && sellingPrice.isPresent()) {
 					final PriceRecordContract record =
@@ -421,10 +421,10 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 	}
 
 	/**
-	 * Observes the representatives chosen by the entity. Any representative can match the range, and all
+	 * Observes the index-equivalent representatives. Any representative can match the range, and all
 	 * remain eligible for the selling price and the histogram.
 	 */
-	private static final class LowestPriceMatcher implements Predicate<PriceContract> {
+	private static final class LowestPriceMatcher implements Consumer<PriceContract> {
 		private final PriceContractPredicate filter;
 		@Nullable private final CompositeObjectArray<PriceRecordContract> histogramRecords;
 		private int entityPrimaryKey;
@@ -456,17 +456,15 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 		 * Records the representative without restricting the choice of selling price.
 		 *
 		 * @param representative price selected for the current variant
-		 * @return always `true` so every representative remains eligible
 		 */
 		@Override
-		public boolean test(@Nonnull PriceContract representative) {
+		public void accept(@Nonnull PriceContract representative) {
 			this.matches = this.matches || this.filter.test(representative);
 			if (this.histogramRecords != null) {
 				this.histogramRecords.add(
 					toStoredPriceRecord(this.entityPrimaryKey, this.indexedPricePlaces, representative)
 				);
 			}
-			return true;
 		}
 	}
 }

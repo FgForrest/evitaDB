@@ -276,14 +276,6 @@ public class InitialPricesBuilder implements PricesBuilder {
         return this;
     }
 
-	/**
-	 * @return the number of decimal places indexed by the entity schema
-	 */
-	@Override
-	public int getIndexedPricePlaces() {
-		return this.entitySchema.getIndexedPricePlaces();
-	}
-
     @Override
 	public boolean pricesAvailable() {
 		return true;
