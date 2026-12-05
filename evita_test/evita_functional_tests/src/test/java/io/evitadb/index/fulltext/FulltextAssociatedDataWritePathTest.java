@@ -34,12 +34,17 @@ import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaEditor;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.dataType.ComplexDataObject;
+import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.data.DataItem;
 import io.evitadb.dataType.data.DataItemArray;
 import io.evitadb.dataType.data.DataItemMap;
 import io.evitadb.dataType.data.DataItemValue;
+import io.evitadb.dataType.expression.Expression;
+import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.ExpressionEvaluationException;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.EntityIndexKey;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
@@ -56,7 +61,8 @@ import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-
+import java.io.Serializable;
+import java.time.OffsetDateTime;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -151,6 +157,22 @@ class FulltextAssociatedDataWritePathTest implements EvitaTestSupport {
 			this.evita.close();
 		}
 		cleanupTestPaths(this.paths);
+	}
+
+	@Test
+	@DisplayName("Propagates a broken evaluator premise during lenient extraction")
+	void shouldPropagateInternalErrorDuringLenientExtraction() {
+		final Expression expression = new Expression(ExpressionFactory.parse("1").getOperand()) {
+			@Override
+			public Serializable compute(@Nonnull ExpressionEvaluationContext context) {
+				throw new GenericEvitaInternalError("Injected expression evaluator failure.");
+			}
+		};
+
+		assertEquals("Injected expression evaluator failure.",
+			assertThrows(GenericEvitaInternalError.class, () -> SearchableTextExtractor.extract(
+				new ComplexDataObject(map("text", new DataItemValue("amber"))), expression, PRODUCT, ARTICLE,
+				SearchableTextExtractor.ExtractionMode.LENIENT)).getMessage());
 	}
 
 	@Nested
@@ -371,6 +393,67 @@ class FulltextAssociatedDataWritePathTest implements EvitaTestSupport {
 			assertWriteRefusedAndIndexUntouched(
 				new ComplexDataObject(map("blocks", new DataItemValue("not a list")))
 			);
+		}
+
+		@Test
+		@DisplayName("a written value whose map a selector indexes by position fails as an expression error")
+		void shouldRefuseAWrittenValueWhoseMapASelectorIndexesByPosition() {
+			final ComplexDataObject mapInsteadOfArray = new ComplexDataObject(
+				map("blocks", map("first", map("text", new DataItemValue("amber"))))
+			);
+
+			assertThrows(ExpressionEvaluationException.class, () -> SearchableTextExtractor.extract(
+				mapInsteadOfArray, ExpressionFactory.parse("$value.blocks.*[$.text][0]"), PRODUCT, ARTICLE,
+				SearchableTextExtractor.ExtractionMode.STRICT
+			));
+		}
+
+		@Test
+		@DisplayName("Archives stored associated data whose expression divides by zero")
+		void shouldArchiveStoredValueThatCausesDivisionByZero() {
+			assertArchivesWithoutText("$value.title ?? (1 / $value.divisor)", map(
+				"title", new DataItemValue("amber"), "divisor", new DataItemValue(0L)
+			));
+		}
+
+		@Test
+		@DisplayName("Archives stored associated data whose expression encounters a reversed date range")
+		void shouldArchiveStoredValueWithReversedDateRange() {
+			assertArchivesWithoutText("$value.title ?? ($value.range > $value.boundaries)", map(
+				"title", new DataItemValue("amber"),
+				"range", new DataItemValue(DateTimeRange.since(OffsetDateTime.parse("2026-01-01T00:00:00Z"))),
+				"boundaries", new DataItemValue("[2026-01-03T00:00:00Z,2026-01-02T00:00:00Z]")
+			));
+		}
+
+		@Test
+		@DisplayName("Archives stored associated data when a selector indexes a map by position")
+		void shouldArchiveStoredValueWithMapInsteadOfArray() {
+			assertArchivesWithoutText("$value.blocks.*[$.text][0]", map(
+				"blocks", map("first", map("text", new DataItemValue("amber")))
+			));
+		}
+
+		private void assertArchivesWithoutText(@Nonnull String expression, @Nonnull DataItemMap body) {
+			storeLiveArticle(expression, body);
+
+			write(session -> session.archiveEntity(PRODUCT, 1));
+
+			assertNotIndexed(Scope.ARCHIVED, Locale.ENGLISH, associatedData(ARCHIVED_ARTICLE), 1);
+			FulltextAssociatedDataWritePathTest.this.evita.queryCatalog(CATALOG, session -> {
+				assertTrue(session.getEntity(PRODUCT, 1, new Scope[]{Scope.ARCHIVED}, entityFetchAllContent())
+					.isPresent());
+			});
+		}
+
+		private void storeLiveArticle(@Nonnull String expression, @Nonnull DataItemMap body) {
+			write(session -> session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
+				.withAssociatedData(ARCHIVED_ARTICLE, ComplexDataObject.class, data -> data
+					.searchableInScope(ExpressionFactory.parse(expression), Scope.ARCHIVED))
+				.updateVia(session));
+			final ComplexDataObject article = new ComplexDataObject(body);
+			write(session -> session.upsertEntity(session.createNewEntity(PRODUCT, 1)
+				.setAssociatedData(ARCHIVED_ARTICLE, Locale.ENGLISH, article)));
 		}
 
 		@Test

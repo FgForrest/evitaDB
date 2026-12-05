@@ -57,6 +57,8 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordPa
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordVariant;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
+import io.evitadb.api.requestResponse.schema.analysis.AnalysisStep;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.CreateFulltextLanguageSchemaMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanner;
@@ -68,6 +70,8 @@ import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDem
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.index.analysis.AnalysisStepRegistry;
+import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
@@ -76,6 +80,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -128,6 +134,8 @@ class TextMatchingTelemetryFunctionalTest {
 	 * reach surface forms, and a field whose diagnostic analysis a test can make fail or diverge.
 	 */
 	private static final String VARIANT_ORIGIN_DATA = "textMatchingVariantOrigin";
+	/** An English field whose language splits words with a pass-through extension before a stemming analyzer. */
+	private static final String SPLITTING_EXTENSION_DATA = "textMatchingSplittingExtension";
 	/** Shared stems in both target scopes with overlapping and unreferenced targets. */
 	private static final String COMPOSED_RECORD_DATA = "textMatchingComposition";
 	private static final String ARTICLE = "Article";
@@ -1347,80 +1355,83 @@ class TextMatchingTelemetryFunctionalTest {
 		});
 	}
 
-	/**
-	 * A diagnostic word chain that fails to compile leaves every input with unknown origin, and the rows stay listed.
-	 * @param evita engine with the synonym fixture
-	 */
-	@Test
+	/** Every fault the step can arm stays unreached, because the record never replays a chain with an extension. */
+	@ParameterizedTest
+	@EnumSource(value = Fault.class, names = {"FAIL_TO_COMPILE", "ALTER_TERMS", "DROP_TERMS", "FAIL_DURING_REPLAY"})
 	@UseDataSet(VARIANT_ORIGIN_DATA)
-	@DisplayName("Keeps the rows and leaves every origin unknown when the diagnostic chain fails to compile")
-	void shouldKeepRowsWithUnknownOriginsWhenDiagnosticChainFailsToCompile(@Nonnull Evita evita) {
+	@DisplayName("Uses the actual analyzed input when the configured extension prevents origin replay")
+	void shouldKeepSearchResultsWithoutReplayingExtension(@Nonnull Fault fault, @Nonnull Evita evita) {
 		evita.queryCatalog(CATALOG, session -> {
 			final Query query = articleSearch(textMatches("jackets ", inAttribute("fault")));
-			final WordInGroup known = expansionGroup(recorded(evita, session, query));
-			final WordInGroup failed = VariantOriginFaultStep.withFault(
-				Fault.FAIL_TO_COMPILE, () -> expansionGroup(recorded(evita, session, query)));
+			final EvitaResponse<?> baseline = recorded(evita, session, query);
+			final WordInGroup group = expansionGroup(baseline);
+			assertEquals(List.of(
+				new WordVariant(0, VariantLane.ANALYZED, "jacket", null, null, List.of()),
+				new WordVariant(0, VariantLane.SURFACE_FORM, "jackets", FulltextVariantOrigin.WORD, null, List.of())
+			), group.variants());
+			assertVariantWitness(group, "jacket", FulltextTermExactness.EXACT, 0, group.variants().getFirst());
 
-			assertKnownOrigins(known);
-			assertEquals(known.variants().stream().map(TextMatchingTelemetryFunctionalTest::withUnknownOrigin).toList(),
-				failed.variants());
-			assertEquals(listedTerms(known), listedTerms(failed));
+			final EvitaResponse<?> traced = VariantOriginFaultStep.withFault(fault,
+				() -> recorded(evita, session, query));
+
+			assertEquals(0, VariantOriginFaultStep.armedCreations());
+			assertEquals(keys(baseline), keys(traced));
+			assertEquals(group.variants(), expansionGroup(traced).variants());
+		});
+	}
+
+	/** Without this control, a fault the step stopped observing would leave the extension test vacuously green. */
+	@Test
+	@UseDataSet(VARIANT_ORIGIN_DATA)
+	@DisplayName("Reaches an armed fault when the extension chain is compiled afresh")
+	void shouldReachArmedFaultWhenExtensionChainIsCompiled(@Nonnull Evita evita) {
+		evita.queryCatalog(CATALOG, session -> {
+			try (final FulltextAnalyzerRegistry registry = new FulltextAnalyzerRegistry(new AnalysisStepRegistry())) {
+				assertThrows(RuntimeException.class, () -> VariantOriginFaultStep.withFault(Fault.FAIL_TO_COMPILE,
+					() -> registry.getCompiledAnalyzer(session.getCatalogSchema(), "faultOrigins", Locale.ENGLISH)));
+
+				assertTrue(VariantOriginFaultStep.armedCreations() > 0);
+			}
 		});
 	}
 
 	/**
-	 * Diagnostic analyzed terms that differ from the expansion inputs leave only that lane's origins unknown. The
-	 * surface lane is labeled through the production chain and keeps its origin.
-	 * @param evita engine with the synonym fixture
+	 * Places {@link PassThroughSplittingStep} in the English splitting phase and indexes one stemmed title.
+	 * @param evita engine in which to create the catalog fixture
 	 */
-	@Test
-	@UseDataSet(VARIANT_ORIGIN_DATA)
-	@DisplayName("Keeps the rows and leaves only the diverging lane's origins unknown")
-	void shouldLeaveOnlyDivergingLaneUnknownWhenDiagnosticTermsDiffer(@Nonnull Evita evita) {
-		evita.queryCatalog(CATALOG, session -> {
-			final Query query = articleSearch(textMatches("jackets ", inAttribute("fault")));
-			final WordInGroup known = expansionGroup(recorded(evita, session, query));
-			final WordInGroup diverged = VariantOriginFaultStep.withFault(
-				Fault.ALTER_TERMS, () -> expansionGroup(recorded(evita, session, query)));
-
-			assertKnownOrigins(known);
-			assertEquals(known.variants().stream()
-				.map(variant -> variant.lane() == VariantLane.ANALYZED ? withUnknownOrigin(variant) : variant)
-				.toList(), diverged.variants());
-			assertEquals(listedTerms(known), listedTerms(diverged));
+	@DataSet(SPLITTING_EXTENSION_DATA)
+	void createSplittingExtensionDataSet(@Nonnull Evita evita) {
+		evita.updateCatalog(CATALOG, session -> {
+			session.updateCatalogSchema(new CreateFulltextLanguageSchemaMutation("en", new AnalysisStep[]{
+				standardTokenizer(), AnalysisStep.of(PassThroughSplittingStep.NAME, Map.of())
+			}));
+			session.getCatalogSchema().openForWrite()
+				.withFulltextAnalyzer("coatStems", a -> a.words(lowercase(), englishStemming()))
+				.updateVia(session);
+			session.defineEntitySchema(ARTICLE).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("title", String.class, attr -> attr.localized().searchable().analyzer("coatStems"))
+				.updateVia(session);
+			session.upsertEntity(session.createNewEntity(ARTICLE, 1)
+				.setAttribute("title", Locale.ENGLISH, "coats"));
 		});
 	}
 
-	/**
-	 * Checks that the search without a fault labels both its analyzed and surface inputs and lists rows, so a fault
-	 * has origins to remove and rows to keep.
-	 * @param group group recorded without a fault
-	 */
-	private static void assertKnownOrigins(@Nonnull WordInGroup group) {
-		assertEquals(Set.of(VariantLane.ANALYZED, VariantLane.SURFACE_FORM),
-			group.variants().stream().map(WordVariant::lane).collect(Collectors.toSet()), group::toString);
-		assertTrue(group.variants().stream().allMatch(variant -> variant.from() != null), group::toString);
-		assertFalse(group.expansions().isEmpty(), group::toString);
-	}
+	/** The replay starts after splitting, so an extension in the splitting phase leaves the word chain replayable. */
+	@Test
+	@UseDataSet(SPLITTING_EXTENSION_DATA)
+	@DisplayName("Retains the stem origin and changed comparison after an extension splits the original input")
+	void shouldKeepStemOriginWithSplittingExtension(@Nonnull Evita evita) {
+		evita.queryCatalog(CATALOG, session -> {
+			final EvitaResponse<?> response = recorded(evita, session,
+				articleSearch(textMatches("coats ", inAttribute("title"))));
+			assertEquals(List.of(1), keys(response));
 
-	/**
-	 * Drops the origin evidence of a variant, as the record does when diagnostic analysis is unavailable.
-	 * @param variant variant recorded with its origin
-	 * @return the same input with unknown origin
-	 */
-	@Nonnull
-	private static WordVariant withUnknownOrigin(@Nonnull WordVariant variant) {
-		return new WordVariant(variant.part(), variant.lane(), variant.term(), null, null, List.of());
-	}
-
-	/**
-	 * Lists the stems of a group's listed rows.
-	 * @param group group whose rows are read
-	 * @return stems in listing order
-	 */
-	@Nonnull
-	private static List<String> listedTerms(@Nonnull WordInGroup group) {
-		return group.expansions().stream().map(TermExpansion::term).toList();
+			final WordInGroup group = expansionGroup(response);
+			final WordVariant stem = new WordVariant(0, VariantLane.ANALYZED, "coat",
+				FulltextVariantOrigin.STEM, false, List.of());
+			assertEquals(stem, group.variants().getFirst());
+			assertVariantWitness(group, "coat", FulltextTermExactness.EXACT, 0, stem);
+		});
 	}
 
 	/**

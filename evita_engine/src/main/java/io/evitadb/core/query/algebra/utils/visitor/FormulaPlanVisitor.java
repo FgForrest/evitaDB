@@ -32,6 +32,7 @@ import io.evitadb.core.query.filter.translator.fulltext.TextMatchesIdRegistry;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesIdRegistry.FormulaBinding;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bitmap.Bitmap;
+import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -191,9 +192,11 @@ public class FormulaPlanVisitor implements FormulaVisitor {
 				return fulltext.describeForPlan(List.of(), null);
 			}
 			final FulltextPreparationEvidence evidence = binding.evidence();
+			Assert.isPremiseValid(evidence == null || evidence.isFilled(),
+				() -> "Formula " + formula.getHash() + " has unfilled fulltext preparation evidence.");
 			return fulltext.describeForPlan(
 				binding.sources(),
-				evidence == null || !evidence.isFilled() ? null : token -> this.textMatchesIds.wordId(binding, token)
+				evidence == null ? null : token -> this.textMatchesIds.wordId(binding, token)
 			);
 		}
 		return formula.toString();

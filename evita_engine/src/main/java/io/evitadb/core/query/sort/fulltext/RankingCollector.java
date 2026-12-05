@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.sort.fulltext;
 
+import io.evitadb.api.query.order.Segment;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.utils.Assert;
 
@@ -171,6 +172,9 @@ public final class RankingCollector {
 				invocation.written() <= this.pageLength - peak, "Top-level sorter ranges must tile the page!");
 			final int ordinal = segmentOf(origin.sorter());
 			if (ordinal < 0) {
+				Assert.isPremiseValid(!(origin.origin() instanceof Segment),
+					() -> "Invoked segment sorter at position " + invocation.index() +
+						" has no planned segment ordinal.");
 				appendPlacement(placements, invocation, origin, null);
 			} else {
 				appendSegmentPlacements(placements, invocation, ordinal);

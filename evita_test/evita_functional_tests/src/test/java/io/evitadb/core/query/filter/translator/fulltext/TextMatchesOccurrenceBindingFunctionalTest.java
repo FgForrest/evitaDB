@@ -1029,9 +1029,9 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 					root.getGlobalEntityIndexIfExists(OWNER, ARCHIVED).orElseThrow()
 				);
 				final QueryPlanningContext french = nestedForLocale(evita, root, Locale.FRENCH, text);
+				final FulltextPreparationEvidence evidence = root.getFulltextPreparationEvidence(live, text, 5L, 7L);
 				final Formula original = root.computeOnlyOnce(live, text, () -> new ConstantFormula(new BaseBitmap(1)),
 					5L, 7L);
-				final FulltextPreparationEvidence evidence = root.getFulltextPreparationEvidence(live, text, 5L, 7L);
 				assertNotNull(evidence);
 				assertMemoLookup(root, live, textMatches("amber "), 7L, original, evidence, true);
 				assertMemoLookup(root, archived, text, 7L, original, evidence, false);
@@ -1041,7 +1041,50 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 			});
 		}
 
-		/** Missing or unfilled evidence leaves the description of the bound formula available. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("An existing formula memo entry without evidence does not publish an unfilled placeholder")
+		void shouldKeepEvidenceUnavailableOnAlreadyMemoizedFormula(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final TextMatches text = textMatches("amber ");
+				final QueryPlanningContext root = context(evita, CATALOG, session, search(text), DETAILS);
+				final List<EntityIndex> indexes = List.of(root.getGlobalEntityIndexIfExists(OWNER, LIVE).orElseThrow());
+
+				root.computeOnlyOnce(indexes, text, () -> new ConstantFormula(new BaseBitmap(1)), 7L);
+
+				assertNull(root.getFulltextPreparationEvidence(indexes, text, 7L));
+			});
+		}
+
+		/** Evidence still being prepared must never reach a published registry. */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Rejects publishing evidence that was never filled")
+		void shouldRejectUnfilledEvidenceWhenPublishing(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final QueryPlanningContext context = context(
+					evita, CATALOG, session, search(textMatches("the and of ")), DETAILS
+				);
+				final TextMatchesOccurrences occurrences = candidate(context, visitor(context)).build()
+					.getTextMatchesOccurrences();
+				final List<Formula> formulas = preparationInScope(occurrences, 0, LIVE).formulas();
+				final FulltextPreparationEvidence unfilledEvidence = new FulltextPreparationEvidence();
+				final ScopeBinding unfilled = new ScopeBinding(LIVE, formulas, List.of(unfilledEvidence));
+				final TextMatchesOccurrences invalid = new TextMatchesOccurrences(
+					occurrences.occurrences(), Map.of(0, List.of(unfilled)), false, Map.of()
+				);
+
+				final GenericEvitaInternalError failure =
+					assertThrows(GenericEvitaInternalError.class, () -> TextMatchesIdRegistry.of(invalid));
+
+				assertEquals(
+					"Fulltext preparation evidence for source 0, scope LIVE was published before it was filled.",
+					failure.getMessage()
+				);
+			});
+		}
+
+		/** Only an explicitly absent preparation leaves the bound formula without detail. */
 		@Test
 		@UseDataSet(DATA)
 		@DisplayName("Publishes the search without detail when evidence is unavailable")
@@ -1053,25 +1096,22 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 				final TextMatchesOccurrences occurrences = candidate(context, visitor(context)).build()
 					.getTextMatchesOccurrences();
 				final List<Formula> formulas = preparationInScope(occurrences, 0, LIVE).formulas();
-				for (final ScopeBinding binding : List.of(
-					new ScopeBinding(LIVE, formulas, List.of(new FulltextPreparationEvidence())),
-					new ScopeBinding(LIVE, formulas, List.of())
-				)) {
-					final TextMatchesOccurrences incomplete = new TextMatchesOccurrences(
-						occurrences.occurrences(), Map.of(0, List.of(binding)), false, Map.of()
-					);
-					final TextMatchingExplanation record = TextMatchingExplanationFactory.create(
-						TextMatchesIdRegistry.of(incomplete), context.getFilterBy(), Locale.ENGLISH,
-						DEFAULT_EXPANDED_TERMS_LIMIT
-					);
-					final TextSearch search = record.searches().getFirst();
-					assertEquals(MATCHES_NOTHING, search.outcome());
-					assertNull(search.emptyReason());
-					assertNull(search.preparation());
-					assertEquals("""
-						textMatches('the and of\s') · source 0 · en · LIVE · MATCHES_NOTHING
-						path: filterBy › textMatches""", record.toString());
-				}
+
+				final ScopeBinding binding = new ScopeBinding(LIVE, formulas, List.of());
+				final TextMatchesOccurrences incomplete = new TextMatchesOccurrences(
+					occurrences.occurrences(), Map.of(0, List.of(binding)), false, Map.of()
+				);
+				final TextMatchingExplanation record = TextMatchingExplanationFactory.create(
+					TextMatchesIdRegistry.of(incomplete), context.getFilterBy(), Locale.ENGLISH,
+					DEFAULT_EXPANDED_TERMS_LIMIT
+				);
+				final TextSearch search = record.searches().getFirst();
+				assertEquals(MATCHES_NOTHING, search.outcome());
+				assertNull(search.emptyReason());
+				assertNull(search.preparation());
+				assertEquals("""
+					textMatches('the and of\s') · source 0 · en · LIVE · MATCHES_NOTHING
+					path: filterBy › textMatches""", record.toString());
 			});
 		}
 
@@ -1126,9 +1166,9 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 			@Nonnull QueryPlanningContext context, @Nonnull List<EntityIndex> indexes, @Nonnull TextMatches text,
 			long key, @Nonnull Formula original, @Nonnull FulltextPreparationEvidence originalEvidence, boolean hit
 		) {
+			final FulltextPreparationEvidence evidence = context.getFulltextPreparationEvidence(indexes, text, 5L, key);
 			final Formula formula = context.computeOnlyOnce(indexes, text, () -> new ConstantFormula(new BaseBitmap(2)),
 				5L, key);
-			final FulltextPreparationEvidence evidence = context.getFulltextPreparationEvidence(indexes, text, 5L, key);
 			assertNotNull(evidence);
 			assertEquals(hit, formula == original);
 			assertEquals(hit, evidence == originalEvidence);

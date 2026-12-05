@@ -32,6 +32,7 @@ import io.evitadb.core.query.algebra.NonCacheableFormula;
 import io.evitadb.core.query.algebra.base.AndFormula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor.SourceIdentity;
 import io.evitadb.core.query.algebra.prefetch.EntityFilteringFormula;
 import io.evitadb.core.query.algebra.prefetch.EntityToBitmapFilter;
 import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
@@ -81,6 +82,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.IntStream;
 
+import static io.evitadb.api.query.QueryConstraints.textMatches;
 import static io.evitadb.index.fulltext.FulltextFieldKey.attribute;
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.*;
 import static io.evitadb.test.TestTags.ENGINE;
@@ -1078,6 +1080,37 @@ class FulltextFormulaTest {
 			assertTrue(verbose.contains("0:hrad (3)"), verbose);
 		}
 
+	}
+
+	@Test
+	@DisplayName("Requires a retained query place when describing its weight")
+	void shouldRejectMissingRetainedPlace() {
+		final FulltextFormula formula = queryWithoutLogicalPlace();
+
+		assertEquals(
+			"Fulltext formula for Article, locale en, search amber has no logical place for retained place id 0.",
+			assertThrows(GenericEvitaInternalError.class, () -> formula.describePlaces(Map.of())).getMessage());
+	}
+
+	@Test
+	@DisplayName("Requires a query place when creating scoring expansions")
+	void shouldRejectMissingScoringPlace() {
+		final FulltextFormula formula = queryWithoutLogicalPlace();
+
+		assertEquals(
+			"Fulltext formula for Article, locale en, search amber has no logical place for scoring place id 0.",
+			assertThrows(GenericEvitaInternalError.class,
+				() -> formula.getFulltextScores(new int[]{1}, Map.of())).getMessage());
+	}
+
+	@Nonnull
+	private static FulltextFormula queryWithoutLogicalPlace() {
+		return new FulltextFormula(
+			new ExpandedTerm[][]{token(term("amber", 0, 1, 1))}, null,
+			new FulltextScoringPolicy(Map.of(), Map.of()), Map.of(),
+			new SourceIdentity(textMatches("amber"),
+				"Article", Locale.ENGLISH, null)
+		);
 	}
 
 	/** Covers the term selection and ordering of the one-line card the formula plan shows for a fulltext node. */

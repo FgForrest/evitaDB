@@ -24,6 +24,7 @@
 package io.evitadb.core.query.sort.fulltext;
 
 import io.evitadb.core.query.sort.Sorter.SortingContext;
+import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 
@@ -46,9 +47,13 @@ public record SorterInvocation(int index, int incomingPeak, int incomingSkipped,
 	 * @param before context the sorter received
 	 * @param after context the sorter returned
 	 * @return the invocation counting only the keys this sorter wrote and skipped
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the sorter decreased the execution position or the
+	 *                                                        skipped count
 	 */
 	@Nonnull
 	public static SorterInvocation between(int index, @Nonnull SortingContext before, @Nonnull SortingContext after) {
+		Assert.isPremiseValid(after.peak() >= before.peak() && after.skipped() >= before.skipped(),
+			() -> "Sorter " + index + " decreased the execution position or skipped count.");
 		return new SorterInvocation(index, before.peak(), before.skipped(),
 			after.peak() - before.peak(), after.skipped() - before.skipped());
 	}

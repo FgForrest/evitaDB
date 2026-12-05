@@ -70,7 +70,6 @@ import io.evitadb.utils.RandomUtils;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.Delegate;
-import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -97,7 +96,6 @@ import static java.util.Optional.ofNullable;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 @RequiredArgsConstructor
-@Slf4j
 public class QueryPlan {
 	/**
 	 * Converter placeholder used for result forms that cannot convert a {@link SealedEntity} into a client-requested
@@ -580,8 +578,7 @@ public class QueryPlan {
 	 * {@link TextMatchesOccurrences#EMPTY} the record is empty and no registry is built.
 	 *
 	 * The explained-entities record plans the filter once more in an isolated diagnostic planning tree, after the
-	 * execution and within the same step. It is a debug aid: a `RuntimeException` while producing it is logged as a
-	 * warning naming the entity type, no record is attached, and the response of the query is returned unaffected.
+	 * execution and within the same step. If diagnostic planning fails, the requested query fails.
 	 *
 	 * @param executionContext context that determines which requested records reach the response
 	 * @param textMatchesIds registry the formula plan was rendered with, null when no plan was collected or no
@@ -608,16 +605,12 @@ public class QueryPlan {
 			this.queryContext.getTelemetryRoot().recordTextMatching(explanation);
 		}
 		if (executionContext.isTelemetryOutputCollected(Output.EXPLAINED_ENTITIES)) {
-			try {
-				this.queryContext.getTelemetryRoot().recordExplainedEntities(
-					EntityExplanationFactory.create(
-						this.queryContext, this.filter.compute(), this.primaryKeys, offsetAndLimit.offset(),
-						this.queryContext.getTextMatchesOccurrenceDemand().getExplainedPrimaryKeys()
-					)
-				);
-			} catch (RuntimeException ex) {
-				log.warn("Failed to explain primary keys for entity type {}.", this.queryContext.getEntityType(), ex);
-			}
+			this.queryContext.getTelemetryRoot().recordExplainedEntities(
+				EntityExplanationFactory.create(
+					this.queryContext, this.filter.compute(), this.primaryKeys, offsetAndLimit.offset(),
+					this.queryContext.getTextMatchesOccurrenceDemand().getExplainedPrimaryKeys()
+				)
+			);
 		}
 	}
 

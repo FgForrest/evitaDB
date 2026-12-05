@@ -61,6 +61,7 @@ import io.evitadb.index.fulltext.SearchableTextExtractor.ExtractionMode;
 import io.evitadb.index.fulltext.analysis.CompiledFulltextAnalyzer;
 import io.evitadb.index.mutation.local.EntityIndexLocalMutationExecutor.Target;
 import io.evitadb.index.mutation.local.dataAccess.ExistingAttributeValueSupplier;
+import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 
 import javax.annotation.Nonnull;
@@ -585,6 +586,8 @@ public interface FulltextIndexMutator {
 	 * @param replacement attribute replacement, null for removal or a bare row event
 	 * @param rowChange zero for attribute mutation, one for row insertion, minus one for row removal
 	 * @return complete live rows with per-row distinct values
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when a row removal finds no matching row in the
+	 *                                                        pre-storage image
 	 */
 	@Nonnull
 	private static List<RowValues> collectRows(
@@ -593,13 +596,16 @@ public interface FulltextIndexMutator {
 		@Nullable Serializable replacement, int rowChange
 	) {
 		final List<RowValues> result = new ArrayList<>(references.size() + 1);
+		boolean removedRowFound = false;
 		for (final ReferenceContract reference : references) {
 			if (!reference.exists() || !referenceName.equals(reference.getReferenceName())) {
 				continue;
 			}
 			final boolean changed = changedRow != null &&
 				ReferenceKey.FULL_COMPARATOR.compare(reference.getReferenceKey(), changedRow) == 0;
-			if (!changed || rowChange != -1) {
+			if (changed && rowChange == -1) {
+				removedRowFound = true;
+			} else {
 				Serializable stored = null;
 				for (final AttributeValue value : reference.getAttributeValues()) {
 					if (value.exists() && value.key().equals(attribute)) {
@@ -612,6 +618,9 @@ public interface FulltextIndexMutator {
 					raw == null ? Set.of() : distinctValues(raw)));
 			}
 		}
+		Assert.isPremiseValid(rowChange != -1 || removedRowFound,
+			() -> "Fulltext reference " + referenceName + " cannot remove row " + changedRow +
+				" from the pre-storage snapshot.");
 		if (rowChange == 1) {
 			result.add(new RowValues(Objects.requireNonNull(changedRow).primaryKey(), Set.of()));
 		}

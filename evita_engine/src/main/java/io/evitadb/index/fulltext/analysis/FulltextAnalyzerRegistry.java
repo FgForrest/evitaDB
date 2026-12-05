@@ -276,32 +276,21 @@ public class FulltextAnalyzerRegistry implements Closeable {
 	}
 
 	/**
-	 * Compiles caller-owned query chains that track where analyzed variants came from. The result owns the word chain
-	 * for raw input and, when the analyzer has query text steps, a second one for input that already passed them;
-	 * closing the result releases both. If compiling the second chain fails, the first is closed before the failure
-	 * propagates. The caller should compile once per analyzer and query preparation and close the holder after use. The
-	 * registry does not retain or publish these chains.
+	 * Builds variant replays from the word chains already used to prepare a query. The holder owns the new
+	 * streams, while the prepared analyzers retain their lifecycle. A replay is unavailable when its word
+	 * chain includes an extension.
 	 *
-	 * @param schema the current catalog schema
-	 * @param analyzer the analyzer name
-	 * @param locale the locale of the query analysis group
-	 * @return the diagnostic chains owned by the caller
-	 * @throws EvitaInvalidUsageException when the registry is closed or the analyzer definition is invalid
+	 * @param prepared the compiled analyzer whose word chains supplied the expansion inputs
+	 * @return a holder that the caller must close
+	 * @throws EvitaInvalidUsageException when the registry is closed
 	 */
 	@Nonnull
-	public FulltextQueryVariants compileQueryVariants(
-		@Nonnull CatalogSchemaContract schema, @Nonnull String analyzer, @Nonnull Locale locale
-	) {
+	public FulltextQueryVariants compileQueryVariants(@Nonnull CompiledFulltextAnalyzer prepared) {
 		assertNotClosed();
-		final ResolvedFulltextAnalyzer resolved = ResolvedFulltextAnalyzer.resolve(schema, analyzer, locale);
-		final List<AnalysisStep> queryText = this.compiler.queryText(resolved);
-		final FulltextAnalyzer word = new FulltextAnalyzer(
-			resolved.analyzer(), this.compiler.compileVariantOriginWordChain(resolved, false)
-		);
+		final FulltextAnalyzer word = prepared.word().compileVariantOriginWordChain(this.compiler);
 		try {
-			final FulltextAnalyzer textSplitWord = queryText.isEmpty() ? word : new FulltextAnalyzer(
-				resolved.analyzer(), this.compiler.compileVariantOriginWordChain(resolved, true)
-			);
+			final FulltextAnalyzer textSplitWord = prepared.textSplitWord() == prepared.word() ? word :
+				prepared.textSplitWord().compileVariantOriginWordChain(this.compiler);
 			return new FulltextQueryVariants(word, textSplitWord);
 		} catch (RuntimeException | Error failure) {
 			try (word) {

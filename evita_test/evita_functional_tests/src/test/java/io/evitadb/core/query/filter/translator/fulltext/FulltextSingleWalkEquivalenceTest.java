@@ -807,9 +807,11 @@ class FulltextSingleWalkEquivalenceTest {
 		}
 		@Nonnull
 		@Override
-		public SurfaceFormCursor surfaceFormCursor(long phase, @Nonnull String prefix) {
-			this.laneWalks++;
-			return super.surfaceFormCursor(phase, prefix);
+		public SurfaceFormCursor requiredSurfaceFormCursor(long phase, @Nonnull String folded, boolean exact) {
+			if (!exact) {
+				this.laneWalks++;
+			}
+			return super.requiredSurfaceFormCursor(phase, folded, exact);
 		}
 	}
 

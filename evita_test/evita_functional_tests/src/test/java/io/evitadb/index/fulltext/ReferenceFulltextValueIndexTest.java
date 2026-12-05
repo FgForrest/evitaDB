@@ -95,6 +95,153 @@ class ReferenceFulltextValueIndexTest {
 			assertTrue(error.getMessage().contains("Unknown reference membership form: 3"), error.getMessage());
 		}
 
+		@Test
+		@DisplayName("Rejects a posted raw value with no target adjacency")
+		void shouldRejectDanglingTermValue() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			dictionary.valueTargets.removeRecord(value, 10);
+
+			assertEquals("Reference fulltext term reached value " + value + " without any target adjacency.",
+				assertThrows(GenericEvitaInternalError.class, () -> dictionary.lookup(Set.of("red"))).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects a stale owner subset when demoting ALL to EXCEPT")
+		void shouldRejectStaleOwnerSubsetWhenDemotingAll() {
+			final FulltextIndex index = indexWithStaleOwnerSubset();
+
+			assertEquals("Reference fulltext value 1, target 10 has owners without a prior partial membership form.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 2, List.of(), List.of(row(10)), true)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects a stale owner subset when the pair stays ALL")
+		void shouldRejectStaleOwnerSubsetWhenKeepingAll() {
+			final FulltextIndex index = indexWithStaleOwnerSubset();
+
+			assertEquals("Reference fulltext value 1, target 10 has owners without a prior partial membership form.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 2, List.of(), List.of(row(10, "red")), true)).getMessage());
+		}
+
+		private FulltextIndex indexWithStaleOwnerSubset() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			change(index, 3, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			dictionary.ownerSubsets.addRecord(NumberUtils.pack(match(dictionary, "red").valueId(), 10), 3);
+			return index;
+		}
+
+		@Test
+		@DisplayName("Rejects a missing prior form when repricing a partial pair")
+		void shouldRejectMissingPriorMembershipForm() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			change(index, 2, List.of(), List.of(row(10)), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			dictionary.subsetForms.removeLongRecord(NumberUtils.pack(value, 10));
+
+			assertEquals("Reference fulltext value " + value + ", target 10 has an invalid prior membership form.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 3, List.of(), List.of(row(10)), true)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects a row-only change whose live adjacency has lost its holder count")
+		void shouldRejectAdjacencyWithoutHolderCount() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			dictionary.holderCounts.removeLongRecord(NumberUtils.pack(value, 10));
+
+			assertEquals("Reference fulltext value " + value +
+					", target 10 has inconsistent holder count and adjacency.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 2, List.of(), List.of(row(10)), true)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects duplicate adjacency when adding a pair")
+		void shouldRejectExistingAdjacencyDuringInsertion() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			dictionary.valueTargets.addRecord(value, 20);
+
+			assertEquals("Reference fulltext value " + value +
+					", target 20 has inconsistent holder count and adjacency.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 2, List.of(), List.of(row(20, "red")), true)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects the removal of a last holder whose value-to-target adjacency is already gone")
+		void shouldRejectMissingValueAdjacencyWhenRemovingLastHolder() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			dictionary.valueTargets.removeRecord(value, 10);
+
+			assertEquals("Reference fulltext value " + value +
+					", target 10 has inconsistent holder count and adjacency.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 1, List.of(row(10, "red")), List.of(), false)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects the removal of a last holder whose target-to-value adjacency is already gone")
+		void shouldRejectMissingTargetAdjacencyWhenRemovingLastHolder() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			dictionary.targetValues.removeRecord(10, value);
+
+			assertEquals("Reference fulltext value " + value +
+					", target 10 has inconsistent holder count and adjacency.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 1, List.of(row(10, "red")), List.of(), false)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects an invalid prior form when clearing a partial pair")
+		void shouldRejectInvalidPriorFormDuringRemoval() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			change(index, 2, List.of(), List.of(row(10)), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			final long pair = NumberUtils.pack(value, 10);
+			dictionary.subsetForms.removeLongRecord(pair);
+			dictionary.subsetForms.addLongRecord(pair, 3L);
+
+			assertEquals("Reference fulltext value " + value + ", target 10 has an invalid prior membership form.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 1, List.of(row(10, "red")), List.of(), false)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects a changed pre-image whose raw value id is missing")
+		void shouldRejectMissingRawValueId() {
+			final FulltextIndex index = createIndex();
+			final List<RowValues> oldRows = List.of(row(10, "red"));
+			change(index, 1, List.of(), oldRows, true);
+			index.getReferenceValues(0).values.removeLongRecord("red");
+
+			assertEquals("Enrolled owner 1, target 10 references missing raw fulltext value red.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 1, oldRows, List.of(row(10, "red"), row(10)), true)).getMessage());
+		}
+
 		/** Resolution intersects enrollment across distant blocks and returns independent owned results. */
 		@Test
 		@DisplayName("should resolve partitions spanning several enrollment blocks")

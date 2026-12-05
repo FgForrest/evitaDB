@@ -42,6 +42,7 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFa
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermLift;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TextSearch;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordInGroup;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordOutcome;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordVariant;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.core.query.filter.FilterConstraintPath;
@@ -58,7 +59,6 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.utils.Assert;
-import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -70,7 +70,6 @@ import java.util.Locale;
 import java.util.Map;
 
 /** Builds the public text matching record from the executed plan's published occurrences. */
-@Slf4j
 public final class TextMatchingExplanationFactory {
 	/** Puts retained inexact stems first, then favors more postings and breaks ties by term. */
 	private static final Comparator<TermExpansion> INEXACT_LISTING_ORDER = Comparator
@@ -173,7 +172,7 @@ public final class TextMatchingExplanationFactory {
 	 * @param ids registry that assigned ids to this search's places
 	 * @param source source id of this search
 	 * @param limit maximum inexact rows listed per word and group
-	 * @return preparation detail, with just its base facts if expansion evidence is unavailable or inconsistent
+	 * @return preparation detail, with just its base facts when expansion capture was not requested
 	 */
 	@Nonnull
 	private static SearchPreparation describeExpansions(
@@ -182,25 +181,24 @@ public final class TextMatchingExplanationFactory {
 	) {
 		final List<QueryWord> words = evidence.words();
 		final SearchExpansion expansion = evidence.searchExpansion();
+		Assert.isPremiseValid(expansion != null || !evidence.isExpansionRequested(),
+			() -> "Text-matching source " + source +
+				" completed preparation without its requested expansion evidence.");
 		if (expansion != null) {
-			try {
-				final List<QueryWord> described = new ArrayList<>(words.size());
-				for (final QueryWord word : words) {
-					final List<WordInGroup> inGroups = new ArrayList<>(word.groups().size());
-					for (final WordInGroup group : word.groups()) {
-						inGroups.add(listExpansions(word.word(), group, expansion, ids, source, limit));
-					}
-					described.add(new QueryWord(word.word(), word.text(), word.startOffset(), word.endOffset(),
-						word.unfinished(), word.parts(), inGroups));
+			final List<QueryWord> described = new ArrayList<>(words.size());
+			for (final QueryWord word : words) {
+				final List<WordInGroup> inGroups = new ArrayList<>(word.groups().size());
+				for (final WordInGroup group : word.groups()) {
+					inGroups.add(listExpansions(word.word(), group, expansion, ids, source, limit));
 				}
-				final List<BudgetPass> passes = new ArrayList<>(expansion.budgetRuns().size());
-				for (final BudgetRun run : expansion.budgetRuns()) {
-					passes.add(describeBudget(run, words));
-				}
-				return new SearchPreparation(groups, places, described, passes);
-			} catch (final RuntimeException ex) {
-				log.warn("Could not describe fulltext expansions for source {}.", source, ex);
+				described.add(new QueryWord(word.word(), word.text(), word.startOffset(), word.endOffset(),
+					word.unfinished(), word.parts(), inGroups));
 			}
+			final List<BudgetPass> passes = new ArrayList<>(expansion.budgetRuns().size());
+			for (final BudgetRun run : expansion.budgetRuns()) {
+				passes.add(describeBudget(run, words, source));
+			}
+			return new SearchPreparation(groups, places, described, passes);
 		}
 		return new SearchPreparation(groups, places, words, List.of());
 	}
@@ -228,6 +226,13 @@ public final class TextMatchingExplanationFactory {
 			final ExpansionBatch batch =
 				expansion.expansionBatches().get(new ExpansionPosition(word, group.group(), part));
 			if (batch == null) {
+				final WordOutcome outcome = group.outcomes().get(part);
+				if (outcome != WordOutcome.CHAIN_EMPTY && outcome != WordOutcome.STOP_WORD) {
+					throw new GenericEvitaInternalError(
+						"No fulltext expansion batch for source " + source + ", word " + word + ", group " +
+							group.group() + ", part " + part + " with outcome " + outcome + "."
+					);
+				}
 				continue;
 			}
 			final int variantOffset = variants.size();
@@ -302,10 +307,11 @@ public final class TextMatchingExplanationFactory {
 	 * Summarizes one pass and translates its first cut to original query coordinates.
 	 * @param run pass evidence and the word map in use for that pass
 	 * @param words words in original split order
+	 * @param source source id of this search
 	 * @return public summary with the cut location when the pass cut a stem
 	 */
 	@Nonnull
-	private static BudgetPass describeBudget(@Nonnull BudgetRun run, @Nonnull List<QueryWord> words) {
+	private static BudgetPass describeBudget(@Nonnull BudgetRun run, @Nonnull List<QueryWord> words, int source) {
 		final FulltextBudgetEvidence pass = run.evidence();
 		final BudgetUnit unit = pass.unit();
 		Assert.isPremiseValid(unit != null, "A fulltext budget pass has no unit.");
@@ -314,7 +320,14 @@ public final class TextMatchingExplanationFactory {
 		final List<View> views = lifted || range != null ? pass.views() : List.of();
 		final LiftingWork lifting = lifted ? describeLiftingWork(views) : null;
 		if (range != null) {
-			final int original = run.originalPositions().get(range.word());
+			final List<Integer> positions = run.originalPositions();
+			Assert.isPremiseValid(range.word() >= 0 && range.word() < positions.size(),
+				() -> "Invalid fulltext expansion coordinates for source " + source +
+					": budget word " + range.word() + ".");
+			final int original = positions.get(range.word());
+			Assert.isPremiseValid(original >= 0 && original < words.size(),
+				() -> "Invalid fulltext expansion coordinates for source " + source +
+					": original word " + original + ".");
 			final int partCount = words.get(original).parts().size() + 1;
 			for (final View view : views) {
 				if (view.word() == range.word() && view.batch() == range.batch() && view.view() == range.fromView()) {

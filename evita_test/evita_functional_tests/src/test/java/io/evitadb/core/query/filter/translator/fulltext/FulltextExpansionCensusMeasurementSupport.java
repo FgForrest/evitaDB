@@ -403,7 +403,7 @@ public class FulltextExpansionCensusMeasurementSupport implements EvitaTestSuppo
 						parts.get(item.part()).addAll(item.expanded());
 					}
 				}
-				invoke("dropTermsPartsMatchExactly", new Class<?>[]{List.class}, parts);
+				invoke("dropTermsPartsMatchExactly", new Class<?>[]{List.class, Set.class}, parts, null);
 				for (int i = 0; i < pending.size(); i++) {
 					final Pending item = pending.get(i);
 					if (item.word() == w) {

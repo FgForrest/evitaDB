@@ -363,9 +363,15 @@ the searched places, words, expansions and their fates. Each bounded expansion l
 it kept and dropped across all its fields. Each search also reports its postings budget passes. Composed rows
 count postings in the target index and report the lifted owner count and budget charge when available. Budget
 passes for composed searches report lifting work, including how many lifts reused earlier results.
-Each expanded word lists every input its expansion used, with its origin: the analyzed variants, the surface
-forms and, for an unfinished last word, the unstemmed fragments. Each expanded term names the input that reached it.
-Use it as a direct child of `queryTelemetry`.
+Each expanded word lists every input its expansion used, including the analyzed variants, the surface forms and,
+for an unfinished last word, the unstemmed fragments. Each expanded term names the input that reached it. An input
+can lack an origin when its analyzer emits no origin metadata. Telemetry replays only built-in analysis
+operations. When an input's replay would run an extension, its origin and stem comparison are unavailable, and
+the report still lists the input used by the search. An extension used only during the original word split leaves
+the per-word replay eligible. A search can lack preparation detail when it exits before preparation or reuses
+a formula cached without evidence. If a built-in replay disagrees with the search inputs or the requested
+diagnostic record cannot be built, the query fails. Use `textMatching()` as a direct child of
+`queryTelemetry`.
 
 <LS to="e,j">
 
@@ -421,9 +427,9 @@ textRanking()
 
 The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryTextRanking.java</SourceClass>
 requirement adds the ranking record to the query telemetry. It explains how the query's `relevanceText` orderings
-ranked the entities they placed on the page. Asking for it leaves the returned entities and their order unchanged.
-Only queries that ask for it pay the cost. Use `textRanking()` as a direct child of `queryTelemetry`, where it can be
-combined with `textMatching()`. Elsewhere it is ignored.
+ranked the entities they placed on the page. Only queries that ask for it pay the cost. If the engine finds
+inconsistent data while assembling the requested record, the query fails. Use `textRanking()` as a direct child of
+`queryTelemetry`, where it can be combined with `textMatching()`. Elsewhere it is ignored.
 
 </LS>
 

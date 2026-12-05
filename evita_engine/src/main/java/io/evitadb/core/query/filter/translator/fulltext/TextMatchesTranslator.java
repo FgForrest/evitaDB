@@ -79,7 +79,9 @@ import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvide
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.PreparationPlace;
 import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence.SearchExpansion;
 import io.evitadb.dataType.Scope;
+import io.evitadb.exception.EvitaError;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.EntityIndex;
 import io.evitadb.index.EntityIndexKey;
 import io.evitadb.index.GlobalEntityIndex;
@@ -105,7 +107,6 @@ import io.evitadb.index.fulltext.analysis.FulltextQueryVariant;
 import io.evitadb.index.fulltext.analysis.FulltextQueryVariants;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
-import lombok.extern.slf4j.Slf4j;
 import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
@@ -441,7 +442,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				};
 				formulasByScope.put(scope, queryContext.computeOnlyOnce(indexes, textMatches, supplier, keys));
 				if (evidenceByScope != null) {
-					evidenceByScope.put(scope, evidence);
+					evidenceByScope.put(scope, evidence == null ? FulltextPreparationEvidence.UNAVAILABLE : evidence);
 				}
 			}
 		}
@@ -824,13 +825,19 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		}
 		return new ReferenceFulltextFormula(index, union, targets -> {
 			final BaseBitmap candidates = new BaseBitmap();
-			context.getEntityIndex(entityType,
+			final ReferencedTypeEntityIndex typeIndex = context.getEntityIndex(entityType,
 				new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, scope, reference.getName()),
-				ReferencedTypeEntityIndex.class).ifPresent(typeIndex -> {
-					for (final int target : targets) {
-						candidates.addAll(typeIndex.getAllReferenceIndexes(target));
-					}
-				});
+				ReferencedTypeEntityIndex.class).orElse(null);
+			if (typeIndex == null) {
+				Assert.isPremiseValid(targets.length == 0 || !reference.isIndexedInScope(scope) ||
+						!reference.getIndexedComponents(scope).contains(ReferenceIndexedComponents.REFERENCED_ENTITY),
+					() -> "Reference " + entityType + "." + reference.getName() + " has " + targets.length +
+						" matching fulltext targets but no discovery index in scope " + scope + ".");
+			} else {
+				for (final int target : targets) {
+					candidates.addAll(typeIndex.getAllReferenceIndexes(target));
+				}
+			}
 			return context.splitPartitionsForRead(entityType, reference.getName(), candidates, scope);
 		}, partitionAccessor);
 	}
@@ -856,8 +863,13 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			new DirectScorerRegistrations() : new EnumMap<>(Scope.class);
 		final Formula result = visitor.applyOnIndexes(entityIndex -> {
 			final Scope scope = entityIndex.getIndexKey().scope();
-			if (!(formulas.get(scope) instanceof ReferenceFulltextFormula membership)) {
+			final Formula formula = formulas.get(scope);
+			if (formula == null || formula == EmptyFormula.INSTANCE) {
 				return EmptyFormula.INSTANCE;
+			}
+			if (!(formula instanceof ReferenceFulltextFormula membership)) {
+				throw new GenericEvitaInternalError("Direct reference text in scope " + scope +
+					" expected a ReferenceFulltextFormula, got " + formula.getClass().getName() + ".");
 			}
 			if (rows != null) {
 				final ReferenceFulltextScoreAccessor accessor = scores.computeIfAbsent(scope,
@@ -1472,6 +1484,9 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	) {
 		final boolean recordExpansionDetails = evidence != null &&
 			context.getRootTextMatchesOccurrenceDemand().contains(TextMatchesOccurrenceDemand.Output.TEXT_MATCHING);
+		if (recordExpansionDetails) {
+			evidence.requestExpansion();
+		}
 		final PreparationDetails detail = evidence == null ? null :
 			new PreparationDetails(groups.size(), tokens, unfinished, recordExpansionDetails);
 		final List<int[]> fieldIds = new ArrayList<>(groups.size());
@@ -1639,7 +1654,8 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				if (partCount > 1) {
 					// A field belongs to one analyzer group, so exact part collisions stay within that group.
 					for (int g = 0; g < groups.size(); g++) {
-						dropTermsPartsMatchExactly(batches.subList(g * partCount, (g + 1) * partCount));
+						dropTermsPartsMatchExactly(batches.subList(g * partCount, (g + 1) * partCount),
+							recordExpansionDetails ? detail.exactPartDrops : null);
 					}
 				}
 				final ExpandedTerm[][] collected = new ExpandedTerm[batches.size()][];
@@ -1713,7 +1729,6 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	}
 
 	/** Mutable preparation facts confined to the recorded memo supplier until it fills the shared evidence. */
-	@Slf4j
 	private static final class PreparationDetails {
 		/** Execution groups in expansion order. */
 		private final List<SearchGroup> groups;
@@ -1732,6 +1747,8 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		private final boolean recordExpansionDetails;
 		/** Expansion batches and target place maps keyed by execution group, empty without text matching. */
 		@Nonnull private final Map<Integer, UnbudgetedGroup> expansionGroups;
+		/** Views removed before retention by an exact hit in a part. */
+		@Nonnull private final Set<ExpandedTerm> exactPartDrops;
 		/** Every budget pass, with the original word ids at the time it ran. */
 		@Nonnull private final List<BudgetRun> budgetRuns;
 
@@ -1754,6 +1771,8 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			this.originalWords = new ArrayList<>(tokens.length);
 			this.recordExpansionDetails = recordExpansionDetails;
 			this.expansionGroups = recordExpansionDetails ? CollectionUtils.createHashMap(groupCount) : Map.of();
+			this.exactPartDrops = recordExpansionDetails
+				? Collections.newSetFromMap(new IdentityHashMap<>()) : Set.of();
 			this.budgetRuns = recordExpansionDetails ? new ArrayList<>(2) : List.of();
 		}
 
@@ -1786,30 +1805,37 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 					}
 				}
 				final String analyzerName = group.fields()[0].analyzer();
+				final CompiledFulltextAnalyzer analyzer = group.analyzer();
 				recorded = new UnbudgetedGroup(targetPlaces, new ArrayList<>(this.tokens.length),
-					group.analyzer(), expansionTextSplit, () -> compileVariantOrigins(context, analyzerName, locale));
+					analyzer, expansionTextSplit, () -> compileVariantOrigins(context, analyzer, analyzerName, locale));
 				this.expansionGroups.put(groupId, recorded);
 			}
 			recorded.batches().add(batch);
 		}
 
 		/**
-		 * Compiles the caller-owned diagnostic word chains, keeping expansion records if compilation fails.
-		 * @param context planning context holding the analyzer registry and catalog schema
+		 * Compiles the caller-owned diagnostic word chains for a requested record.
+		 * @param context planning context holding the analyzer registry
+		 * @param analyzer the prepared analyzer used by the group
 		 * @param analyzerName analyzer name of the group's first field
 		 * @param locale query locale
-		 * @return the diagnostic holder, or null when the analyzer's origins are unavailable
+		 * @return the diagnostic holder
 		 */
-		@Nullable
+		@Nonnull
 		private static FulltextQueryVariants compileVariantOrigins(
-			@Nonnull QueryPlanningContext context, @Nonnull String analyzerName, @Nonnull Locale locale
+			@Nonnull QueryPlanningContext context, @Nonnull CompiledFulltextAnalyzer analyzer,
+			@Nonnull String analyzerName, @Nonnull Locale locale
 		) {
 			try {
-				return context.getFulltextAnalyzerRegistry()
-					.compileQueryVariants(context.getCatalogSchema(), analyzerName, locale);
-			} catch (final RuntimeException | AssertionError | LinkageError ex) {
-				log.warn("Could not compile fulltext variant origins for analyzer {}.", analyzerName, ex);
-				return null;
+				return context.getFulltextAnalyzerRegistry().compileQueryVariants(analyzer);
+			} catch (RuntimeException ex) {
+				if (ex instanceof EvitaError) {
+					throw ex;
+				}
+				throw new GenericEvitaInternalError(
+					"Cannot compile fulltext variant origins for analyzer " + analyzerName + ", locale " + locale + ".",
+					ex
+				);
 			}
 		}
 
@@ -1857,26 +1883,11 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				words.add(new QueryWord(i, token.surfaceForm(), wordStartOffset(token), token.endOffset(),
 					this.unfinished && i == this.tokens.length - 1, parts, groupsOfWord));
 			}
-			evidence.fill(reason, this.groups, this.places, words, this.originalWords,
-				this.recordExpansionDetails ? finishExpansion(retained, placeIdentities) : null);
-		}
-
-		/**
-		 * Reconciles expansion and pass evidence without risking the prepared formula.
-		 * @param retained final terms supplied to the formula, null when the formula is empty because no word was
-		 *                 admitted or the budget withdrew the only admitted word
-		 * @param placeIdentities logical place identities used by the formula
-		 * @return complete expansion data, or null when the evidence could not be reconciled
-		 */
-		@Nullable
-		private SearchExpansion finishExpansion(
-			@Nullable ExpandedTerm[][][] retained, @Nonnull Map<Integer, Place> placeIdentities
-		) {
-			try {
-				return assembleExpansion(retained, placeIdentities);
-			} catch (final RuntimeException ex) {
-				log.warn("Could not reconcile fulltext expansion evidence.", ex);
-				return null;
+			if (this.recordExpansionDetails) {
+				evidence.fill(reason, this.groups, this.places, words, this.originalWords,
+					assembleExpansion(retained, placeIdentities));
+			} else {
+				evidence.fill(reason, this.groups, this.places, words, this.originalWords);
 			}
 		}
 
@@ -1917,8 +1928,10 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 					for (final UnbudgetedGroup group : groupsUsingAnalyzer) {
 						for (final UnbudgetedBatch batch : group.batches()) {
 							final List<WordVariant> variants = describeBatchVariants(batch, group, holder);
-							batches.put(batch.position(), assembleExpansionBatch(
-								batch, group.targetPlaces(), placeIdentities, finalViews, latestPass, variants));
+							final ExpansionBatch described = assembleExpansionBatch(
+								batch, group.targetPlaces(), placeIdentities, finalViews, latestPass, variants);
+							Assert.isPremiseValid(batches.putIfAbsent(batch.position(), described) == null,
+								() -> "Fulltext expansion recorded twice at word/group/part " + batch.position() + ".");
 						}
 					}
 				}
@@ -1955,7 +1968,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				while (end < views.size() && views.get(end).term().equals(stem)) {
 					final ExpandedTerm term = views.get(end++);
 					final FulltextBudgetEvidence.View decision = latestPass.get(term);
-					final TermFate candidate = expansionFate(term, outcome, finalViews, decision, composed);
+					final TermFate candidate = expansionFate(term, outcome, finalViews, decision, composed, position);
 					if (candidate.ordinal() < fate.ordinal()) {
 						fate = candidate;
 					}
@@ -1976,12 +1989,12 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		 * Labels the expansion's array entries without changing their positional relationship with reaches.
 		 * @param batch the original arrays passed to expansion
 		 * @param group analyzer and text split used for the expansion
-		 * @param holder the analyzer's diagnostic chains, null when compilation failed
+		 * @param holder the analyzer's diagnostic chains
 		 * @return immutable query variants in expansion lane and array order
 		 */
 		@Nonnull
 		private List<WordVariant> describeBatchVariants(
-			@Nonnull UnbudgetedBatch batch, @Nonnull UnbudgetedGroup group, @Nullable FulltextQueryVariants holder
+			@Nonnull UnbudgetedBatch batch, @Nonnull UnbudgetedGroup group, @Nonnull FulltextQueryVariants holder
 		) {
 			final ExpansionPosition position = batch.position();
 			final String[] terms = this.tokens[position.word()].wordAt(position.part()).terms();
@@ -1997,54 +2010,63 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		}
 
 		/**
-		 * Joins diagnostic origins to production inputs by term. A divergent diagnostic lane has unknown origins.
+		 * Joins diagnostic origins to the expansion inputs and checks that replay emitted the same terms.
 		 * @param variants destination in expansion array order
 		 * @param part position of the original word or part
 		 * @param lane which expansion input array to describe
 		 * @param inputs terms actually passed to the expansion
 		 * @param terms source terms of the shared split
 		 * @param group analyzer and text split used for the expansion
-		 * @param holder caller-owned diagnostic chains, null when compilation failed
+		 * @param holder caller-owned diagnostic chains
 		 */
 		private static void appendLaneVariants(
 			@Nonnull List<WordVariant> variants, int part, @Nonnull VariantLane lane, @Nonnull String[] inputs,
-			@Nonnull String[] terms, @Nonnull UnbudgetedGroup group, @Nullable FulltextQueryVariants holder
+			@Nonnull String[] terms, @Nonnull UnbudgetedGroup group, @Nonnull FulltextQueryVariants holder
 		) {
 			if (inputs.length == 0) {
 				return;
 			}
-			final Map<String, FulltextQueryVariant> origins = CollectionUtils.createHashMap(inputs.length);
-			if (holder != null) {
-				final CompiledFulltextAnalyzer analyzer = group.analyzer();
-				final boolean textSplit = group.textSplit();
-				try {
-					final List<FulltextQueryVariant> diagnosed = switch (lane) {
-						case ANALYZED -> holder.ofWord(terms, textSplit);
-						case SURFACE_FORM -> FulltextQueryVariants.ofUnstemmed(
-							textSplit ? analyzer.textSplitSurface() : analyzer.surface(), terms);
-						case FRAGMENT -> FulltextQueryVariants.ofUnstemmed(
-							textSplit ? analyzer.textSplitFragment() : analyzer.fragment(), terms);
-					};
-					if (diagnosed.size() == inputs.length) {
-						for (final FulltextQueryVariant variant : diagnosed) {
-							origins.put(variant.term(), variant);
-						}
-						for (final String input : inputs) {
-							if (!origins.containsKey(input)) {
-								origins.clear();
-								break;
-							}
-						}
-					}
-				} catch (final RuntimeException | AssertionError | LinkageError ex) {
-					log.warn("Could not read fulltext variant origins in lane {}.", lane, ex);
-					origins.clear();
+			final CompiledFulltextAnalyzer analyzer = group.analyzer();
+			final boolean textSplit = group.textSplit();
+			final List<FulltextQueryVariant> diagnosed;
+			try {
+				diagnosed = switch (lane) {
+					case ANALYZED -> holder.ofWord(terms, textSplit);
+					case SURFACE_FORM -> FulltextQueryVariants.ofUnstemmed(
+						textSplit ? analyzer.textSplitSurface() : analyzer.surface(), terms);
+					case FRAGMENT -> FulltextQueryVariants.ofUnstemmed(
+						textSplit ? analyzer.textSplitFragment() : analyzer.fragment(), terms);
+				};
+			} catch (RuntimeException ex) {
+				if (ex instanceof EvitaError) {
+					throw ex;
 				}
+				throw new GenericEvitaInternalError(
+					"Failed to read fulltext variant origins in " + lane + " for part " + part + ".", ex
+				);
+			}
+			if (diagnosed == null) {
+				// Extension spans have no replay. Keep the actual input positions used by the expansion witnesses.
+				for (final String input : inputs) {
+					variants.add(new WordVariant(part, lane, input, null, null, List.of()));
+				}
+				return;
+			}
+
+			Assert.isPremiseValid(diagnosed.size() == inputs.length,
+				() -> "Fulltext variant replay in " + lane + " for part " + part + " produced " +
+					diagnosed.size() + " terms, expected " + inputs.length + ".");
+			final Map<String, FulltextQueryVariant> origins = CollectionUtils.createHashMap(inputs.length);
+			for (final FulltextQueryVariant variant : diagnosed) {
+				origins.put(variant.term(), variant);
 			}
 			for (final String input : inputs) {
 				final FulltextQueryVariant origin = origins.get(input);
-				variants.add(origin == null ? new WordVariant(part, lane, input, null, null, List.of()) :
-					new WordVariant(part, lane, input, origin.from(), origin.unchanged(), origin.synonymSpellings()));
+				Assert.isPremiseValid(origin != null,
+					() -> "Fulltext variant replay in " + lane + " for part " + part + " omitted input " + input + ".");
+				variants.add(new WordVariant(
+					part, lane, input, origin.from(), origin.unchanged(), origin.synonymSpellings()
+				));
 			}
 		}
 
@@ -2099,12 +2121,13 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		 * @param finalViews views actually supplied to the formula
 		 * @param decision latest budget decision for the view, null if removed before retention
 		 * @param composed whether the final view uses lifted owner postings
+		 * @param position original word, group and part of the expansion
 		 * @return fate of the field view
 		 */
 		@Nonnull
-		private static TermFate expansionFate(
+		private TermFate expansionFate(
 			@Nonnull ExpandedTerm term, @Nonnull WordOutcome outcome, @Nonnull Set<ExpandedTerm> finalViews,
-			@Nullable FulltextBudgetEvidence.View decision, boolean composed
+			@Nullable FulltextBudgetEvidence.View decision, boolean composed, @Nonnull ExpansionPosition position
 		) {
 			final ExpandedTerm finalView;
 			if (composed) {
@@ -2122,6 +2145,9 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 			Assert.isPremiseValid(term.exactness() != FulltextTermExactness.EXACT,
 				"An exact term disappeared from an admitted fulltext batch.");
 			if (decision == null) {
+				Assert.isPremiseValid(this.exactPartDrops.contains(term),
+					() -> "Fulltext expansion " + term.term() + ", field " + term.fieldId() + ", word/group/part " +
+						position + " has no retention decision or recorded exact-part removal.");
 				return TermFate.EXACT_PART_DROP;
 			}
 			Assert.isPremiseValid(decision.outputIndex() < 0, "A kept term is missing from the fulltext formula.");
@@ -2134,7 +2160,7 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		 * @param batches expansions already recorded for the group
 		 * @param analyzer cached production analyzer shared by groups with the same compiled analysis
 		 * @param textSplit whether the shared split applied the query text phase
-		 * @param variantCompiler compiles a diagnostic holder at assembly, returning null if unavailable
+		 * @param variantCompiler compiles a diagnostic holder at assembly
 		 */
 		private record UnbudgetedGroup(
 			@Nullable Map<Integer, Integer> targetPlaces, @Nonnull List<UnbudgetedBatch> batches,
@@ -2180,14 +2206,19 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	 * @param parts one analyzer group's expansions of the word per range, the original first and then each part; the
 	 *              original's list is shortened in place only when a term is dropped, because an original the
 	 *              group never expanded is an immutable empty placeholder
+	 * @param drops recorded removals when expansion detail was requested
 	 */
-	private static void dropTermsPartsMatchExactly(@Nonnull List<List<ExpandedTerm>> parts) {
+	private static void dropTermsPartsMatchExactly(
+		@Nonnull List<List<ExpandedTerm>> parts, @Nullable Set<ExpandedTerm> drops
+	) {
 		final List<ExpandedTerm> original = parts.get(0);
 		int retained = 0;
 		for (int i = 0; i < original.size(); i++) {
 			final ExpandedTerm term = original.get(i);
 			if (term.exactness() == FulltextTermExactness.EXACT || !isMatchedExactlyByPart(term, parts)) {
 				original.set(retained++, term);
+			} else if (drops != null) {
+				drops.add(term);
 			}
 		}
 		if (retained < original.size()) {

@@ -30,6 +30,7 @@ import io.evitadb.dataType.ComplexDataObject;
 import io.evitadb.dataType.data.DataItem;
 import io.evitadb.dataType.data.DataItemArray;
 import io.evitadb.dataType.expression.Expression;
+import io.evitadb.exception.EvitaInternalError;
 import io.evitadb.exception.ExpressionEvaluationException;
 import io.evitadb.utils.CollectionUtils;
 import lombok.AccessLevel;
@@ -68,10 +69,12 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * - {@link ExtractionMode#STRICT} for the value a client's upsert carries: a non-string leaf, or an expression that
  *   throws over the value, fails the write with an {@link ExpressionEvaluationException} naming the entity type, the
- *   associated data, the expression and the offending type - the client can fix the value or the expression;
+ *   associated data, the expression and the offending type - the client can fix the value or the expression. An
+ *   {@link EvitaInternalError} raised by the evaluator is a broken engine premise and propagates unchanged;
  * - {@link ExtractionMode#LENIENT} for every value the engine extracts on its own - the old value a removal
- *   re-extracts, a scope change, a reindex: a non-string leaf is skipped and a throwing expression selects nothing,
- *   reported to the log once per (entity type, associated data) and kind, because nobody could act on a failure there.
+ *   re-extracts, a scope change, a reindex: a non-string leaf is skipped and an incompatible stored shape contributes
+ *   no text. These cases are logged once per entity type, associated data and kind. Internal evaluator failures
+ *   propagate.
  *
  * **Removal re-extracts exactly what the add produced.** A value that passed the strict mode has only string and null
  * leaves and an expression that evaluates over it, so the lenient mode extracts the very same texts from it; a value
@@ -102,11 +105,12 @@ public final class SearchableTextExtractor {
 	public enum ExtractionMode {
 
 		/**
-		 * The value a client's write carries: a non-string leaf or a throwing expression fails the write.
+		 * The value a client's write carries: a non-string leaf or a throwing expression fails the write, while an
+		 * internal evaluator error propagates unchanged.
 		 */
 		STRICT,
 		/**
-		 * A value the engine extracts on its own: a non-string leaf is skipped, a throwing expression selects nothing.
+		 * A value the engine extracts on its own. Skips non-string leaves and incompatible stored shapes.
 		 */
 		LENIENT
 
@@ -173,35 +177,26 @@ public final class SearchableTextExtractor {
 		if (root == null) {
 			return;
 		}
+		final SingleVariableEvaluationContext context =
+			new SingleVariableEvaluationContext(AssociatedDataSchemaContract.TEXT_EXPRESSION_VARIABLE, root);
 		final Serializable result;
-		try {
-			result = textExpression.compute(
-				new SingleVariableEvaluationContext(AssociatedDataSchemaContract.TEXT_EXPRESSION_VARIABLE, root)
-			);
-		} catch (RuntimeException e) {
-			// any failure of the evaluation counts - an engine-initiated path (removal, scope change) must never
-			// fail on a value it did not write, and a client write gets one well-formed error instead of a raw one
-			if (mode == ExtractionMode.STRICT) {
-				// a plain spread over a missing collection throws in EvitaEL - say how to make it optional
-				final String hint = e.getMessage() != null && e.getMessage().contains(NULL_SPREAD_OPERAND) ?
-					" Use `?.*` for an optional collection." : "";
-				throw new ExpressionEvaluationException(
-					"The text expression `" + textExpression.toExpressionString() + "` of searchable " +
-						"associated data `" + associatedDataName + "` of `" + entityType + "` cannot be " +
-						"evaluated over the written value: " + e.getMessage() + hint,
-					"The text expression of searchable associated data `" + associatedDataName +
-						"` cannot be evaluated over the written value.",
-					e
+		if (mode == ExtractionMode.STRICT) {
+			result = evaluateStrict(textExpression, context, entityType, associatedDataName);
+		} else {
+			try {
+				result = textExpression.compute(context);
+			} catch (EvitaInternalError e) {
+				throw e;
+			} catch (RuntimeException e) {
+				// The stored value may predate the selector's declaration or have a shape it cannot evaluate.
+				reportOnce(
+					entityType, associatedDataName, "evaluation",
+					"The text expression `{}` of searchable associated data `{}` of `{}` cannot be evaluated " +
+						"over a stored value ({}); such values contribute no searchable text.",
+					textExpression.toExpressionString(), associatedDataName, entityType, e.getMessage()
 				);
+				return;
 			}
-			// the value does not have the shape the expression expects - it selects no text, the write goes on
-			reportOnce(
-				entityType, associatedDataName, "evaluation",
-				"The text expression `{}` of searchable associated data `{}` of `{}` cannot be evaluated " +
-					"over a stored value ({}); such values contribute no searchable text.",
-				textExpression.toExpressionString(), associatedDataName, entityType, e.getMessage()
-			);
-			return;
 		}
 		final Object offending = collect(result, texts);
 		if (offending != null) {
@@ -220,6 +215,41 @@ public final class SearchableTextExtractor {
 				"The text expression `{}` of searchable associated data `{}` of `{}` yields values that are " +
 					"not strings; they contribute no searchable text.",
 				textExpression.toExpressionString(), associatedDataName, entityType
+			);
+		}
+	}
+
+	/**
+	 * Evaluates the text expression over a value a client writes. Every evaluator failure becomes an
+	 * {@link ExpressionEvaluationException} naming the field and the expression, except an {@link EvitaInternalError}:
+	 * a broken engine premise is not the client's to fix, so it propagates unchanged.
+	 *
+	 * @param expression         the text expression of the associated data
+	 * @param context            the context binding the written value to `$value`
+	 * @param entityType         the entity type, for the message
+	 * @param associatedDataName the associated data, for the message
+	 * @return the expression result, `null` when the expression selects nothing
+	 * @throws ExpressionEvaluationException when the expression cannot be evaluated over the written value
+	 */
+	@Nullable
+	private static Serializable evaluateStrict(
+		@Nonnull Expression expression, @Nonnull SingleVariableEvaluationContext context,
+		@Nonnull String entityType, @Nonnull String associatedDataName
+	) {
+		try {
+			return expression.compute(context);
+		} catch (EvitaInternalError e) {
+			throw e;
+		} catch (RuntimeException e) {
+			final String hint = e.getMessage() != null && e.getMessage().contains(NULL_SPREAD_OPERAND) ?
+				" Use `?.*` for an optional collection." : "";
+			throw new ExpressionEvaluationException(
+				"The text expression `" + expression.toExpressionString() + "` of searchable " +
+					"associated data `" + associatedDataName + "` of `" + entityType + "` cannot be " +
+					"evaluated over the written value: " + e.getMessage() + hint,
+				"The text expression of searchable associated data `" + associatedDataName +
+					"` cannot be evaluated over the written value.",
+				e
 			);
 		}
 	}

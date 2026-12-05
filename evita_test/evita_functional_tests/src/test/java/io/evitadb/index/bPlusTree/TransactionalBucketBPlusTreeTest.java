@@ -72,6 +72,7 @@ import java.util.function.ToLongFunction;
 
 import static io.evitadb.test.TestTags.CACHE;
 import static io.evitadb.test.TestTags.DATA_TYPE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static io.evitadb.test.TestTags.TRANSACTION;
@@ -432,6 +433,118 @@ class TransactionalBucketBPlusTreeTest {
 				(original, committed) -> {
 					assertEquals(40, committed.bucketCount());
 					verifyTreeConsistency(committed, keys.get());
+				}
+			);
+		}
+	}
+
+	/** The insert and removal that report whether the record was there, used to keep two adjacency trees in step. */
+	@Nested
+	@Tag(FULLTEXT)
+	@DisplayName("Checked insert and removal")
+	class CheckedRecordOperationsTest {
+
+		@Test
+		@DisplayName("a checked insert reports a record the single, array or bitmap tier already holds")
+		void shouldReportPresentRecordOnCheckedInsertInEveryTier() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+
+			assertTrue(tree.addRecordIfAbsent(1, 10), "a new bucket gains its record");
+			assertFalse(tree.addRecordIfAbsent(1, 10), "the single tier already holds the record");
+			assertTrue(tree.addRecordIfAbsent(1, 11), "a second record promotes the bucket to an array");
+			assertFalse(tree.addRecordIfAbsent(1, 11), "the array tier already holds the record");
+			for (int pk = 12; pk < 12 + OverflowRecords.SMALL_BUCKET_THRESHOLD; pk++) {
+				assertTrue(tree.addRecordIfAbsent(1, pk), "record " + pk + " is new");
+			}
+			assertFalse(tree.addRecordIfAbsent(1, 10), "the bitmap tier already holds the record");
+
+			assertEquals(OverflowRecords.SMALL_BUCKET_THRESHOLD + 2, tree.getRecordsEqualTo(1).size());
+			verifyTreeConsistency(tree, 1);
+		}
+
+		@Test
+		@DisplayName("a checked insert in a transaction reports a committed record and leaves the original tree")
+		void shouldReportCommittedRecordOnCheckedInsertInTransaction() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+			tree.addRecord(1, 11);
+
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					assertFalse(tested.addRecordIfAbsent(1, 10));
+					assertTrue(tested.addRecordIfAbsent(1, 12));
+					assertTrue(tested.addRecordIfAbsent(2, 20));
+				},
+				(original, committed) -> {
+					assertArrayEquals(new int[]{10, 11}, recordsOf(original, 1));
+					verifyTreeConsistency(original, 1);
+					assertArrayEquals(new int[]{10, 11, 12}, recordsOf(committed, 1));
+					verifyTreeConsistency(committed, 1, 2);
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("a checked insert is refused on a tree that carries impacts")
+		void shouldRefuseCheckedInsertOnImpactCarryingTree() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.enableImpacts();
+
+			assertEquals("A checked insertion without an impact requires a plain tree!",
+				assertThrows(GenericEvitaInternalError.class, () -> tree.addRecordIfAbsent(1, 10)).getMessage());
+		}
+
+		@Test
+		@DisplayName("a checked removal reports an unknown value or record and removes a present one")
+		void shouldReportAbsentRecordOnCheckedRemoval() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+			tree.addRecord(2, 20, 21);
+			for (int pk = 30; pk <= 30 + OverflowRecords.SMALL_BUCKET_THRESHOLD; pk++) {
+				tree.addRecord(3, pk);
+			}
+
+			assertFalse(tree.removeRecordIfPresent(4, 10), "the value has no bucket");
+			assertFalse(tree.removeRecordIfPresent(1, 11), "the single tier lacks the record");
+			assertFalse(tree.removeRecordIfPresent(2, 22), "the array tier lacks the record");
+			assertFalse(tree.removeRecordIfPresent(3, 29), "the bitmap tier lacks the record");
+			assertTrue(tree.removeRecordIfPresent(2, 21));
+			assertTrue(tree.removeRecordIfPresent(1, 10), "the last record leaves and takes its bucket");
+
+			assertArrayEquals(new int[]{20}, recordsOf(tree, 2));
+			assertEquals(OverflowRecords.SMALL_BUCKET_THRESHOLD + 1, tree.getRecordsEqualTo(3).size());
+			assertEquals(2, tree.bucketCount());
+			verifyTreeConsistency(tree, 2, 3);
+		}
+
+		@Test
+		@DisplayName("a checked removal in a transaction reports a record removed earlier in the same transaction")
+		void shouldReportRemovedRecordOnCheckedRemovalInTransaction() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+			tree.addRecord(2, 20);
+
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					assertFalse(tested.removeRecordIfPresent(1, 11));
+					assertTrue(tested.removeRecordIfPresent(1, 10));
+					assertFalse(tested.removeRecordIfPresent(1, 10));
+				},
+				(original, committed) -> {
+					verifyTreeConsistency(original, 1, 2);
+					verifyTreeConsistency(committed, 2);
 				}
 			);
 		}

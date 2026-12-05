@@ -1845,7 +1845,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		 * @param entityIndexes indexes being evaluated
 		 * @param constraint filter being evaluated
 		 * @param additionalCacheKeys other formula memo discriminators
-		 * @return existing or newly created evidence, null when the root demand does not need it
+		 * @return existing or newly created evidence, null when unrequested or the formula was memoized without it
 		 */
 		@Nullable
 		FulltextPreparationEvidence getFulltextPreparationEvidence(
@@ -2418,7 +2418,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param entityIndexes indexes being evaluated
 	 * @param constraint filter being evaluated
 	 * @param additionalCacheKeys other formula memo discriminators
-	 * @return existing or newly created evidence, null when the root demand does not need it
+	 * @return existing or newly created evidence, null when unrequested or the formula was memoized without it
 	 */
 	@Nullable
 	public FulltextPreparationEvidence getFulltextPreparationEvidence(
@@ -2435,7 +2435,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param constraint filter being evaluated
 	 * @param locale caller's resolved locale, null when absent
 	 * @param additionalCacheKeys other formula memo discriminators
-	 * @return existing or newly created evidence, null when the root demand does not need it
+	 * @return existing or newly created evidence, null when unrequested or the formula was memoized without it
 	 */
 	@Nullable
 	private FulltextPreparationEvidence getFulltextPreparationEvidence(
@@ -2450,9 +2450,6 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		if (!getTextMatchesOccurrenceDemand().needsPreparationEvidence()) {
 			return null;
 		}
-		if (this.fulltextPreparationEvidence == null) {
-			this.fulltextPreparationEvidence = CollectionUtils.createHashMap(4);
-		}
 		final InternalCacheKey cacheKey = new InternalCacheKey(
 			LongStream.concat(
 				entityIndexes.stream().mapToLong(EntityIndex::getId),
@@ -2461,7 +2458,17 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 			constraint,
 			locale
 		);
-		return this.fulltextPreparationEvidence.computeIfAbsent(cacheKey, ignored -> new FulltextPreparationEvidence());
+		final FulltextPreparationEvidence existing =
+			this.fulltextPreparationEvidence == null ? null : this.fulltextPreparationEvidence.get(cacheKey);
+		if (existing != null || (this.internalCache != null && this.internalCache.containsKey(cacheKey))) {
+			return existing;
+		}
+		if (this.fulltextPreparationEvidence == null) {
+			this.fulltextPreparationEvidence = CollectionUtils.createHashMap(4);
+		}
+		final FulltextPreparationEvidence evidence = new FulltextPreparationEvidence();
+		this.fulltextPreparationEvidence.put(cacheKey, evidence);
+		return evidence;
 	}
 
 	/**

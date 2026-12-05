@@ -162,8 +162,8 @@ final class ImpactRecords {
 
 	/**
 	 * Records the impact of a record being added to a multi-record bucket. **Must be called BEFORE
-	 * {@link OverflowRecords#add(Object, int)}** - the array arm derives the landing index from the current array,
-	 * and the eager bitmap arm derives the position from the delegate the record arm is about to mutate.
+	 * {@link OverflowRecords#addIfAbsent(Object, int)}** - the array arm derives the landing index from the current
+	 * array, and the eager bitmap arm derives the position from the delegate the record arm is about to mutate.
 	 *
 	 * @param impactSlot the bucket's current impact slot
 	 * @param records    the bucket's current record set (an `int[]` or a {@link TransactionalBitmap})

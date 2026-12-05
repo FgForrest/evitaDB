@@ -30,6 +30,7 @@ import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.spi.analysis.FulltextAnalysisContext;
 import io.evitadb.test.fulltext.AnalyzedTerm;
 import io.evitadb.test.fulltext.FulltextAnalysisTestSupport;
+import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.ro.RomanianAnalyzer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -61,6 +62,7 @@ import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -778,11 +780,12 @@ class FulltextAnalyzerTest {
 		@Test
 		@DisplayName("Compares each Czech and Polish variant to the normalized stemmer input")
 		void shouldReportEveryVariantWhenStemmerFansOut() {
+			final FulltextAnalyzerRegistry registry = FulltextAnalyzerTest.this.registry;
 			try (
-				final FulltextQueryVariants czech = FulltextAnalyzerTest.this.registry.compileQueryVariants(
-					FulltextAnalysisTestSupport.SCHEMA, "text", CZECH);
-				final FulltextQueryVariants polish = FulltextAnalyzerTest.this.registry.compileQueryVariants(
-					FulltextAnalysisTestSupport.SCHEMA, "text", POLISH)
+				final FulltextQueryVariants czech = registry.compileQueryVariants(
+					registry.getCompiledAnalyzer(FulltextAnalysisTestSupport.SCHEMA, "text", CZECH));
+				final FulltextQueryVariants polish = registry.compileQueryVariants(
+					registry.getCompiledAnalyzer(FulltextAnalysisTestSupport.SCHEMA, "text", POLISH))
 			) {
 				assertBuiltInVariants(czech, CZECH, "formáty", List.of(
 					new FulltextQueryVariant("format", STEM, false, List.of()),
@@ -803,9 +806,8 @@ class FulltextAnalyzerTest {
 			final CompiledFulltextAnalyzer compiled = FulltextAnalyzerTest.this.registry.getCompiledAnalyzer(
 				FulltextAnalysisTestSupport.SCHEMA, "text", ENGLISH
 			);
-			try (final FulltextQueryVariants variants = FulltextAnalyzerTest.this.registry.compileQueryVariants(
-				FulltextAnalysisTestSupport.SCHEMA, "text", ENGLISH
-			)) {
+			try (final FulltextQueryVariants variants =
+				FulltextAnalyzerTest.this.registry.compileQueryVariants(compiled)) {
 				assertBuiltInVariants(variants, ENGLISH, "jackets", List.of(
 					new FulltextQueryVariant("jacket", STEM, false, List.of())
 				));
@@ -841,15 +843,15 @@ class FulltextAnalyzerTest {
 				CZECH, SLOVAK, POLISH, ROMANIAN, ENGLISH, GERMAN, Locale.forLanguageTag("fi")
 			)) {
 				for (final String analyzer : List.of("text", "html-text")) {
-					final ResolvedFulltextAnalyzer resolved = ResolvedFulltextAnalyzer.resolve(
-						FulltextAnalysisTestSupport.SCHEMA, analyzer, locale
-					);
 					final CompiledFulltextAnalyzer compiled = FulltextAnalyzerTest.this.registry.getCompiledAnalyzer(
 						FulltextAnalysisTestSupport.SCHEMA, analyzer, locale
 					);
 					for (final boolean textSplit : new boolean[]{false, true}) {
-						try (final FulltextAnalyzer diagnostic = diagnostic(resolved, textSplit)) {
-							final FulltextAnalyzer production = textSplit ? compiled.textSplitWord() : compiled.word();
+						final FulltextAnalyzer production = textSplit ? compiled.textSplitWord() : compiled.word();
+						try (final FulltextAnalyzer diagnostic = production.compileVariantOriginWordChain(
+							this.compiler
+						)) {
+							assertNotNull(diagnostic);
 							for (final String word : List.of(
 								"formáty", "stoličiek", "książki", "mașină", "JackETS", "Häuser", "Kirjat", "the", ""
 							)) {
@@ -900,9 +902,12 @@ class FulltextAnalyzerTest {
 		/** Wraps one caller-owned diagnostic word chain. */
 		@Nonnull
 		private FulltextAnalyzer diagnostic(@Nonnull ResolvedFulltextAnalyzer resolved, boolean textSplit) {
-			return new FulltextAnalyzer(resolved.analyzer(), this.compiler.compileVariantOriginWordChain(
-				resolved, textSplit
-			));
+			try (final Analyzer prepared = textSplit ? this.compiler.compileTextSplitWordChain(resolved) :
+				this.compiler.compileWordChain(resolved, new ArrayList<>())) {
+				final Analyzer diagnostic = this.compiler.compileVariantOriginWordChain(prepared);
+				assertNotNull(diagnostic);
+				return new FulltextAnalyzer(resolved.analyzer(), diagnostic);
+			}
 		}
 
 		/** Checks the driver metadata for the sole synonym in this fixture. */

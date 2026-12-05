@@ -135,7 +135,7 @@ final class FulltextTermExpansion {
 		for (final long phase : phases) {
 			for (int input = 0; input < surfaces.length; input++) {
 				final String surface = surfaces[input];
-				final SurfaceFormCursor cursor = index.exactSurfaceFormCursor(phase, surface);
+				final SurfaceFormCursor cursor = index.requiredSurfaceFormCursor(phase, surface, true);
 				while (cursor.next()) {
 					lane.collectUnlessExact(cursor.stemCharacters(), null, evidence, input);
 				}
@@ -217,7 +217,7 @@ final class FulltextTermExpansion {
 			for (int input = 0; input < fragments.length; input++) {
 				final String fragment = fragments[input];
 				if (!fragment.isEmpty()) {
-					final SurfaceFormCursor cursor = index.surfaceFormCursor(phase, fragment);
+					final SurfaceFormCursor cursor = index.requiredSurfaceFormCursor(phase, fragment, false);
 					while (cursor.next()) {
 						lane.collectUnlessExact(cursor.stemCharacters(), fields, evidence, input);
 					}
@@ -332,7 +332,7 @@ final class FulltextTermExpansion {
 				this.parameters.openEndedStartLength();
 			final FulltextDictionaryWalker walker = walker(surface, edits, surfaceOpenEnd);
 			for (final long phase : phases) {
-				walker.walkSurface(index, phase, evidence == null ? (cursor, distance) -> {
+				walker.walkRequiredSurface(index, phase, evidence == null ? (cursor, distance) -> {
 					if (distance > 0) {
 						lane.prepare(cursor.stemCharacters());
 						if (!exact.containsKey(lane.probe) && !prefix.containsKey(lane.probe)) {

@@ -117,9 +117,24 @@ public final class FulltextTermKeys {
 	 */
 	public static int fieldIdOf(@Nonnull String key) {
 		assertWellFormed(key);
+		final int fieldId = fieldIdOrUnknown(key);
+		Assert.isPremiseValid(fieldId >= 0,
+			() -> "Fulltext dictionary key `" + key + "` does not start with a lower-case hexadecimal field prefix!");
+		return fieldId;
+	}
+
+	/** Decodes the canonical prefix of a stored term key, or returns -1 for a malformed prefix. */
+	static int fieldIdOrUnknown(@Nonnull String key) {
+		if (key.length() < FIELD_PREFIX_WIDTH) {
+			return -1;
+		}
 		int fieldId = 0;
 		for (int i = 0; i < FIELD_PREFIX_WIDTH; i++) {
-			fieldId = (fieldId << 4) | hexValue(key.charAt(i), key);
+			final int digit = hexValue(key.charAt(i));
+			if (digit < 0) {
+				return -1;
+			}
+			fieldId = (fieldId << 4) | digit;
 		}
 		return fieldId;
 	}
@@ -167,19 +182,15 @@ public final class FulltextTermKeys {
 	 * Converts one lower-case hexadecimal digit to its value.
 	 *
 	 * @param digit the character to convert
-	 * @param key   the key it was read from, for the error message
-	 * @return the digit's value, `0` to `15`
-	 * @throws GenericEvitaInternalError when the character is not a lower-case hexadecimal digit
+	 * @return the digit's value, `0` to `15`, or -1 for an invalid digit
 	 */
-	private static int hexValue(char digit, @Nonnull String key) {
+	private static int hexValue(char digit) {
 		if (digit >= '0' && digit <= '9') {
 			return digit - '0';
 		} else if (digit >= 'a' && digit <= 'f') {
 			return digit - 'a' + 10;
 		} else {
-			throw new GenericEvitaInternalError(
-				"Fulltext dictionary key `" + key + "` does not start with a lower-case hexadecimal field prefix!"
-			);
+			return -1;
 		}
 	}
 

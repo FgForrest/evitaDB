@@ -269,6 +269,18 @@ class FulltextPostingsBudgetTest {
 	@Nested
 	@DisplayName("Pass evidence")
 	class PassEvidence {
+		/** A lifted pass may retain a view only after its preparation was staged at the same position. */
+		@Test
+		@DisplayName("Rejects a retained view without its staged lifted preparation")
+		void shouldRejectRetainedViewWithoutPreparedTerm() {
+			final ExpandedTerm[] batch = {term(0, "amber", EXACT, 1)};
+			final FulltextBudgetEvidence evidence = new FulltextBudgetEvidence();
+			evidence.begin(BudgetUnit.TARGET_AND_OWNER_POSTINGS, 10, new ExpandedTerm[][][]{{batch}});
+
+			assertEquals("Retained fulltext budget view 0/0/0 has no prepared term.",
+				assertThrows(GenericEvitaInternalError.class, () -> evidence.stem(0, 0, batch, 0, 1, 0)).getMessage());
+		}
+
 		/** A later exact reservation leaves insufficient room for the first two-view stem. */
 		@Test
 		@DisplayName("Reports the allowance, exact reservation and first over-budget stem")
@@ -570,7 +582,9 @@ class FulltextPostingsBudgetTest {
 
 	/** Creates a real immutable posting and impact view with observable membership. */
 	private static ExpandedTerm term(int field, String stem, FulltextTermExactness leg, int... postings) {
-		return new ExpandedTerm(field, stem, new ArrayBitmap(postings), ImpactView.of(new byte[postings.length]),
+		final byte[] impacts = new byte[postings.length];
+		Arrays.fill(impacts, (byte) 1);
+		return new ExpandedTerm(field, stem, new ArrayBitmap(postings), ImpactView.of(impacts),
 			leg == FUZZY ? 1 : 0, leg, field, 1.0f);
 	}
 
