@@ -26,9 +26,12 @@ package io.evitadb.core.query.filter.translator.price;
 import io.evitadb.api.exception.EntityHasNoPricesException;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
+import io.evitadb.api.requestResponse.data.structure.predicate.PriceContractSerializablePredicate;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
+import io.evitadb.core.cache.HeapMemoryCacheSupervisor;
 import io.evitadb.core.exception.PriceNotIndexedException;
+import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.price.innerRecordHandling.PriceHandlingContainerFormula;
@@ -44,6 +47,8 @@ import io.evitadb.core.query.algebra.utils.visitor.FormulaLocator;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
+import io.evitadb.core.query.filter.translator.price.alternative.SellingPriceAvailableBitmapFilter;
+import io.evitadb.core.session.EvitaSession;
 import io.evitadb.dataType.array.CompositeObjectArray;
 import io.evitadb.function.TriFunction;
 import io.evitadb.index.Index;
@@ -58,6 +63,8 @@ import java.util.ArrayList;
 import java.util.Currency;
 import java.util.List;
 
+import static io.evitadb.core.query.algebra.price.predicate.PricePredicate.ALL_CONTRACT_FILTER;
+
 /**
  * Abstract superclass for price related {@link FilteringConstraintTranslator} implementations that unifies the shared
  * logic together.
@@ -65,6 +72,61 @@ import java.util.List;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 abstract class AbstractPriceRelatedConstraintTranslator<T extends FilterConstraint> implements FilteringConstraintTranslator<T> {
+
+	/**
+	 * Checks whether the planner can prefetch entities with this request's selling-price context. The body
+	 * alternative requires the currency and nonempty price-list priority used by
+	 * {@link PriceContractSerializablePredicate} and a decorator that carries the current request's predicate.
+	 *
+	 * @param filterByVisitor the visitor translating the price filter
+	 * @return whether the planner can offer the prefetched selling-price filter
+	 */
+	protected static boolean isSellingPricePrefetchPossible(@Nonnull FilterByVisitor filterByVisitor) {
+		return filterByVisitor.isPrefetchPossible() &&
+			prefetchedDecoratorsCarryRequestPricePredicate(filterByVisitor) &&
+			filterByVisitor.getEvitaRequest().isSellingPriceContextAvailable();
+	}
+
+	/**
+	 * Creates the catalog-wide price filter. Local criteria constrain visible-price membership when prefetching
+	 * guarantees the current request's price predicate. In a read-only session with the heap cache enabled,
+	 * the filter uses the decorator's selling-price context or accepts any visible indexed price without a context.
+	 *
+	 * @param filterByVisitor the visitor translating the price filter
+	 * @param priceLists      local price lists, or null for any list
+	 * @param currency        local currency, or null for any currency
+	 * @param validIn         local validity moment, or null for any validity
+	 * @return the filter to apply to prefetched entities in the catalog-wide lookup
+	 */
+	@Nonnull
+	protected static SellingPriceAvailableBitmapFilter createCatalogWidePriceFilter(
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nullable String[] priceLists,
+		@Nullable Currency currency,
+		@Nullable OffsetDateTime validIn
+	) {
+		final String[] additionalPriceLists = filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists();
+		if (prefetchedDecoratorsCarryRequestPricePredicate(filterByVisitor)) {
+			return new SellingPriceAvailableBitmapFilter(
+				additionalPriceLists, priceLists, currency, validIn, ALL_CONTRACT_FILTER
+			);
+		}
+		return new SellingPriceAvailableBitmapFilter(additionalPriceLists);
+	}
+
+	/**
+	 * Checks whether prefetching guarantees a decorator with this request's price predicate. In a read-only
+	 * session, a heap entity cache hit can preserve a predicate created for an earlier request.
+	 *
+	 * @param filterByVisitor the visitor translating the price filter
+	 * @return whether prefetching guarantees a decorator with this request's price predicate
+	 */
+	private static boolean prefetchedDecoratorsCarryRequestPricePredicate(@Nonnull FilterByVisitor filterByVisitor) {
+		final QueryPlanningContext context = filterByVisitor.getQueryContext();
+		final EvitaSession session = context.getEvitaSession();
+		return !(context.getCacheSupervisor() instanceof HeapMemoryCacheSupervisor &&
+			session != null && session.isReadOnly());
+	}
 
 	/**
 	 * Method creates formula structure where second, third and additional formulas subtract the result of the previous

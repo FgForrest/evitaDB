@@ -1169,18 +1169,31 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns TRUE if any {@link PriceInPriceLists} is present in the
-	 * query. Accessor method caches the found result so that
-	 * consecutive calls of this method are pretty fast.
+	 * Resolves and caches whether the request contains a {@link PriceInPriceLists} constraint.
+	 *
+	 * @return whether a price-list constraint is present, including an explicit empty constraint
+	 * @throws EvitaInvalidUsageException when the query contains more than one price-list constraint
 	 */
 	public boolean isRequiresPriceLists() {
+		Assert.isTrue(
+			tryResolveRequiredPriceLists(),
+			"Query can not contain more than one price in price lists filter constraints!"
+		);
+		return this.requiresPriceLists;
+	}
+
+	/**
+	 * Resolves and caches the request's price lists when there is at most one price-list constraint.
+	 *
+	 * @return whether at most one price-list constraint was found or the lists were already resolved
+	 */
+	private boolean tryResolveRequiredPriceLists() {
 		if (this.requiresPriceLists == null) {
 			final List<PriceInPriceLists> priceInPriceLists =
 				QueryUtils.findFilters(this.query, PriceInPriceLists.class);
-			Assert.isTrue(
-				priceInPriceLists.size() <= 1,
-				"Query can not contain more than one price in price lists filter constraints!"
-			);
+			if (priceInPriceLists.size() > 1) {
+				return false;
+			}
 			if (priceInPriceLists.isEmpty()) {
 				this.priceLists = ArrayUtils.EMPTY_STRING_ARRAY;
 				this.requiresPriceLists = false;
@@ -1189,14 +1202,14 @@ public class EvitaRequest {
 				this.requiresPriceLists = true;
 			}
 		}
-		return this.requiresPriceLists;
+		return true;
 	}
 
 	/**
-	 * Returns array of price list ids if filter
-	 * {@link PriceInPriceLists} is present in the query. Accessor
-	 * method caches the found result so that consecutive calls of
-	 * this method are pretty fast.
+	 * Returns the cached price-list priority, resolving it from {@link PriceInPriceLists} if needed.
+	 *
+	 * @return the ordered price-list names, or an empty array when the request specifies no lists
+	 * @throws EvitaInvalidUsageException when the query contains more than one price-list constraint
 	 */
 	@Nonnull
 	public String[] getRequiresPriceLists() {
@@ -1207,13 +1220,26 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns set of price list ids if requirement
-	 * {@link PriceInCurrency} is present in the query. Accessor
-	 * method caches the found result so that consecutive calls of
-	 * this method are pretty fast.
+	 * Returns the currency resolved from the query's {@link PriceInCurrency} filters and caches the result.
+	 *
+	 * @return the currency, or null when the request specifies no currency
+	 * @throws EvitaInvalidUsageException when the filters specify different currencies
 	 */
 	@Nullable
 	public Currency getRequiresCurrency() {
+		Assert.isTrue(
+			tryResolveRequiredCurrency(),
+			"Query can not contain more than one currency filtering constraints!"
+		);
+		return this.currency;
+	}
+
+	/**
+	 * Resolves and caches the request's currency, allowing repeated filters for the same currency.
+	 *
+	 * @return whether the currency was already resolved or the filters agree on one currency or specify none
+	 */
+	private boolean tryResolveRequiredCurrency() {
 		if (this.currencySet == null) {
 			final List<PriceInCurrency> currencyConstraints =
 				QueryUtils.findFilters(this.query, PriceInCurrency.class);
@@ -1222,17 +1248,28 @@ public class EvitaRequest {
 				final Currency curr = pic.getCurrency();
 				if (foundCurrency == null) {
 					foundCurrency = curr;
-				} else {
-					Assert.isTrue(
-						Objects.equals(foundCurrency, curr),
-						"Query can not contain more than one currency filtering constraints!"
-					);
+				} else if (!Objects.equals(foundCurrency, curr)) {
+					return false;
 				}
 			}
 			this.currency = foundCurrency;
 			this.currencySet = true;
 		}
-		return this.currency;
+		return true;
+	}
+
+	/**
+	 * Checks the currency and ordered price lists needed for selling-price calculation. The check reuses
+	 * resolved values and caches successful lookups. Repeated occurrences of the same currency are allowed.
+	 * Multiple price-list constraints make the context unavailable even when their lists are identical.
+	 * The strict accessors still reject conflicting currency or list constraints. Price validity is resolved
+	 * separately by {@link #getRequiresPriceValidIn()}.
+	 *
+	 * @return whether the request resolves to a currency and at least one price list
+	 */
+	public boolean isSellingPriceContextAvailable() {
+		return tryResolveRequiredCurrency() && this.currency != null &&
+			(this.priceLists != null || tryResolveRequiredPriceLists()) && !ArrayUtils.isEmpty(this.priceLists);
 	}
 
 	/**
