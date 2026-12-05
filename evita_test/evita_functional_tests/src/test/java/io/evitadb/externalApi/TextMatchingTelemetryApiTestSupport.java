@@ -82,6 +82,7 @@ public class TextMatchingTelemetryApiTestSupport {
 
 	/**
 	 * Indexes the synonym stems, a fuzzy neighbor and a completion in both own and composed text sources.
+	 * Declares German on a separate collection so the catalog accepts it for the English-only article query.
 	 *
 	 * @param evita embedded engine serving the catalog to the APIs
 	 */
@@ -93,6 +94,7 @@ public class TextMatchingTelemetryApiTestSupport {
 				.withFulltextAnalyzer(SYNONYMS_FIRST, analyzer ->
 					analyzer.words(lowercase(), synonyms(resource("coatSynonyms")), englishStemming()))
 				.updateVia(session);
+			session.defineEntitySchema("localeFixture").withLocale(Locale.GERMAN).updateVia(session);
 			session.defineEntitySchema(CATEGORY).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
 				.withAttribute("name", String.class,
 					attribute -> attribute.localized().searchable().analyzer(SYNONYMS_FIRST))

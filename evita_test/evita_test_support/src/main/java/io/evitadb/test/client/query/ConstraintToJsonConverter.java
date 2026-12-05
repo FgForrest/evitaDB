@@ -77,6 +77,9 @@ public abstract class ConstraintToJsonConverter {
 
 	@Nonnull private final Predicate<Class<? extends Constraint<?>>> constraintPredicate;
 
+	/** Whether default options may take the Boolean form accepted by REST. */
+	private final boolean writeEmptyOptionalContainersAsBoolean;
+
 	@Nonnull private final JsonNodeFactory jsonNodeFactory;
 	@Nonnull private final ObjectJsonSerializer objectJsonSerializer;
 	@Nonnull private final ConstraintKeyBuilder constraintKeyBuilder;
@@ -96,10 +99,35 @@ public abstract class ConstraintToJsonConverter {
 		this(catalogSchema, Functions.alwaysTrue(), additionalConverters);
 	}
 
+	/**
+	 * Creates a converter that writes empty containers with optional children as Boolean values.
+	 *
+	 * @param catalogSchema schema used to locate the data targeted by each constraint
+	 * @param constraintPredicate selects constraints accepted by this converter
+	 * @param additionalConverters converters for children of other constraint types
+	 */
 	protected ConstraintToJsonConverter(@Nonnull CatalogSchemaContract catalogSchema,
 	                                    @Nonnull Predicate<Class<? extends Constraint<?>>> constraintPredicate,
 	                                    @Nonnull Map<ConstraintType, AtomicReference<? extends ConstraintToJsonConverter>> additionalConverters) {
+		this(catalogSchema, constraintPredicate, additionalConverters, true);
+	}
+
+	/**
+	 * Creates a converter with the caller's preferred shape for omitted optional children.
+	 *
+	 * @param catalogSchema schema used to locate the data targeted by each constraint
+	 * @param constraintPredicate selects constraints accepted by this converter
+	 * @param additionalConverters converters for children of other constraint types
+	 * @param writeEmptyOptionalContainersAsBoolean whether to write Boolean true instead of an empty object
+	 */
+	protected ConstraintToJsonConverter(
+		@Nonnull CatalogSchemaContract catalogSchema,
+		@Nonnull Predicate<Class<? extends Constraint<?>>> constraintPredicate,
+		@Nonnull Map<ConstraintType, AtomicReference<? extends ConstraintToJsonConverter>> additionalConverters,
+		boolean writeEmptyOptionalContainersAsBoolean
+	) {
 		this.constraintPredicate = constraintPredicate;
+		this.writeEmptyOptionalContainersAsBoolean = writeEmptyOptionalContainersAsBoolean;
 
 		this.jsonNodeFactory = new JsonNodeFactory(true);
 		this.objectJsonSerializer = new ObjectJsonSerializer();
@@ -187,6 +215,7 @@ public abstract class ConstraintToJsonConverter {
 	/**
 	 * Tries to construct JSON from original constraint.
 	 *
+	 * @param convertContext data location used to resolve the constraint and its children
 	 * @param parsedConstraintDescriptor descriptor representing original constraint
 	 * @param constraint constraint to convert to JSON
 	 * @return constructed constraint
@@ -214,9 +243,10 @@ public abstract class ConstraintToJsonConverter {
 					creator.childParameters().getFirst()
 				)
 				.map(JsonConstraint::value)
-				// a container that is complete without children takes the boolean form the REST API accepts for it
-				.orElseGet(() -> ConstraintProcessingUtils.isContainerWithOptionalChildren(creator) ?
-					this.jsonNodeFactory.booleanNode(true) : this.jsonNodeFactory.objectNode());
+				.orElseGet(() -> this.writeEmptyOptionalContainersAsBoolean &&
+					ConstraintProcessingUtils.isContainerWithOptionalChildren(creator)
+					? this.jsonNodeFactory.booleanNode(true)
+					: this.jsonNodeFactory.objectNode());
 			case COMPLEX -> convertWrapperObjectStructure(
 				convertContext,
 				constraint,

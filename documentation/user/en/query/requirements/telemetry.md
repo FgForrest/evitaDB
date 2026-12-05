@@ -45,14 +45,15 @@ an optional argument:
 		Optional additional parts of the profile, as an object keyed by the name of the part. Without the argument —
 		or with an empty object — the profile carries the phase timings and the root metrics.
 		`requirements: { plan: true }` additionally returns the formula plan the query engine built — see the formula
-		plan below. The object has the same shape as the value of `queryTelemetry` in the other APIs, so later parts
-		that take parameters will appear in it as well.
+		plan below. `requirements: { textMatching: {} }` asks for the text-matching record with the default listing
+		limit. `requirements: { textMatching: { expandedTerms: 5 } }` lists up to five expanded terms per word and
+		execution group. See Text matching below.
 	</dd>
 </dl>
 
-The argument, not the selection set, decides what the engine computes: selecting the `plan` field without asking
-for it in `requirements` returns `null` on every step. The field can be selected several times under different
-aliases, but all of its occurrences in a query must ask for the same parts — a query computes a single profile.
+The `requirements` argument decides what the engine computes. Selecting the `plan` field without asking for it
+in `requirements` returns `null` on every step. A query computes a single profile, so all occurrences of
+`queryTelemetry` must ask for the same parts with the same options.
 
 </LS>
 
@@ -143,10 +144,13 @@ the following data:
 		step only, so every other node reports <LS to="j,e">no metrics at all</LS><LS to="g,r"><code>null</code></LS>.
 	</dd>
 	</LS>
-	<LS to="j,e,r">
+	<LS to="j,e,g,r">
 	<dt>textMatching</dt>
 	<dd>
-		The [text-matching record](#text-matching), present only on the root step when requested.
+		The <LS to="j,e,r">[text-matching record](#text-matching)</LS><LS to="g">text-matching record</LS>,
+		present only on the root step when requested.
+		<LS to="g">The root step has `level` 1. The field returns `null` on every other step and when the query
+		did not request the record.</LS>
 		<LS to="r">Other steps omit this property. The root omits it when the query did not request the
 		record.</LS>
 	</dd>
@@ -338,7 +342,7 @@ and some products (which we omitted here for brevity):
 
 </LS>
 
-<LS to="e,j,r">
+<LS to="e,j,r,g">
 
 ## Text matching
 
@@ -357,15 +361,17 @@ textMatching(requireConstraint:expandedTerms?)
 
 </LS>
 
-The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryTextMatching.java</SourceClass>
-requirement adds a record to the telemetry root that shows how each `textMatches` search was prepared, including
+<LS to="e,j,r">The
+<SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryTextMatching.java</SourceClass>
+requirement adds a record to the telemetry root.</LS>
+The record shows how each `textMatches` search was prepared, including
 the searched places, words, expansions and their fates. Each bounded expansion leg reports the number of stems
 it kept and dropped across all its fields. Each search also reports its postings budget passes. Composed rows
 count postings in the target index and report the lifted owner count and budget charge when available. Budget
 passes for composed searches report lifting work, including how many lifts reused earlier results.
 Each expanded word lists every input its expansion used, with its origin: the analyzed variants, the surface
 forms and, for an unfinished last word, the unstemmed fragments. Each expanded term names the input that reached it.
-Use it as a direct child of `queryTelemetry`.
+<LS to="e,j,r">Use it as a direct child of `queryTelemetry`.</LS>
 
 <LS to="e,j">
 
@@ -383,9 +389,21 @@ expandedTerms(argument:int!)
 
 </LS>
 
-The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryExpandedTerms.java</SourceClass>
-requirement limits only how many expanded terms the record lists. The listing limit has no effect on the terms
-the search uses.
+<LS to="e,j">The
+<SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryExpandedTerms.java</SourceClass>
+requirement sets the listing limit.</LS> The listing limit has no effect on the terms the search uses.
+
+<LS to="g">
+
+Use `queryTelemetry(requirements: { textMatching: {} })` for the default limit of 20 expanded terms per word and
+execution group. Set `expandedTerms: 0` to list only exact terms, or use `expandedTerms: null` for the default.
+Set `textMatching: null` to leave the record out. Select `textMatching` on `queryTelemetry` and read the record
+on the root step at `level` 1. The record stays nested because its depth is fixed. The profile steps and the
+formula plan are flattened to support any depth. Fields of type `Long` arrive as strings. Selecting
+`textMatching` without asking for it in `requirements` returns `null`. For aliases of `queryTelemetry`, use
+the same `textMatching` options in each occurrence, including whether the default limit is written explicitly.
+
+</LS>
 
 <LS to="r">
 

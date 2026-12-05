@@ -32,6 +32,10 @@ import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ExtraResults
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FormulaPlanDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryMetricsDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.TextMatchingExplanationDescriptor;
+import io.evitadb.externalApi.api.model.ObjectDescriptor;
+import io.evitadb.externalApi.api.model.PropertyDescriptor;
+import io.evitadb.externalApi.api.model.TypePropertyDataTypeDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.FormulaPlanNodeDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.QueryTelemetryHeaderDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.model.extraResult.QueryTelemetryNodeDescriptor;
@@ -126,8 +130,37 @@ public class QueryTelemetryConverter extends RequireConverter {
 							.addPrimitiveField(FormulaPlanNodeDescriptor.CHILDREN_COUNT)
 					);
 				}
+				// like the plan, the record is requested through the argument but comes back only when selected; every
+				// property is selected because the tests compare the whole record with the embedded query's
+				if (queryTelemetry.getTextMatching() != null) {
+					telemetryBuilder.addObjectField(
+						QueryTelemetryDescriptor.TEXT_MATCHING,
+						recordBuilder -> selectTextMatchingFields(recordBuilder, TextMatchingExplanationDescriptor.THIS)
+					);
+				}
 			},
 			arguments
 		);
+	}
+
+	/**
+	 * Selects every property of this fixed-depth record, following its shared object descriptors.
+	 *
+	 * @param fields builder for the current text-matching object
+	 * @param descriptor describes the fields of the object being selected
+	 */
+	private static void selectTextMatchingFields(
+		@Nonnull GraphQLOutputFieldsBuilder fields, @Nonnull ObjectDescriptor descriptor
+	) {
+		for (final PropertyDescriptor property : descriptor.staticProperties()) {
+			if (property.type() instanceof TypePropertyDataTypeDescriptor reference) {
+				fields.addObjectField(
+					property,
+					nested -> selectTextMatchingFields(nested, (ObjectDescriptor) reference.typeReference())
+				);
+			} else {
+				fields.addPrimitiveField(property);
+			}
+		}
 	}
 }
