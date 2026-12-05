@@ -70,7 +70,8 @@ class PricePredicateIndexedPriceTest {
 		int fastPathCases = 0;
 		int fallbackCases = 0;
 		for (int i = 0; i < RANDOM_CASES; i++) {
-			final int indexedPlaces = random.nextInt(7);
+			// every place count the conversion shortcut accepts, up to 22
+			final int indexedPlaces = random.nextInt(23);
 			final int scale = random.nextInt(-2, indexedPlaces + 4);
 			final long limit = random.nextBoolean() ? 10_000_000_000L : 1_000_000_000_000L;
 			final BigDecimal amount = BigDecimal.valueOf(random.nextLong(1 - limit, limit), scale);
