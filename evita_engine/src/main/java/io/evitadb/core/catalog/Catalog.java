@@ -4304,6 +4304,13 @@ public final class Catalog
 	 * operation that created it was skipped ({@link #flushMidSessionIfSchemaValid()}), or found nothing to publish; a
 	 * collection re-created under a published name is not either, because the header entry under that name belongs to
 	 * the collection it replaced.
+	 *
+	 * @param sessionId the session applying the mutation, or null during replay
+	 * @param modifyEntitySchemaName the mutation that installs the destination name on the source schema
+	 * @param entityCollectionNameToBeReplaced the destination name
+	 * @param entityCollectionNameToBeReplacedWith the source name
+	 * @param entityCollectionToBeReplacedWith the source collection
+	 * @param transactionOpen whether the change runs in a transaction
 	 */
 	private void doReplaceEntityCollectionInternal(
 		@Nullable UUID sessionId,
@@ -4340,6 +4347,9 @@ public final class Catalog
 			this.entityCollections.remove(entityCollectionNameToBeReplacedWith) == entityCollectionToBeReplacedWith,
 			"Entity collection is expected to be removed from the catalog!"
 		);
+		if (!entityCollectionNameToBeReplacedWith.equals(entityCollectionNameToBeReplaced)) {
+			entitySchemaRemoved(entityCollectionNameToBeReplacedWith);
+		}
 		if (!transactionOpen) {
 			updateIndexIfNecessary(
 				// TOBEDONE #409 - we should execute all schema operations in asynchronous manner
