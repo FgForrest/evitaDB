@@ -1262,6 +1262,8 @@ public interface PricesContract extends Versioned, Serializable {
 		@Nonnull BigDecimal second,
 		int indexedPricePlaces
 	) {
+		// Keep in sync with NumberUtils.convertExternalNumberToInt, the price index's half-up conversion
+		// at the schema's indexed places.
 		final boolean roundFirst = first.scale() > indexedPricePlaces;
 		final boolean roundSecond = second.scale() > indexedPricePlaces;
 		if (!roundFirst && !roundSecond) {

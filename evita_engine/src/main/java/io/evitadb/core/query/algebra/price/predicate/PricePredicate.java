@@ -170,6 +170,8 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 		int indexedPricePlaces,
 		@Nonnull QueryPriceMode queryPriceMode
 	) {
+		// Keep in sync with NumberUtils.convertExternalNumberToInt, the price index's half-up conversion
+		// at the schema's indexed places.
 		final BigDecimal amount = queryPriceMode == QueryPriceMode.WITH_TAX ?
 			price.priceWithTax() : price.priceWithoutTax();
 		final int scale = amount.scale();
