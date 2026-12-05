@@ -23,6 +23,8 @@
 
 package io.evitadb.externalApi.api.catalog.dataApi.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 
 import javax.annotation.Nonnull;
@@ -48,6 +50,7 @@ import java.util.List;
  * @param children      inner formulas, always empty on a back-reference node
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
+@JsonInclude(Include.NON_NULL)
 public record FormulaPlanDto(
 	int id,
 	@Nullable Integer refTo,

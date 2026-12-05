@@ -25,9 +25,11 @@ package io.evitadb.externalApi.rest.api.resolver.serializer;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.dataType.ComplexDataObject;
 import io.evitadb.dataType.EvitaDataTypes;
@@ -37,9 +39,9 @@ import io.evitadb.dataType.data.ComplexDataObjectToJsonConverter;
 import io.evitadb.dataType.expression.ExpressionNode;
 import io.evitadb.externalApi.api.catalog.dataApi.model.PriceDescriptor;
 import io.evitadb.externalApi.rest.exception.RestInternalError;
-import lombok.Getter;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
 import java.nio.file.Path;
@@ -57,14 +59,49 @@ import java.util.UUID;
 /**
  * Serializes Java object or Collections of objects into JsonNode
  *
+ * Every 64-bit integer is written as a string, because JavaScript clients lose precision on JSON numbers above
+ * 2^53. Response DTOs go through {@link #serializeDto(Object)}, which writes their `Long` and `long` properties, and
+ * the `Long` members of their lists and maps, as strings too.
+ *
  * @author Martin Veska (veska@fg.cz), FG Forrest a.s. (c) 2022
  */
 public class ObjectJsonSerializer {
-	@Getter private final ObjectMapper objectMapper;
+
+	/**
+	 * The shared REST mapper. It also parses requests, so it is never reconfigured here; it only builds the nodes of
+	 * complex data objects.
+	 */
+	private final ObjectMapper objectMapper;
+	/** Copy configured for serializing response DTOs. */
+	private final ObjectMapper dtoMapper;
 	private final JsonNodeFactory jsonNodeFactory;
+
+	/**
+	 * Keeps the shared mapper as it is and derives from it the private copy {@link #serializeDto(Object)} uses. Build
+	 * one per handler or serializer, never per request - every instance copies the mapper.
+	 *
+	 * @param objectMapper the shared REST mapper
+	 */
 	public ObjectJsonSerializer(@Nonnull ObjectMapper objectMapper) {
 		this.objectMapper = objectMapper;
+		this.dtoMapper = objectMapper.copy().registerModule(
+			new SimpleModule()
+				.addSerializer(Long.class, ToStringSerializer.instance)
+				.addSerializer(Long.TYPE, ToStringSerializer.instance)
+		);
 		this.jsonNodeFactory = new JsonNodeFactory(true);
+	}
+
+	/**
+	 * Converts a response DTO to a JSON tree with REST's scalar rules. The mapper copy preserves the shared
+	 * configuration and isolates the long serializer from request parsing and payload conversion.
+	 *
+	 * @param dto response value to serialize
+	 * @return the encoded JSON tree
+	 */
+	@Nonnull
+	public JsonNode serializeDto(@Nullable Object dto) {
+		return this.dtoMapper.valueToTree(dto);
 	}
 
 	/**

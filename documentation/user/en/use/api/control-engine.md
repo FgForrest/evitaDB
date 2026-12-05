@@ -197,6 +197,10 @@ Clients that cannot use WebSockets can poll the current status of the operation 
 `failed: true` with its `errorCode` and `publicMessage`. It answers `404` for an unknown id or an outcome that is no
 longer retained.
 
+When an operation reports versions, both the WebSocket message and the polling response return `catalogVersion`
+as a decimal JSON string and `catalogSchemaVersion` as a JSON integer. Both omit the version fields when the
+operation does not report them.
+
 </LS>
 
 The first message carries the state of the operation at the moment of the subscription, the following ones its
