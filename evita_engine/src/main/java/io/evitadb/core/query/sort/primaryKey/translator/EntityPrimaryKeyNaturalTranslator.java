@@ -55,6 +55,7 @@ import io.evitadb.core.query.sort.reference.sorter.PickFirstVirtualSortValues;
 import io.evitadb.core.query.sort.reference.sorter.VirtualPartitionSortedRecords;
 import io.evitadb.core.query.sort.translator.OrderingConstraintTranslator;
 import io.evitadb.core.query.sort.translator.ReferenceOrderingConstraintTranslator;
+import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.array.CompositeObjectArray;
 import io.evitadb.dataType.iterator.EmptyIterator;
 import io.evitadb.index.ReferencePartition;
@@ -85,12 +86,6 @@ import static java.util.Optional.ofNullable;
  */
 public class EntityPrimaryKeyNaturalTranslator
 	implements OrderingConstraintTranslator<EntityPrimaryKeyNatural>, ReferenceOrderingConstraintTranslator<EntityPrimaryKeyNatural> {
-	/**
-	 * Marks an entity without any reference in {@link PickFirstReferencePrimaryKeyEntityComparator}; referenced
-	 * primary keys are positive.
-	 */
-	private static final int MISSING = Integer.MIN_VALUE;
-
 	@Nonnull
 	@Override
 	public Stream<Sorter> createSorter(@Nonnull EntityPrimaryKeyNatural entityPrimaryKeyNatural, @Nonnull OrderByVisitor orderByVisitor) {
@@ -127,7 +122,8 @@ public class EntityPrimaryKeyNaturalTranslator
 				),
 				new PickFirstReferenceSorter(
 					pickFirstIndexResolver,
-					index -> () -> createReferencedPrimaryKeyProvider(index, orderDirection),
+					index -> index.getReferenceKey().primaryKey() == EvitaDataTypes.RESERVED_PRIMARY_KEY ?
+						null : () -> createReferencedPrimaryKeyProvider(index, orderDirection),
 					PickFirstVirtualSortValues.ofReferencedPrimaryKey(),
 					orderDirection == OrderDirection.DESC ? Comparator.naturalOrder().reversed() : Comparator.naturalOrder(),
 					orderDirection
@@ -207,7 +203,7 @@ public class EntityPrimaryKeyNaturalTranslator
 	 *
 	 * @param partitions the partitions in target and representative key order
 	 * @param orderDirection the owner primary key tie-break direction
-	 * @return the providers of non-empty partitions
+	 * @return the providers of partitions with sortable primary keys and at least one owner
 	 */
 	@Nonnull
 	private static SortedRecordsProvider[] createReferencedPrimaryKeyProviders(
@@ -216,6 +212,9 @@ public class EntityPrimaryKeyNaturalTranslator
 	) {
 		final List<SortedRecordsProvider> providers = new ArrayList<>(partitions.length);
 		for (final ReferencePartition partition : partitions) {
+			if (partition.getReferenceKey().primaryKey() == EvitaDataTypes.RESERVED_PRIMARY_KEY) {
+				continue;
+			}
 			final SortedRecordsProvider provider = createReferencedPrimaryKeyProvider(partition, orderDirection);
 			if (provider != null) {
 				providers.add(provider);
@@ -231,6 +230,7 @@ public class EntityPrimaryKeyNaturalTranslator
 	 * keeps for equal values. A descending provider mirrors the positions of the ascending owner array instead of
 	 * sorting anything. The provider carries the representative reference key of the index, which the traversal uses
 	 * to find the providers of a block. The owners are read from the index's bitmap whatever its implementation.
+	 * The callers omit partitions naming the reserved primary key.
 	 *
 	 * @param index          the partition whose owners are ordered
 	 * @param orderDirection the direction of the ordering
@@ -332,17 +332,17 @@ public class EntityPrimaryKeyNaturalTranslator
 		}
 
 		/**
-		 * Classifies the entity for the bound block: it is sortable when it has any row to the block's referenced
-		 * entity - every row carries the value, so whichever row represents the entity, the value is the same and
-		 * only the existence of a row is checked; no row is picked and no representative value is read.
+		 * Classifies the entity for the bound block. For a non-zero target key, every row carries the same value,
+		 * so checking for a row suffices. A block for the reserved primary key supplies no sortable value.
 		 *
 		 * @param entity the entity to classify
-		 * @return `true` when the entity has a row to the referenced entity of the bound block
+		 * @return `true` when the entity has a row to a non-zero target of the bound block
 		 */
 		@Override
 		public boolean canSort(@Nonnull EntityContract entity) {
 			Assert.isPremiseValid(this.referenceKey != null, "Referenced entity id must be set!");
-			return !entity.getReferences(this.referenceKey.referenceKey()).isEmpty();
+			return this.referenceKey.primaryKey() != EvitaDataTypes.RESERVED_PRIMARY_KEY &&
+				!entity.getReferences(this.referenceKey.referenceKey()).isEmpty();
 		}
 
 		/**
@@ -367,7 +367,7 @@ public class EntityPrimaryKeyNaturalTranslator
 	 * Prefetch route of a `pickFirst` ordering by the referenced primary key: an entity sorts on the primary key of its
 	 * first reference in target order - exactly the reference whose reduced index claims it on the index route - and
 	 * entities with equal values follow in the order of their own primary keys in the direction of the ordering.
-	 * Entities with no reference are left unsorted.
+	 * Entities with no sortable reference are left unsorted.
 	 */
 	@SuppressWarnings("ComparatorNotSerializable")
 	private static class PickFirstReferencePrimaryKeyEntityComparator implements EntityComparator {
@@ -388,7 +388,9 @@ public class EntityPrimaryKeyNaturalTranslator
 		 */
 		@Nonnull private final IntComparator primaryKeyComparator;
 		/**
-		 * Memoized picked referenced primary key of each compared entity, {@link #MISSING} for an entity with none.
+		 * Memoized picked referenced primary key of each compared entity. A row targeting
+		 * {@link EvitaDataTypes#RESERVED_PRIMARY_KEY} is never picked, so that key marks an entity without a sortable
+		 * reference.
 		 */
 		@Nonnull private final IntIntHashMap pickedValues = new IntIntHashMap(64);
 		/**
@@ -428,8 +430,8 @@ public class EntityPrimaryKeyNaturalTranslator
 		}
 
 		/**
-		 * Classifies the entity: it is sortable when it is admitted by the ordering's scopes and has a reference to
-		 * pick. The picked value is memoized for the comparisons that follow, and an entity classified as not
+		 * Classifies the entity: it is sortable when admitted by the ordering's scopes and it has a non-zero target
+		 * key to pick. The picked value is memoized for the comparisons that follow, and an entity classified as not
 		 * sortable is not reported through {@link #getNonSortedEntities()} - the caller passes it on by itself.
 		 *
 		 * @param entity the entity to classify
@@ -437,21 +439,30 @@ public class EntityPrimaryKeyNaturalTranslator
 		 */
 		@Override
 		public boolean canSort(@Nonnull EntityContract entity) {
-			return memoizeValue(entity, false) != MISSING;
+			return memoizeValue(entity, false) != EvitaDataTypes.RESERVED_PRIMARY_KEY;
 		}
 
+		/**
+		 * Compares owners by their picked target keys. A missing key follows every present key in either sort
+		 * direction, and two missing keys compare equal. Equal present keys are ordered by the owners' primary
+		 * keys in the requested direction.
+		 *
+		 * @param o1 the first owner
+		 * @param o2 the second owner
+		 * @return the relative order of the two owners
+		 */
 		@Override
 		public int compare(EntityContract o1, EntityContract o2) {
 			final int value1 = pickValue(o1);
 			final int value2 = pickValue(o2);
-			if (value1 != MISSING && value2 != MISSING) {
+			if (value1 != EvitaDataTypes.RESERVED_PRIMARY_KEY && value2 != EvitaDataTypes.RESERVED_PRIMARY_KEY) {
 				final int result = this.valueComparator.compare(value1, value2);
 				return result == 0 ?
 					this.primaryKeyComparator.compare(o1.getPrimaryKeyOrThrowException(), o2.getPrimaryKeyOrThrowException()) :
 					result;
-			} else if (value1 != MISSING) {
+			} else if (value1 != EvitaDataTypes.RESERVED_PRIMARY_KEY) {
 				return -1;
-			} else if (value2 != MISSING) {
+			} else if (value2 != EvitaDataTypes.RESERVED_PRIMARY_KEY) {
 				return 1;
 			} else {
 				return 0;
@@ -462,7 +473,7 @@ public class EntityPrimaryKeyNaturalTranslator
 		 * Returns the referenced primary key of the first reference of the entity in target order, memoized.
 		 *
 		 * @param entity the compared entity
-		 * @return the referenced primary key or {@link #MISSING} when the entity has no reference
+		 * @return the referenced primary key or {@link EvitaDataTypes#RESERVED_PRIMARY_KEY} when none is sortable
 		 */
 		private int pickValue(@Nonnull EntityContract entity) {
 			return memoizeValue(entity, true);
@@ -475,7 +486,7 @@ public class EntityPrimaryKeyNaturalTranslator
 		 *
 		 * @param entity        the entity whose value is requested
 		 * @param reportMissing whether a freshly computed missing value is reported as a non-sorted entity
-		 * @return the referenced primary key or {@link #MISSING} when the entity has no reference
+		 * @return the referenced primary key or {@link EvitaDataTypes#RESERVED_PRIMARY_KEY} when none is sortable
 		 */
 		private int memoizeValue(@Nonnull EntityContract entity, boolean reportMissing) {
 			final int entityPrimaryKey = entity.getPrimaryKeyOrThrowException();
@@ -486,13 +497,16 @@ public class EntityPrimaryKeyNaturalTranslator
 			final int value = this.targetRanking.admits(entity) ?
 				entity.getReferences(this.referenceSchema.getName())
 					.stream()
-					.filter(it -> this.targetRanking.admits(entity, it))
+					.filter(it ->
+						it.getReferencedPrimaryKey() != EvitaDataTypes.RESERVED_PRIMARY_KEY &&
+							this.targetRanking.admits(entity, it)
+					)
 					.min(this.targetRanking.referenceOrder())
 					.map(ReferenceContract::getReferencedPrimaryKey)
-					.orElse(MISSING) :
-				MISSING;
+					.orElse(EvitaDataTypes.RESERVED_PRIMARY_KEY) :
+				EvitaDataTypes.RESERVED_PRIMARY_KEY;
 			this.pickedValues.indexInsert(index, entityPrimaryKey, value);
-			if (reportMissing && value == MISSING) {
+			if (reportMissing && value == EvitaDataTypes.RESERVED_PRIMARY_KEY) {
 				if (this.nonSortedEntities == null) {
 					this.nonSortedEntities = new CompositeObjectArray<>(EntityContract.class);
 				}
