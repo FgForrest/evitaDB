@@ -31,8 +31,8 @@ import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.infra.SkipFormula;
 import io.evitadb.core.query.algebra.prefetch.EntityFilteringFormula;
-import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
+import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
 import io.evitadb.core.query.filter.translator.price.alternative.SellingPriceAvailableBitmapFilter;
@@ -49,6 +49,11 @@ import java.util.List;
  */
 public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTranslator<PriceInCurrency> {
 
+	/**
+	 * @param priceInCurrency requested price currency
+	 * @param filterByVisitor visitor resolving indexes and the active price context
+	 * @return formula selecting entities with a price in the requested currency
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(@Nonnull PriceInCurrency priceInCurrency, @Nonnull FilterByVisitor filterByVisitor) {
@@ -60,18 +65,17 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 			verifyEntityPricesAreIndexed(filterByVisitor);
 
 			final Currency currency = priceInCurrency.getCurrency();
+			final boolean collectHistogram = filterByVisitor.isHistogramSideOutputApplicable();
 			if (filterByVisitor.isEntityTypeKnown()) {
 				final Formula filteringFormula = PriceListCompositionTerminationVisitor.translate(
 					createFormula(filterByVisitor, currency),
 					null, currency, null, filterByVisitor.getQueryPriceMode(), null,
-					filterByVisitor.isHistogramSideOutputApplicable()
+					collectHistogram
 				);
 				if (filterByVisitor.isPrefetchPossible()) {
-					return new SelectionFormula(
-						filteringFormula,
-						new SellingPriceAvailableBitmapFilter(
-							filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists()
-						)
+					return withPrefetchAlternative(
+						filterByVisitor, filteringFormula, null, currency, null,
+						PricePredicate.ALL_CONTRACT_FILTER, collectHistogram
 					);
 				} else {
 					return filteringFormula;

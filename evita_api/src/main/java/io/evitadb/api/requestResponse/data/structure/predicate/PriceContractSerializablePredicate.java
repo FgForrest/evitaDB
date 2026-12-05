@@ -194,6 +194,15 @@ public class PriceContractSerializablePredicate implements SerializablePredicate
 		this.queryPriceMode = evitaRequest.getQueryPriceMode();
 	}
 
+	/**
+	 * Seeds the price predicate with values whose originating precision is unknown.
+	 *
+	 * @param evitaRequest request defining the price context
+	 * @param priceForSaleWithAccompanyingPrices precomputed selling and accompanying prices
+	 * @deprecated use the constructor that accepts the originating schema's indexed precision,
+	 * {@link #PriceContractSerializablePredicate(EvitaRequest, PriceForSaleWithAccompanyingPrices, int)}.
+	 */
+	@Deprecated(since = "2026.3")
 	public PriceContractSerializablePredicate(
 		@Nonnull EvitaRequest evitaRequest,
 		@Nonnull PriceForSaleWithAccompanyingPrices priceForSaleWithAccompanyingPrices
@@ -206,6 +215,30 @@ public class PriceContractSerializablePredicate implements SerializablePredicate
 			evitaRequest.getAccompanyingPrices(),
 			this.queryPriceMode,
 			priceForSaleWithAccompanyingPrices
+		);
+	}
+
+	/**
+	 * Seeds the price predicate with the values computed at the originating schema's indexed precision.
+	 *
+	 * @param evitaRequest request defining the price context
+	 * @param priceForSaleWithAccompanyingPrices precomputed selling and accompanying prices
+	 * @param indexedPricePlaces indexed precision at which the seed was calculated
+	 */
+	public PriceContractSerializablePredicate(
+		@Nonnull EvitaRequest evitaRequest,
+		@Nonnull PriceForSaleWithAccompanyingPrices priceForSaleWithAccompanyingPrices,
+		int indexedPricePlaces
+	) {
+		this(evitaRequest, true);
+		this.priceForSaleContext = new PriceForSaleContextWithCachedResult(
+			evitaRequest.getRequiresPriceLists(),
+			evitaRequest.getRequiresCurrency(),
+			evitaRequest.getRequiresPriceValidIn(),
+			evitaRequest.getAccompanyingPrices(),
+			this.queryPriceMode,
+			priceForSaleWithAccompanyingPrices,
+			indexedPricePlaces
 		);
 	}
 

@@ -451,6 +451,9 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 		);
 	}
 
+	/**
+	 * @return keys of entities with a variant representative that satisfies the filter
+	 */
 	@Nonnull
 	@Override
 	protected Bitmap computeInternal() {
@@ -524,7 +527,7 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 							"Price for entity with PK " + entityId + " unexpectedly not found!"
 						);
 
-						// locate the lowest price of entity id that passes the filter
+						// Test the range against any representative and emit the lowest overall.
 						boolean anyPriceMatchesTheFilter = false;
 						PriceRecordContract lowestPrice = null;
 						final ObjectContainer<PriceRecordContract> values = entityInnerRecordPrice.values();
@@ -618,8 +621,7 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 	 * tie going to the lower price id (see `EntityPrices`), or, for a query naming a validity moment, the one valid at
 	 * it. The one exception is an entity holding a stored ambiguous pair - two prices of an inner record valid at that
 	 * moment, which the ambiguity check leaves in place as long as neither is touched - where the two sides may
-	 * represent the inner record by different prices. The two also compare different numbers for amounts with more
-	 * decimal places than the schema indexes, which this formula sees rounded.
+	 * represent the inner record by different prices. Both sides compare amounts at the indexed precision.
 	 *
 	 * @param candidate the record examined now
 	 * @param incumbent the record selected so far, selling for the same amount as `candidate`

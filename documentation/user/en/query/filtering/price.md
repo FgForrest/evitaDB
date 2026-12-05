@@ -89,10 +89,11 @@ the selected [currency](#price-in-currency) and [price lists](#price-in-price-li
 [time](#price-valid-in). The first price that matches all of these criteria in the order of the price lists in the
 [price list constraint argument](#price-in-price-lists) is selected as the price for sale. A price list named more than
 once in the argument keeps the priority of its first position. When the query names no [time](#price-valid-in) and an
-entity has several prices in the first matching price list (with non-overlapping validity), the one with the lowest
-price without tax is selected, on a tie the one with the lower price id. For an entity without inner record handling,
-the inner record id of a price has no meaning: all its prices in a price list compete for the single price for sale,
-and the [price between](#price-between) constraint tests that one price.
+entity has several prices in the first matching price list (with non-overlapping validity), the lowest net amount
+at the schema's indexed price precision wins, with ties going to the lower price id. For an entity without inner record
+handling, all its prices in a price list compete for the single price for sale. The
+[price between](#price-between) constraint tests that price at indexed precision in the query's
+[price type](../requirements/price.md#price-type).
 
 For non-default price inner record handling modes, the price is calculated this way:
 
@@ -100,15 +101,15 @@ For non-default price inner record handling modes, the price is calculated this 
    <dt>LOWEST_PRICE</dt>
    <dd>
       The sales price is selected as the lowest sales price calculated separately for blocks of prices with the same
-      inner record id, compared in the [price type](../requirements/price.md#price-type) of the query. The
-      [price between](#price-between) constraint is satisfied when the selling price of at least one block lies in
-      the specified price range; it does not change the sales price, which stays the lowest one overall.
+      inner record id, compared at indexed precision in the query's [price type](../requirements/price.md#price-type).
+      The product matches [price between](#price-between) when at least one block's selling amount lies in the range.
+      The lowest selling amount across all blocks determines the product's selling price.
    </dd>
    <dt>SUM</dt>
    <dd>
       The sales price is calculated as the sum of the sales prices calculated separately for blocks of prices with
-      the same inner record ID. If the [price between](#price-between) constraint is specified, the sales price is
-      valid only if the total is within the specified price range.
+      the same inner record ID. The [price between](#price-between) constraint tests the sum of the components rounded
+      individually to indexed precision.
    </dd>
 </dl>
 

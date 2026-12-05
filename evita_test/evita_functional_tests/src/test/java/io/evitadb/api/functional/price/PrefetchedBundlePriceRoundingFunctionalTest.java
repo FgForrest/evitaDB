@@ -101,15 +101,8 @@ class PrefetchedBundlePriceRoundingFunctionalTest {
 				.verifySchemaStrictly()
 				.updateVia(session);
 
-			final EntityBuilder firstKit = session.createNewEntity(PRODUCT, 1).setPriceInnerRecordHandling(SUM);
-			setGrossComponent(firstKit, 1, new BigDecimal("1.00"));
-			setGrossComponent(firstKit, 2, new BigDecimal("1.00"));
-			session.upsertEntity(firstKit);
-
-			final EntityBuilder secondKit = session.createNewEntity(PRODUCT, 2).setPriceInnerRecordHandling(SUM);
-			setGrossComponent(secondKit, 1, new BigDecimal("0.99"));
-			setGrossComponent(secondKit, 2, new BigDecimal("1.01"));
-			session.upsertEntity(secondKit);
+			session.upsertEntity(createGrossQuotedKit(session, 1, "1.00", "1.00"));
+			session.upsertEntity(createGrossQuotedKit(session, 2, "0.99", "1.01"));
 
 			final EntityBuilder thirdKit = session.createNewEntity(PRODUCT, 3).setPriceInnerRecordHandling(SUM);
 			setNetComponent(thirdKit, 1, new BigDecimal("0.83"));
@@ -141,7 +134,9 @@ class PrefetchedBundlePriceRoundingFunctionalTest {
 				priceInPriceLists(STANDARD),
 				priceBetween(BigDecimal.ZERO, new BigDecimal("1.65"))
 			),
-			require(entityFetch(priceContentRespectingFilter()), priceType(QueryPriceMode.WITHOUT_TAX), queryTelemetry())
+			require(
+				entityFetch(priceContentRespectingFilter()), priceType(QueryPriceMode.WITHOUT_TAX), queryTelemetry()
+			)
 		);
 		final EvitaResponse<SealedEntity> prefetched = execute(evita, request);
 		final EvitaResponse<SealedEntity> indexed = execute(evita, request, debug(DebugMode.PREFER_INDEX_SCAN));
@@ -235,6 +230,28 @@ class PrefetchedBundlePriceRoundingFunctionalTest {
 	}
 
 	/**
+	 * Builds a two-component kit from the ERP's gross quotes.
+	 *
+	 * @param session session that creates the kit
+	 * @param key kit primary key
+	 * @param firstGross first component's gross quote
+	 * @param secondGross second component's gross quote
+	 * @return the kit with both standard prices
+	 */
+	@Nonnull
+	static EntityBuilder createGrossQuotedKit(
+		@Nonnull EvitaSessionContract session,
+		int key,
+		@Nonnull String firstGross,
+		@Nonnull String secondGross
+	) {
+		final EntityBuilder kit = session.createNewEntity(PRODUCT, key).setPriceInnerRecordHandling(SUM);
+		setGrossComponent(kit, 1, new BigDecimal(firstGross));
+		setGrossComponent(kit, 2, new BigDecimal(secondGross));
+		return kit;
+	}
+
+	/**
 	 * Adds a component whose net price is derived from the gross amount supplied by the ERP.
 	 *
 	 * @param kit bundle builder
@@ -260,11 +277,11 @@ class PrefetchedBundlePriceRoundingFunctionalTest {
 	/**
 	 * Checks the planner routes and their result keys.
 	 *
-	 * @param prefetched response under the default planning policy
-	 * @param indexed response with index scanning preferred
+	 * @param prefetched response from the prefetch route
+	 * @param indexed response from the index route
 	 * @param expected correct result keys
 	 */
-	private static void assertPriceResults(
+	static void assertPriceResults(
 		@Nonnull EvitaResponse<SealedEntity> prefetched,
 		@Nonnull EvitaResponse<SealedEntity> indexed,
 		@Nonnull List<Integer> expected
@@ -272,12 +289,9 @@ class PrefetchedBundlePriceRoundingFunctionalTest {
 		assertPrefetch(prefetched, true);
 		assertPrefetch(indexed, false);
 
-		final List<Integer> prefetchedKeys = keys(prefetched);
-		final List<Integer> indexedKeys = keys(indexed);
 		assertAll(
-			() -> assertEquals(expected, indexedKeys, "Indexed result"),
-			() -> assertEquals(expected, prefetchedKeys, "Default result"),
-			() -> assertEquals(indexedKeys, prefetchedKeys, "Planner routes disagree on the result")
+			() -> assertEquals(expected, keys(indexed), "Indexed result"),
+			() -> assertEquals(expected, keys(prefetched), "Prefetched result")
 		);
 	}
 
@@ -290,7 +304,7 @@ class PrefetchedBundlePriceRoundingFunctionalTest {
 	 * @return response with entities and query telemetry
 	 */
 	@Nonnull
-	private static EvitaResponse<SealedEntity> execute(
+	static EvitaResponse<SealedEntity> execute(
 		@Nonnull Evita evita, @Nonnull Query request, @Nonnull RequireConstraint... extras
 	) {
 		final RequireConstraint[] original = request.getRequire().getChildren();
@@ -334,7 +348,7 @@ class PrefetchedBundlePriceRoundingFunctionalTest {
 	 * @return keys in result order
 	 */
 	@Nonnull
-	private static List<Integer> keys(@Nonnull EvitaResponse<SealedEntity> response) {
+	static List<Integer> keys(@Nonnull EvitaResponse<SealedEntity> response) {
 		return response.getRecordData().stream().map(EntityContract::getPrimaryKey).toList();
 	}
 }

@@ -33,8 +33,8 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.infra.SkipFormula;
 import io.evitadb.core.query.algebra.prefetch.EntityFilteringFormula;
-import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
+import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
 import io.evitadb.core.query.filter.translator.price.alternative.SellingPriceAvailableBitmapFilter;
@@ -58,6 +58,11 @@ import static java.util.Optional.ofNullable;
 public class PriceValidInTranslator extends AbstractPriceRelatedConstraintTranslator<PriceValidIn> {
 	static final PriceValidInTranslator INSTANCE = new PriceValidInTranslator();
 
+	/**
+	 * @param priceValidIn requested validity moment
+	 * @param filterByVisitor visitor resolving indexes and the active price context
+	 * @return formula selecting entities with a price valid at the resolved moment
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(@Nonnull PriceValidIn priceValidIn, @Nonnull FilterByVisitor filterByVisitor) {
@@ -81,18 +86,17 @@ public class PriceValidInTranslator extends AbstractPriceRelatedConstraintTransl
 				.map(PriceInCurrency::getCurrency)
 				.orElse(null);
 
+			final boolean collectHistogram = filterByVisitor.isHistogramSideOutputApplicable();
 			if (filterByVisitor.isEntityTypeKnown()) {
 				final Formula filteringFormula = PriceListCompositionTerminationVisitor.translate(
 					createFormula(filterByVisitor, theMoment, isNow, priceLists, currency),
 					priceLists, currency, theMoment, filterByVisitor.getQueryPriceMode(), null,
-					filterByVisitor.isHistogramSideOutputApplicable()
+					collectHistogram
 				);
 				if (filterByVisitor.isPrefetchPossible()) {
-					return new SelectionFormula(
-						filteringFormula,
-						new SellingPriceAvailableBitmapFilter(
-							filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists()
-						)
+					return withPrefetchAlternative(
+						filterByVisitor, filteringFormula, priceLists, currency, theMoment,
+						PricePredicate.ALL_CONTRACT_FILTER, collectHistogram
 					);
 				} else {
 					return filteringFormula;

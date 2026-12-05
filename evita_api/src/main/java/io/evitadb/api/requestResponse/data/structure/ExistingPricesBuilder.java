@@ -409,6 +409,14 @@ public class ExistingPricesBuilder implements PricesBuilder {
 	}
 
 	/**
+	 * @return the number of decimal places indexed by the entity schema
+	 */
+	@Override
+	public int getIndexedPricePlaces() {
+		return this.entitySchema.getIndexedPricePlaces();
+	}
+
+	/**
 	 * Whether price data are available in the underlying {@link Prices} instance.
 	 */
 	@Override

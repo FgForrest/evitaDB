@@ -309,6 +309,10 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * reference constraints nested in it at any depth look into no index holding data either.
 	 */
 	@Getter private final boolean constraintCheckOnly;
+	/**
+	 * Whether a prefetch price filter can be bypassed by a disjunction or negation.
+	 */
+	@Getter private boolean prefetchedPriceFilterInBooleanBranch;
 
 	/**
 	 * Method returns true for all {@link FilterConstraint} types that are conjunctive.
@@ -752,6 +756,21 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * Records whether the current price alternative has a disjunction or negation among its ancestors.
+	 * Price ordering uses this to check for selling records from branches that can be bypassed.
+	 */
+	public void registerPrefetchedPriceFilter() {
+		if (!this.prefetchedPriceFilterInBooleanBranch) {
+			for (final FilterConstraint ancestor : getProcessingScope().getProcessedConstraintParents()) {
+				if (ancestor instanceof Or || ancestor instanceof Not) {
+					this.prefetchedPriceFilterInBooleanBranch = true;
+					break;
+				}
+			}
+		}
 	}
 
 	/**

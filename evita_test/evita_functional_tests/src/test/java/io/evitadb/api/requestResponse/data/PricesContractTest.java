@@ -2069,13 +2069,13 @@ class PricesContractTest extends AbstractBuilderTest {
 			() -> assertNull(
 				PricesContract.computePriceForSale(
 					List.of(withoutInnerRecord, ofInnerRecord), PriceInnerRecordHandling.LOWEST_PRICE,
-					EUR, null, new String[]{BASIC, VIP}, Objects::nonNull, QueryPriceMode.WITHOUT_TAX
+					EUR, null, new String[]{BASIC, VIP}, Objects::nonNull, QueryPriceMode.WITHOUT_TAX, 2
 				).orElseThrow().innerRecordId()
 			),
 			() -> assertNull(
 				PricesContract.computePriceForSale(
 					List.of(ofInnerRecord, withoutInnerRecord), PriceInnerRecordHandling.LOWEST_PRICE,
-					EUR, null, new String[]{BASIC, VIP}, Objects::nonNull, QueryPriceMode.WITHOUT_TAX
+					EUR, null, new String[]{BASIC, VIP}, Objects::nonNull, QueryPriceMode.WITHOUT_TAX, 2
 				).orElseThrow().innerRecordId()
 			),
 			() -> assertThrows(
@@ -2276,6 +2276,24 @@ class PricesContractTest extends AbstractBuilderTest {
 					prices.getPriceForSale(CZK, null, BASIC).orElseThrow().priceWithoutTax()
 				)
 			);
+		}
+
+		/**
+		 * Unindexed accompanying amounts can exceed the range of an indexed price.
+		 */
+		@Test
+		@DisplayName("resolves an accompanying price tie above the integer range at full precision")
+		void shouldKeepFullPrecisionWhenUnindexedReferenceAmountsTie() {
+			final PriceContract higher = price(11, REFERENCE, null, "90000000.013", FIRST_HALF_OF_2010, false);
+			final PriceContract lower = price(12, REFERENCE, null, "90000000.009", SECOND_HALF_OF_2010, false);
+			final PricesContract prices = new Prices(
+				PRODUCT_SCHEMA, 1, List.of(price(1, BASIC, null, "100", null, true), higher, lower),
+				PriceInnerRecordHandling.NONE, true
+			);
+			final PriceForSaleWithAccompanyingPrices result = prices.getPriceForSaleWithAccompanyingPrices(
+				CZK, null, new String[]{BASIC}, new AccompanyingPrice[]{new AccompanyingPrice("ref", REFERENCE)}
+			).orElseThrow();
+			assertSame(higher, result.getAccompanyingPrice("ref").orElseThrow());
 		}
 
 		@Test

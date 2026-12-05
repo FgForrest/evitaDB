@@ -32,7 +32,6 @@ import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.prefetch.EntityFilteringFormula;
-import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.PriceBetweenFormula;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate.PriceContractPredicate;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate.PriceRecordPredicate;
@@ -56,6 +55,11 @@ import static java.util.Optional.ofNullable;
  */
 public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTranslator<PriceBetween> {
 
+	/**
+	 * @param priceBetween bounds to apply to the selected prices
+	 * @param filterByVisitor visitor resolving indexes and the active price context
+	 * @return formula selecting entities with a qualifying price
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(@Nonnull PriceBetween priceBetween, @Nonnull FilterByVisitor filterByVisitor) {
@@ -118,12 +122,12 @@ public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTransl
 			// baseline; placed inside SelectionFormula so prefetch trees still expose it via getDelegate()
 			final Formula taggedFilteringFormula = new PriceBetweenFormula(filteringFormula);
 			if (filterByVisitor.isPrefetchPossible()) {
-				return new SelectionFormula(
-					taggedFilteringFormula,
-					new SellingPriceAvailableBitmapFilter(
-						filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists(),
-						new PriceContractPredicate(priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces)
-					)
+				return withPrefetchAlternative(
+					filterByVisitor, taggedFilteringFormula, priceLists, currency, theMoment,
+					new PriceContractPredicate(
+						priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces
+					),
+					filterByVisitor.isHistogramSideOutputApplicable()
 				);
 			} else {
 				return taggedFilteringFormula;
@@ -136,7 +140,9 @@ public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTransl
 				"price between filter",
 				new SellingPriceAvailableBitmapFilter(
 					filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists(),
-					new PriceContractPredicate(priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces)
+					new PriceContractPredicate(
+						priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces
+					)
 				)
 			);
 		}

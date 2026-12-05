@@ -1982,6 +1982,11 @@ public class EntityDecorator implements SealedEntity {
 		return this.delegate.getPriceInnerRecordHandling();
 	}
 
+	/**
+	 * @param predicate condition the price for sale must satisfy
+	 * @return the selected selling price, or empty when no price qualifies
+	 * @throws ContextMissingException when the selling-price context or prices are unavailable
+	 */
 	@Nonnull
 	public Optional<PriceContract> getPriceForSale(
 		@Nonnull Predicate<PriceContract> predicate
@@ -1997,7 +2002,8 @@ public class EntityDecorator implements SealedEntity {
 				this.pricePredicate.getValidIn(),
 				this.pricePredicate.getPriceLists(),
 				predicate,
-				this.pricePredicate.getQueryPriceMode()
+				this.pricePredicate.getQueryPriceMode(),
+				getIndexedPricePlaces()
 			);
 		} else {
 			throw new ContextMissingException();

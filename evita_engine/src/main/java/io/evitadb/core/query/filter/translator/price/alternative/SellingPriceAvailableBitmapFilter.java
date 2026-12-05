@@ -30,11 +30,10 @@ import io.evitadb.api.query.require.PriceContent;
 import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.structure.CumulatedPrice;
-import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.core.query.QueryExecutionContext;
-import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
@@ -49,7 +48,6 @@ import io.evitadb.core.query.algebra.price.predicate.PriceContractPredicate;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.response.ServerEntityDecorator;
 import io.evitadb.dataType.array.CompositeObjectArray;
-import io.evitadb.function.QuadriFunction;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
@@ -60,32 +58,26 @@ import io.evitadb.index.price.model.priceRecord.PriceRecordInnerRecordSpecific;
 import io.evitadb.spi.store.catalog.shared.model.PriceInternalIdContainer;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
-import io.evitadb.utils.NumberUtils;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.List;
 import java.util.Map;
-import java.util.Map.Entry;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
- * Implementation of {@link EntityToBitmapFilter} that verifies that the entity has the "selling price" available.
- * The proper "selling price" is derived from the {@link QueryPlanningContext} automatically by specifying
- * {@link PriceContentMode#RESPECTING_FILTER} which in turn retrieves all basic constraints such as price list / currency
- * from the {@link io.evitadb.api.requestResponse.EvitaRequest}. Only the price between must be handled locally.
+ * Evaluates the requested price predicate on prefetched entities. The fetch supplies prices for the request's
+ * selling context. With a complete context, the filter emits the selected selling price in indexed units. For
+ * variants, any representative can satisfy a range while the lowest representative supplies the selling record.
+ * When requested, the filter also collects the variant representatives for price histograms.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, FilteredPriceRecordAccessor, FilteredOutPriceRecordAccessor {
 	private static final EntityFetch ENTITY_REQUIRE = new EntityFetch(new PriceContent(PriceContentMode.RESPECTING_FILTER));
 
-	/**
-	 * Internal function that converts {@link PriceContract} from the entity to the {@link PriceRecordContract} that is
-	 * used in filtration logic.
-	 */
-	private final QuadriFunction<Integer, Integer, QueryPriceMode, PriceContract, PriceRecordContract> converter;
 	/**
 	 * The entity fetch to ask for.
 	 */
@@ -108,64 +100,102 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 	 */
 	private Bitmap memoizedResult;
 
+	private final boolean collectPerInnerRecordPrices;
+	private FilteredPriceRecords perInnerRecordPriceRecords;
+
+	/**
+	 * Creates a prefetch price filter with optional histogram observations.
+	 *
+	 * @param additionalPriceLists extra price lists to fetch with the entity
+	 * @param filter predicate applied to the selling price or its variant representatives
+	 * @param collectPerInnerRecordPrices whether to retain all variant representatives for the histogram
+	 */
+	public SellingPriceAvailableBitmapFilter(
+		@Nullable String[] additionalPriceLists,
+		@Nonnull PriceContractPredicate filter,
+		boolean collectPerInnerRecordPrices
+	) {
+		this.entityFetch = ArrayUtils.isEmpty(additionalPriceLists) ?
+			ENTITY_REQUIRE : new EntityFetch(PriceContent.respectingFilter(additionalPriceLists));
+		this.filter = filter;
+		this.collectPerInnerRecordPrices = collectPerInnerRecordPrices;
+	}
+
+	/**
+	 * Creates a prefetch price filter that collects no per-inner-record histogram observations.
+	 *
+	 * @param additionalPriceLists extra price lists to fetch
+	 * @param filter predicate applied to the selling price
+	 */
 	public SellingPriceAvailableBitmapFilter(
 		@Nullable String[] additionalPriceLists,
 		@Nonnull PriceContractPredicate filter
 	) {
-		this.entityFetch = ArrayUtils.isEmpty(additionalPriceLists) ? ENTITY_REQUIRE : new EntityFetch(PriceContent.respectingFilter(additionalPriceLists));
-		this.converter = (entityPrimaryKey, indexedPricePlaces, priceQueryMode, priceContract) -> {
-			if (priceContract instanceof CumulatedPrice cumulatedPrice) {
-				final Map<Integer, PriceContract> innerRecordIds = cumulatedPrice.innerRecordPrices();
-				final IntObjectMap<PriceRecordContract> componentRecords = new IntObjectHashMap<>(innerRecordIds.size());
-				int sum = 0;
-				for (final Entry<Integer, PriceContract> entry : innerRecordIds.entrySet()) {
-					final PriceContract innerRecordPrice = entry.getValue();
-					final int withTax =
-						NumberUtils.convertExternalNumberToInt(innerRecordPrice.priceWithTax(), indexedPricePlaces);
-					final int withoutTax =
-						NumberUtils.convertExternalNumberToInt(innerRecordPrice.priceWithoutTax(), indexedPricePlaces);
-					sum += priceQueryMode == QueryPriceMode.WITH_TAX ? withTax : withoutTax;
-					if (entry.getKey() != null) {
-						componentRecords.put(
-							entry.getKey(),
-							new PriceRecordInnerRecordSpecific(
-								-1,
-								innerRecordPrice.priceId(),
-								entityPrimaryKey,
-								Objects.requireNonNull(innerRecordPrice.innerRecordId()),
-								withTax,
-								withoutTax
-							)
-						);
-					}
-				}
-				return new CumulatedVirtualPriceRecord(entityPrimaryKey, sum, priceQueryMode, componentRecords);
-			} else if (priceContract.innerRecordId() == null) {
-				return new PriceRecord(
-					priceContract instanceof PriceInternalIdContainer priceWithInternalIds ?
-						priceWithInternalIds.getInternalPriceId() : -1,
-						priceContract.priceId(),
-					entityPrimaryKey,
-					NumberUtils.convertExternalNumberToInt(priceContract.priceWithTax(), indexedPricePlaces),
-					NumberUtils.convertExternalNumberToInt(priceContract.priceWithoutTax(), indexedPricePlaces)
-				);
-			} else {
-				return new PriceRecordInnerRecordSpecific(
-					priceContract instanceof PriceInternalIdContainer priceWithInternalIds ?
-						priceWithInternalIds.getInternalPriceId() : -1,
-					priceContract.priceId(),
-					entityPrimaryKey,
-					Objects.requireNonNull(priceContract.innerRecordId()),
-					NumberUtils.convertExternalNumberToInt(priceContract.priceWithTax(), indexedPricePlaces),
-					NumberUtils.convertExternalNumberToInt(priceContract.priceWithoutTax(), indexedPricePlaces)
-				);
-			}
-		};
-		this.filter = filter;
+		this(additionalPriceLists, filter, false);
 	}
 
+	/**
+	 * Creates a prefetch filter that accepts every entity with a selling price, without a price range.
+	 *
+	 * @param additionalPriceLists extra price lists to fetch
+	 */
 	public SellingPriceAvailableBitmapFilter(@Nullable String... additionalPriceLists) {
 		this(additionalPriceLists, PricePredicate.ALL_CONTRACT_FILTER);
+	}
+
+	/**
+	 * Converts the selected selling price to the record used by the index route.
+	 *
+	 * @param entityPrimaryKey query entity id
+	 * @param indexedPricePlaces the schema's price precision
+	 * @param queryPriceMode the amount used to sum bundle components
+	 * @param price the selected selling price
+	 * @return an indexed price record including all components of a bundle
+	 */
+	@Nonnull
+	private static PriceRecordContract toPriceRecord(
+		int entityPrimaryKey,
+		int indexedPricePlaces,
+		@Nonnull QueryPriceMode queryPriceMode,
+		@Nonnull PriceContract price
+	) {
+		if (price instanceof CumulatedPrice cumulatedPrice) {
+			final Map<Integer, PriceContract> components = cumulatedPrice.innerRecordPrices();
+			final IntObjectMap<PriceRecordContract> componentRecords = new IntObjectHashMap<>(components.size());
+			int sum = 0;
+			for (final PriceContract component : components.values()) {
+				final PriceRecordContract record = toStoredPriceRecord(entityPrimaryKey, indexedPricePlaces, component);
+				sum += PricePredicate.toIndexedPrice(record, queryPriceMode);
+				componentRecords.put(record.innerRecordId(), record);
+			}
+			return new CumulatedVirtualPriceRecord(entityPrimaryKey, sum, queryPriceMode, componentRecords);
+		}
+		return toStoredPriceRecord(entityPrimaryKey, indexedPricePlaces, price);
+	}
+
+	/**
+	 * Converts a stored price to a record, mapping a missing inner id to the index's key zero.
+	 *
+	 * @param entityPrimaryKey query entity id
+	 * @param indexedPricePlaces the schema's price precision
+	 * @param price the stored price
+	 * @return a price record in indexed units
+	 */
+	@Nonnull
+	private static PriceRecordContract toStoredPriceRecord(
+		int entityPrimaryKey,
+		int indexedPricePlaces,
+		@Nonnull PriceContract price
+	) {
+		final int internalId = price instanceof PriceInternalIdContainer stored ? stored.getInternalPriceId() : -1;
+		final Integer innerRecordId = price.innerRecordId();
+		final int withTax = PricePredicate.toIndexedPrice(price, indexedPricePlaces, QueryPriceMode.WITH_TAX);
+		final int withoutTax = PricePredicate.toIndexedPrice(price, indexedPricePlaces, QueryPriceMode.WITHOUT_TAX);
+		return innerRecordId == null ?
+			new PriceRecord(internalId, price.priceId(), entityPrimaryKey, withTax, withoutTax) :
+			new PriceRecordInnerRecordSpecific(
+				internalId, price.priceId(), entityPrimaryKey, innerRecordId, withTax, withoutTax
+			);
 	}
 
 	@Nonnull
@@ -197,61 +227,166 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 		return this.filteredPriceRecords;
 	}
 
+	/**
+	 * @return whether this filter is configured to collect variant prices for the histogram
+	 */
+	public boolean collectsPerInnerRecordHistogramPrices() {
+		return this.collectPerInnerRecordPrices;
+	}
+
+	/**
+	 * @return whether the completed filter emitted observations for any variants
+	 */
+	@Override
+	public boolean exposesPerInnerRecordHistogramRecords() {
+		return this.perInnerRecordPriceRecords != null;
+	}
+
+	/**
+	 * @param context execution context supplying the prefetched entities
+	 * @return variant observations, or empty records when none were emitted
+	 */
+	@Nonnull
+	@Override
+	public FilteredPriceRecords getFilteredPriceRecordsForHistogram(@Nonnull QueryExecutionContext context) {
+		filter(context);
+		return this.perInnerRecordPriceRecords == null ?
+			ResolvedFilteredPriceRecords.EMPTY : this.perInnerRecordPriceRecords;
+	}
+
+	/**
+	 * @param context execution context supplying the prefetched entities and query price mode
+	 * @return query entity keys whose available prices satisfy the filter
+	 */
 	@Nonnull
 	@Override
 	public Bitmap filter(@Nonnull QueryExecutionContext context) {
-		if (this.memoizedResult == null) {
-			final CompositeObjectArray<PriceRecordContract> theFilteredPriceRecords = new CompositeObjectArray<>(PriceRecordContract.class);
-			final QueryPriceMode queryPriceMode = context.getQueryPriceMode();
-			final BaseBitmap result = new BaseBitmap();
-			final BaseBitmap filterOutResult = new BaseBitmap();
-			final AtomicInteger indexedPricePlaces = new AtomicInteger();
-			String entityType = null;
-			final List<ServerEntityDecorator> entities = context.getPrefetchedEntities();
-			if (entities == null) {
-				this.memoizedResult = EmptyBitmap.INSTANCE;
-			} else {
-				// iterate over all entities
-				for (EntityDecorator entity : entities) {
-				/* we can be sure entities are sorted by type because:
-				   1. all entities share the same type
-				   2. or entities are fetched via {@link QueryPlanningContext#prefetchEntities(EntityReference[], EntityContentRequire[])}
-				      that fetches them by entity type in bulk
-				*/
-					final EntitySchemaContract entitySchema = entity.getSchema();
-					if (!Objects.equals(entityType, entitySchema.getName())) {
-						entityType = entitySchema.getName();
-						indexedPricePlaces.set(entitySchema.getIndexedPricePlaces());
+		if (this.memoizedResult != null) {
+			return this.memoizedResult;
+		}
+		final List<ServerEntityDecorator> entities = context.getPrefetchedEntities();
+		if (entities == null) {
+			this.memoizedResult = EmptyBitmap.INSTANCE;
+			return this.memoizedResult;
+		}
+		final CompositeObjectArray<PriceRecordContract> theFilteredPriceRecords =
+			new CompositeObjectArray<>(PriceRecordContract.class);
+		final QueryPriceMode queryPriceMode = context.getQueryPriceMode();
+		final BaseBitmap result = new BaseBitmap();
+		final BaseBitmap filterOutResult = new BaseBitmap();
+		final boolean matchLowestPrice =
+			this.collectPerInnerRecordPrices || this.filter != PricePredicate.ALL_CONTRACT_FILTER;
+		LowestPriceMatcher lowestPriceMatcher = null;
+		int indexedPricePlaces = 0;
+		String entityType = null;
+		for (final ServerEntityDecorator entity : entities) {
+			// Prefetch fetches entities of each type in bulk.
+			final EntitySchemaContract entitySchema = entity.getSchema();
+			if (!Objects.equals(entityType, entitySchema.getName())) {
+				entityType = entitySchema.getName();
+				indexedPricePlaces = entitySchema.getIndexedPricePlaces();
+			}
+			final int primaryKey = context.translateEntity(entity);
+			if (entity.isPriceForSaleContextAvailable()) {
+				final Optional<PriceContract> sellingPrice;
+				final boolean matches;
+				if (matchLowestPrice
+					&& entity.getPriceInnerRecordHandling() == PriceInnerRecordHandling.LOWEST_PRICE) {
+					if (lowestPriceMatcher == null) {
+						lowestPriceMatcher = new LowestPriceMatcher(this.filter, this.collectPerInnerRecordPrices);
 					}
-					final int primaryKey = context.translateEntity(entity);
-					if (entity.isPriceForSaleContextAvailable()) {
-						// check whether they have valid selling price (applying filter on price lists and currency)
-						entity.getPriceForSale(this.filter)
-							// and if there is still selling price add it to the output result
-							.ifPresentOrElse(
-								it -> {
-									theFilteredPriceRecords.add(this.converter.apply(primaryKey, indexedPricePlaces.get(), queryPriceMode, it));
-									result.add(primaryKey);
-								},
-								() -> filterOutResult.add(primaryKey)
-							);
-					} else {
-						if (entity.getPrices().stream().filter(PriceContract::indexed).anyMatch(this.filter)) {
-							result.add(primaryKey);
-						} else {
-							filterOutResult.add(primaryKey);
-						}
-					}
-
+					lowestPriceMatcher.startEntity(primaryKey, indexedPricePlaces);
+					sellingPrice = entity.getPriceForSale(lowestPriceMatcher);
+					matches = lowestPriceMatcher.matches;
+				} else {
+					sellingPrice = entity.getPriceForSale(this.filter);
+					matches = sellingPrice.isPresent();
 				}
-				// memoize valid selling prices for sorting purposes
-				this.filteredPriceRecords = new ResolvedFilteredPriceRecords(theFilteredPriceRecords.toArray(), SortingForm.NOT_SORTED);
-				this.filteredOutRecords = filterOutResult.isEmpty() ? EmptyFormula.INSTANCE : new ConstantFormula(filterOutResult);
-				// return entity ids having selling prices
-				this.memoizedResult = result;
+				if (matches && sellingPrice.isPresent()) {
+					final PriceRecordContract record =
+						toPriceRecord(primaryKey, indexedPricePlaces, queryPriceMode, sellingPrice.get());
+					theFilteredPriceRecords.add(record);
+					entity.setPrefetchedSellingPriceRecord(record);
+					result.add(primaryKey);
+				} else {
+					filterOutResult.add(primaryKey);
+				}
+			} else {
+				boolean matches = false;
+				for (final PriceContract price : entity.getPrices()) {
+					if (price.indexed() && this.filter.test(price)) {
+						matches = true;
+						break;
+					}
+				}
+				if (matches) {
+					result.add(primaryKey);
+				} else {
+					filterOutResult.add(primaryKey);
+				}
 			}
 		}
-		return this.memoizedResult;
+
+		this.filteredPriceRecords =
+			new ResolvedFilteredPriceRecords(theFilteredPriceRecords.toArray(), SortingForm.NOT_SORTED);
+		if (lowestPriceMatcher != null && lowestPriceMatcher.histogramRecords != null
+			&& !lowestPriceMatcher.histogramRecords.isEmpty()) {
+			this.perInnerRecordPriceRecords =
+				new ResolvedFilteredPriceRecords(lowestPriceMatcher.histogramRecords.toArray(), SortingForm.NOT_SORTED);
+		}
+		this.filteredOutRecords =
+			filterOutResult.isEmpty() ? EmptyFormula.INSTANCE : new ConstantFormula(filterOutResult);
+		this.memoizedResult = result;
+		return result;
 	}
 
+	/**
+	 * Observes the representatives chosen by the entity. Any representative can match the range, and all
+	 * remain eligible for the selling price and the histogram.
+	 */
+	private static final class LowestPriceMatcher implements Predicate<PriceContract> {
+		private final PriceContractPredicate filter;
+		@Nullable private final CompositeObjectArray<PriceRecordContract> histogramRecords;
+		private int entityPrimaryKey;
+		private int indexedPricePlaces;
+		private boolean matches;
+
+		/**
+		 * @param filter the query price predicate
+		 * @param collectHistogram whether this filter contributes per-inner-record histogram prices
+		 */
+		private LowestPriceMatcher(@Nonnull PriceContractPredicate filter, boolean collectHistogram) {
+			this.filter = filter;
+			this.histogramRecords = collectHistogram ? new CompositeObjectArray<>(PriceRecordContract.class) : null;
+		}
+
+		/**
+		 * Starts observing representatives of another prefetched entity.
+		 *
+		 * @param entityPrimaryKey query entity id
+		 * @param indexedPricePlaces the schema's price precision
+		 */
+		private void startEntity(int entityPrimaryKey, int indexedPricePlaces) {
+			this.entityPrimaryKey = entityPrimaryKey;
+			this.indexedPricePlaces = indexedPricePlaces;
+			this.matches = false;
+		}
+
+		/**
+		 * Records the representative without restricting the choice of selling price.
+		 *
+		 * @param representative price selected for the current variant
+		 * @return always `true` so every representative remains eligible
+		 */
+		@Override
+		public boolean test(@Nonnull PriceContract representative) {
+			this.matches = this.matches || this.filter.test(representative);
+			if (this.histogramRecords != null) {
+				this.histogramRecords.add(
+					toStoredPriceRecord(this.entityPrimaryKey, this.indexedPricePlaces, representative)
+				);
+			}
+			return true;
+		}
+	}
 }
