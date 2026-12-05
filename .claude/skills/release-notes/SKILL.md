@@ -82,12 +82,16 @@ Parse the skeleton and collect the list of bullets that need a prose continuatio
 
 For each candidate bullet:
 
-1. Extract the issue number from the trailing `(#NNN)` if present.
-2. If an issue number was found, fetch the issue:
+1. Extract the number from the trailing reference if present: `(#NNN)`, or `(#NNN, [upgrade note](URL))` on a
+   breaking change that has an upgrade note. The number belongs to an issue or, for a breaking change made without
+   an issue, to a pull request.
+2. If a number was found, fetch it (the issues endpoint serves pull requests too):
    ```shell
-   gh issue view <NNN> --repo FgForrest/evitaDB --json title,body,labels,url
+   gh api repos/FgForrest/evitaDB/issues/<NNN> --jq '{title, body, labels: [.labels[].name], url: .html_url}'
    ```
-   Read the issue body — it is the primary source of user-facing context.
+   Read the body — it is the primary source of user-facing context. For a breaking change, its `> [!IMPORTANT]`
+   upgrade note is the primary source: the prose says what changes for the user, and the bullet already links the
+   full note.
 3. If no issue number is present (typical for PATCH-mode commits without `Ref: #NNN`), look up the commit body instead. Use `git log --grep="<bullet description>" -1 --format=%B` to find the matching commit. The commit body is a weaker source than an issue body — keep the prose conservative.
 4. If neither lookup yields meaningful prose-worthy content, **skip** the bullet (do not invent text). For breaking-change bullets that have no source material, fall back to a one-sentence factual paraphrase of the bullet itself.
 
@@ -117,7 +121,7 @@ with the bolded-title two-line continuation form:
 ```
 
 Format rules — follow exactly:
-- Wrap **only the title text** in `**...**`. The title is everything between the leading `* ` and the trailing ` (#NNN)` reference (or end-of-line if there is no issue ref). Do **not** bold the `(#NNN)` part.
+- Wrap **only the title text** in `**...**`. The title is everything between the leading `* ` and the trailing reference — ` (#NNN)` or ` (#NNN, [upgrade note](URL))` — or end-of-line if there is no reference. Do **not** bold the reference, and keep it byte-for-byte, upgrade-note link included.
 - End the bullet line with `<br/>` so GitHub renders the prose as a continuation of the same list item.
 - Indent the prose line with two spaces so GitHub keeps it inside the same list item.
 - No blank line between the bullet and the prose.
@@ -126,7 +130,7 @@ Bullets that were not selected for enrichment are left **byte-for-byte unchanged
 
 ### Step 7: Apply light dedupe (best-effort)
 
-Within each section, if the same change appears as both an issue-derived bullet (with `(#NNN)`) and a commit-derived bullet (without an issue number, lower in the section), drop the commit-derived duplicate. Match conservatively — only drop when the descriptions are clearly the same change written two ways. Never delete a bullet that has a unique issue number you have not seen before.
+Within each section, if the same change appears as both an issue-derived bullet (with `(#NNN)` or `(#NNN, [upgrade note](URL))`) and a commit-derived bullet (without an issue number, lower in the section), drop the commit-derived duplicate. Match conservatively — only drop when the descriptions are clearly the same change written two ways. Never delete a bullet that has a unique issue number you have not seen before.
 
 This step is **purely subtractive** and runs only on sections that contain bullets from both sources (i.e. MAJOR mode). PATCH-mode runs skip this step.
 
@@ -151,6 +155,6 @@ The CI workflow uses this summary only as human-readable log output — no machi
 - **Soft-failure contract**: this skill runs in CI under `continue-on-error: true`. A failure here must never block the release pipeline. If you cannot complete a step, abort with a clear error message and do not write a partial `release-notes.md`.
 - **No commits, no pushes, no branches**: the skill only writes a single file. The workflow handles publishing.
 - **Idempotent**: running the skill twice with the same inputs must produce byte-identical output. Do not rely on randomness, time-of-day, or any other non-deterministic input.
-- **Token discipline**: limit `gh issue view` calls to candidate bullets only. Never crawl unrelated issues. Never read source code from the repository — the goal is to summarize what was already written in the issue, not to reverse-engineer it.
+- **Token discipline**: limit the `gh api .../issues/<NNN>` lookups to candidate bullets only. Never crawl unrelated issues. Never read source code from the repository — the goal is to summarize what was already written in the issue, not to reverse-engineer it.
 - **No guesswork on breaking changes**: if a breaking-change bullet has no usable source material, write a single factual sentence paraphrasing the bullet itself rather than inventing migration guidance.
 - **Patch release without features**: if both the breaking and features sections are empty after Step 3, skip Steps 4–7 entirely and write the unchanged skeleton to `release-notes.md`. This is the normal happy path for a small bugfix patch.
