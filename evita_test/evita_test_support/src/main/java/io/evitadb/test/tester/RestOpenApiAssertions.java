@@ -51,7 +51,13 @@ public final class RestOpenApiAssertions {
 	}
 
 	/**
-	 * Fetches a served document, allowing asynchronous catalog registration to finish.
+	 * Fetches a served OpenAPI document - waiting up to 30 seconds for HTTP 200, because catalog registration is
+	 * asynchronous - and fails with an `AssertionError` when one of its references does not resolve
+	 * (see {@link #assertReferencesResolve(JsonNode, String)}).
+	 *
+	 * @param tester       tester pointed at the REST API root
+	 * @param documentName `system` or the name of a catalog
+	 * @return the parsed document
 	 */
 	@Nonnull
 	public static JsonNode fetchDocument(@Nonnull RestTester tester, @Nonnull String documentName) throws IOException {
@@ -63,7 +69,9 @@ public final class RestOpenApiAssertions {
 				.executeAndThen().extract().response());
 			return response.get().statusCode() == 200;
 		});
-		return new ObjectMapper().readTree(response.get().asString());
+		final JsonNode document = new ObjectMapper().readTree(response.get().asString());
+		assertReferencesResolve(document, documentName);
+		return document;
 	}
 
 	/**

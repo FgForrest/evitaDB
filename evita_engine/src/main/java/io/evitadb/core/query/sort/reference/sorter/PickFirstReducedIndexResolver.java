@@ -514,7 +514,8 @@ public final class PickFirstReducedIndexResolver {
 	@Nonnull
 	private IntUnaryOperator createTargetRank(@Nonnull int[] orderedTargets) {
 		if (this.targetSorter == null) {
-			return this.targetsDescending ? pk -> -pk : pk -> pk;
+			// The bitwise complement reverses signed order across the full int range, including Integer.MIN_VALUE.
+			return this.targetsDescending ? pk -> ~pk : pk -> pk;
 		}
 		final IntIntHashMap ranks = new IntIntHashMap(orderedTargets.length);
 		for (int i = 0; i < orderedTargets.length; i++) {

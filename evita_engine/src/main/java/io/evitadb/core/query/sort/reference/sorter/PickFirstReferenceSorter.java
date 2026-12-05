@@ -34,6 +34,7 @@ import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedComparableF
 import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedRecordsProvider;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.attribute.sorter.SortResolutionStrategies;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.ReferencePartition;
 import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.VirtualReferencePartition;
@@ -118,9 +119,10 @@ public final class PickFirstReferenceSorter implements Sorter {
 	 */
 	@Nonnull private final PickFirstReducedIndexResolver indexResolver;
 	/**
-	 * Returns the source of the provider of sorted values of one partition, or `null` when the index holds none.
-	 * Finding out whether an index holds values is cheap; building its provider is not (it creates the value seeker
-	 * eagerly), so the provider is built only once the index has shown it holds an unclaimed owner.
+	 * Returns a supplier of sorted records, or `null` when the partition has no sortable value. Telling whether a
+	 * partition has a sortable value is cheap; building its provider is not (it creates the value seeker eagerly), so
+	 * the supplier is called only after the partition has been found to hold an unclaimed owner, and must then return
+	 * a provider. The factory is never handed a virtual partition.
 	 */
 	@Nonnull private final Function<ReferencePartition, Supplier<SortedRecordsProvider>> providerFactory;
 	/**
@@ -141,8 +143,8 @@ public final class PickFirstReferenceSorter implements Sorter {
 	 * Creates the sorter.
 	 *
 	 * @param indexResolver   resolves the partitions that may hold a row of the selection
-	 * @param providerFactory returns the source of the provider of sorted values of one materialized partition, or
-	 *                        `null` when the index holds no value - it is never handed a virtual partition
+	 * @param providerFactory returns the supplier of a materialized partition's sorted records or `null` when the
+	 *                        partition has no sortable value - it is never handed a virtual partition
 	 * @param virtualValues   reads the sorted values of virtual partitions out of their registry
 	 * @param comparator      comparator of the provided values in the ordering direction
 	 * @param primaryKeyOrder direction of the ordering, applied to the primary keys of owners with equal values
@@ -251,6 +253,7 @@ public final class PickFirstReferenceSorter implements Sorter {
 		PersistentRoaringBitmap unclaimed = RoaringBitmapBackedBitmap.getRoaringBitmap(selection).clone();
 		int unclaimedCount = unclaimed.getCardinality();
 		final Claims claims = new Claims();
+		final int missingValueId = this.virtualValues.getMissingValueId();
 		final int[] bufferA = queryContext.borrowBuffer();
 		final int[] bufferB = queryContext.borrowBuffer();
 		// debug override (or null for cost-based) + per-strategy telemetry tally (null when telemetry is off)
@@ -268,7 +271,7 @@ public final class PickFirstReferenceSorter implements Sorter {
 					if (unclaimed.contains(owner)) {
 						final int valueId = this.virtualValues.getValueId(virtual);
 						// a row without the value claims nothing - a later row of the owner may still carry one
-						if (valueId != PickFirstVirtualSortValues.NO_VALUE) {
+						if (valueId != missingValueId) {
 							claims.claimVirtual(virtual.typeIndex(), valueId, owner);
 							unclaimed.remove(owner);
 							unclaimedCount--;
@@ -276,8 +279,7 @@ public final class PickFirstReferenceSorter implements Sorter {
 					}
 					continue;
 				}
-				// an index without a sort index of the value holds nothing to claim - ask for it before touching any
-				// bitmap, it is the whole cost of an ordering by a value few rows carry
+				// Check whether the partition has a sortable value before touching any owner bitmap.
 				final Supplier<SortedRecordsProvider> providerSource = this.providerFactory.apply(partition);
 				if (providerSource == null) {
 					continue;
@@ -290,6 +292,11 @@ public final class PickFirstReferenceSorter implements Sorter {
 					continue;
 				}
 				final SortedRecordsProvider provider = providerSource.get();
+				if (provider == null) {
+					throw new GenericEvitaInternalError(
+						"Sorted records supplier returned null for partition `" + partition.getIndexKey() + "`!"
+					);
+				}
 				if ((long) unclaimedCount * DIRECT_RESOLUTION_RATIO <= indexOwners.size()) {
 					// the unclaimed rest is far smaller than the index: resolve it directly - a lookup per unclaimed
 					// owner - and what the provider does not hold is exactly the new unclaimed rest, with no

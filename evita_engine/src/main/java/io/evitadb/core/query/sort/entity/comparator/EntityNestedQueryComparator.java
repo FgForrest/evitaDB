@@ -89,14 +89,14 @@ public class EntityNestedQueryComparator implements ReferenceComparator {
 	@Nullable @Getter private EntityGroupPropertyWithScopes groupOrderBy;
 	/**
 	 * TRUE when {@link #groupOrderBy} orders the groups by their primary key - every group then has a value to be
-	 * ordered by, so the group sorters rank all of them and none joins the references without a group. The ascending
-	 * primary key order has no sorter of its own: it is the default sorter closing the plan's sorters.
+	 * ordered by, so the group sorters rank all of them and none joins the references without a group. A terminal
+	 * ascending primary key order can use the default sorter closing the plan's sorters.
 	 */
 	private boolean groupOrderByPrimaryKey;
 	/**
 	 * TRUE when {@link #orderBy} orders the referenced entities by their primary key - every entity then has a value
-	 * to be ordered by, so the entity sorters rank all of them although the ascending primary key order has no sorter
-	 * of its own (see {@link #groupOrderByPrimaryKey}).
+	 * to be ordered by, including when a terminal ascending key uses the default sorter
+	 * (see {@link #groupOrderByPrimaryKey}).
 	 */
 	private boolean orderByPrimaryKey;
 	/**
@@ -200,8 +200,7 @@ public class EntityNestedQueryComparator implements ReferenceComparator {
 		int rankedCount = -1;
 		for (Sorter sorter : sorters) {
 			if (sorter instanceof NoSorter) {
-				// the plan closes its sorters with the default one, which only appends what the others left
-				// unranked - the entities placed so far are the ranked ones
+				// only the implicit default appends unranked entities
 				if (rankedCount < 0) {
 					rankedCount = sortingContext.peak();
 				}
@@ -210,6 +209,10 @@ public class EntityNestedQueryComparator implements ReferenceComparator {
 				}
 			}
 			sortingContext = sorter.sortAndSlice(sortingContext, result, null);
+			// every entity is placed - before the default sorter is reached, that makes all of them ranked
+			if (sortingContext.peak() == result.length) {
+				break;
+			}
 		}
 		if (rankedCount < 0) {
 			rankedCount = sortingContext.peak();

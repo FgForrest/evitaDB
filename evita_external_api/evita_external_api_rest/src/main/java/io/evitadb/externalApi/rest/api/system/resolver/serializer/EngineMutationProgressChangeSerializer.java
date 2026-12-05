@@ -26,6 +26,7 @@ package io.evitadb.externalApi.rest.api.system.resolver.serializer;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.evitadb.core.transaction.engine.EngineMutationProgressStatus;
 import io.evitadb.externalApi.api.system.model.progress.EngineMutationProgressChangeDescriptor;
+import io.evitadb.externalApi.rest.api.resolver.serializer.ObjectJsonSerializer;
 import io.evitadb.externalApi.rest.io.RestHandlingContext;
 
 import javax.annotation.Nonnull;
@@ -38,26 +39,37 @@ import javax.annotation.Nonnull;
  */
 public class EngineMutationProgressChangeSerializer {
 
-	@Nonnull private final RestHandlingContext restHandlingContext;
+	/** Applies the REST scalar representations to progress fields. */
+	@Nonnull private final ObjectJsonSerializer objectJsonSerializer;
 
+	/**
+	 * Uses the REST handling context to obtain the mapper for progress messages.
+	 *
+	 * @param restHandlingContext REST runtime configuration and mapper
+	 */
 	public EngineMutationProgressChangeSerializer(@Nonnull RestHandlingContext restHandlingContext) {
-		this.restHandlingContext = restHandlingContext;
+		this.objectJsonSerializer = new ObjectJsonSerializer(restHandlingContext.getObjectMapper());
 	}
 
 	/**
-	 * Serializes one progress status.
+	 * Serializes one progress status. `catalogVersion` is a 64-bit value and is written as a string, like every 64-bit
+	 * integer of the REST API, while `catalogSchemaVersion` stays a number; both are omitted while the status has no
+	 * value for them.
 	 *
 	 * @param status the status
 	 * @return JSON message
 	 */
 	@Nonnull
 	public ObjectNode serialize(@Nonnull EngineMutationProgressStatus status) {
-		final ObjectNode node = this.restHandlingContext.getObjectMapper().createObjectNode();
+		final ObjectNode node = this.objectJsonSerializer.objectNode();
 		node.put(EngineMutationProgressChangeDescriptor.PROGRESS_ID.name(), status.progressId().toString());
 		node.put(EngineMutationProgressChangeDescriptor.PERCENT_COMPLETED.name(), status.percentCompleted());
 		node.put(EngineMutationProgressChangeDescriptor.FINISHED.name(), status.finished());
 		if (status.catalogVersion() != null) {
-			node.put(EngineMutationProgressChangeDescriptor.CATALOG_VERSION.name(), status.catalogVersion());
+			node.set(
+				EngineMutationProgressChangeDescriptor.CATALOG_VERSION.name(),
+				this.objectJsonSerializer.serializeObject(status.catalogVersion())
+			);
 		}
 		if (status.catalogSchemaVersion() != null) {
 			node.put(

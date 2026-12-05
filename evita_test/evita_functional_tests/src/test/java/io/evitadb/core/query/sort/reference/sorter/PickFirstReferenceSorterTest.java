@@ -349,6 +349,31 @@ class PickFirstReferenceSorterTest {
 		);
 	}
 
+	/**
+	 * An existing supplier must serve its intersecting partition or fail before a later target can claim the owner.
+	 */
+	@Test
+	@DisplayName("should fail when an intersecting partition's provider supplier returns null")
+	void shouldThrowWhenProviderSupplierReturnsNull() {
+		final WitnessFixture fixture = new WitnessFixture();
+		final PickFirstReferenceSorter sorter = new PickFirstReferenceSorter(
+			fixture.resolver,
+			index -> index.getPrimaryKey() == 101 ? () -> null : lazy(fixture.provider(OrderDirection.ASC, index)),
+			NO_VIRTUAL_VALUES, Comparator.naturalOrder(),
+			OrderDirection.ASC
+		);
+		final SortingContext input = new SortingContext(
+			fixture.createExecutionContext(), new BaseBitmap(7), 0, 10, 0, 0
+		);
+
+		final GenericEvitaInternalError error = assertThrows(
+			GenericEvitaInternalError.class, () -> sort(sorter, input, 10)
+		);
+		assertTrue(
+			error.getMessage().contains("Sorted records supplier returned null for partition"), error.getMessage()
+		);
+	}
+
 	@Test
 	@DisplayName("should break value ties by the owner primary key in the direction of the ordering")
 	void shouldBreakValueTiesByOwnerPrimaryKeyInOrderingDirection() {
@@ -1005,6 +1030,11 @@ class PickFirstReferenceSorterTest {
 
 		CountingVirtualValues(@Nonnull PickFirstVirtualSortValues delegate) {
 			this.delegate = delegate;
+		}
+
+		@Override
+		public int getMissingValueId() {
+			return this.delegate.getMissingValueId();
 		}
 
 		@Override

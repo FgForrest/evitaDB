@@ -137,6 +137,10 @@ public class NestedContextSorter {
 			if (this.sorters != null) {
 				for (Sorter sorter : this.sorters) {
 					sortingContext = sorter.sortAndSlice(sortingContext, result, null);
+					// every record is placed, nothing is left for the remaining sorters
+					if (sortingContext.peak() == result.length) {
+						break;
+					}
 				}
 			}
 

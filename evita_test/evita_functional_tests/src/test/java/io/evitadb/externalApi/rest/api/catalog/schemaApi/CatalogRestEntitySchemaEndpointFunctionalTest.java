@@ -23,6 +23,8 @@
 
 package io.evitadb.externalApi.rest.api.catalog.schemaApi;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -41,12 +43,15 @@ import io.evitadb.test.Entities;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.DataCarrier;
+import io.evitadb.test.tester.RestOpenApiAssertions;
 import io.evitadb.test.tester.RestTester;
 import io.evitadb.test.tester.RestTester.Request;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
@@ -56,6 +61,7 @@ import static io.evitadb.externalApi.rest.api.testSuite.TestDataGenerator.REST_T
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.utils.ListBuilder.list;
 import static io.evitadb.utils.MapBuilder.map;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
@@ -86,16 +92,22 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 	@Test
 	@UseDataSet(REST_THOUSAND_PRODUCTS_FOR_SCHEMA_UPDATE)
 	@DisplayName("Should return full product schema")
-	void shouldReturnFullProductSchema(Evita evita, RestTester tester) {
+	void shouldReturnFullProductSchema(Evita evita, RestTester tester) throws IOException {
 		final EntitySchemaContract productSchema = getEntitySchemaFromTestData(evita, Entities.PRODUCT);
 		final Map<String, Object> expectedBody = createEntitySchemaDto(evita, productSchema);
 
-		tester.test(TEST_CATALOG)
-			.urlPathSuffix("/PRODUCT/schema")
+		final String route = "/PRODUCT/schema";
+		final JsonNode document = RestOpenApiAssertions.fetchDocument(tester, TEST_CATALOG);
+		final String response = tester.test(TEST_CATALOG)
+			.urlPathSuffix(route)
 			.httpMethod(Request.METHOD_GET)
 			.executeAndThen()
 			.statusCode(200)
-			.body("", equalTo(expectedBody));
+			.body("", equalTo(expectedBody)).extract().asString();
+		assertSchemaWithKnownReferenceFields(
+			document, route, new ObjectMapper().readTree(response),
+			"$.references.", PRODUCT_REFERENCE_FIELDS_WITHOUT_SCHEMA
+		);
 	}
 
 	@Test
@@ -253,8 +265,6 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 							.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), "MY_SPECIAL_CODE")
 							.e(NameVariantsDescriptor.KEBAB_CASE.name(), "my-special-code")
 							.build())
-						.e(NamedSchemaDescriptor.DESCRIPTION.name(), null)
-						.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), null)
 						.e(AttributeSchemaDescriptor.UNIQUENESS_TYPE.name(), createAttributeUniquenessTypeDto(AttributeUniquenessType.UNIQUE_WITHIN_COLLECTION))
 						.e(AttributeSchemaDescriptor.FILTERABLE.name(), list().i(Scope.LIVE.name()))
 						.e(AttributeSchemaDescriptor.ACCELERATED.name(), list())
@@ -263,7 +273,6 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 						.e(AttributeSchemaDescriptor.NULLABLE.name(), false)
 						.e(EntityAttributeSchemaDescriptor.REPRESENTATIVE.name(), false)
 						.e(AttributeSchemaDescriptor.TYPE.name(), String.class.getSimpleName())
-						.e(AttributeSchemaDescriptor.DEFAULT_VALUE.name(), null)
 						.e(AttributeSchemaDescriptor.INDEXED_DECIMAL_PLACES.name(), 0)
 						.e(AttributeSchemaDescriptor.CONFLICT_RESOLUTION_OVERRIDE.name(), ConflictResolutionOverride.INHERITED.name())
 						.build()
@@ -307,7 +316,6 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 							.e(NameVariantsDescriptor.KEBAB_CASE.name(), "my-special-code")
 							.build())
 						.e(NamedSchemaDescriptor.DESCRIPTION.name(), "desc")
-						.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), null)
 						.e(AttributeSchemaDescriptor.UNIQUENESS_TYPE.name(), createAttributeUniquenessTypeDto(AttributeUniquenessType.UNIQUE_WITHIN_COLLECTION))
 						.e(AttributeSchemaDescriptor.FILTERABLE.name(), list().i(Scope.LIVE.name()))
 						.e(AttributeSchemaDescriptor.ACCELERATED.name(), list())
@@ -316,7 +324,6 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 						.e(AttributeSchemaDescriptor.NULLABLE.name(), false)
 						.e(EntityAttributeSchemaDescriptor.REPRESENTATIVE.name(), false)
 						.e(AttributeSchemaDescriptor.TYPE.name(), String.class.getSimpleName())
-						.e(AttributeSchemaDescriptor.DEFAULT_VALUE.name(), null)
 						.e(AttributeSchemaDescriptor.INDEXED_DECIMAL_PLACES.name(), 0)
 						.e(AttributeSchemaDescriptor.CONFLICT_RESOLUTION_OVERRIDE.name(), ConflictResolutionOverride.INHERITED.name())
 						.build()
@@ -415,8 +422,6 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 							.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), "MY_SPECIAL_COMPOUND")
 							.e(NameVariantsDescriptor.KEBAB_CASE.name(), "my-special-compound")
 							.build())
-						.e(NamedSchemaDescriptor.DESCRIPTION.name(), null)
-						.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), null)
 						.e(SortableAttributeCompoundSchemaDescriptor.ATTRIBUTE_ELEMENTS.name(), List.of(
 							map()
 								.e(AttributeElementDescriptor.ATTRIBUTE_NAME.name(), "code")
@@ -472,7 +477,6 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 							.e(NameVariantsDescriptor.KEBAB_CASE.name(), "my-special-compound")
 							.build())
 						.e(NamedSchemaDescriptor.DESCRIPTION.name(), "desc")
-						.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), null)
 						.e(SortableAttributeCompoundSchemaDescriptor.ATTRIBUTE_ELEMENTS.name(), List.of(
 								map()
 									.e(AttributeElementDescriptor.ATTRIBUTE_NAME.name(), "code")
@@ -578,8 +582,6 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 							.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), "MY_SPECIAL_LABEL")
 							.e(NameVariantsDescriptor.KEBAB_CASE.name(), "my-special-label")
 							.build())
-						.e(NamedSchemaDescriptor.DESCRIPTION.name(), null)
-						.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), null)
 						.e(AssociatedDataSchemaDescriptor.TYPE.name(), String.class.getSimpleName())
 						.e(AssociatedDataSchemaDescriptor.LOCALIZED.name(), true)
 						.e(AssociatedDataSchemaDescriptor.NULLABLE.name(), false)
@@ -626,7 +628,6 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 							.e(NameVariantsDescriptor.KEBAB_CASE.name(), "my-special-label")
 							.build())
 						.e(NamedSchemaDescriptor.DESCRIPTION.name(), "desc")
-						.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), null)
 						.e(AssociatedDataSchemaDescriptor.TYPE.name(), String.class.getSimpleName())
 						.e(AssociatedDataSchemaDescriptor.LOCALIZED.name(), true)
 						.e(AssociatedDataSchemaDescriptor.NULLABLE.name(), false)
@@ -727,8 +728,6 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 							.e(NameVariantsDescriptor.SNAKE_CASE.name(), "my_special_tags")
 							.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), "MY_SPECIAL_TAGS")
 							.e(NameVariantsDescriptor.KEBAB_CASE.name(), "my-special-tags"))
-						.e(NamedSchemaDescriptor.DESCRIPTION.name(), null)
-						.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), null)
 						.e(ReferenceSchemaDescriptor.CARDINALITY.name(), Cardinality.ZERO_OR_MORE.name())
 						.e(ReferenceSchemaDescriptor.REFERENCED_ENTITY_TYPE.name(), "tag")
 						.e(ReferenceSchemaDescriptor.ENTITY_TYPE_NAME_VARIANTS.name(), map()
@@ -738,13 +737,7 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 							.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), "TAG")
 							.e(NameVariantsDescriptor.KEBAB_CASE.name(), "tag"))
 						.e(ReferenceSchemaDescriptor.REFERENCED_ENTITY_TYPE_MANAGED.name(), false)
-						.e(ReferenceSchemaDescriptor.REFERENCED_GROUP_TYPE.name(), null)
-						.e(ReferenceSchemaDescriptor.GROUP_TYPE_NAME_VARIANTS.name(), map()
-							.e(NameVariantsDescriptor.CAMEL_CASE.name(), null)
-							.e(NameVariantsDescriptor.PASCAL_CASE.name(), null)
-							.e(NameVariantsDescriptor.SNAKE_CASE.name(), null)
-							.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), null)
-							.e(NameVariantsDescriptor.KEBAB_CASE.name(), null))
+
 						.e(ReferenceSchemaDescriptor.REFERENCED_GROUP_TYPE_MANAGED.name(), false)
 						.e(
 							ReferenceSchemaDescriptor.INDEXED.name(),
@@ -843,7 +836,7 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 	@Test
 	@UseDataSet(REST_THOUSAND_PRODUCTS_FOR_SCHEMA_UPDATE)
 	@DisplayName("Should change reference schema with bucketed histogram")
-	void shouldChangeReferenceSchemaWithBucketedHistogram(Evita evita, RestTester tester) {
+	void shouldChangeReferenceSchemaWithBucketedHistogram(Evita evita, RestTester tester) throws IOException {
 		// create reference with numeric filterable attribute for bucketed histogram
 		createBucketedReferenceWithAttribute(tester);
 		final int refCreatedVersion = getEntitySchemaVersion(tester, ENTITY_EMPTY);
@@ -908,7 +901,6 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 								.e(NameVariantsDescriptor.KEBAB_CASE.name(), "price-histogram")
 								.build())
 							.e(ScopedHistogramIndexDefinitionDescriptor.VALUE_EXPRESSION.name(), "$reference.attributes['quantity']")
-							.e(ScopedHistogramIndexDefinitionDescriptor.ASSIGNED_WHEN.name(), null)
 							.build()
 					).build()
 				)
@@ -964,8 +956,8 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 				)
 			);
 
-		// verify updated bucketed config with null valueExpression
-		tester.test(TEST_CATALOG)
+		// Verify updated bucketed config against the endpoint schema.
+		final String response = tester.test(TEST_CATALOG)
 			.urlPathSuffix("/empty/schema")
 			.httpMethod(Request.METHOD_GET)
 			.executeAndThen()
@@ -985,8 +977,6 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 								.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), "COUNT_HISTOGRAM")
 								.e(NameVariantsDescriptor.KEBAB_CASE.name(), "count-histogram")
 								.build())
-							.e(ScopedHistogramIndexDefinitionDescriptor.VALUE_EXPRESSION.name(), null)
-							.e(ScopedHistogramIndexDefinitionDescriptor.ASSIGNED_WHEN.name(), null)
 							.build()
 					).build()
 				)
@@ -1001,7 +991,18 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 				equalTo(
 					createEntitySchemaDto(evita, getEntitySchemaFromTestData(evita, ENTITY_EMPTY))
 				)
-			);
+			).extract().asString();
+		final JsonNode document = await().atMost(Duration.ofSeconds(30)).until(
+			() -> RestOpenApiAssertions.fetchDocument(tester, TEST_CATALOG),
+			schema -> schema.at("/components/schemas/EmptyReferenceSchemas/properties/myBucketedRef").isObject()
+		);
+		assertSchemaWithKnownReferenceFields(
+			document, "/empty/schema", new ObjectMapper().readTree(response),
+			"$.references.", List.of(
+				"conflictReference.attributes", "conflictReference.sortableAttributeCompounds",
+				"myBucketedRef.sortableAttributeCompounds"
+			)
+		);
 
 		// clean up: remove the reference
 		tester.test(TEST_CATALOG)

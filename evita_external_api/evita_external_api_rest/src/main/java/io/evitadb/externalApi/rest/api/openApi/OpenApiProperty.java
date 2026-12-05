@@ -135,8 +135,11 @@ public class OpenApiProperty {
 			}
 		} else if (type instanceof OpenApiTypeReference referenceType) {
 			schema.$ref(referenceType.toSchema().get$ref());
-			// When using ref description and deprecated flag cannot be used because of OpenAPI limitations.
-			// There is way to do that using oneOf but that generates ugly clients.
+			// OpenAPI 3.1 allows schema annotations alongside a $ref.
+			schema.description(this.description);
+			if (this.deprecationNotice != null) {
+				schema.deprecated(true);
+			}
 		} else if (type instanceof OpenApiArray arrayType) {
 			final Schema<?> arrayTypeSchema = arrayType.toSchema();
 
