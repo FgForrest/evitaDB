@@ -1,7 +1,7 @@
 ---
 title: Prices compete at the schema's indexed precision on every route, and prefetch eligibility is not narrowed to reach parity
 date: 2026-12-04
-updated: 2026-12-05 12:40
+updated: 2026-12-05 12:55
 status: accepted
 kind: fix
 issues: []
@@ -71,9 +71,6 @@ of query to the index.
   query shapes lose the prefetch route.
 - **Rejected because:** the maintainer refused to give up prefetch performance on common query shapes to cover legacy
   overlapping validity windows, which can no longer be created. Revisit only if such data becomes creatable again.
-  Independently of this decision, PR #2189 gives a collection query a prefetch price alternative only when the
-  request names a currency and a price list, so a query without them no longer reaches the prefetch route anyway;
-  of the two cases, only the typed validity queries would still lose it under Option B.
 
 ### Option C — round only the bundle sum and accept the remaining tie (declined)
 
@@ -136,5 +133,4 @@ only if the entity had to report the decimally lowest price even when the index 
 
 - **2026-12-04** — bundle rounding fixed on the prefetch route; full parity requested; the query-side selection
   (Option B) rejected; the entity tie at the indexed precision chosen.
-- **2026-12-05** — gated, pull request #2179 updated; `dev` merged in after PR #2189 (its prefetch price filter
-  checks a prefetched entity without a price context against the constraint's own lists, currency and validity).
+- **2026-12-05** — gated, pull request #2179 updated; `dev` merged in after PR #2189.
