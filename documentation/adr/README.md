@@ -33,7 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
-| 2026-12-04 | [Entities report prices at full precision and both query routes select at indexed precision](2026-12-04-price-selection-at-indexed-precision.md) | fix | accepted | PR #2179 |
+| 2026-12-04 | [Entities report prices at full precision and both query routes select at indexed precision](2026-12-04-price-selection-at-indexed-precision.md) | fix | accepted | #2187, #2195, PR #2179 |
 | 2026-12-03 | [A gRPC session applies the commit behaviour it requests; a warming-up session echoes the default](2026-12-03-grpc-session-applies-requested-commit-behaviour.md) | fix | accepted | #2132, #2153, PR #2141, PR #2156 |
 | 2026-12-01 | [Compound elements must be comparable, checked once on the finished entity schema where a change touches them](2026-12-01-compound-elements-checked-on-finished-schema.md) | fix | accepted | #2049, PR #2128 |
 | 2026-12-01 | [Ask for the parts of a query profile with child constraints of queryTelemetry, not with an enumerated level](2026-12-01-query-telemetry-parts-as-child-constraints.md) | feature | accepted | #2135, PR #2136, PR #2157 |
