@@ -24,6 +24,7 @@
 package io.evitadb.core.query.filter;
 
 import io.evitadb.api.query.filter.FilterBy;
+import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -33,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FILTER;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -98,6 +100,42 @@ class FilterConstraintPathTest {
 			assertThrows(GenericEvitaInternalError.class, () -> FilterConstraintPath.describe(root, new int[]{1}));
 			assertThrows(GenericEvitaInternalError.class, () -> FilterConstraintPath.describe(root, new int[]{-1}));
 			assertThrows(GenericEvitaInternalError.class, () -> FilterConstraintPath.describe(root, new int[]{0, 0}));
+		}
+	}
+
+	/** Covers child slots through the ordering's actual containers. */
+	@Nested
+	@Tag(FULLTEXT)
+	@DisplayName("Ordering paths")
+	class OrderingPaths {
+		/** A unique order uses its bare constraint name. */
+		@Test
+		@DisplayName("Names a relevance leaf under the ordering root")
+		void shouldDescribeOrderWhenLeafIsAlone() {
+			assertEquals("orderBy › relevanceText",
+				FilterConstraintPath.describe(orderBy(relevanceText()), new int[]{0}));
+		}
+
+		/** A repeated scope container uses its sibling ordinal. */
+		@Test
+		@DisplayName("Numbers repeated ordering scopes")
+		void shouldNumberOrderScopesWhenNamesRepeat() {
+			assertEquals("orderBy › inScope[1] › relevanceText",
+				FilterConstraintPath.describe(
+					orderBy(inScope(Scope.LIVE, relevanceText()), inScope(Scope.ARCHIVED, relevanceText())),
+					new int[]{1, 0}
+				));
+		}
+
+		/** Segment ordering steps retain both order containers. */
+		@Test
+		@DisplayName("Follows a nested order in the second segment")
+		void shouldFollowOrderWithinTheSecondSegment() {
+			assertEquals("orderBy › segments › segment[1] › orderBy › relevanceText",
+				FilterConstraintPath.describe(
+					orderBy(segments(segment(orderBy(attributeNatural("code")), limit(2)),
+						segment(orderBy(relevanceText())))), new int[]{0, 1, 0, 0}
+				));
 		}
 	}
 }

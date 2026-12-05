@@ -639,6 +639,33 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 		});
 	}
 
+	/** Seeds the nested memo with a real scorer whose identity the ranked context has never bound. */
+	@Test
+	@Tag(REFERENCE)
+	@UseDataSet(DATA)
+	@DisplayName("Fails ranking when the memoized target scorer has no occurrence binding")
+	void shouldRejectUnboundMappedTargetScorer(@Nonnull Evita evita) {
+		evita.queryCatalog(CATALOG, session -> {
+			final TextMatches text = textMatches("amber ");
+			final Query targetQuery = query(collection(TARGET),
+				filterBy(entityLocaleEquals(Locale.ENGLISH), text));
+			final FulltextFormula targetScorer = assertInstanceOf(FulltextFormula.class,
+				prepared(plan(evita, session, targetQuery).getTextMatchesOccurrences(), 0, LIVE));
+			assertTrue(targetScorer.getFulltextScores(new int[]{1}, Map.of()).composites()[0] != 0);
+
+			final Query ranked = query(collection(OWNER),
+				filterBy(entityLocaleEquals(Locale.ENGLISH), referenceHaving(LABELS, entityHaving(text))),
+				orderBy(relevanceText()), require(queryTelemetry(textRanking())));
+			final QueryPlanningContext context = context(evita, CATALOG, session, ranked, null);
+			final GlobalEntityIndex targetIndex = context.getGlobalEntityIndexIfExists(TARGET, LIVE).orElseThrow();
+			context.computeOnlyOnce(List.of(targetIndex), filterBy(text), () -> targetScorer);
+
+			final GenericEvitaInternalError error = assertThrows(GenericEvitaInternalError.class,
+				() -> QueryPlanner.planQuery(context));
+			assertEquals("A surviving mapped-target scorer must have an occurrence binding.", error.getMessage());
+		});
+	}
+
 	/** Re-enters the original path while varying the processed scope set in the text memo key. */
 	@Test
 	@UseDataSet(DATA)

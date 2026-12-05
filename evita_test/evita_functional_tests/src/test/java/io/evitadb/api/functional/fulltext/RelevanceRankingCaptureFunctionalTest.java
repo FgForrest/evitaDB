@@ -92,7 +92,7 @@ import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter;
 import io.evitadb.core.query.sort.fulltext.OrderingInvocation;
 import io.evitadb.core.query.sort.fulltext.OrderingOccurrence;
 import io.evitadb.core.query.sort.fulltext.OrderingOccurrences;
-import io.evitadb.core.query.sort.fulltext.OrderingStatus;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.OrderingStatus;
 import io.evitadb.core.query.sort.fulltext.PagePlacement;
 import io.evitadb.core.query.sort.fulltext.RankingCollector;
 import io.evitadb.core.query.sort.fulltext.RelevanceTextSorter;
@@ -160,7 +160,7 @@ import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurr
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence.Role.SEGMENT_PREDICATE;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.RANKING;
-import static io.evitadb.core.query.sort.fulltext.OrderingStatus.*;
+import static io.evitadb.api.requestResponse.extraResult.RankingExplanation.OrderingStatus.*;
 import static io.evitadb.dataType.Scope.ARCHIVED;
 import static io.evitadb.dataType.Scope.LIVE;
 import static io.evitadb.test.TestTags.*;

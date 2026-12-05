@@ -50,7 +50,7 @@ import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.FormulaSc
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.MappedReferenceScores;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.MaskedReferenceScores;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.PlaceWeight;
-import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.WeightOrigin;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.WeightOrigin;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer;

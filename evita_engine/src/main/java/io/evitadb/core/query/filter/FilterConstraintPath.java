@@ -23,14 +23,15 @@
 
 package io.evitadb.core.query.filter;
 
+import io.evitadb.api.query.Constraint;
 import io.evitadb.api.query.ConstraintContainer;
-import io.evitadb.api.query.FilterConstraint;
+import io.evitadb.api.query.OrderConstraint;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 
-/** Renders a path of filter child slots using EvitaQL constraint names. */
+/** Renders child slots of a filter or ordering root using EvitaQL constraint names. */
 public final class FilterConstraintPath {
 
 	/** Utility class with no instances. */
@@ -46,13 +47,37 @@ public final class FilterConstraintPath {
 	 */
 	@Nonnull
 	public static String describe(@Nonnull FilterBy root, @Nonnull int[] positions) {
+		return describePath(root, positions);
+	}
+
+	/**
+	 * Describes a path relative to the ordering root, adding zero-based ordinals for siblings of the same name.
+	 *
+	 * @param root ordering whose children the positions address
+	 * @param positions child slots from the ordering root
+	 * @return named path starting at the ordering root
+	 */
+	@Nonnull
+	public static String describe(@Nonnull OrderConstraint root, @Nonnull int[] positions) {
+		return describePath(root, positions);
+	}
+
+	/**
+	 * Walks the child slots shared by filter and ordering containers.
+	 *
+	 * @param root first constraint named in the path
+	 * @param positions child slots from the root to the leaf
+	 * @return named path with ordinals for repeated sibling names
+	 */
+	@Nonnull
+	private static String describePath(@Nonnull Constraint<?> root, @Nonnull int[] positions) {
 		final StringBuilder path = new StringBuilder(64);
 		path.append(root.getName());
-		FilterConstraint current = root;
+		Constraint<?> current = root;
 		for (final int position : positions) {
-			Assert.isPremiseValid(current instanceof ConstraintContainer<?>, "Filter path descends beyond a leaf.");
-			final FilterConstraint[] children = (FilterConstraint[]) ((ConstraintContainer<?>) current).getChildren();
-			Assert.isPremiseValid(position >= 0 && position < children.length, "Invalid filter child slot.");
+			Assert.isPremiseValid(current instanceof ConstraintContainer<?>, "Constraint path descends beyond a leaf.");
+			final Constraint<?>[] children = ((ConstraintContainer<?>) current).getChildren();
+			Assert.isPremiseValid(position >= 0 && position < children.length, "Invalid constraint child slot.");
 			current = children[position];
 			final String name = current.getName();
 			path.append(" › ").append(name);
@@ -71,7 +96,7 @@ public final class FilterConstraintPath {
 	 * @param name constraint name of the child
 	 */
 	private static void appendOrdinal(
-		@Nonnull StringBuilder path, @Nonnull FilterConstraint[] children, int position, @Nonnull String name
+		@Nonnull StringBuilder path, @Nonnull Constraint<?>[] children, int position, @Nonnull String name
 	) {
 		int ordinal = 0;
 		int count = 0;

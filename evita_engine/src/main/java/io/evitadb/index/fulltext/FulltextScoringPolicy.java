@@ -308,6 +308,36 @@ public final class FulltextScoringPolicy {
 	}
 
 	/**
+	 * Decodes the saturated count of matched units. Test for a zero composite before decoding: zero means unscored.
+	 *
+	 * @param composite packed score of a matched candidate
+	 * @return matched units compared by the sorter
+	 */
+	public static int decodeMatchedUnits(long composite) {
+		return (int) (composite >>> 56);
+	}
+
+	/**
+	 * Decodes the typo-distance penalty. Test for a zero composite before decoding: zero means unscored.
+	 *
+	 * @param composite packed score of a matched candidate
+	 * @return saturated summed edit distance compared by the sorter
+	 */
+	public static int decodeTypoPenalty(long composite) {
+		return 255 - (int) ((composite >>> 48) & 255L);
+	}
+
+	/**
+	 * Decodes the inexact-word penalty. Test for a zero composite before decoding: zero means unscored.
+	 *
+	 * @param composite packed score of a matched candidate
+	 * @return inexact words compared by the sorter
+	 */
+	public static int decodeExactnessPenalty(long composite) {
+		return 255 - (int) ((composite >>> 40) & 255L);
+	}
+
+	/**
 	 * Reads the integer significand of a finite nonnegative float, including the implicit leading bit of a normal
 	 * value, so that the value equals it divided by 2 raised to {@link #denominatorShiftOf(int)}.
 	 * @param bits raw IEEE 754 bits of the value

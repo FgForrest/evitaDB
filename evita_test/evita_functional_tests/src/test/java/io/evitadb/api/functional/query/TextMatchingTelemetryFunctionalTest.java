@@ -37,6 +37,8 @@ import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.*;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetUnit;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetPass;
@@ -158,7 +160,35 @@ class TextMatchingTelemetryFunctionalTest {
 				.withFulltextResource("accentedStops", wordList("když", "pásto"))
 				.withFulltextAnalyzer("accentedStop", a -> a.words(lowercase(), stopWords(resource("accentedStops"))))
 				.withFulltextAnalyzer("plain", a -> a.words(lowercase(), asciiFolding()))
+				.withFulltextAnalyzer("joined", a -> a.text(removeCharacters("-")).words(lowercase()))
+				.withFulltextAnalyzer("scopeWords", a -> a.words(lowercase()))
 				.updateVia(session);
+			session.defineEntitySchema("ReducedScopeItem").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("title", String.class, a -> a.localized().nullable().searchableInScope(LIVE))
+				.withAttribute("body", String.class, a -> a.localized().nullable().searchableInScope(ARCHIVED))
+				.withReferenceTo("rankLabel", "ScopeLabel", Cardinality.ZERO_OR_MORE,
+					ref -> ref.indexedForFilteringAndPartitioningInScope(LIVE, ARCHIVED))
+				.updateVia(session);
+			session.upsertEntity(session.createNewEntity("ReducedScopeItem", 1)
+				.setAttribute("title", Locale.ENGLISH, "quartz").setReference("rankLabel", 1));
+			session.upsertEntity(session.createNewEntity("ReducedScopeItem", 2).setScope(ARCHIVED)
+				.setAttribute("body", Locale.ENGLISH, "quartz"));
+			session.upsertEntity(session.createNewEntity("ReducedScopeItem", 3)
+				.setAttribute("title", Locale.ENGLISH, "plain").setReference("rankLabel", 1));
+			for (int key = 4; key < 14; key++) {
+				session.upsertEntity(session.createNewEntity("ReducedScopeItem", key)
+					.setAttribute("title", Locale.ENGLISH, "plain").setReference("rankLabel", 2));
+			}
+			session.defineEntitySchema("ScopeItem").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("title", String.class,
+					a -> a.localized().nullable().searchableInScope(LIVE).analyzer("joined"))
+				.withAttribute("body", String.class,
+					a -> a.localized().nullable().searchableInScope(ARCHIVED).analyzer("scopeWords"))
+				.updateVia(session);
+			session.upsertEntity(session.createNewEntity("ScopeItem", -1)
+				.setAttribute("title", Locale.ENGLISH, "USB-TYPEC"));
+			session.upsertEntity(session.createNewEntity("ScopeItem", 2).setScope(ARCHIVED)
+				.setAttribute("body", Locale.ENGLISH, "USB-TYPEC"));
 			session.defineEntitySchema(CATEGORY).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
 				.withAttribute("name", String.class, a -> a.localized().searchableInScope(LIVE, ARCHIVED))
 				.updateVia(session);
@@ -1860,6 +1890,216 @@ class TextMatchingTelemetryFunctionalTest {
 				assertTrue(profile.contains("\n   · textMatching:\n     textMatches('amber ') · source 0 · en" +
 					" · LIVE · PREPARED\n     path: filterBy › textMatches\n"), profile);
 			});
+		}
+	}
+
+	/** Checks that both records link to the same source-local text evidence. */
+	@Nested
+	@DisplayName("Ids shared with the ranking record")
+	class SharedRankingIds {
+
+		/** A dropped word and a composed place exercise ids that differ from scorer indexes. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Keeps the same ids with either record alone or both records")
+		void shouldGiveSameIdsWhenRankingAndMatchingAreAskedAloneOrTogether(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterBy dropped = articleSearch(textMatches("když kdyz amber ", inAttribute("title")))
+					.getFilterBy();
+				final FilterBy composed = articleSearch(scope(LIVE, ARCHIVED), textMatches("amber canopy "))
+					.getFilterBy();
+				for (final FilterBy filter : List.of(dropped, composed)) {
+					final EvitaResponse<EntityReference> matching = session.query(query(collection(ARTICLE), filter,
+						orderBy(relevanceText()), require(queryTelemetry(textMatching()))), EntityReference.class);
+					final EvitaResponse<EntityReference> ranking = session.query(query(collection(ARTICLE), filter,
+						orderBy(relevanceText()), require(queryTelemetry(textRanking()))), EntityReference.class);
+					final EvitaResponse<EntityReference> both = session.query(query(collection(ARTICLE), filter,
+						orderBy(relevanceText()), require(queryTelemetry(textMatching(), textRanking()))),
+						EntityReference.class);
+
+					final TextMatchingExplanation matchingRecord = explanation(matching);
+					final RankingExplanation rankingRecord = rankingOf(ranking);
+					assertEquals(matchingRecord, explanation(both));
+					assertEquals(rankingRecord, rankingOf(both));
+					assertFalse(rankingRecord.entities().isEmpty());
+
+					final List<PolicyPlace> policyPlaces = rankingRecord.orderings().getFirst().steps()
+						.getFirst().policy().places();
+					for (final PolicyPlace place : policyPlaces) {
+						assertNotNull(place.place());
+						assertTrue(matchingRecord.searches().stream()
+							.filter(search -> search.source() == place.source())
+							.anyMatch(search -> search.preparation().places().stream().anyMatch(candidate ->
+								candidate.place() == place.place() && candidate.kind() == place.kind() &&
+									java.util.Objects.equals(candidate.reference(), place.reference()) &&
+									candidate.name().equals(place.name()) && java.util.Objects.equals(place.through(),
+									search.preparation().groups().get(candidate.group()).through())
+							)), place::toString);
+					}
+					for (final RankingEntity entity : rankingRecord.entities()) {
+						final TextRank text = entity.text();
+						assertNotNull(text);
+						for (final WordMatch word : text.quality().words()) {
+							assertTrue(matchingRecord.searches().stream()
+								.filter(search -> search.source() == text.quality().sources().getFirst())
+								.flatMap(search -> search.preparation().words().stream())
+								.anyMatch(candidate -> candidate.word() == word.word() &&
+									candidate.text().equals(word.text())), word::toString);
+						}
+						for (final SourceStrength source : text.strength().sources()) {
+							assertStrengthIds(matchingRecord, source, policyPlaces);
+						}
+					}
+					if (filter == dropped) {
+						assertEquals(List.of(2), rankingRecord.entities().getFirst().text().quality().words()
+							.stream().map(WordMatch::word).toList());
+					} else {
+						assertTrue(policyPlaces.stream()
+							.anyMatch(place -> place.place() > 0 && place.name().equals("name") &&
+								CATEGORY_REF.equals(place.through())));
+					}
+				}
+			});
+		}
+
+		/** Separate scope preparations can split the same search differently and assign their own place ids. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Qualifies collapsed evidence by its winning scope's search")
+		void shouldQualifyEvidenceWhenScopedCopiesUseDifferentAnalyzers(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterConstraint text = textMatches("USB-TYPEC ");
+				final Query query = query(collection("ScopeItem"), filterBy(scope(LIVE, ARCHIVED),
+					entityLocaleEquals(Locale.ENGLISH), or(inScope(LIVE, text), inScope(ARCHIVED, text))),
+					orderBy(relevanceText()), require(queryTelemetry(textMatching(), textRanking())));
+				final EvitaResponse<EntityReference> response = session.query(query, EntityReference.class);
+				final TextMatchingExplanation matching = explanation(response);
+				final RankingExplanation ranking = rankingOf(response);
+				final RankingOrdering ordering = ranking.orderings().getFirst();
+				assertEquals(List.of(0, 1), ordering.sources());
+				final List<PolicyPlace> places = ordering.steps().getFirst().policy().places();
+				assertAll(
+					() -> assertEquals(List.of(0, 1), places.stream().map(PolicyPlace::source).toList()),
+					() -> assertEquals(List.of(0, 0), places.stream().map(PolicyPlace::place).toList()),
+					() -> assertEquals(List.of("title", "body"), places.stream().map(PolicyPlace::name).toList())
+				);
+				for (final RankingEntity entity : ranking.entities()) {
+					final int source = entity.primaryKey() == -1 ? 0 : 1;
+					final TextSearch search = matching.searches().stream().filter(it -> it.source() == source)
+						.filter(it -> it.scope() == (source == 0 ? LIVE : ARCHIVED)).findFirst().orElseThrow();
+					final TextRank rank = entity.text();
+					final SourceStrength strength = rank.strength().sources().getFirst();
+					assertEquals(List.of(source, 1 - source), rank.quality().sources());
+					assertEquals(List.of(source, 1 - source), strength.sources());
+					assertEquals(source == 0 ? List.of("USB-TYPEC") : List.of("USB", "TYPEC"),
+						search.preparation().words().stream().map(QueryWord::text).toList());
+					assertEquals(search.preparation().words().stream().map(QueryWord::word).toList(),
+						rank.quality().words().stream().map(WordMatch::word).toList());
+					assertEquals(search.preparation().words().stream().map(QueryWord::text).toList(),
+						rank.quality().words().stream().map(WordMatch::text).toList());
+					assertEquals(
+						search.preparation().places().getFirst().place(), strength.places().getFirst().place()
+					);
+					assertStrengthIds(matching, strength, places);
+				}
+				assertEquals(
+					List.of(-1, 2), ranking.entities().stream().map(RankingEntity::primaryKey).sorted().toList()
+				);
+			});
+		}
+
+		/** The archived predicate copy owns the score even when its slot also has a main-filter source. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Credits the predicate copy that supplies the archived result's score")
+		void shouldCreditPredicateWhenItsCopyWinsTheCollapsedSlot(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterConstraint text = textMatches("USB-TYPEC ");
+				final Query query = query(collection("ScopeItem"), filterBy(scope(LIVE, ARCHIVED),
+					entityLocaleEquals(Locale.ENGLISH), or(inScope(LIVE, text),
+						inScope(ARCHIVED, entityPrimaryKeyInSet(2)))),
+					orderBy(segments(segment(entityHaving(inScope(ARCHIVED, text)), orderBy(relevanceText())))),
+					require(queryTelemetry(textMatching(), textRanking())));
+				final RankingExplanation ranking = rankingOf(session.query(query, EntityReference.class));
+				assertEquals(List.of(0, 1), ranking.orderings().getFirst().sources());
+				final TextRank archived = ranking.entities().stream().filter(entity -> entity.primaryKey() == 2)
+					.findFirst().orElseThrow().text();
+				final List<SourceStrength> strengths = archived.strength().sources();
+				assertEquals(1, strengths.size());
+				final SourceStrength strength = strengths.getFirst();
+				assertAll(
+					() -> assertEquals(List.of(1, 0), archived.quality().sources()),
+					() -> assertEquals(List.of(1, 0), strength.sources()),
+					() -> assertNull(archived.quality().wordsAsked()),
+					() -> assertTrue(archived.quality().words().isEmpty()),
+					() -> assertTrue(strength.places().isEmpty()),
+					() -> assertTrue(strength.strength().signum() > 0)
+				);
+			});
+		}
+
+		/** A main-filter preparation dropped by the reduced plan cannot qualify a surviving predicate copy. */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Credits only surviving main-filter copies on a reduced index")
+		void shouldKeepPredicatePlacesPrivateWhenOnlyItsSharedCopySurvives(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterConstraint text = textMatches("quartz ");
+				final Query query = query(collection("ReducedScopeItem"),
+					filterBy(scope(LIVE, ARCHIVED), entityLocaleEquals(Locale.ENGLISH), text,
+						referenceHaving("rankLabel", entityPrimaryKeyInSet(1))),
+					orderBy(segments(segment(entityHaving(text), orderBy(relevanceText())))),
+					require(queryTelemetry(plan(), textMatching(), textRanking()), debug(PREFER_INDEX_SCAN)));
+				final EvitaResponse<EntityReference> response = session.query(query, EntityReference.class);
+				assertEquals(List.of(1), keys(response));
+				final QueryTelemetry root = response.getExtraResult(QueryTelemetry.class);
+				final List<String> selected = root.getSteps().stream()
+					.filter(step -> step.getOperation() == QueryPhase.PLANNING)
+					.flatMap(step -> step.getSteps().stream())
+					.filter(step -> step.getOperation() == QueryPhase.PLANNING_FILTER)
+					.flatMap(step -> Arrays.stream(step.getArguments())).toList();
+				assertTrue(selected.stream().anyMatch(it ->
+					it.startsWith("Selected index: Index type: REFERENCED_ENTITY composed of 1 indexes")),
+					selected::toString);
+				final RankingOrdering ordering = rankingOf(response).orderings().getFirst();
+				assertEquals(List.of(0, 1), ordering.sources());
+				assertEquals(List.of("title"), ordering.steps().getFirst().policy().places().stream()
+					.map(PolicyPlace::name).toList());
+			});
+		}
+
+		/** Reads the ranking record from the sole executed sort step. */
+		@Nonnull
+		private RankingExplanation rankingOf(@Nonnull EvitaResponse<?> response) {
+			final QueryTelemetry root = response.getExtraResult(QueryTelemetry.class);
+			return root.getSteps().stream().filter(step -> step.getOperation() == QueryPhase.EXECUTION)
+				.flatMap(step -> step.getSteps().stream())
+				.filter(step -> step.getOperation() == QueryPhase.EXECUTION_SORT_AND_SLICE)
+				.map(QueryTelemetry::getRanking).findFirst().orElseThrow();
+		}
+
+		/** Resolves the place and each hit term against the matching record of the enclosing source. */
+		private void assertStrengthIds(
+			@Nonnull TextMatchingExplanation matching, @Nonnull SourceStrength source,
+			@Nonnull List<PolicyPlace> policyPlaces
+		) {
+			final int id = source.sources().getFirst();
+			for (final PlaceStrength place : source.places()) {
+				assertNotNull(place.place());
+				assertTrue(policyPlaces.stream()
+					.anyMatch(policy -> policy.source() == id && policy.place().equals(place.place())),
+					place::toString
+				);
+				for (final PlaceTerm term : place.terms()) {
+					assertTrue(matching.searches().stream().filter(search -> search.source() == id)
+						.flatMap(search -> search.preparation().words().stream())
+						.filter(word -> word.word() == term.word())
+						.flatMap(word -> word.groups().stream())
+						.flatMap(group -> group.expansions().stream())
+						.anyMatch(candidate -> candidate.term().equals(term.term()) &&
+							candidate.places().contains(place.place())), term::toString);
+				}
+			}
 		}
 	}
 

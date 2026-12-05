@@ -156,4 +156,33 @@ class FulltextScoringPolicyTest {
 		}
 	}
 
+	/** Checks that telemetry can reconstruct the scorer's packed ordering key. */
+	@Nested
+	@DisplayName("Composite lanes")
+	class CompositeLanes {
+		/** Quality lanes invert the packed bytes and strength covers its full unsigned range. */
+		@Test
+		@DisplayName("Decodes the packed lanes at their boundaries")
+		void shouldUnpackScoreWhenLanesReachTheirBoundaries() {
+			final int[] boundaries = {0, 1, 254, 255};
+			for (final int matched : boundaries) {
+				for (final int typo : boundaries) {
+					for (final int inexact : boundaries) {
+						for (final int strength : new int[]{0, 65535}) {
+							final long packed = (long) matched << 56 | (long) (255 - typo) << 48 |
+								(long) (255 - inexact) << 40 | (long) strength << 24;
+							if (packed == 0) {
+								// The zero composite is the unscored sentinel.
+								continue;
+							}
+							assertEquals(matched, FulltextScoringPolicy.decodeMatchedUnits(packed));
+							assertEquals(typo, FulltextScoringPolicy.decodeTypoPenalty(packed));
+							assertEquals(inexact, FulltextScoringPolicy.decodeExactnessPenalty(packed));
+							assertEquals(strength, FulltextScoringPolicy.strength(packed));
+						}
+					}
+				}
+			}
+		}
+	}
 }

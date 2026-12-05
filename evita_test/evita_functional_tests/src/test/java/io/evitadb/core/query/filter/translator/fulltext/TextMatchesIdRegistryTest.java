@@ -139,7 +139,6 @@ class TextMatchesIdRegistryTest {
 				assertNotNull(index);
 				assertNotNull(binding);
 				assertEquals(List.of(0), binding.sources());
-				assertEquals(LIVE, binding.scope());
 				assertSame(prepared.preparations().getFirst(), binding.evidence());
 				assertSame(binding, registry.findBinding(formula));
 				assertSame(index, readField(registry, "formulaBindings"));
@@ -168,7 +167,6 @@ class TextMatchesIdRegistryTest {
 				final FormulaBinding binding = registry.findBinding(formula);
 				assertNotNull(binding);
 				assertEquals(List.of(0), binding.sources());
-				assertEquals(LIVE, binding.scope());
 				assertSame(prepared.preparations().getFirst(), binding.evidence());
 				assertEquals(1, formula.getTokens().length);
 				final int wordId = registry.wordId(binding, 0);
@@ -202,7 +200,6 @@ class TextMatchesIdRegistryTest {
 					assertNotNull(binding);
 					assertEquals(List.of(0, 1), binding.sources());
 					assertThrows(UnsupportedOperationException.class, () -> binding.sources().add(2));
-					assertEquals(scope, binding.scope());
 					assertSame(first.preparations().getFirst(), binding.evidence());
 				}
 

@@ -24,12 +24,12 @@
 package io.evitadb.core.query.algebra.fulltext;
 
 import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.WeightOrigin;
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.NonCacheableFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.FormulaScores;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.PlaceWeight;
-import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.WeightOrigin;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.BaseBitmap;
@@ -57,6 +57,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.IntFunction;
 import java.util.function.IntUnaryOperator;
 
 /**
@@ -419,21 +420,35 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 				card.append(", ").append(sources.get(i));
 			}
 		}
-		for (int i = 0; i < this.tokens.length; i++) {
-			card.append(" · token ").append(i + 1);
+		appendPlanTokens(token -> {
+			card.append(" · token ").append(token + 1);
 			if (wordId != null) {
-				card.append(" = word ").append(wordId.applyAsInt(i) + 1);
+				card.append(" = word ").append(wordId.applyAsInt(token) + 1);
 			}
-			card.append(": ");
-			appendPlanCardToken(card, this.tokens[i]);
-		}
+			return card.append(": ");
+		});
 		return card.toString();
+	}
+
+	/**
+	 * Renders the plan payload of every retained token, in query order, into the builder the caller supplies for it.
+	 * It is the only token renderer: {@link #describeForPlan} supplies its card builder after appending the token
+	 * heading, so no payload needs a builder or a string of its own, while a caller comparing payloads can supply a
+	 * separate builder per token and keep the token boundaries independent of headings and word links.
+	 *
+	 * @param tokenTarget called once per token with its zero-based index; returns the builder that receives the
+	 *                    token's payload, after appending anything that must precede it
+	 */
+	public void appendPlanTokens(@Nonnull IntFunction<StringBuilder> tokenTarget) {
+		for (int i = 0; i < this.tokens.length; i++) {
+			appendPlanCardToken(tokenTarget.apply(i), this.tokens[i]);
+		}
 	}
 
 	/**
 	 * Appends all exact terms in formula order, then selects the most frequent inexact terms of the token.
 	 *
-	 * @param card description with the token label already appended
+	 * @param card builder receiving the token payload after its current end
 	 * @param terms retained expansions of the original word and any split parts
 	 */
 	private void appendPlanCardToken(@Nonnull StringBuilder card, @Nonnull ExpandedTerm[] terms) {

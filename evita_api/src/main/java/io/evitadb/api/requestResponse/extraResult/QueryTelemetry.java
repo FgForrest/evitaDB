@@ -147,6 +147,11 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 	 * {@link io.evitadb.api.query.require.QueryTelemetryTextMatching}, in which case it may contain no searches.
 	 */
 	@Nullable @Getter private TextMatchingExplanation textMatching;
+	/**
+	 * Ranking record on the `EXECUTION_SORT_AND_SLICE` node. Null unless the query asked for
+	 * `queryTelemetry(textRanking())`.
+	 */
+	@Nullable @Getter private RankingExplanation ranking;
 	/** Existence, filter and page record stored only on the telemetry root when requested and computed. */
 	@Nullable private EntityExplanation explainedEntities;
 	/**
@@ -411,6 +416,18 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 	@Nonnull
 	public QueryTelemetry recordTextMatching(@Nonnull TextMatchingExplanation textMatching) {
 		this.textMatching = textMatching;
+		return this;
+	}
+
+	/**
+	 * Attaches the executed plan's ranking record to this node.
+	 *
+	 * @param ranking rankings and page placements reported by the executed plan
+	 * @return this node, so recordings can be chained
+	 */
+	@Nonnull
+	public QueryTelemetry recordRanking(@Nonnull RankingExplanation ranking) {
+		this.ranking = ranking;
 		return this;
 	}
 

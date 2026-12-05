@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.algebra.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.WeightOrigin;
 import io.evitadb.index.fulltext.FulltextScoreBreakdown;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 
@@ -154,12 +155,4 @@ public sealed interface FulltextScoreExplanation
 	record PlaceWeight(
 		@Nullable Place place, @Nullable Float weight, @Nonnull WeightOrigin origin, boolean retained
 	) { }
-
-	/** Origin of the weight applied to a searched place. */
-	enum WeightOrigin {
-		/** A query override was supplied for the place. */
-		QUERY,
-		/** The place uses its schema defaults. */
-		SCHEMA
-	}
 }

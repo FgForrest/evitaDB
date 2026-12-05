@@ -58,6 +58,7 @@ import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.Sorter.SortingContext;
 import io.evitadb.core.query.sort.fulltext.OrderingOccurrence;
 import io.evitadb.core.query.sort.fulltext.RankingCollector;
+import io.evitadb.core.query.sort.fulltext.RankingExplanationFactory;
 import io.evitadb.core.query.sort.fulltext.RankingPlanData;
 import io.evitadb.core.query.sort.fulltext.SegmentOccurrence;
 import io.evitadb.core.query.sort.fulltext.SorterInvocation;
@@ -352,11 +353,15 @@ public class QueryPlan {
 			)
 		) {
 			final TextMatchesOccurrenceDemand demand = this.queryContext.getTextMatchesOccurrenceDemand();
+			final RankingCollector rankingCollector;
 			if (demand != TextMatchesOccurrenceDemand.NONE && demand.contains(Output.RANKING) &&
 				!executionContext.isDryRun()) {
-				executionContext.setRankingCollector(new RankingCollector(
+				rankingCollector = new RankingCollector(
 					getOrderingOccurrences(), getSorterOrigins(), getSegmentOccurrences()
-				));
+				);
+				executionContext.setRankingCollector(rankingCollector);
+			} else {
+				rankingCollector = null;
 			}
 			// de-duplicate storage record reads for the whole execution - the catalog version is pinned here, so
 			// a record read twice under the same key is guaranteed to be the same record
@@ -384,6 +389,7 @@ public class QueryPlan {
 
 				// sort and slice results
 				executionContext.pushStep(QueryPhase.EXECUTION_SORT_AND_SLICE);
+				final QueryTelemetry sortStep = rankingCollector == null ? null : this.queryContext.getCurrentStep();
 				final EvitaRequest evitaRequest = this.queryContext.getEvitaRequest();
 				final OffsetAndLimit offsetAndLimit;
 				try {
@@ -471,7 +477,7 @@ public class QueryPlan {
 				final TextMatchesIdRegistry textMatchesIds =
 					recordQueryMetrics(executionContext, result, prefetchedDataSuitableForFiltering);
 
-				writeTelemetryExplanations(executionContext, textMatchesIds, offsetAndLimit);
+				writeTelemetryExplanations(executionContext, textMatchesIds, offsetAndLimit, sortStep);
 				executionContext.finalizeTelemetry();
 
 				ofNullable(this.queryContext.getQueryFinishedEvent())
@@ -573,36 +579,52 @@ public class QueryPlan {
 	 * Attaches every debug record of the executed plan here, after the metrics and formula plan have been recorded
 	 * and while the response still holds the open telemetry root. Each record uses
 	 * {@link QueryExecutionContext#isTelemetryOutputCollected(Output)} with its own output. Dry runs never write
-	 * records. Writing the text matching record is timed within the existing execution step. The record reuses the
-	 * registry the formula plan was rendered with, so one execution builds it at most once; for
-	 * {@link TextMatchesOccurrences#EMPTY} the record is empty and no registry is built.
+	 * records. Both text records are timed within the open execution step, and reuse the formula plan's registry
+	 * when it was built. A ranking record goes on the sort step that placed the final page.
 	 *
 	 * The explained-entities record plans the filter once more in an isolated diagnostic planning tree, after the
 	 * execution and within the same step. If diagnostic planning fails, the requested query fails.
 	 *
 	 * @param executionContext context that determines which requested records reach the response
-	 * @param textMatchesIds registry the formula plan was rendered with, null when no plan was collected or no
-	 *                       occurrences were published; the record then builds its own when it needs one
+	 * @param textMatchesIds registry from formula plan rendering, or null when the plan did not need one
 	 * @param offsetAndLimit slice actually returned by the execution
+	 * @param sortStep executed sort step, null when ranking or telemetry is not collected
 	 */
 	private void writeTelemetryExplanations(
 		@Nonnull QueryExecutionContext executionContext,
 		@Nullable TextMatchesIdRegistry textMatchesIds,
-		@Nonnull OffsetAndLimit offsetAndLimit
+		@Nonnull OffsetAndLimit offsetAndLimit,
+		@Nullable QueryTelemetry sortStep
 	) {
-		if (executionContext.isTelemetryOutputCollected(Output.TEXT_MATCHING)) {
+		final boolean textMatching = executionContext.isTelemetryOutputCollected(Output.TEXT_MATCHING);
+		final boolean textRanking = sortStep != null && executionContext.isTelemetryOutputCollected(Output.RANKING);
+		final TextMatchesIdRegistry ids;
+		if (textMatchesIds != null) {
+			ids = textMatchesIds;
+		} else if (textRanking || (textMatching && this.textMatchesOccurrences != TextMatchesOccurrences.EMPTY)) {
+			ids = TextMatchesIdRegistry.of(this.textMatchesOccurrences);
+		} else {
+			// A request without either text record, or an empty matching-only request, needs no id table.
+			ids = null;
+		}
+		if (textMatching) {
 			final TextMatchingExplanation explanation;
 			if (this.textMatchesOccurrences == TextMatchesOccurrences.EMPTY) {
 				explanation = new TextMatchingExplanation(List.of());
 			} else {
-				final TextMatchesIdRegistry ids =
-					textMatchesIds == null ? TextMatchesIdRegistry.of(this.textMatchesOccurrences) : textMatchesIds;
 				explanation = TextMatchingExplanationFactory.create(
 					ids, this.queryContext.getFilterBy(), this.queryContext.getLocale(),
 					this.queryContext.getTextMatchesOccurrenceDemand().getExpandedTermsLimit()
 				);
 			}
 			this.queryContext.getTelemetryRoot().recordTextMatching(explanation);
+		}
+		if (textRanking) {
+			sortStep.recordRanking(RankingExplanationFactory.create(
+				this.rankingPlanData, executionContext.getRankingCollector(), this.primaryKeys,
+				this.queryContext.getOrderBy(), ids, executionContext::translateToEntityPrimaryKey,
+				this.queryContext.isEntityTypeKnown() ? this.queryContext.getSchema() : null
+			));
 		}
 		if (executionContext.isTelemetryOutputCollected(Output.EXPLAINED_ENTITIES)) {
 			this.queryContext.getTelemetryRoot().recordExplainedEntities(

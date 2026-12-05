@@ -32,7 +32,7 @@ import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.CombinedS
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.FormulaScores;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.PlaceWeight;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.SourceScores;
-import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.WeightOrigin;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.WeightOrigin;
 import io.evitadb.core.query.algebra.prefetch.EntityFilteringFormula;
 import io.evitadb.core.query.algebra.prefetch.EntityToBitmapFilter;
 import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
@@ -57,7 +57,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
-import static io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.WeightOrigin.SCHEMA;
+import static io.evitadb.api.requestResponse.extraResult.RankingExplanation.WeightOrigin.SCHEMA;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;

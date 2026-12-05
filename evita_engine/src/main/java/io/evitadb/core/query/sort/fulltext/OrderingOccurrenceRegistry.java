@@ -55,6 +55,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -241,11 +242,13 @@ public final class OrderingOccurrenceRegistry {
 				"The ordering visitor did not consume the query enumeration!"
 			);
 			final List<OrderingOccurrence> resolved = new ArrayList<>(this.orderings.size());
+			final List<Map<FulltextFormula, Integer>> formulaSources = new ArrayList<>(this.orderings.size());
 			final Map<FulltextFormula, List<ScoringOccurrence>> mainScorers = mainBindings.findScoringOccurrences(mainFilter);
 			final Map<ScoredFilterFormula, Map<FulltextFormula, List<ScoringOccurrence>>> segmentScorers =
 				new IdentityHashMap<>();
 			for (final OrderingSources sources : this.orderings) {
 				final OrderingOccurrence ordering = sources.ordering();
+				final Map<FulltextFormula, Integer> scorerSources = new IdentityHashMap<>();
 				final Integer segment = ordering.segment();
 				final ScoredFilterFormula scored = segment == null ? null : this.scoredPredicates[segment];
 				final SegmentPredicateOccurrences predicate = segment == null ?
@@ -255,7 +258,7 @@ public final class OrderingOccurrenceRegistry {
 					final IntStream.Builder occurrenceIds = IntStream.builder();
 					if (sources.mainSources().contains(key)) {
 						collectSlotIds(key, ordering.scopes(), mainScorers, mainBindings,
-							mainBindings.occurrences(), occurrenceIds);
+							mainBindings.occurrences(), occurrenceIds, scorerSources);
 					}
 					if (sources.segmentSources().contains(key)) {
 						if (scored == null || predicate == null) {
@@ -267,15 +270,17 @@ public final class OrderingOccurrenceRegistry {
 								.findScoringOccurrences(filter.getInnerFormulas()[0])
 						);
 						collectSlotIds(key, ordering.scopes(), local, scored.getTextMatchesOccurrences(),
-							predicate.occurrences(), occurrenceIds);
+							predicate.occurrences(), occurrenceIds, scorerSources);
 					}
 					// Each contributing filter has a disjoint, ascending id range.
 					ordering.slotOccurrenceIds()[i] = occurrenceIds.build().toArray();
 				}
 				resolved.add(ordering);
+				formulaSources.add(Collections.unmodifiableMap(scorerSources));
 			}
 			this.frozen = new RankingPlanData(
-				List.copyOf(resolved), freezeSorterOrigins(sorters), freezeSegmentOccurrences()
+				List.copyOf(resolved), freezeSorterOrigins(sorters), freezeSegmentOccurrences(),
+				List.copyOf(formulaSources)
 			);
 		}
 		return this.frozen;
@@ -363,20 +368,29 @@ public final class OrderingOccurrenceRegistry {
 	 * @param bindings filter-local reference scorer registrations
 	 * @param occurrences filter occurrences with their global ids
 	 * @param destination ids accumulated in ascending order
+	 * @param formulaSources lowest surviving source per formula across the ordering's contributing filters
 	 */
 	private static void collectSlotIds(
 		@Nonnull Object key, @Nullable Set<Scope> scopes,
 		@Nonnull Map<FulltextFormula, List<ScoringOccurrence>> scorers,
 		@Nonnull TextMatchesOccurrences bindings, @Nonnull List<TextMatchesOccurrence> occurrences,
-		@Nonnull IntStream.Builder destination
+		@Nonnull IntStream.Builder destination, @Nonnull Map<FulltextFormula, Integer> formulaSources
 	) {
 		final BitSet ids = new BitSet(occurrences.size());
 		if (key instanceof SourceIdentity) {
 			for (final Map.Entry<FulltextFormula, List<ScoringOccurrence>> scorer : scorers.entrySet()) {
-				if (key.equals(scorer.getKey().getFulltextSourceIdentity())) {
+				final FulltextFormula formula = scorer.getKey();
+				if (key.equals(formula.getFulltextSourceIdentity())) {
+					Assert.isPremiseValid(!scorer.getValue().isEmpty(),
+						"A surviving relevance formula must have an occurrence binding.");
+					// A null source marks a surviving formula whose occurrences all lie outside the ordering's
+					// scopes, which the ranking writer tells apart from a formula without any binding.
+					formulaSources.putIfAbsent(formula, null);
 					for (final ScoringOccurrence occurrence : scorer.getValue()) {
 						if (scopes == null || scopes.contains(occurrence.scope())) {
 							ids.set(occurrence.id());
+							// Main-filter ids precede predicate ids. A shared formula credits its lowest surviving id.
+							formulaSources.merge(formula, occurrences.get(occurrence.id()).id(), Math::min);
 						}
 					}
 				}

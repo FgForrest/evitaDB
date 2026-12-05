@@ -123,10 +123,19 @@ public final class TextMatchesIdRegistry {
 	}
 
 	/**
+	 * Counts the main filter's query-wide source ids, including occurrences with no prepared formula.
+	 *
+	 * @return exclusive upper bound of main-filter source ids
+	 */
+	public int sourceCount() {
+		return this.occurrences.occurrences().size();
+	}
+
+	/**
 	 * Locates the binding that prepared the supplied formula instance, building the identity index on first use.
 	 *
 	 * @param formula prepared fulltext formula to locate by identity
-	 * @return the scope, sources and evidence of the preparation, or null when the formula has no binding here
+	 * @return the sources and evidence of the preparation, or null when the formula has no binding here
 	 */
 	@Nullable
 	public FormulaBinding findBinding(@Nonnull FulltextFormula formula) {
@@ -185,7 +194,7 @@ public final class TextMatchesIdRegistry {
 	}
 
 	/**
-	 * Indexes every bound fulltext formula by identity for ranking lookups.
+	 * Indexes bound formulas for plan links and preparation detail lookup.
 	 *
 	 * @return formula identities associated with their frozen source lists and preparation evidence
 	 */
@@ -198,7 +207,7 @@ public final class TextMatchesIdRegistry {
 		}
 		final Map<FulltextFormula, FormulaBinding> bindings = new IdentityHashMap<>();
 		pending.forEach((formula, binding) -> bindings.put(
-			formula, new FormulaBinding(binding.sources(), binding.scope(), binding.evidence())
+			formula, new FormulaBinding(binding.sources(), binding.evidence())
 		));
 		return bindings;
 	}
@@ -221,7 +230,7 @@ public final class TextMatchesIdRegistry {
 						final FulltextPreparationEvidence evidence =
 							preparationAt(prepared, i);
 						final PendingFormulaBinding entry = pending.computeIfAbsent(
-							formula, ignored -> new PendingFormulaBinding(new ArrayList<>(), prepared.scope(), evidence)
+							formula, ignored -> new PendingFormulaBinding(new ArrayList<>(), evidence)
 						);
 						if (entry.sources().isEmpty() || entry.sources().getLast() != source) {
 							entry.sources().add(source);
@@ -313,17 +322,15 @@ public final class TextMatchesIdRegistry {
 	 * The source ids sharing a prepared formula and its associated evidence.
 	 *
 	 * @param sources distinct text occurrence ids in ascending order
-	 * @param scope owner scope of the preparation
 	 * @param evidence preparation detail of the first source, or null when the plan did not capture it
 	 */
 	public record FormulaBinding(
-		@Nonnull List<Integer> sources, @Nonnull Scope scope, @Nullable FulltextPreparationEvidence evidence
+		@Nonnull List<Integer> sources, @Nullable FulltextPreparationEvidence evidence
 	) {
 		/**
 		 * Detaches the source list from the registry's construction state.
 		 *
 		 * @param sources distinct text occurrence ids in ascending order
-		 * @param scope owner scope of the preparation
 		 * @param evidence preparation detail of the first source, or null when the plan did not capture it
 		 */
 		public FormulaBinding {
@@ -348,10 +355,9 @@ public final class TextMatchesIdRegistry {
 	 * Formula association while the registry is still collecting source ids.
 	 *
 	 * @param sources mutable list of the source ids visited so far
-	 * @param scope owner scope of the preparation
 	 * @param evidence evidence aligned with the formula in its first binding, or null when absent
 	 */
 	private record PendingFormulaBinding(
-		@Nonnull List<Integer> sources, @Nonnull Scope scope, @Nullable FulltextPreparationEvidence evidence
+		@Nonnull List<Integer> sources, @Nullable FulltextPreparationEvidence evidence
 	) { }
 }

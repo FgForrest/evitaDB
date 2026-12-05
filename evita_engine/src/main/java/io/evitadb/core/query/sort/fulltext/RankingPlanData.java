@@ -23,8 +23,11 @@
 
 package io.evitadb.core.query.sort.fulltext;
 
+import io.evitadb.core.query.algebra.fulltext.FulltextFormula;
+
 import javax.annotation.Nonnull;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Shared read-only ranking metadata of one plan candidate.
@@ -32,12 +35,15 @@ import java.util.List;
  * @param orderings relevance orderings in query id order
  * @param sorterOrigins top-level sorter origins in plan order, followed by the fallback; empty in {@link #EMPTY}
  * @param segmentOccurrences numbered segments in ordinal order
+ * @param formulaSources identity maps indexed by relevance ordering id, with the lowest surviving source id
+ *                       for each scorer formula, or a null value when its scopes are excluded
  */
 public record RankingPlanData(
 	@Nonnull List<OrderingOccurrence> orderings,
 	@Nonnull List<SorterOrigin> sorterOrigins,
-	@Nonnull List<SegmentOccurrence> segmentOccurrences
+	@Nonnull List<SegmentOccurrence> segmentOccurrences,
+	@Nonnull List<Map<FulltextFormula, Integer>> formulaSources
 ) {
 	/** Metadata shared by plans without ranking capture. */
-	public static final RankingPlanData EMPTY = new RankingPlanData(List.of(), List.of(), List.of());
+	public static final RankingPlanData EMPTY = new RankingPlanData(List.of(), List.of(), List.of(), List.of());
 }

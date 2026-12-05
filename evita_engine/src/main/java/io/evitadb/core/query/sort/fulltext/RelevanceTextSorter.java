@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.sort.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.OrderingStatus;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreCombiner;
 import io.evitadb.core.query.sort.Sorter;

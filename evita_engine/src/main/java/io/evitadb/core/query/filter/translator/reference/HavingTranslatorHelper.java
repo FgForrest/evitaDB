@@ -72,6 +72,7 @@ import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.index.usage.SchemaCapabilityUsage;
 import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
@@ -310,6 +311,8 @@ public class HavingTranslatorHelper {
 					)) : captured[0].getTextMatchesOccurrences();
 				final BitSet ids = new BitSet();
 				for (final List<ScoringOccurrence> positions : bindings.findScoringOccurrences(target).values()) {
+					Assert.isPremiseValid(!positions.isEmpty(),
+						"A surviving mapped-target scorer must have an occurrence binding.");
 					for (final ScoringOccurrence occurrence : positions) {
 						ids.set(occurrence.id());
 					}
