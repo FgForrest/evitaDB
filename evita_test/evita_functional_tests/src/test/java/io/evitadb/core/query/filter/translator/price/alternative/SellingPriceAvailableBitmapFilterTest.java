@@ -141,25 +141,24 @@ class SellingPriceAvailableBitmapFilterTest {
 
 	@Test
 	void shouldFilterEntitiesByCurrencyAndPriceList() {
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(null);
-		final Bitmap result = filter.filter(
-			new TestQueryExecutionContext(
-				PRODUCT_SCHEMA,
-				Query.query(
-					collection(Entities.PRODUCT),
-					filterBy(
-						and(
-							priceInCurrency(CZK),
-							priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_REFERENCE)
-						)
-					),
-					require(
-						filter.getEntityRequire()
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(
+					and(
+						priceInCurrency(CZK),
+						priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_REFERENCE)
 					)
 				),
-				this.entities
-			)
+				require(entityFetch(priceContentRespectingFilter()))
+			),
+			this.entities
 		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
+		);
+		final Bitmap result = filter.filter(context);
 
 		Assertions.assertArrayEquals(
 			new int[]{1, 4, 5},
@@ -169,25 +168,24 @@ class SellingPriceAvailableBitmapFilterTest {
 
 	@Test
 	void shouldFilterEntitiesByCurrencyAndPriceListWithDifferentPriceLists() {
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(PRICE_LIST_REFERENCE);
-		final Bitmap result = filter.filter(
-			new TestQueryExecutionContext(
-				PRODUCT_SCHEMA,
-				Query.query(
-					collection(Entities.PRODUCT),
-					filterBy(
-						and(
-							priceInCurrency(CZK),
-							priceInPriceLists(PRICE_LIST_VIP)
-						)
-					),
-					require(
-						filter.getEntityRequire()
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(
+					and(
+						priceInCurrency(CZK),
+						priceInPriceLists(PRICE_LIST_VIP)
 					)
 				),
-				this.entities
-			)
+				require(entityFetch(priceContentRespectingFilter(PRICE_LIST_REFERENCE)))
+			),
+			this.entities
 		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
+		);
+		final Bitmap result = filter.filter(context);
 
 		Assertions.assertArrayEquals(
 			new int[]{3, 4, 5},
@@ -197,31 +195,27 @@ class SellingPriceAvailableBitmapFilterTest {
 
 	@Test
 	void shouldFilterEntitiesByCurrencyAndPriceListAndPriceFilter() {
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(
-			new String[] {PRICE_LIST_REFERENCE},
-			new PriceContractPredicate(
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(
+					and(
+						priceInCurrency(CZK),
+						priceInPriceLists(PRICE_LIST_VIP, PRICE_LIST_BASIC),
+						priceBetween(new BigDecimal("90"), new BigDecimal("130"))
+					)
+				),
+				require(entityFetch(priceContentRespectingFilter(PRICE_LIST_REFERENCE)))
+			),
+			this.entities
+		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), new PriceContractPredicate(
 				new BigDecimal("90"), new BigDecimal("130"), QueryPriceMode.WITH_TAX, 0
 			)
 		);
-		final Bitmap result = filter.filter(
-			new TestQueryExecutionContext(
-				PRODUCT_SCHEMA,
-				Query.query(
-					collection(Entities.PRODUCT),
-					filterBy(
-						and(
-							priceInCurrency(CZK),
-							priceInPriceLists(PRICE_LIST_VIP, PRICE_LIST_BASIC),
-							priceBetween(new BigDecimal("90"), new BigDecimal("130"))
-						)
-					),
-					require(
-						filter.getEntityRequire()
-					)
-				),
-				this.entities
-			)
-		);
+		final Bitmap result = filter.filter(context);
 
 		Assertions.assertArrayEquals(
 			new int[]{1, 3},
@@ -231,31 +225,27 @@ class SellingPriceAvailableBitmapFilterTest {
 
 	@Test
 	void shouldFilterEntitiesByCurrencyAndPriceListAndPriceFilterBasicFirst() {
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(
-			new String[] {PRICE_LIST_REFERENCE},
-			new PriceContractPredicate(
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(
+					and(
+						priceInCurrency(CZK),
+						priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_VIP),
+						priceBetween(new BigDecimal("90"), new BigDecimal("130"))
+					)
+				),
+				require(entityFetch(priceContentRespectingFilter(PRICE_LIST_REFERENCE)))
+			),
+			this.entities
+		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), new PriceContractPredicate(
 				new BigDecimal("90"), new BigDecimal("130"), QueryPriceMode.WITH_TAX, 0
 			)
 		);
-		final Bitmap result = filter.filter(
-			new TestQueryExecutionContext(
-				PRODUCT_SCHEMA,
-				Query.query(
-					collection(Entities.PRODUCT),
-					filterBy(
-						and(
-							priceInCurrency(CZK),
-							priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_VIP),
-							priceBetween(new BigDecimal("90"), new BigDecimal("130"))
-						)
-					),
-					require(
-						filter.getEntityRequire()
-					)
-				),
-				this.entities
-			)
-		);
+		final Bitmap result = filter.filter(context);
 
 		Assertions.assertArrayEquals(
 			new int[]{1, 3},
@@ -265,26 +255,25 @@ class SellingPriceAvailableBitmapFilterTest {
 
 	@Test
 	void shouldFilterEntitiesByCurrencyAndPriceListAndValidity() {
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(PRICE_LIST_REFERENCE);
-		final Bitmap result = filter.filter(
-			new TestQueryExecutionContext(
-				PRODUCT_SCHEMA,
-				Query.query(
-					collection(Entities.PRODUCT),
-					filterBy(
-						and(
-							priceInCurrency(CZK),
-							priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_VIP),
-							priceValidIn(OffsetDateTime.now())
-						)
-					),
-					require(
-						filter.getEntityRequire()
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(
+					and(
+						priceInCurrency(CZK),
+						priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_VIP),
+						priceValidIn(OffsetDateTime.now())
 					)
 				),
-				this.entities
-			)
+				require(entityFetch(priceContentRespectingFilter(PRICE_LIST_REFERENCE)))
+			),
+			this.entities
 		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
+		);
+		final Bitmap result = filter.filter(context);
 
 		Assertions.assertArrayEquals(
 			new int[]{1, 3, 4},
@@ -294,31 +283,44 @@ class SellingPriceAvailableBitmapFilterTest {
 
 	@Test
 	void shouldFilterEntitiesByCurrencyAndPriceListAndValidityInFarFuture() {
-		final SellingPriceAvailableBitmapFilter filter = new SellingPriceAvailableBitmapFilter(PRICE_LIST_REFERENCE);
-		final Bitmap result = filter.filter(
-			new TestQueryExecutionContext(
-				PRODUCT_SCHEMA,
-				Query.query(
-					collection(Entities.PRODUCT),
-					filterBy(
-						and(
-							priceInCurrency(CZK),
-							priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_VIP),
-							priceValidIn(OffsetDateTime.now().plusYears(101))
-						)
-					),
-					require(
-						filter.getEntityRequire()
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(
+					and(
+						priceInCurrency(CZK),
+						priceInPriceLists(PRICE_LIST_BASIC, PRICE_LIST_VIP),
+						priceValidIn(OffsetDateTime.now().plusYears(101))
 					)
 				),
-				this.entities
-			)
+				require(entityFetch(priceContentRespectingFilter(PRICE_LIST_REFERENCE)))
+			),
+			this.entities
 		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
+		);
+		final Bitmap result = filter.filter(context);
 
 		Assertions.assertArrayEquals(
 			new int[]{1, 3, 4, 5},
 			result.getArray()
 		);
+	}
+
+	/** The catalog-wide filter uses local criteria even when the decorator exposes a complete selling-price context. */
+	@Test
+	@DisplayName("Applies local list and validity criteria to prices visible in a complete selling-price context")
+	void shouldUseLocalCriteriaWhenDecoratorHasSellingPriceContext() {
+		final TestQueryExecutionContext context = context(
+			this.entities, QueryPriceMode.WITH_TAX, null, CZK, PRICE_LIST_BASIC, PRICE_LIST_VIP
+		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forCatalogWideLookup(
+			context.getEvitaRequest(), new String[]{PRICE_LIST_VIP}, CZK, OffsetDateTime.now(),
+			PricePredicate.ALL_CONTRACT_FILTER
+		);
+		Assertions.assertArrayEquals(new int[]{3, 4}, filter.filter(context).getArray());
 	}
 
 	/**

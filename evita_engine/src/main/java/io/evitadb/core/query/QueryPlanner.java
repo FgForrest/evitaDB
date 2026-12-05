@@ -62,6 +62,7 @@ import io.evitadb.core.query.policy.PrefetchForcingPolicy;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.OrderByVisitor;
 import io.evitadb.core.query.sort.Sorter;
+import io.evitadb.core.query.sort.primaryKey.sorter.AscendingPrimaryKeySorter;
 import io.evitadb.core.query.sort.primaryKey.sorter.TranslatedPrimaryKeySorter;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.EntityIndex;
@@ -614,7 +615,7 @@ public class QueryPlanner {
 						builder.getFilterFormula()
 					);
 					ofNullable(queryContext.getOrderBy()).ifPresent(orderByVisitor::visit);
-					builder.setSorters(replaceNoSorterIfNecessary(queryContext, orderByVisitor.getSorters()));
+					builder.setSorters(translateAscendingKeySorter(queryContext, orderByVisitor.getSorters()));
 				} finally {
 					if (multipleAlternatives) {
 						queryContext.popStep();
@@ -658,23 +659,23 @@ public class QueryPlanner {
 	}
 
 	/**
-	 * This method replaces no sorters - which should always represent primary keys in ascending order - with the special
-	 * implementation in case the entity is not known in the query. In such case the primary keys are translated
-	 * different ids and those ids are translated back at the end of the query. Unfortunately the order of the translated
-	 * keys might be different than the original order of the primary keys, so we need to sort them here according to
-	 * their original primary keys order in ascending fashion.
+	 * Replaces the first {@link NoSorter} or {@link AscendingPrimaryKeySorter}, and only that one, with
+	 * {@link TranslatedPrimaryKeySorter} in a query without a known entity type. The original primary keys are
+	 * translated to IDs for the query, so the sorter must compare the original keys to preserve their order.
 	 *
 	 * @param queryContext query context
 	 * @param sorters       identified sorters
 	 * @return sorters in input or new implementation that ensures proper sorting by primary keys in ascending order
 	 */
 	@Nonnull
-	private static List<Sorter> replaceNoSorterIfNecessary(@Nonnull QueryPlanningContext queryContext, @Nonnull List<Sorter> sorters) {
+	private static List<Sorter> translateAscendingKeySorter(
+		@Nonnull QueryPlanningContext queryContext, @Nonnull List<Sorter> sorters
+	) {
 		if (!queryContext.isEntityTypeKnown()) {
 			int index = -1;
 			for (int i = 0; i < sorters.size(); i++) {
 				final Sorter sorter = sorters.get(i);
-				if (sorter instanceof NoSorter) {
+				if (sorter instanceof NoSorter || sorter instanceof AscendingPrimaryKeySorter) {
 					index = i;
 					break;
 				}

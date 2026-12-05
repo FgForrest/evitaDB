@@ -73,17 +73,20 @@ the following data:
 	<dd>
 		When this step began, in nanoseconds. This is <strong>not</strong> a wall-clock timestamp and must never be
 		rendered as a date.
-		<LS to="j,e,c">Embedded, it is a raw monotonic counter reading with no defined epoch — meaningful only
-		relative to another reading taken in the same JVM.</LS>
-		<LS to="g,r">It is the number of nanoseconds elapsed since the root step of the tree began, so the root
-		itself always reports <code>0</code>.</LS>
+		In embedded Java, it is a raw monotonic counter reading meaningful relative to another reading from the
+		same JVM. Through REST, GraphQL, or gRPC, it is the number of nanoseconds elapsed since the root step began,
+		so the root's offset is zero.
 	</dd>
 	<dt>startedAt</dt>
 	<dd>
 		The wall-clock instant at which the query began. Carried by the <strong>root</strong> step only — it is what
-		anchors the whole tree in time, so a profile can be correlated with logs, traces or another query. Every other
-		node reports <code>null</code>, and its own wall-clock position is <code>startedAt</code> plus that node's
-		<code>start</code> offset.
+		anchors the whole tree in time, so a profile can be correlated with logs, traces or another query.
+		<LS to="j,e,c,g">Every other node reports <code>null</code>.</LS>
+		<LS to="r">REST omits this field on every other node.</LS>
+		To find a child's wall-clock position, add its nanosecond offset to the root's <code>startedAt</code>.
+		In embedded Java, the offset is <code>child.start - root.start</code>. In REST, GraphQL, and gRPC,
+		the child's <code>start</code> is already the offset.
+		<LS to="r">Parse the child's <code>start</code> string as a 64-bit integer before adding it.</LS>
 	</dd>
 	<LS to="j,e,c,r">
 	<dt>steps</dt>
@@ -116,10 +119,9 @@ the following data:
 	<LS to="g,r">
 	<dt>selfTime</dt>
 	<dd>
-		Duration in nanoseconds this step spent on its own work — its <code>spentTime</code> less the time accounted
-		for by its direct children. A parent's <code>spentTime</code> is <strong>not</strong> the sum of its
-		children's, so this is the number that says how much of a phase is the phase itself rather than the phases
-		inside it.
+		Duration in nanoseconds this step spent on its own work. The engine subtracts the time accounted for by
+		its direct children from its <code>spentTime</code>. A parent's <code>spentTime</code> can differ from the
+		sum of its children's durations.
 	</dd>
 	<dt>formattedSpentTime, formattedSelfTime</dt>
 	<dd>
@@ -138,7 +140,8 @@ the following data:
 	<dd>
 		Typed numeric measurements the engine computed while answering the query. Where the durations above say
 		<em>where</em> the time went, these say <em>why</em> — see the table below. Recorded on the <strong>root</strong>
-		step only, so every other node reports <LS to="j,e">no metrics at all</LS><LS to="g,r"><code>null</code></LS>.
+		step only. <LS to="g">Other nodes report <code>null</code>.</LS>
+		<LS to="r">REST omits this field on other nodes.</LS>
 	</dd>
 	</LS>
 </dl>
@@ -167,9 +170,8 @@ planner's own unitless scale: comparable between plans of the same query, meanin
 
 Every metric is **optional, and a missing one is not a zero**. A metric is recorded where the engine happens to
 compute the number, so its absence means "not measured for this phase" — which is deliberately different from a
-measured `0`. Several of these are legitimately zero: a query answered entirely from indexes really does perform
-`ioFetchCount: 0` storage reads. A client that defaults absent metrics to zero will report a query that fetched
-nothing as one that found nothing.
+measured zero. A query answered entirely from indexes can have a measured zero `ioFetchCount` because it
+performed no storage reads. Defaulting an unmeasured count to zero reports a measurement the engine never made.
 
 </Note>
 
@@ -199,6 +201,11 @@ that values beyond JavaScript's safe integer range survive intact.
 <LS to="r">
 
 <Note type="info">
+
+REST encodes every 64-bit integer as a decimal JSON string. In telemetry, this includes `start`, `spentTime`,
+`selfTime`, the plan's `hash`, `estimatedCost` and `actualCost`, and all numeric metrics. Parse these strings
+with an integer type that preserves all 64 bits before doing arithmetic. The plan's 32-bit `id`, `refTo`, and
+`resultCount` are JSON numbers.
 
 **The require shape.** `queryTelemetry` takes either the boolean form of a constraint without parameters, or an
 object keyed by the additional parts of the profile:
@@ -268,8 +275,8 @@ These costs describe formula accounting, not elapsed time spent on cache lookup 
 **Why `refTo` exists.** The plan is a directed acyclic graph, not a tree: a formula's result is memoized per
 *instance*, so a sub-formula reachable by two paths is computed **once** and every later occurrence of it is free.
 Without the back-reference you would see the same expensive subtree twice and reasonably conclude it cost twice as
-much. A node with `refTo` set carries its hash and estimated cost, but no description, execution values or children —
-resolve it against the node with that `id`.
+much. A repeat occurrence has values for `id`, `hash`, and `estimatedCost`. Its `description`, `actualCost`, and
+`resultCount` have no value, and it has zero children. Follow `refTo` to the original occurrence with that `id`.
 
 </Note>
 

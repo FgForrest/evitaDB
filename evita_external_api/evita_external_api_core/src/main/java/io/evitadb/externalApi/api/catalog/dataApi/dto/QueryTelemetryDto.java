@@ -23,6 +23,8 @@
 
 package io.evitadb.externalApi.api.catalog.dataApi.dto;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.utils.StringUtils;
 
@@ -72,6 +74,7 @@ import java.util.List;
  *                           root step only and `null` on every other node
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */
+@JsonInclude(Include.NON_NULL)
 public record QueryTelemetryDto(@Nonnull String operation,
 								long start,
                                 @Nonnull List<QueryTelemetryDto> steps,

@@ -40,6 +40,7 @@ import io.evitadb.api.requestResponse.mutation.MutationPredicate;
 import io.evitadb.api.requestResponse.mutation.MutationPredicateContext;
 import io.evitadb.api.requestResponse.mutation.StreamDirection;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateAttributeSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyCatalogSchemaDescriptionMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.dataType.ContainerType;
@@ -52,8 +53,10 @@ import java.util.UUID;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.Tag;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.CDC;
@@ -343,11 +346,43 @@ class MutationPredicateFactoryTest {
 		    attributeCreation
 	    );
 
-	    // The predicate should accept mutations matching the criteria
-	    assertTrue(predicate.test(matchingMutation));
-	    // The predicate should reject mutations with wrong entity type
-	    assertFalse(predicate.test(wrongTypeMutation));
+		// The capture traversal sets the collection scope before applying the predicate.
+		context.setEntityType(matchingMutation.getName());
+		assertTrue(predicate.test(matchingMutation));
+		context.setEntityType(wrongTypeMutation.getName());
+		assertFalse(predicate.test(wrongTypeMutation));
     }
+
+	/**
+	 * Tests that a schema criterion for an entity type reads the collection scope the capture traversal assigned and
+	 * neither derives it from the tested mutation nor clears it.
+	 */
+	@Test
+	@DisplayName("match the assigned schema collection scope without changing it")
+	void shouldMatchSchemaScopeWithoutChangingIt() {
+		final MutationPredicateContext context = new MutationPredicateContext(StreamDirection.FORWARD);
+		final MutationPredicate predicate = MutationPredicateFactory.createCriteriaPredicate(
+			ChangeCatalogCaptureCriteria.builder()
+				.area(CaptureArea.SCHEMA)
+				.site(SchemaSite.builder().entityType("product").build())
+				.build(),
+			context
+		);
+		final ModifyCatalogSchemaDescriptionMutation catalogMutation =
+			new ModifyCatalogSchemaDescriptionMutation("Catalog description");
+		final ModifyEntitySchemaMutation productMutation = new ModifyEntitySchemaMutation("product");
+
+		context.setEntityType("product");
+		final boolean catalogMutationMatchesProductScope = predicate.test(catalogMutation);
+		final String scopeAfterCatalogMutation = context.getEntityType();
+		context.resetEntityType();
+		final boolean productMutationMatchesCatalogScope = predicate.test(productMutation);
+
+		assertTrue(catalogMutationMatchesProductScope);
+		assertEquals("product", scopeAfterCatalogMutation);
+		assertFalse(productMutationMatchesCatalogScope);
+		assertNull(context.getEntityType());
+	}
 
     /**
      * Tests the {@link MutationPredicateFactory#createCriteriaPredicate(ChangeCatalogCaptureCriteria, MutationPredicateContext)} method

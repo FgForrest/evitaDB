@@ -59,6 +59,16 @@ import static java.util.Optional.ofNullable;
 public class PriceValidInTranslator extends AbstractPriceRelatedConstraintTranslator<PriceValidIn> {
 	static final PriceValidInTranslator INSTANCE = new PriceValidInTranslator();
 
+	/**
+	 * Builds the validity filter with the price lists and currency resolved in the constraint's conjunction.
+	 * Collection queries can use the prefetched alternative when the planner can load this request's
+	 * selling-price context. Catalog-wide queries evaluate the filter on prefetched entities.
+	 *
+	 * @param priceValidIn    the validity constraint
+	 * @param filterByVisitor visitor resolving the conjunction and available indexes
+	 * @return the validity filter, an empty formula for empty lists, or a skip formula when a range constraint
+	 *         applies the validity restriction
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(@Nonnull PriceValidIn priceValidIn, @Nonnull FilterByVisitor filterByVisitor) {
@@ -88,7 +98,7 @@ public class PriceValidInTranslator extends AbstractPriceRelatedConstraintTransl
 					priceLists, currency, theMoment, filterByVisitor.getQueryPriceMode(), null,
 					filterByVisitor.isHistogramSideOutputApplicable()
 				);
-				if (filterByVisitor.isPrefetchPossible()) {
+				if (isSellingPricePrefetchPossible(filterByVisitor, priceLists, currency, theMoment)) {
 					return new SelectionFormula(
 						filteringFormula,
 						SellingPriceAvailableBitmapFilter.forRequest(
@@ -101,8 +111,8 @@ public class PriceValidInTranslator extends AbstractPriceRelatedConstraintTransl
 			} else {
 				return new EntityFilteringFormula(
 					"price valid in filter",
-					new SellingPriceAvailableBitmapFilter(
-						filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists()
+					createCatalogWidePriceFilter(
+						filterByVisitor, priceLists, currency, theMoment, PricePredicate.ALL_CONTRACT_FILTER
 					)
 				);
 			}

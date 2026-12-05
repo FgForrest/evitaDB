@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.core.query.algebra.price.predicate.PriceContractPredicate;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
+import io.evitadb.dataType.Scope;
 import io.evitadb.test.identity.ConstructionMode;
 import io.evitadb.test.identity.IdentityFixture;
 
@@ -44,8 +45,8 @@ import java.util.Set;
 import static io.evitadb.api.query.QueryConstraints.*;
 
 /**
- * Real construction inputs of {@link SellingPriceAvailableBitmapFilter}: the factory capturing the request's
- * price-for-sale context, and the constructors that capture none and stay opaque.
+ * Covers the filter factories for collection selling prices and catalog-wide lookups, including ambiguous
+ * request pricing.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -57,15 +58,18 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 	private static final Currency CZK = Currency.getInstance("CZK");
 
 	/**
-	 * Covers pricing inputs through request transplants, additional lists and predicates independently, and opaque
-	 * constructors. Additional-list requests share the same pricing inputs, so request transplants belong to their own
-	 * construction mode.
+	 * Covers request inputs and the catalog-wide lookup criteria independently.
+	 *
+	 * @return the construction modes and their identity variants
 	 */
 	@Nonnull
 	@Override
 	public Map<String, ConstructionMode<SellingPriceAvailableBitmapFilter>> modes() {
 		final PriceContractPredicate between = new PricePredicate.PriceContractPredicate(
 			BigDecimal.ONE, BigDecimal.TEN, QueryPriceMode.WITH_TAX, 2);
+		final EvitaRequest catalogRequest = request(
+			CZK, null, QueryPriceMode.WITH_TAX, new String[]{"reference"}, "basic"
+		);
 		return Map.of(
 			"request context", new ConstructionMode<>(
 				() -> captured("reference", PricePredicate.ALL_CONTRACT_FILTER, CZK, null, QueryPriceMode.WITH_TAX,
@@ -80,7 +84,10 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 					"price mode", () -> captured("reference", PricePredicate.ALL_CONTRACT_FILTER, CZK, null,
 						QueryPriceMode.WITHOUT_TAX, "basic")
 				),
-				Map.of(), Map.of(), Map.of(), Set.of("additionalPriceLists", "filter", "priceContext"),
+				Map.of(), Map.of(), Map.of(), Set.of(
+					"additionalPriceLists", "filter", "priceContext", "catalogWide",
+					"constraintPriceLists", "constraintCurrency", "constraintValidIn"
+				),
 				Set.of("priceContext"), Set.of()),
 			"additional lists and predicate", new ConstructionMode<>(
 				() -> captured("reference", PricePredicate.ALL_CONTRACT_FILTER, CZK, null, QueryPriceMode.WITH_TAX,
@@ -90,17 +97,74 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 						QueryPriceMode.WITH_TAX, "basic"),
 					"filter", () -> captured("reference", between, CZK, null, QueryPriceMode.WITH_TAX, "basic")
 				),
-				Map.of(), Map.of(), Map.of(), Set.of("priceLists", "currency", "validIn", "queryPriceMode", "priceContext"),
-				Set.of("priceContext"), Set.of("request")),
-			"uncaptured context", new ConstructionMode<>(
-				null, Map.of(),
-				Map.of(
-					"additional lists", () -> new SellingPriceAvailableBitmapFilter(new String[]{"basic"},
-						PricePredicate.ALL_CONTRACT_FILTER),
-					"no additional lists", () -> new SellingPriceAvailableBitmapFilter(),
-					"filter", () -> new SellingPriceAvailableBitmapFilter(null, between)
+				Map.of(), Map.of(), Map.of(), Set.of(
+					"priceLists", "currency", "validIn", "queryPriceMode", "priceContext", "catalogWide",
+					"constraintPriceLists", "constraintCurrency", "constraintValidIn"
 				),
-				Map.of(), Map.of(), Set.of(), Set.of(), Set.of())
+				Set.of("priceContext"), Set.of("request")),
+			"catalog-wide lookup", new ConstructionMode<>(
+				() -> catalogWide(catalogRequest, null, null, null),
+				Map.of(
+					"local lists", () -> catalogWide(catalogRequest, new String[]{"basic"}, null, null),
+					"local currency", () -> catalogWide(catalogRequest, null, CZK, null),
+					"local validity", () -> catalogWide(catalogRequest, null, null, NOW),
+					"collection filter", () -> SellingPriceAvailableBitmapFilter.forRequest(
+						catalogRequest, PricePredicate.ALL_CONTRACT_FILTER
+					)
+				),
+				Map.of(), Map.of(), Map.of(), Set.of(
+					"additionalPriceLists", "filter", "priceLists", "currency", "validIn", "queryPriceMode",
+					"priceContext"
+				), Set.of("priceContext"), Set.of("request")
+			),
+			"ambiguous request", new ConstructionMode<>(
+				null, Map.of(),
+				Map.of("scoped lists", () -> SellingPriceAvailableBitmapFilter.forRequest(
+					ambiguousRequest(), PricePredicate.ALL_CONTRACT_FILTER
+				)),
+				Map.of(), Map.of(), Set.of(), Set.of(), Set.of()
+			)
+		);
+	}
+
+	/**
+	 * Creates a request whose scopes have different selling-price contexts.
+	 *
+	 * @return the request with distinct price lists in its two scopes
+	 */
+	@Nonnull
+	static EvitaRequest ambiguousRequest() {
+		return new EvitaRequest(
+			Query.query(
+				collection("product"),
+				filterBy(
+					scope(Scope.LIVE, Scope.ARCHIVED),
+					inScope(Scope.LIVE, priceInPriceLists("basic")),
+					inScope(Scope.ARCHIVED, priceInPriceLists("vip"))
+				)
+			),
+			NOW, EntityReference.class, null
+		);
+	}
+
+	/**
+	 * Creates a catalog-wide filter against an unchanged request-wide view of prices.
+	 *
+	 * @param request request supplying the visible prices and tax mode
+	 * @param priceLists matching lists, or null for any list
+	 * @param currency matching currency, or null for any currency
+	 * @param validIn matching validity moment, or null for any validity
+	 * @return the filter with the given local criteria
+	 */
+	@Nonnull
+	static SellingPriceAvailableBitmapFilter catalogWide(
+		@Nonnull EvitaRequest request,
+		@Nullable String[] priceLists,
+		@Nullable Currency currency,
+		@Nullable OffsetDateTime validIn
+	) {
+		return SellingPriceAvailableBitmapFilter.forCatalogWideLookup(
+			request, priceLists, currency, validIn, PricePredicate.ALL_CONTRACT_FILTER
 		);
 	}
 

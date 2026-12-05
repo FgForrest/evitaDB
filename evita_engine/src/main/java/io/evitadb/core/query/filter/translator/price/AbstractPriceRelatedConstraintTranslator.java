@@ -25,6 +25,7 @@ package io.evitadb.core.query.filter.translator.price;
 
 import io.evitadb.api.exception.EntityHasNoPricesException;
 import io.evitadb.api.query.FilterConstraint;
+import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
@@ -32,6 +33,7 @@ import io.evitadb.core.exception.PriceNotIndexedException;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.price.innerRecordHandling.PriceHandlingContainerFormula;
+import io.evitadb.core.query.algebra.price.predicate.PriceContractPredicate;
 import io.evitadb.core.query.algebra.price.priceIndex.PriceIdContainerFormula;
 import io.evitadb.core.query.algebra.price.priceIndex.PriceIndexProvidingFormula;
 import io.evitadb.core.query.algebra.price.priceIndex.PriceListCombinationFormula;
@@ -44,6 +46,7 @@ import io.evitadb.core.query.algebra.utils.visitor.FormulaLocator;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
+import io.evitadb.core.query.filter.translator.price.alternative.SellingPriceAvailableBitmapFilter;
 import io.evitadb.dataType.array.CompositeObjectArray;
 import io.evitadb.function.TriFunction;
 import io.evitadb.index.Index;
@@ -54,6 +57,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Currency;
 import java.util.List;
 
@@ -64,6 +68,52 @@ import java.util.List;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 abstract class AbstractPriceRelatedConstraintTranslator<T extends FilterConstraint> implements FilteringConstraintTranslator<T> {
+
+	/**
+	 * Checks whether the prefetched selling price represents this conjunction. Prefetch loads a request-wide
+	 * view of the prices, so the index formula handles conjunctions that need a different view.
+	 *
+	 * @param filterByVisitor visitor translating the price filter
+	 * @param priceLists ordered local price lists, or null when the conjunction specifies none
+	 * @param currency local currency, or null when the conjunction specifies none
+	 * @param validIn local validity moment, or null when the conjunction specifies none
+	 * @return whether the planner can offer a prefetched selling-price filter for the local criteria
+	 */
+	protected static boolean isSellingPricePrefetchPossible(
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nullable String[] priceLists,
+		@Nullable Currency currency,
+		@Nullable OffsetDateTime validIn
+	) {
+		final EvitaRequest request = filterByVisitor.getEvitaRequest();
+		return filterByVisitor.isPrefetchPossible() && priceLists != null && currency != null &&
+			request.isSellingPriceContextAvailable() && currency.equals(request.getRequiresCurrency()) &&
+			Arrays.equals(priceLists, request.getRequiresPriceLists()) &&
+			request.matchesRequiredPriceValidity(validIn);
+	}
+
+	/**
+	 * Creates a catalog-wide filter that applies the conjunction's criteria to visible prices.
+	 *
+	 * @param filterByVisitor visitor translating the price filter
+	 * @param priceLists local price lists in priority order, or null for any list
+	 * @param currency local currency, or null for any currency
+	 * @param validIn local validity moment, or null for any validity
+	 * @param filter predicate applied to a qualifying price
+	 * @return the filter to apply to prefetched entities in the catalog-wide lookup
+	 */
+	@Nonnull
+	protected static SellingPriceAvailableBitmapFilter createCatalogWidePriceFilter(
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nullable String[] priceLists,
+		@Nullable Currency currency,
+		@Nullable OffsetDateTime validIn,
+		@Nonnull PriceContractPredicate filter
+	) {
+		return SellingPriceAvailableBitmapFilter.forCatalogWideLookup(
+			filterByVisitor.getEvitaRequest(), priceLists, currency, validIn, filter
+		);
+	}
 
 	/**
 	 * Method creates formula structure where second, third and additional formulas subtract the result of the previous

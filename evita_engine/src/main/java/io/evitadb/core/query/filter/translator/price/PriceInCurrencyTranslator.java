@@ -50,6 +50,13 @@ import java.util.List;
  */
 public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTranslator<PriceInCurrency> {
 
+	/**
+	 * Matches prices in the requested currency, with a prefetched alternative when the planner can use one.
+	 *
+	 * @param priceInCurrency the currency constraint
+	 * @param filterByVisitor visitor resolving the conjunction and available indexes
+	 * @return the currency filter, or a skip formula when another price constraint applies the currency
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(@Nonnull PriceInCurrency priceInCurrency, @Nonnull FilterByVisitor filterByVisitor) {
@@ -74,14 +81,13 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 							filterByVisitor.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
 						)
 					);
-				} else {
-					return filteringFormula;
 				}
+				return filteringFormula;
 			} else {
 				return new EntityFilteringFormula(
 					"price in currency filter",
-					new SellingPriceAvailableBitmapFilter(
-						filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists()
+					createCatalogWidePriceFilter(
+						filterByVisitor, null, currency, null, PricePredicate.ALL_CONTRACT_FILTER
 					)
 				);
 			}

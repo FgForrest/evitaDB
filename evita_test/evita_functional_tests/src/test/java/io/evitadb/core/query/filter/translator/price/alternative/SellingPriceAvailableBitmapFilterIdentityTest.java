@@ -23,26 +23,29 @@
 
 package io.evitadb.core.query.filter.translator.price.alternative;
 
-import io.evitadb.api.query.Query;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
-import io.evitadb.dataType.Scope;
 import io.evitadb.core.query.algebra.identity.FormulaKey;
 import io.evitadb.core.query.algebra.identity.IdentityRecord;
 import io.evitadb.core.query.algebra.identity.IdentityToken;
 import io.evitadb.core.query.algebra.price.predicate.PriceContractPredicate;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Currency;
 
-import static io.evitadb.api.query.QueryConstraints.*;
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.collection;
+import static io.evitadb.api.query.QueryConstraints.filterBy;
+import static io.evitadb.api.query.QueryConstraints.priceInCurrency;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.PRICE;
 import static org.junit.jupiter.api.Assertions.*;
@@ -63,17 +66,7 @@ class SellingPriceAvailableBitmapFilterIdentityTest {
 	@Test
 	@DisplayName("Defers ambiguous scoped price lists and keeps their key opaque")
 	void shouldDeferAmbiguousScopedPriceListsAndKeepKeyOpaque() {
-		final EvitaRequest request = new EvitaRequest(
-			Query.query(
-				collection("product"),
-				filterBy(
-					scope(Scope.LIVE, Scope.ARCHIVED),
-					inScope(Scope.LIVE, priceInPriceLists("basic")),
-					inScope(Scope.ARCHIVED, priceInPriceLists("vip"))
-				)
-			),
-			OffsetDateTime.parse("2026-01-01T00:00:00Z"), EntityReference.class, null
-		);
+		final EvitaRequest request = SellingPriceAvailableBitmapFilterIdentityFixture.ambiguousRequest();
 		final SellingPriceAvailableBitmapFilter filter = assertDoesNotThrow(
 			() -> SellingPriceAvailableBitmapFilter.forRequest(request, PricePredicate.ALL_CONTRACT_FILTER)
 		);
@@ -122,6 +115,115 @@ class SellingPriceAvailableBitmapFilterIdentityTest {
 		final FormulaKey second = key(additional("BB"));
 		assertNotEquals(first, second);
 		assertNotEquals(first.getHash64(), second.getHash64());
+	}
+
+	/** With no selling-price context, the request currency still determines visible price membership. */
+	@Test
+	@DisplayName("Distinguishes currencies in the collection membership alternative")
+	void shouldDistinguishCurrencyWithoutPriceLists() {
+		final FormulaKey czk = currencyKey(CZK);
+		final FormulaKey eur = currencyKey(Currency.getInstance("EUR"));
+
+		assertFalse(czk.isOpaque());
+		assertFalse(eur.isOpaque());
+		assertEquals(czk, currencyKey(CZK));
+		assertNotEquals(czk, eur);
+		assertNotEquals(czk.getHash64(), eur.getHash64());
+	}
+
+	/**
+	 * Builds the collection alternative for a request with a currency and no price lists.
+	 *
+	 * @param currency currency selecting visible prices
+	 * @return the detached price filter key
+	 */
+	@Nonnull
+	private static FormulaKey currencyKey(@Nonnull Currency currency) {
+		final EvitaRequest request = new EvitaRequest(
+			query(collection("product"), filterBy(priceInCurrency(currency))),
+			OffsetDateTime.parse("2026-01-01T00:00:00Z"), EntityReference.class, null
+		);
+		return key(SellingPriceAvailableBitmapFilter.forRequest(request, PricePredicate.ALL_CONTRACT_FILTER));
+	}
+
+	/** Verifies that catalog-wide criteria contribute independently of the request-wide price context. */
+	@Nested
+	@DisplayName("Catalog-wide price criteria")
+	class CatalogWidePriceCriteria {
+		private static final OffsetDateTime VALID_AT = OffsetDateTime.parse("2026-01-02T00:00:00Z");
+		private static final Currency EUR = Currency.getInstance("EUR");
+		private final EvitaRequest request = SellingPriceAvailableBitmapFilterIdentityFixture.request(
+			CZK, VALID_AT, QueryPriceMode.WITH_TAX, new String[]{"vip"}, "basic"
+		);
+
+		/** A filter can distinguish both list priority and the difference between no restriction and no match. */
+		@Test
+		@DisplayName("Distinguishes local list priority and unrestricted membership")
+		void shouldDistinguishCatalogWidePriceLists() {
+			final FormulaKey basicFirst = catalogKey(new String[]{"basic", "vip"}, CZK, VALID_AT);
+			assertEquals(basicFirst, catalogKey(new String[]{"basic", "vip"}, CZK, VALID_AT));
+			assertDistinctValueKeys(basicFirst, catalogKey(new String[]{"vip", "basic"}, CZK, VALID_AT));
+			assertDistinctValueKeys(basicFirst, catalogKey(new String[]{"basic"}, CZK, VALID_AT));
+			assertDistinctValueKeys(catalogKey(null, CZK, VALID_AT), catalogKey(new String[0], CZK, VALID_AT));
+		}
+
+		/** Local currency can change which visible indexed prices satisfy the filter. */
+		@Test
+		@DisplayName("Distinguishes the local currency from the request currency")
+		void shouldDistinguishCatalogWideCurrency() {
+			final FormulaKey basic = catalogKey(new String[]{"basic"}, CZK, VALID_AT);
+			assertDistinctValueKeys(basic, catalogKey(new String[]{"basic"}, EUR, VALID_AT));
+			assertDistinctValueKeys(basic, catalogKey(new String[]{"basic"}, null, VALID_AT));
+		}
+
+		/** The local moment can change membership even when the request moment stays fixed. */
+		@Test
+		@DisplayName("Distinguishes the local validity moment from request validity")
+		void shouldDistinguishCatalogWideValidity() {
+			final FormulaKey basic = catalogKey(new String[]{"basic"}, CZK, VALID_AT);
+			assertDistinctValueKeys(basic, catalogKey(new String[]{"basic"}, CZK, VALID_AT.plusNanos(1_000_000)));
+			assertDistinctValueKeys(basic, catalogKey(new String[]{"basic"}, CZK, null));
+		}
+
+		/** Catalog-wide membership without local criteria has different semantics from selling-price evaluation. */
+		@Test
+		@DisplayName("Distinguishes catalog-wide membership from the collection alternative")
+		void shouldDistinguishCatalogWideEvaluation() {
+			assertDistinctValueKeys(
+				key(SellingPriceAvailableBitmapFilter.forRequest(this.request, PricePredicate.ALL_CONTRACT_FILTER)),
+				catalogKey(null, null, null)
+			);
+		}
+
+		/**
+		 * Constructs a key for the unchanged request and the passed local criteria.
+		 *
+		 * @param lists ordered local price lists, or null for unrestricted membership
+		 * @param currency local currency, or null for unrestricted membership
+		 * @param validIn local validity moment, or null for unrestricted membership
+		 * @return the filter's detached key
+		 */
+		@Nonnull
+		private FormulaKey catalogKey(
+			@Nullable String[] lists, @Nullable Currency currency, @Nullable OffsetDateTime validIn
+		) {
+			return key(SellingPriceAvailableBitmapFilterIdentityFixture.catalogWide(
+				this.request, lists, currency, validIn
+			));
+		}
+
+		/**
+		 * Checks key separation without relying on opaque instance identity.
+		 *
+		 * @param first key of the base filter
+		 * @param second key of the filter with one different input
+		 */
+		private static void assertDistinctValueKeys(@Nonnull FormulaKey first, @Nonnull FormulaKey second) {
+			assertFalse(first.isOpaque());
+			assertFalse(second.isOpaque());
+			assertNotEquals(first, second, "Different catalog-wide criteria must have distinct formula keys");
+			assertNotEquals(first.getHash64(), second.getHash64());
+		}
 	}
 
 	/** Builds a real contract predicate and its owning alternative. */

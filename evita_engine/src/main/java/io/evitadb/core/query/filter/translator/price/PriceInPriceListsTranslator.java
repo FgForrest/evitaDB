@@ -58,6 +58,16 @@ import static java.util.Optional.ofNullable;
 public class PriceInPriceListsTranslator extends AbstractPriceRelatedConstraintTranslator<PriceInPriceLists> {
 	static final PriceInPriceListsTranslator INSTANCE = new PriceInPriceListsTranslator();
 
+	/**
+	 * Builds the price-list filter from the requested lists and the currency in the same conjunction.
+	 * Collection queries can use the prefetched alternative when the planner can load this request's
+	 * selling-price context. Catalog-wide queries evaluate the filter on prefetched entities.
+	 *
+	 * @param priceInPriceLists the price-list constraint
+	 * @param filterByVisitor   visitor resolving the conjunction and available indexes
+	 * @return the price-list filter, an empty formula for empty lists, or a skip formula when a more specific
+	 *         price constraint applies the list restriction
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(@Nonnull PriceInPriceLists priceInPriceLists, @Nonnull FilterByVisitor filterByVisitor) {
@@ -83,7 +93,7 @@ public class PriceInPriceListsTranslator extends AbstractPriceRelatedConstraintT
 					priceListFormula, priceLists, currency, null, filterByVisitor.getQueryPriceMode(), null,
 					filterByVisitor.isHistogramSideOutputApplicable()
 				);
-				if (filterByVisitor.isPrefetchPossible()) {
+				if (isSellingPricePrefetchPossible(filterByVisitor, priceLists, currency, null)) {
 					return new SelectionFormula(
 						filteringFormula,
 						SellingPriceAvailableBitmapFilter.forRequest(
@@ -96,8 +106,8 @@ public class PriceInPriceListsTranslator extends AbstractPriceRelatedConstraintT
 			} else {
 				return new EntityFilteringFormula(
 					"price in price lists filter",
-					new SellingPriceAvailableBitmapFilter(
-						filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists()
+					createCatalogWidePriceFilter(
+						filterByVisitor, priceLists, currency, null, PricePredicate.ALL_CONTRACT_FILTER
 					)
 				);
 			}

@@ -182,8 +182,15 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	/**
 	 * Executes entire lambda function within the scope of a tracing context.
 	 *
-	 * @param lambda   lambda function to be executed
-	 * @param executor executor service to be used as a carrier for a lambda function
+	 * The task is cancelled when Armeria cancels the request, which interrupts its thread if it is running. Any
+	 * exception the lambda throws - including a checked `InterruptedException` from a woven interruption check - is
+	 * classified with the request context captured here and sent to `responseObserver`, so that the interrupt of a
+	 * cancelled request is reported as a cancellation rather than as an internal error.
+	 *
+	 * @param lambda           lambda function to be executed with the session of the current call
+	 * @param executor         executor service to be used as a carrier for a lambda function
+	 * @param responseObserver observer the lambda's failure is sent to
+	 * @param context          tracing context to be used
 	 */
 	static void executeWithClientContext(
 		@Nonnull Consumer<EvitaInternalSessionContract> lambda,
@@ -208,9 +215,9 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 							() -> lambda.accept(session)
 						)
 					);
-				} catch (RuntimeException exception) {
-					// Delegate exception handling to GlobalExceptionHandlerInterceptor
-					GlobalExceptionHandlerInterceptor.sendErrorToClient(exception, responseObserver);
+				} catch (Exception exception) {
+					// Woven interruption checks can throw a checked InterruptedException.
+					GlobalExceptionHandlerInterceptor.sendErrorToClient(ctx, exception, responseObserver);
 				}
 			}
 		);
@@ -1026,7 +1033,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 				return;
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
-				GlobalExceptionHandlerInterceptor.sendErrorToClient(e, responseObserver);
+				GlobalExceptionHandlerInterceptor.sendErrorToClient(serviceContext, e, responseObserver);
 				return;
 			}
 		}

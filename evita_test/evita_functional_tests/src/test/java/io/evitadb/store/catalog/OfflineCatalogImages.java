@@ -337,7 +337,7 @@ public final class OfflineCatalogImages {
 					catalogParts.getCatalogHeader(catalogVersion);
 				published.putAll(header.collectionFileIndex());
 				Migration_2026_3.upgradeFromStorageProtocolVersion_6_to_9(
-					header, catalogParts, service::createEntityCollectionPersistenceService, postUpgradeAction
+					header, 6, catalogParts, service::createEntityCollectionPersistenceService, postUpgradeAction
 				);
 				return Boolean.TRUE;
 			}
