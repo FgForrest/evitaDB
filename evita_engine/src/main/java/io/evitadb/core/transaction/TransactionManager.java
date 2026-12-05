@@ -105,6 +105,7 @@ import java.io.Serial;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ConcurrentSkipListSet;
@@ -1775,7 +1776,7 @@ public class TransactionManager implements Closeable {
 		long previousCatalogVersion, @Nonnull Catalog newCatalogVersion, @Nonnull Consumer<Throwable> onFailure
 	) {
 		try {
-			publishCatalogSnapshot(newCatalogVersion);
+			publishCatalogSnapshot(previousCatalogVersion, newCatalogVersion);
 		} catch (CatalogPublicationSkippedException ex) {
 			this.publicationRetired = true;
 			IOUtils.closeQuietly(this.walDrainingTask::close);
@@ -1799,16 +1800,47 @@ public class TransactionManager implements Closeable {
 	/**
 	 * Installs the finalized catalog and submits schema notifications through that version under the propagation lock.
 	 *
-	 * @param newCatalogVersion finalized catalog to publish
+	 * A round with schema notifications takes its place in the engine WAL order of its catalog folder before it moves
+	 * the live view, and submits them only once every earlier round of the folder has ended - including a round of a
+	 * manager that served the folder before the catalog was deactivated and activated again. It also claims the
+	 * visibility of the commits it publishes before it moves the live view, and settles them once the submission has
+	 * ended, after the lock is released - see {@link PendingCommitProgressRegistry#claimSchemaPublication}.
+	 *
+	 * @param previousCatalogVersion version that preceded this round
+	 * @param newCatalogVersion      finalized catalog to publish
 	 */
-	private void publishCatalogSnapshot(@Nonnull Catalog newCatalogVersion) {
+	private void publishCatalogSnapshot(long previousCatalogVersion, @Nonnull Catalog newCatalogVersion) {
 		// read before publishing: a rename goes ahead once the live view has caught up, and it rewrites the name on
 		// this very instance, so a later read could mistake this round's own notifications for stale ones
 		final String publishedCatalogName = newCatalogVersion.getName();
+		// ends once this round's schema notifications were submitted or refused; stays null for a round without any
+		CompletableFuture<Void> submission = null;
+		Throwable failure = null;
 		try {
 			if (this.catalogPropagationLock.tryLock(0, TimeUnit.MILLISECONDS)) {
 				requireLivingCatalog();
+				final ModifyCatalogSchemaMutationWithCatalogVersion firstNotification = this.engineMutationsQueue.peek();
+				final CompletableFuture<Void> predecessor;
+				if (firstNotification != null && firstNotification.catalogVersion() <= newCatalogVersion.getVersion()) {
+					submission = new CompletableFuture<>();
+					// taken before the live view moves, so the folder's next round - possibly one of a reactivated
+					// catalog's new manager - queues behind this one
+					predecessor = this.evita.reserveSchemaSubmission(
+						this.evita.getCatalogFolderContext().folderIdForBinding(publishedCatalogName), submission
+					);
+					// claimed before the live view moves, so that the pipeline stopping meanwhile cannot fail a commit
+					// whose round goes on to submit its notifications
+					this.pendingCommitProgressRegistry.claimSchemaPublication(
+						previousCatalogVersion, newCatalogVersion.getVersion(), submission, this.requestExecutor
+					);
+				} else {
+					predecessor = null;
+				}
 				this.newCatalogVersionConsumer.accept(newCatalogVersion);
+				if (predecessor != null) {
+					// a retired manager of the same folder may still be submitting an earlier round's notifications
+					predecessor.join();
+				}
 				// the head is read once per pass: a later round that fails retracts its notifications concurrently, so
 				// a separate emptiness check could see an entry that is gone by the time it is read
 				for (
@@ -1845,12 +1877,24 @@ public class TransactionManager implements Closeable {
 			} else {
 				throw new TransactionTimedOutException("Catalog propagation lock timed out!");
 			}
+		} catch (RuntimeException | Error ex) {
+			failure = ex;
+			throw ex;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			throw new GenericEvitaInternalError("Catalog propagation lock interrupted!", e);
 		} finally {
 			if (this.catalogPropagationLock.isHeldByCurrentThread()) {
 				this.catalogPropagationLock.unlock();
+			}
+			// settled after the unlock, so nothing waiting for this outcome ever runs under the propagation lock, and
+			// before the failure reaches the caller, whose failure handling claims the released records
+			if (submission != null) {
+				if (failure == null) {
+					submission.complete(null);
+				} else {
+					submission.completeExceptionally(failure);
+				}
 			}
 		}
 	}
