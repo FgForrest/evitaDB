@@ -1988,7 +1988,10 @@ public class EntityDecorator implements SealedEntity {
 	 * @param predicate condition the price for sale must satisfy
 	 * @return the selected selling price, or empty when no price qualifies
 	 * @throws ContextMissingException when the selling-price context or prices are unavailable
+	 * @deprecated Use {@link PricesContract#computePriceForSale(Collection, PriceInnerRecordHandling, Currency,
+	 * OffsetDateTime, String[], Predicate, QueryPriceMode)} to compute the selling price from the entity's prices.
 	 */
+	@Deprecated(since = "2026.3", forRemoval = true)
 	@Nonnull
 	public Optional<PriceContract> getPriceForSale(
 		@Nonnull Predicate<PriceContract> predicate
