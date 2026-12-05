@@ -64,16 +64,14 @@ public interface ChangeCatalogCaptureDescriptor extends ChangeCaptureDescriptor 
 	PropertyDescriptor ENTITY_TYPE = PropertyDescriptor.builder()
 		.name("entityType")
 		.description("""
-			The type of the entity or its schema that was affected by the operation
-			(if the operation is executed on catalog schema this field is null).
+			The affected entity type. Has a value only when the operation affects entity data or an entity schema.
 			""")
 		.type(nullable(String.class))
 		.build();
 	PropertyDescriptor ENTITY_PRIMARY_KEY = PropertyDescriptor.builder()
 		.name("entityPrimaryKey")
 		.description("""
-			The primary key of the entity that was affected by the operation
-			(if the operation is executed on catalog schema this field is null).
+			The affected entity primary key. Has a value only when the operation affects an individual entity.
 			""")
 		.type(nullable(Integer.class))
 		.build();

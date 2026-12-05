@@ -150,32 +150,30 @@ public interface QueryTelemetryDescriptor {
 	/**
 	 * Typed numeric measurements for this step, published as a nested object rather than flattened into this one.
 	 *
-	 * Flattening would repeat eight null properties on every node of the tree to serve the one node that has
-	 * numbers - today only the root does. A single nullable object states that once, and gives the metric vocabulary
-	 * a schema of its own to grow in, which is what {@link QueryTelemetryMetricsDescriptor} is.
+	 * Grouping the measurements gives them their own schema, {@link QueryTelemetryMetricsDescriptor}.
+	 * Only the root currently has measurements.
 	 */
 	PropertyDescriptor METRICS = PropertyDescriptor.builder()
 		.name("metrics")
 		.description("""
 			Typed numeric measurements recorded for this step - cardinalities, costs and I/O counters the engine
 			computed while answering the query. Unlike `arguments`, which is prose, these are values a client can
-			compare and chart without parsing English. Null when nothing was measured for this step, which is the
-			case for every step but the root.
+			compare and chart without parsing English. Has a value only when this step has measurements.
+			Currently only the root step has measurements.
 			""")
 		.type(nullableRef(QueryTelemetryMetricsDescriptor.THIS))
 		.build();
 
 	/**
 	 * Structure of the formula this phase built or ran, published only for a query that asked for it with
-	 * `queryTelemetry(plan())`. It is nullable twice over: null on every phase of a query that did not ask, and null
-	 * on the phases of one that did but that own no formula.
+	 * `queryTelemetry(plan())`, and only on a phase that owns a formula.
 	 */
 	PropertyDescriptor PLAN = PropertyDescriptor.builder()
 		.name("plan")
 		.description("""
 			Structure of the formula the query engine built for this phase - what it was computing, as opposed to
-			how long that took. Present only when the query asked for it with `queryTelemetry(plan())`, and then only
-			on the phases that own a formula: each index-selection alternative carries the candidate it costed
+			how long that took. Has a value only when the query asked for it with `queryTelemetry(plan())`
+			and the phase owns a formula. Each index-selection alternative carries the candidate it costed
 			(including the ones that lost), and the root carries the plan that actually ran.
 			""")
 		.type(nullableRef(FormulaPlanDescriptor.THIS))
@@ -189,8 +187,8 @@ public interface QueryTelemetryDescriptor {
 	PropertyDescriptor STARTED_AT = PropertyDescriptor.builder()
 		.name("startedAt")
 		.description("""
-			Wall-clock instant at which the query began, in the ISO-8601 offset date-time format. Set only on
-			the root step - it anchors the whole tree in time, so the wall-clock position of any other node is
+			Wall-clock instant at which the query began, in the ISO-8601 offset date-time format. Has a value only
+			on the root step. It anchors the tree in time, so the wall-clock position of any other node is
 			`startedAt` plus that node's `start` offset.
 			""")
 		.type(nullable(String.class))

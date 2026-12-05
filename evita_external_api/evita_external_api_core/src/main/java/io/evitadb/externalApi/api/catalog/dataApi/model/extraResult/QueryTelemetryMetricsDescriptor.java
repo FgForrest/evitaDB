@@ -41,8 +41,7 @@ import static io.evitadb.externalApi.api.model.PrimitivePropertyDataTypeDescript
  * {@link #ESTIMATED_CARDINALITY} against {@link #ACTUAL_CARDINALITY} - a planner estimate that is orders of magnitude
  * off is how a bad plan is recognised, and no amount of timing data reveals it.
  *
- * **Every property is nullable and absence is meaningful.** A metric is recorded where the engine happens to compute
- * the number, so a missing one means "not measured for this phase" - which is deliberately different from a measured
+ * **A metric has a value only if the engine computed it for this phase.** No measurement is different from a measured
  * `0`, a legitimate value for several of these. Clients must not collapse the two.
  *
  * As with {@link QueryTelemetryDescriptor}, property names and descriptions here are published schema rather than
@@ -88,25 +87,24 @@ public interface QueryTelemetryMetricsDescriptor {
 		.description("""
 			Cost the planner estimated for the filtering formula it chose. This is the unitless scale candidate
 			indexes are ranked on - comparable between plans of the same query, meaningless in absolute terms.
-			Absent when the estimate overflowed.
+			Has no value when the estimate overflowed.
 			""")
 		.type(nullable(Long.class))
 		.build();
 	/**
-	 * Cost the formula really incurred once it ran. Absent rather than sentinel-valued when the formula was never
-	 * computed, which is what keeps a nine-quintillion number off client dashboards.
+	 * Cost the formula really incurred once it ran. Has no value when the formula was never computed.
 	 */
 	PropertyDescriptor ACTUAL_COST = PropertyDescriptor.builder()
 		.name("actualCost")
 		.description("""
 			Cost the filtering formula really incurred, computed from the real cardinalities once it ran.
-			Compare against `estimatedCost` on the same scale. Absent when the formula was never computed.
+			Compare against `estimatedCost` on the same scale. Has no value when the formula was never computed.
 			""")
 		.type(nullable(Long.class))
 		.build();
 	/**
 	 * Size of the page actually handed back. Legitimately `0`, which is why it must not be confused with the metric
-	 * being absent.
+	 * having no value.
 	 */
 	PropertyDescriptor RECORDS_RETURNED = PropertyDescriptor.builder()
 		.name("recordsReturned")
@@ -163,9 +161,8 @@ public interface QueryTelemetryMetricsDescriptor {
 	ObjectDescriptor THIS = ObjectDescriptor.builder()
 		.name("QueryTelemetryMetrics")
 		.description("""
-			Typed numeric measurements recorded for a query telemetry step. Every property is optional: a metric is
-			recorded where the engine happens to compute it, so a missing value means it was not measured for this
-			phase - which is not the same as it having been measured as zero.
+			Typed numeric measurements recorded for a query telemetry step. A metric has a value only when the
+			engine measured it for this phase. Zero is a measured value.
 			""")
 		.staticProperties(
 			List.of(

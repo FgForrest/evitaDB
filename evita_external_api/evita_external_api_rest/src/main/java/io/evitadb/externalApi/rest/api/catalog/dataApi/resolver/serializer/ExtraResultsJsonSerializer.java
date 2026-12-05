@@ -342,7 +342,7 @@ public class ExtraResultsJsonSerializer {
 		histogramNode.put(HistogramDescriptor.OVERALL_COUNT.name(), histogram.getOverallCount());
 		histogramNode.putIfAbsent(
 			HistogramDescriptor.BUCKETS.name(),
-			this.objectJsonSerializer.getObjectMapper().valueToTree(histogram.getBuckets())
+			this.objectJsonSerializer.serializeDto(histogram.getBuckets())
 		);
 		histogram.getMinReferencedEntity().ifPresent(entity -> histogramNode.putIfAbsent(
 			ReferenceHistogramDescriptor.MIN_REFERENCED_ENTITY.name(),
@@ -829,7 +829,7 @@ public class ExtraResultsJsonSerializer {
 
 	@Nonnull
 	private JsonNode serializeQueryTelemetry(@Nonnull QueryTelemetry telemetry) {
-		return this.objectJsonSerializer.getObjectMapper().valueToTree(QueryTelemetryDto.from(telemetry));
+		return this.objectJsonSerializer.serializeDto(QueryTelemetryDto.from(telemetry));
 	}
 
 	@Nonnull
