@@ -325,7 +325,7 @@ public class ExternalApiServer implements AutoCloseable {
 			.filter(Objects::nonNull)
 			.collect(
 				Collectors.toMap(
-					it -> it.getCode().toLowerCase(),
+					it -> it.getCode().toLowerCase(Locale.ROOT),
 					Function.identity(),
 					(externalApiProvider, externalApiProvider2) -> {
 						throw new GenericEvitaInternalError(
@@ -474,11 +474,14 @@ public class ExternalApiServer implements AutoCloseable {
 
 	/**
 	 * Returns {@link ExternalApiProvider} by its {@link ExternalApiProvider#getCode()}.
+	 *
+	 * The code is matched case-insensitively with root-locale rules, the same way the providers are registered, so
+	 * the lookup never depends on the JVM default locale.
 	 */
 	@Nullable
 	public <T extends ExternalApiProvider<?>> T getExternalApiProviderByCode(@Nonnull String code) {
 		//noinspection unchecked
-		return (T) this.registeredApiProviders.get(code.toLowerCase());
+		return (T) this.registeredApiProviders.get(code.toLowerCase(Locale.ROOT));
 	}
 
 	/**

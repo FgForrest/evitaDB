@@ -31,6 +31,7 @@ import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -180,7 +181,7 @@ public class ClassifierUtils {
 		final LongHashFunction xx3 = LongHashFunction.xx3();
 		final String[] words = StringUtils.splitStringWithCaseIntoWords(classifier)
 			.stream()
-			.map(String::toLowerCase)
+			.map(word -> word.toLowerCase(Locale.ROOT))
 			.toArray(String[]::new);
 		final long hash = xx3.hashLongs(
 			Arrays.stream(words)
