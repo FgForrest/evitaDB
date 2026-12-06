@@ -41,6 +41,7 @@ import lombok.extern.slf4j.Slf4j;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -74,8 +75,12 @@ public class CorsService extends SimpleDecoratingHttpService implements WebSocke
 	                    @Nonnull Set<AsciiString> allowedHeaders) {
 		super(delegate != null ? delegate : new NotFoundService());
 		this.preflightEnabled = preflightEnabled;
-		this.allowedMethods = allowedMethods.stream().map(HttpMethod::name).map(String::toLowerCase).collect(Collectors.toSet());
-		this.allowedHeaders = allowedHeaders.stream().map(AsciiString::toString).map(String::toLowerCase).collect(Collectors.toSet());
+		this.allowedMethods = allowedMethods.stream()
+			.map(method -> method.name().toLowerCase(Locale.ROOT))
+			.collect(Collectors.toSet());
+		this.allowedHeaders = allowedHeaders.stream()
+			.map(header -> header.toString().toLowerCase(Locale.ROOT))
+			.collect(Collectors.toSet());
 	}
 
 	@Nonnull
@@ -156,7 +161,7 @@ public class CorsService extends SimpleDecoratingHttpService implements WebSocke
 			log.warn("Missing request method in preflight request.");
 			return false;
 		}
-		return this.allowedMethods.contains(requestMethod.toLowerCase());
+		return this.allowedMethods.contains(requestMethod.toLowerCase(Locale.ROOT));
 	}
 
 	private boolean isRequestHeaderAllowed(@Nullable String requestHeaders) {
@@ -166,7 +171,7 @@ public class CorsService extends SimpleDecoratingHttpService implements WebSocke
 		}
 		return Arrays.stream(requestHeaders.split(REQUEST_HEADERS_DELIMITER_PATTERN))
 			.map(String::trim)
-			.map(String::toLowerCase)
+			.map(header -> header.toLowerCase(Locale.ROOT))
 			.allMatch(this.allowedHeaders::contains);
 	}
 
