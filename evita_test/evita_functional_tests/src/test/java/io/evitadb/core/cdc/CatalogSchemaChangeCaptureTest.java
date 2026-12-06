@@ -34,10 +34,17 @@ import io.evitadb.api.requestResponse.cdc.DataSite;
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.api.requestResponse.cdc.SchemaSite;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
+import io.evitadb.api.requestResponse.data.mutation.NamedLocalMutation;
 import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
+import io.evitadb.api.requestResponse.data.mutation.parent.SetParentMutation;
+import io.evitadb.api.requestResponse.data.mutation.price.SetPriceInnerRecordHandlingMutation;
+import io.evitadb.api.requestResponse.data.mutation.price.UpsertPriceMutation;
+import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
+import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract.AttributeInheritanceBehavior;
+import io.evitadb.api.requestResponse.schema.mutation.NamedSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaDescriptionMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.RemoveAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.CreateEntitySchemaMutation;
@@ -54,9 +61,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.math.BigDecimal;
+import java.util.Currency;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
@@ -72,9 +83,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Verifies collection scope on schema captures from a live publisher and from WAL history.
+ * Verifies collection scope and container filtering on captures from a live publisher and from WAL history.
  */
-@DisplayName("Collection scope in catalog schema captures")
+@DisplayName("Collection scope and container filtering in catalog captures")
 @Tag(ENGINE)
 @Tag(CDC)
 @Tag(SCHEMA)
@@ -307,6 +318,153 @@ class CatalogSchemaChangeCaptureTest implements EvitaTestSupport {
 					.build(),
 				ChangeCatalogCaptureCriteria.builder().area(CaptureArea.INFRASTRUCTURE).build()
 			);
+		}
+	}
+
+	/** Checks container-name filtering from live subscriptions and WAL history. */
+	@Nested
+	@DisplayName("Subscriptions filtered by container name")
+	class ContainerNameFilter {
+
+		/** A matching attribute admits its upsert, while unrelated upserts, prices and placement are filtered out. */
+		@ParameterizedTest(name = "{0} container names")
+		@ValueSource(ints = {0, 1, 2})
+		@DisplayName("Should deliver only data mutations matching an exact container name")
+		void shouldDeliverMatchingDataMutations(int nameCount) throws InterruptedException {
+			CatalogSchemaChangeCaptureTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema("Product")
+					.withoutGeneratedPrimaryKey()
+					.withHierarchy()
+					.withPrice()
+					.withAttribute("desc", String.class, AttributeSchemaEditor::nullable)
+					.withAttribute("description", String.class, AttributeSchemaEditor::nullable)
+					.updateVia(session);
+				session.goLiveAndClose();
+			});
+
+			final ContainerEvent matchingUpsert = new ContainerEvent(EntityUpsertMutation.class, null, 2);
+			final ContainerEvent matchingAttribute =
+				new ContainerEvent(UpsertAttributeMutation.class, "description", 2);
+			final List<ContainerEvent> expected = nameCount == 0 ? List.of(
+				new ContainerEvent(EntityUpsertMutation.class, null, 1),
+				new ContainerEvent(UpsertAttributeMutation.class, "desc", 1),
+				matchingUpsert,
+				matchingAttribute,
+				new ContainerEvent(EntityUpsertMutation.class, null, 3),
+				new ContainerEvent(SetPriceInnerRecordHandlingMutation.class, null, 3),
+				new ContainerEvent(UpsertPriceMutation.class, null, 3),
+				new ContainerEvent(EntityUpsertMutation.class, null, 4),
+				new ContainerEvent(SetParentMutation.class, null, 4)
+			) : List.of(matchingUpsert, matchingAttribute);
+
+			assertContainerCaptures(
+				() -> CatalogSchemaChangeCaptureTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+					session.createNewEntity("Product", 1).setAttribute("desc", "Short text").upsertVia(session);
+					session.createNewEntity("Product", 2).setAttribute("description", "Full text").upsertVia(session);
+					session.createNewEntity("Product", 3)
+						.setPrice(
+							1, "basic", Currency.getInstance("USD"),
+							BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true
+						)
+						.upsertVia(session);
+					session.createNewEntity("Product", 4).setParent(1).upsertVia(session);
+				}),
+				expected,
+				ChangeCatalogCaptureCriteria.builder()
+					.dataArea(site -> site.containerName(containerNames(nameCount)))
+					.build()
+			);
+		}
+
+		/** The matching schema child is delivered independently of its enclosing collection mutation. */
+		@ParameterizedTest(name = "{0} container names")
+		@ValueSource(ints = {0, 1, 2})
+		@DisplayName("Should deliver only schema mutations matching an exact container name")
+		void shouldDeliverMatchingSchemaChildren(int nameCount) throws InterruptedException {
+			CatalogSchemaChangeCaptureTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema("Product")
+					.withAttribute("desc", String.class)
+					.withAttribute("description", String.class)
+					.updateVia(session);
+				session.goLiveAndClose();
+			});
+
+			final ContainerEvent matchingAttribute =
+				new ContainerEvent(ModifyAttributeSchemaDescriptionMutation.class, "description", null);
+			final List<ContainerEvent> expected = nameCount == 0 ? List.of(
+				new ContainerEvent(ModifyEntitySchemaMutation.class, "Product", null),
+				new ContainerEvent(ModifyAttributeSchemaDescriptionMutation.class, "desc", null),
+				matchingAttribute,
+				new ContainerEvent(ModifyEntitySchemaDescriptionMutation.class, null, null)
+			) : List.of(matchingAttribute);
+
+			assertContainerCaptures(
+				() -> CatalogSchemaChangeCaptureTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+					session.updateCatalogSchema(
+						new ModifyEntitySchemaMutation(
+							"Product",
+							new ModifyAttributeSchemaDescriptionMutation("desc", "Short text"),
+							new ModifyAttributeSchemaDescriptionMutation("description", "Full text"),
+							new ModifyEntitySchemaDescriptionMutation("Product text")
+						)
+					);
+				}),
+				expected,
+				ChangeCatalogCaptureCriteria.builder()
+					.schemaArea(site -> site.containerName(containerNames(nameCount)))
+					.build()
+			);
+		}
+
+		/** Supplies the same target name for the single-name and two-name filters. */
+		@Nonnull
+		private static String[] containerNames(int nameCount) {
+			return switch (nameCount) {
+				case 0 -> new String[0];
+				case 1 -> new String[]{"description"};
+				case 2 -> new String[]{"description", "other"};
+				default -> throw new IllegalArgumentException("Unexpected number of container names: " + nameCount);
+			};
+		}
+
+		/** Checks every delivered data or schema event, omitting the infrastructure delimiters used for waiting. */
+		private void assertContainerCaptures(
+			@Nonnull Runnable writeChanges,
+			@Nonnull List<ContainerEvent> expected,
+			@Nonnull ChangeCatalogCaptureCriteria criteria
+		) throws InterruptedException {
+			assertCaptures(
+				writeChanges,
+				captures -> captures
+					.filter(it -> it.area() != CaptureArea.INFRASTRUCTURE)
+					.map(ContainerEvent::fromCapture)
+					.toList(),
+				expected,
+				expected.reversed(),
+				criteria,
+				ChangeCatalogCaptureCriteria.builder().area(CaptureArea.INFRASTRUCTURE).build()
+			);
+		}
+	}
+
+	/** Identifies each mutation in the ordered sequence delivered by a container-name subscription. */
+	private record ContainerEvent(
+		@Nonnull Class<? extends Mutation> mutationType,
+		@Nullable String containerName,
+		@Nullable Integer primaryKey
+	) {
+
+		/** Reads the body type, container name and entity key from a delivered capture. */
+		@Nonnull
+		private static ContainerEvent fromCapture(@Nonnull ChangeCatalogCapture capture) {
+			final Mutation body = capture.body();
+			assertNotNull(body, "Capture has no body");
+			final String name = switch (body) {
+				case NamedLocalMutation<?, ?> localMutation -> localMutation.containerName();
+				case NamedSchemaMutation schemaMutation -> schemaMutation.containerName();
+				default -> null;
+			};
+			return new ContainerEvent(body.getClass(), name, capture.entityPrimaryKey());
 		}
 	}
 
