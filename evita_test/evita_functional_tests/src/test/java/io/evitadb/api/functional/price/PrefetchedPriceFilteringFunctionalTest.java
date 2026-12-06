@@ -366,6 +366,22 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * Checks that a price-list branch without local validity can match an expired price.
+		 */
+		@Test
+		@DisplayName("Matches a price list without applying the other branch's validity moment")
+		void shouldKeepValidityLocalWhenFilteringByPriceListInAnotherBranch() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(4, 5),
+				or(
+					and(entityPrimaryKeyInSet(4), priceInPriceLists(BASIC), priceInCurrency(CZK)),
+					and(entityPrimaryKeyInSet(5), priceValidIn(VALID_AT))
+				)
+			);
+			assertPriceRouteParity(PRODUCT, filters, 4, 5);
+		}
+
+		/**
 		 * Checks that a currency-only branch can match a price outside the other branch's price list.
 		 */
 		@Test
@@ -553,6 +569,11 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 			assertRoute(route, response, BASIC_PRODUCT);
 			if (route == PREFER_PREFETCHING) {
 				assertTrue(hasSelectionFormula(response), "The list filter offers a prefetched alternative");
+				final FormulaPlan prefetchPlan = getExecutedPlan(response);
+				assertTrue(
+					hasExecutedSelectionFormula(prefetchPlan),
+					() -> "The list selection should execute in the prefetched plan: " + prefetchPlan
+				);
 			}
 		}
 
@@ -566,9 +587,14 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 				entityPrimaryKeyInSet(1, 2, 4), priceInPriceLists(BASIC), priceInCurrency(CZK), priceValidIn(VALID_AT)
 			), PREFER_PREFETCHING);
 
+			final FormulaPlan prefetchPlan = getExecutedPlan(response);
 			assertAll(
 				() -> assertRoute(PREFER_PREFETCHING, response, BASIC_PRODUCT),
-				() -> assertTrue(hasSelectionFormula(response), "The validity filter offers a prefetched alternative")
+				() -> assertTrue(hasSelectionFormula(response), "The validity filter offers a prefetched alternative"),
+				() -> assertTrue(
+					hasExecutedSelectionFormula(prefetchPlan),
+					() -> "The validity selection should execute in the prefetched plan: " + prefetchPlan
+				)
 			);
 		}
 
@@ -586,6 +612,27 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 			assertAll(
 				() -> assertRoute(PREFER_PREFETCHING, response, BASIC_PRODUCT),
 				() -> assertTrue(hasSelectionFormula(response), "The range filter offers a prefetched alternative")
+			);
+		}
+
+		/**
+		 * Checks that matching local validity lets the range filter run on prefetched selling prices.
+		 */
+		@Test
+		@DisplayName("Executes the prefetched range filter with a matching validity moment")
+		void shouldExecutePrefetchedRangeFilterWhenValidityMomentMatches() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(1, 2, 5), priceInPriceLists(BASIC), priceInCurrency(CZK), priceValidIn(VALID_AT),
+				priceBetween(BigDecimal.TEN, BigDecimal.TEN)
+			);
+			final EvitaResponse<SealedEntity> indexed = execute(collection(PRODUCT), filters, PREFER_INDEX_SCAN);
+			final EvitaResponse<SealedEntity> prefetched = execute(collection(PRODUCT), filters, PREFER_PREFETCHING);
+			assertRoute(PREFER_INDEX_SCAN, indexed, BASIC_PRODUCT);
+			assertRoute(PREFER_PREFETCHING, prefetched, indexed.getPrimaryKeys());
+			final FormulaPlan prefetchPlan = getExecutedPlan(prefetched);
+			assertTrue(
+				hasExecutedSelectionFormula(prefetchPlan),
+				() -> "The range selection should execute in the prefetched plan: " + prefetchPlan
 			);
 		}
 
