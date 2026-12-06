@@ -1948,6 +1948,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 							// a reopened catalog is past the version gate in validateCatalogSchema and so never
 							// revalidates - so validating after the flush would report a refusal about a schema that
 							// is already on disk and from then on permanent
+							this.catalog.validateWarmUpReflectionChains();
 							validateCatalogSchema(this.catalog);
 						} catch (Throwable ex) {
 							// keeping THIS session from writing is not enough. The exchange stays in the
