@@ -1422,6 +1422,7 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 				),
 				evitaSession
 			);
+			nestedQueryContext.markFetchedReferenceOrdering();
 			final QueryPlan queryPlan = QueryPlanner.planNestedQuery(
 				nestedQueryContext,
 				() -> "ordering reference `" + referenceSchema.getName() +
@@ -1449,6 +1450,7 @@ public class ReferencedEntityFetcher implements ReferenceFetcher {
 				evitaSession
 			);
 
+			nestedQueryContext.markFetchedReferenceOrdering();
 			final QueryPlan queryPlan = QueryPlanner.planNestedQuery(
 				nestedQueryContext,
 				() -> "ordering reference groups `" + referenceSchema.getName() +
