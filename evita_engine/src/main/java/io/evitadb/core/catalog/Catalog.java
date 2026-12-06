@@ -89,6 +89,7 @@ import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
+import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation.CatalogSchemaWithImpactOnEntitySchemas;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
@@ -4294,7 +4295,56 @@ public final class Catalog
 	}
 
 	/**
+	 * Refuses a collection rename or replacement before it changes anything when retargeting the reflections of the
+	 * renamed collection would give one entity schema two reflections of the same source reference, which an entity
+	 * schema cannot hold. Only the schemas the rename notifies are checked, and a retargeted reflection can collide
+	 * only with a reflection that already reflects the same reference of the collection named `newName`.
+	 *
+	 * @param oldName         current name of the renamed collection
+	 * @param newName         name the renamed collection takes - a free name, or the name of the collection it replaces
+	 * @param transactionOpen true in a transactional catalog, where the notification runs after the renamed collection
+	 *                        has left the collection map, so the collection under `oldName` is skipped; false in a
+	 *                        warming-up catalog, where it runs after the renamed collection has taken the place of the
+	 *                        one under `newName`, so the replaced collection is skipped and the renamed one is checked
+	 * @throws InvalidSchemaMutationException if the change would give one entity schema two reflections of one source
+	 */
+	private void verifyReflectedReferencesBeforeCollectionRename(
+		@Nonnull String oldName,
+		@Nonnull String newName,
+		boolean transactionOpen
+	) {
+		if (oldName.equals(newName)) {
+			return;
+		}
+		// Transactional notification follows removal of the source. Warm-up notification follows replacement.
+		final String excludedCollection = transactionOpen ? oldName : newName;
+		for (final Entry<String, EntityCollection> entry : this.entityCollections.entrySet()) {
+			if (entry.getKey().equals(excludedCollection)) {
+				continue;
+			}
+			final EntitySchema schema = entry.getValue().getInternalSchema();
+			for (final ReferenceSchemaContract reference : schema.getReferences().values()) {
+				if (reference instanceof ReflectedReferenceSchema reflection &&
+					reflection.isReferencedEntityTypeManaged() &&
+					oldName.equals(reflection.getReferencedEntityType())) {
+					final String sourceReferenceName = reflection.getReflectedReferenceName();
+					schema.getReflectedReferenceFor(newName, sourceReferenceName).ifPresent(existing -> {
+						throw new InvalidSchemaMutationException(
+							"Reflected reference `" + reflection.getName() + "` cannot be retargeted because `" +
+								existing.getName() + "` already reflects `" + newName + "." + sourceReferenceName + "`."
+						);
+					});
+				}
+			}
+		}
+	}
+
+	/**
 	 * Internal shared implementation of catalog replacement used both from rename and replace existing catalog methods.
+	 *
+	 * The change is refused before any part of it is applied when retargeting the reflections of the renamed
+	 * collection would give one entity schema two reflections of the same source reference
+	 * ({@link #verifyReflectedReferencesBeforeCollectionRename(String, String, boolean)}).
 	 *
 	 * In a warming-up catalog the collection being renamed - its name and primary key - must be on the published
 	 * catalog header, or the rename is refused before any part of it is applied. The storage step resolves the
@@ -4304,6 +4354,9 @@ public final class Catalog
 	 * operation that created it was skipped ({@link #flushMidSessionIfSchemaValid()}), or found nothing to publish; a
 	 * collection re-created under a published name is not either, because the header entry under that name belongs to
 	 * the collection it replaced.
+	 *
+	 * @throws InvalidSchemaMutationException if the change would give one entity schema two reflections of one source,
+	 *                                        or if a warming-up catalog has not stored the renamed collection yet
 	 */
 	private void doReplaceEntityCollectionInternal(
 		@Nullable UUID sessionId,
@@ -4313,6 +4366,9 @@ public final class Catalog
 		@Nonnull EntityCollection entityCollectionToBeReplacedWith,
 		boolean transactionOpen
 	) {
+		verifyReflectedReferencesBeforeCollectionRename(
+			entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced, transactionOpen
+		);
 		if (!transactionOpen) {
 			// the storage step below finds the data file of the renamed collection through the published catalog
 			// header, by its name and primary key; asking the same question before the schema is exchanged keeps a
