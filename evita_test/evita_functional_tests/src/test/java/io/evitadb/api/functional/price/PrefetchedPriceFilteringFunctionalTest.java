@@ -341,6 +341,56 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * Checks that a currency-only branch can match a price outside the other branch's price list.
+		 */
+		@Test
+		@DisplayName("Matches a currency-only branch outside the other branch's price list")
+		void shouldKeepCurrencyOnlyBranchFreeOfOtherBranchPriceLists() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(1, 3, 5),
+				or(
+					and(entityPrimaryKeyInSet(5), priceInPriceLists(BASIC), priceInCurrency(CZK)),
+					and(entityPrimaryKeyInSet(1, 3), priceInCurrency(CZK))
+				)
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(PRODUCT), filters), VALID_AT, SealedEntity.class, null
+			);
+			assertTrue(request.isSellingPriceContextAvailable());
+			assertArrayEquals(new String[] {BASIC}, request.getRequiresPriceLists());
+			assertEquals(CZK, request.getRequiresCurrency());
+			assertNull(request.getRequiresPriceValidIn());
+
+			assertPriceRouteParity(PRODUCT, filters, 1, 5);
+		}
+
+		/**
+		 * Checks that a currency-only branch can match a price that is not valid at the other branch's moment.
+		 */
+		@Test
+		@DisplayName("Matches a currency-only branch without applying the other branch's validity moment")
+		void shouldKeepCurrencyOnlyBranchFreeOfOtherBranchValidity() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(3, 4, 5),
+				or(
+					and(entityPrimaryKeyInSet(3, 4), priceInCurrency(CZK)),
+					and(
+						entityPrimaryKeyInSet(5), priceInPriceLists(BASIC), priceInCurrency(CZK), priceValidIn(VALID_AT)
+					)
+				)
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(PRODUCT), filters), VALID_AT, SealedEntity.class, null
+			);
+			assertTrue(request.isSellingPriceContextAvailable());
+			assertArrayEquals(new String[] {BASIC}, request.getRequiresPriceLists());
+			assertEquals(CZK, request.getRequiresCurrency());
+			assertEquals(VALID_AT, request.getRequiresPriceValidIn());
+
+			assertPriceRouteParity(PRODUCT, filters, 4, 5);
+		}
+
+		/**
 		 * Verifies that the histogram uses the valid selling price when validity and price lists
 		 * are in separate branches.
 		 *
