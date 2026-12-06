@@ -49,6 +49,15 @@ import java.util.List;
  */
 public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTranslator<PriceInCurrency> {
 
+	/**
+	 * Builds the currency filter unless a more specific price constraint handles the same conjunction.
+	 * Collection queries can filter prefetched visible prices only when prefetch is possible and the request has
+	 * no selling-price context. With a selling-price context, the index formula checks all lists in the currency.
+	 *
+	 * @param priceInCurrency the currency constraint
+	 * @param filterByVisitor visitor resolving the conjunction and available indexes
+	 * @return the formula for filtering by currency, or a skip formula when another constraint handles it
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(@Nonnull PriceInCurrency priceInCurrency, @Nonnull FilterByVisitor filterByVisitor) {
@@ -66,7 +75,9 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 					null, currency, null, filterByVisitor.getQueryPriceMode(), null,
 					filterByVisitor.isHistogramSideOutputApplicable()
 				);
-				if (filterByVisitor.isPrefetchPossible()) {
+				// A request-wide selling price can include price lists or validity from another branch.
+				if (filterByVisitor.isPrefetchPossible() &&
+					!filterByVisitor.getEvitaRequest().isSellingPriceContextAvailable()) {
 					return new SelectionFormula(
 						filteringFormula,
 						new SellingPriceAvailableBitmapFilter(
