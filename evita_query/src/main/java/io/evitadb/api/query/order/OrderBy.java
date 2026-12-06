@@ -42,8 +42,9 @@ import java.io.Serializable;
  * than ad-hoc sorting by attribute value. Also, the sorting mechanism of evitaDB is somewhat different from what you
  * might be used to. If you sort entities by two attributes in an orderBy clause of the query, evitaDB sorts them first
  * by the first attribute (if present) and then by the second (but only those where the first attribute is missing).
- * If two entities have the same value of the first attribute, they are not sorted by the second attribute, but by the
- * primary key (in ascending order). If we want to use fast "pre-sorted" indexes, there is no other way to do it,
+ * When the first ordering compares values of a sortable attribute or tuples of a sortable compound, primary keys
+ * break ties in that ordering's direction. `Predecessor` and `ReferencedEntityPredecessor` attributes follow their
+ * chain order. If we want to use fast "pre-sorted" indexes, there is no other way to do it,
  * because the secondary order would not be known until a query time.
  *
  * This default sorting behavior by multiple attributes is not always desirable, so evitaDB allows you to define
@@ -58,9 +59,9 @@ import java.io.Serializable;
  *
  * ```evitaql
  * orderBy(
- *     ascending("code"),
- *     ascending("create"),
- *     priceDescending()
+ *     attributeNatural("code", ASC),
+ *     attributeNatural("create", ASC),
+ *     priceNatural(DESC)
  * )
  * ```
  *
