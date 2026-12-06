@@ -98,7 +98,12 @@ public class EntityPrimaryKeyNaturalTranslator
 			final boolean withinSegment = orderByVisitor.isWithinSegment();
 			final boolean leadingAscending = orderDirection == OrderDirection.ASC &&
 				!withinSegment && orderByVisitor.isFollowedByAnotherOrder();
-			final Bitmap recordsOfNarrowedScopes = orderByVisitor.getRecordsOfNarrowedScopes(leadingAscending);
+			// a fetched-reference comparator counts as ranked only what precedes the default sorter, and can hand over
+			// targets outside the scopes this plan searches - so inside an explicit `inScope` even a terminal
+			// ascending key needs the scope bitmap to rank the targets of its scope and pass the others on
+			final Bitmap recordsOfNarrowedScopes = orderByVisitor.getRecordsOfNarrowedScopes(
+				leadingAscending || orderByVisitor.isScopedFetchedReferenceOrdering()
+			);
 			if (recordsOfNarrowedScopes != null) {
 				// the scope wrapper ranks only the keys belonging to the ordered scopes
 				return Stream.of(
