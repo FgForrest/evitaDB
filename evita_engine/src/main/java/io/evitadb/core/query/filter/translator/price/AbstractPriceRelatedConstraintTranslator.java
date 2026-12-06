@@ -128,13 +128,13 @@ abstract class AbstractPriceRelatedConstraintTranslator<T extends FilterConstrai
 	}
 
 	/**
-	 * Checks whether prefetching guarantees a decorator with this request's price predicate. In a read-only
-	 * session, a heap entity cache hit can preserve a predicate created for an earlier request.
+	 * Checks whether price translators can rely on prefetched decorators carrying the current request's
+	 * price predicate. In a read-only session, a heap entity cache hit can preserve an earlier predicate.
 	 *
 	 * @param filterByVisitor the visitor translating the price filter
 	 * @return whether prefetching guarantees a decorator with this request's price predicate
 	 */
-	private static boolean prefetchedDecoratorsCarryRequestPricePredicate(@Nonnull FilterByVisitor filterByVisitor) {
+	static boolean prefetchedDecoratorsCarryRequestPricePredicate(@Nonnull FilterByVisitor filterByVisitor) {
 		final QueryPlanningContext context = filterByVisitor.getQueryContext();
 		final EvitaSession session = context.getEvitaSession();
 		return !(context.getCacheSupervisor() instanceof HeapMemoryCacheSupervisor &&

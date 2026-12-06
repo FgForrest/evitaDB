@@ -24,6 +24,7 @@
 package io.evitadb.api.functional.price;
 
 import io.evitadb.api.configuration.CacheOptions;
+import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.FilterBy;
@@ -38,6 +39,7 @@ import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.data.structure.predicate.PriceContractSerializablePredicate;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.PriceHistogram;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
@@ -716,7 +718,7 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 		private Evita cachedEvita;
 
 		/**
-		 * Creates a committed catalog with two products and enables periodic cache admission.
+		 * Creates a committed product catalog and enables periodic cache admission.
 		 */
 		@BeforeAll
 		void setUpCache() {
@@ -745,6 +747,12 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 					.setAttribute(URL, "/p2")
 					.setPrice(1, BASIC, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true)
 					.setPrice(2, BASIC, EUR, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true));
+				session.upsertEntity(session.createNewEntity(PRODUCT, 3)
+					.setAttribute(URL, "/p3")
+					.setPrice(1, BASIC, EUR, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true));
+				session.upsertEntity(session.createNewEntity(PRODUCT, 4)
+					.setAttribute(URL, "/p4")
+					.setPrice(1, BASIC, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true));
 			});
 			this.cachedEvita.makeCatalogAlive(CACHE_CATALOG);
 		}
@@ -799,6 +807,71 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * Checks that a cached EUR selling price cannot make an EUR-only product match a CZK query.
+		 */
+		@Test
+		@DisplayName("Rejects a cached EUR-only product for a currency-only CZK query")
+		void shouldRejectCachedProductPricedOnlyInAnotherCurrency() {
+			assertCachedCurrencyParity(3, and(priceInPriceLists(BASIC), priceInCurrency(EUR)), EUR);
+		}
+
+		/**
+		 * Checks that a product cached through an independent disjunct still matches its own currency.
+		 */
+		@Test
+		@DisplayName("Matches a cached CZK product even when it had no EUR selling price")
+		void shouldMatchCachedCurrencyWhenEarlierSellingPriceWasAbsent() {
+			assertCachedCurrencyParity(4, or(
+				entityPrimaryKeyInSet(4), and(priceInPriceLists(BASIC), priceInCurrency(EUR))
+			), null, 4);
+		}
+
+		/**
+		 * Checks that both planning preferences use the currency index after an EUR query warms the cache.
+		 * The complementary lookup lets the test inspect the reused body when the positive lookup rejects it.
+		 *
+		 * @param primaryKey candidate to warm and filter
+		 * @param warmingFilter price criteria and optional independent disjunct used for cache admission
+		 * @param earlierSellingCurrency currency of the warming query's selling price, or null if absent
+		 * @param expectedKeys expected matching product keys
+		 */
+		private void assertCachedCurrencyParity(
+			int primaryKey, @Nonnull FilterConstraint warmingFilter, @Nullable Currency earlierSellingCurrency,
+			@Nonnull int... expectedKeys
+		) {
+			final Query warmingQuery = currencyQuery(primaryKey, warmingFilter, PREFER_INDEX_SCAN);
+			final Entity cachedBody = warmCache(warmingQuery);
+			final Query currencyLookup = currencyQuery(primaryKey, priceInCurrency(CZK), PREFER_PREFETCHING);
+			final EvitaRequest request = new EvitaRequest(currencyLookup, VALID_AT, SealedEntity.class, null);
+			assertFalse(request.isSellingPriceContextAvailable());
+			assertTrue(request.matchesRequiredPriceValidity(null));
+
+			final EvitaResponse<SealedEntity> indexed = read(
+				currencyQuery(primaryKey, priceInCurrency(CZK), PREFER_INDEX_SCAN)
+			);
+			assertIndexedPriceFilter(PREFER_INDEX_SCAN, indexed, expectedKeys);
+
+			final EvitaResponse<SealedEntity> prefetched = read(currencyLookup);
+			assertIndexedPriceFilter(PREFER_PREFETCHING, prefetched, indexed.getPrimaryKeys());
+			final EvitaResponse<SealedEntity> returnedBody;
+			if (prefetched.getRecordData().isEmpty()) {
+				returnedBody = read(currencyQuery(primaryKey, not(priceInCurrency(CZK)), PREFER_PREFETCHING));
+				assertIndexedPriceFilter(PREFER_PREFETCHING, returnedBody, new int[] {primaryKey});
+			} else {
+				returnedBody = prefetched;
+			}
+			assertSame(cachedBody, loadedBody(returnedBody), "The response reused the warmed body");
+			final ServerEntityDecorator entity = assertInstanceOf(
+				ServerEntityDecorator.class, returnedBody.getRecordData().getFirst()
+			);
+			final PriceContractSerializablePredicate pricePredicate = entity.getPricePredicate();
+			assertEquals(EUR, pricePredicate.getCurrency());
+			assertArrayEquals(new String[] {BASIC}, pricePredicate.getPriceLists());
+			assertTrue(entity.isPriceForSaleContextAvailable());
+			assertEquals(earlierSellingCurrency, entity.getPriceForSale().map(PriceContract::currency).orElse(null));
+		}
+
+		/**
 		 * Submits the warming query until two read-only sessions reuse the same underlying entity body.
 		 *
 		 * @param warmingQuery the query whose price criteria should be cached
@@ -843,6 +916,22 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 				route == PREFER_INDEX_SCAN ? null : attributeInSet(URL, "/p2"), entityPrimaryKeyInSet(2),
 				priceInPriceLists(BASIC), priceInCurrency(currency), range
 			), require(entityFetch(priceContentRespectingFilter()), queryTelemetry(plan()), debug(route)));
+		}
+
+		/**
+		 * Targets one product by key so both routes can run with the same currency criteria.
+		 *
+		 * @param primaryKey candidate product
+		 * @param currencyFilter filter to apply to the candidate
+		 * @param route query route to request
+		 * @return the query with the price fetch and formula telemetry
+		 */
+		@Nonnull
+		private static Query currencyQuery(
+			int primaryKey, @Nonnull FilterConstraint currencyFilter, @Nonnull DebugMode route
+		) {
+			return query(collection(PRODUCT), filterBy(entityPrimaryKeyInSet(primaryKey), currencyFilter),
+				require(entityFetch(priceContentRespectingFilter()), queryTelemetry(plan()), debug(route)));
 		}
 
 		/**

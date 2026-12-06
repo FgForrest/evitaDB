@@ -52,9 +52,10 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 
 	/**
 	 * Builds the currency filter unless a more specific price constraint handles the same conjunction.
-	 * Collection queries can filter prefetched visible prices only when prefetch is possible and the request has
-	 * neither a selling-price context nor a validity moment. A prefetched entity selects or shows its prices by the
-	 * request-wide price lists and validity, while the index formula checks every price in the currency.
+	 * Collection queries can filter prefetched visible prices only when prefetch is possible, the decorators
+	 * carry the current request's price predicate, and the request has neither a selling-price context nor
+	 * a validity moment. These conditions let the filter check currency membership across lists and validity
+	 * periods, as the index formula does.
 	 *
 	 * @param priceInCurrency the currency constraint
 	 * @param filterByVisitor visitor resolving the conjunction and available indexes
@@ -80,7 +81,8 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 				// request-wide price lists and validity can come from another branch
 				final EvitaRequest request = filterByVisitor.getEvitaRequest();
 				if (filterByVisitor.isPrefetchPossible() && !request.isSellingPriceContextAvailable() &&
-					request.matchesRequiredPriceValidity(null)) {
+					request.matchesRequiredPriceValidity(null) &&
+					prefetchedDecoratorsCarryRequestPricePredicate(filterByVisitor)) {
 					return new SelectionFormula(
 						filteringFormula,
 						new SellingPriceAvailableBitmapFilter(request.getFetchesAdditionalPriceLists())
