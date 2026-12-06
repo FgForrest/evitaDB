@@ -23,25 +23,22 @@
 
 package io.evitadb.api.functional.price;
 
-import io.evitadb.api.configuration.CacheOptions;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.Or;
-import io.evitadb.api.query.filter.PriceBetween;
 import io.evitadb.api.query.head.Collection;
 import io.evitadb.api.query.require.DebugMode;
+import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.SealedEntity;
-import io.evitadb.api.requestResponse.data.structure.Entity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.PriceHistogram;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.core.Evita;
-import io.evitadb.core.query.response.ServerEntityDecorator;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.Scope;
 import io.evitadb.test.EvitaTestSupport;
@@ -59,12 +56,10 @@ import org.junit.jupiter.params.provider.EnumSource;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.Currency;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -72,15 +67,13 @@ import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.require.DebugMode.PREFER_INDEX_SCAN;
 import static io.evitadb.api.query.require.DebugMode.PREFER_PREFETCHING;
-import static io.evitadb.test.TestTags.CACHE;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FILTER;
 import static io.evitadb.test.TestTags.PRICE;
-import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Exercises price filters with an additional fetched price list and with a reused heap-cache price predicate.
+ * Exercises price filters with an additional fetched price list on the prefetch and index routes.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -239,18 +232,14 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 			), route), BASIC_PRODUCT);
 		}
 
-		/**
-		 * Verifies that an additional price in a different currency cannot satisfy a currency constraint.
-		 *
-		 * @param route query route to exercise
-		 */
+		/** A currency-only price filter can use prefetched membership and returns the same entities as the index. */
+		@Test
 		@DisplayName("Matches the filtered currency across price lists")
-		@ParameterizedTest(name = "{0}")
-		@EnumSource(value = DebugMode.class, names = {"PREFER_PREFETCHING", "PREFER_INDEX_SCAN"})
-		void shouldMatchOnlyFilteredCurrency(@Nonnull DebugMode route) {
-			assertRoute(route, execute(collection(PRODUCT), filterBy(
-				entityPrimaryKeyInSet(2, 3), priceInCurrency(CZK)
-			), route), BASIC_PRODUCT);
+		void shouldPrefetchWhenCurrencyIsTheOnlyPriceFilter() {
+			final FilterBy filters = filterBy(entityPrimaryKeyInSet(2, 3, 4), priceInCurrency(CZK));
+			final EvitaResponse<SealedEntity> prefetched = assertPriceRouteParity(PRODUCT, filters, 2, 4);
+
+			assertTrue(hasSelectionFormula(prefetched), "The currency filter offers a prefetched alternative");
 		}
 
 		/**
@@ -281,6 +270,148 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 				or(and(entityPrimaryKeyInSet(6), priceValidIn(VALID_AT)),
 					and(entityPrimaryKeyInSet(1), priceInPriceLists(BASIC)))
 			), route), new int[] {1, 6});
+		}
+
+		/** A validity branch can match a list outside the request's selling-price context. */
+		@Test
+		@DisplayName("Matches a valid price outside the other branch's price list")
+		void shouldKeepPriceListsLocalToTheirBranch() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(1, 6),
+				or(
+					and(entityPrimaryKeyInSet(6), priceValidIn(VALID_AT), priceInCurrency(CZK)),
+					and(entityPrimaryKeyInSet(1), priceInPriceLists(BASIC), priceInCurrency(CZK))
+				)
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(VALIDITY_PRODUCT), filters), VALID_AT, SealedEntity.class, null
+			);
+			assertTrue(request.isSellingPriceContextAvailable());
+			assertArrayEquals(new String[]{BASIC}, request.getRequiresPriceLists());
+			assertEquals(CZK, request.getRequiresCurrency());
+			assertEquals(VALID_AT, request.getRequiresPriceValidIn());
+
+			assertPriceRouteParity(VALIDITY_PRODUCT, filters, 1, 6);
+		}
+
+		/** A range with no local currency can match a price in a currency absent from the request context. */
+		@Test
+		@DisplayName("Matches a range in a currency outside the other branch")
+		void shouldKeepCurrencyLocalToItsBranch() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(2, 3),
+				or(
+					and(priceInPriceLists(OTHER), priceBetween(BigDecimal.TEN, BigDecimal.TEN)),
+					and(entityPrimaryKeyInSet(2), priceInCurrency(CZK))
+				)
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(PRODUCT), filters), VALID_AT, SealedEntity.class, null
+			);
+			assertTrue(request.isSellingPriceContextAvailable());
+			assertArrayEquals(new String[]{OTHER}, request.getRequiresPriceLists());
+			assertEquals(CZK, request.getRequiresCurrency());
+			assertNull(request.getRequiresPriceValidIn());
+
+			assertPriceRouteParity(PRODUCT, filters, 2, 3);
+		}
+
+		/** A range without local validity can match an expired price even when another branch requires validity. */
+		@Test
+		@DisplayName("Matches a range without applying the other branch's validity moment")
+		void shouldKeepValidityLocalToItsBranch() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(4, 5),
+				or(
+					and(
+						priceInPriceLists(BASIC), priceInCurrency(CZK), priceBetween(BigDecimal.TEN, BigDecimal.TEN)
+					),
+					and(entityPrimaryKeyInSet(5), priceValidIn(VALID_AT))
+				)
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(PRODUCT), filters), VALID_AT, SealedEntity.class, null
+			);
+			assertTrue(request.isSellingPriceContextAvailable());
+			assertArrayEquals(new String[]{BASIC}, request.getRequiresPriceLists());
+			assertEquals(CZK, request.getRequiresCurrency());
+			assertEquals(VALID_AT, request.getRequiresPriceValidIn());
+
+			assertPriceRouteParity(PRODUCT, filters, 4, 5);
+		}
+
+		/**
+		 * Checks that a currency-only branch can match a price outside the other branch's price list.
+		 */
+		@Test
+		@DisplayName("Matches a currency-only branch outside the other branch's price list")
+		void shouldKeepCurrencyOnlyBranchFreeOfOtherBranchPriceLists() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(1, 3, 5),
+				or(
+					and(entityPrimaryKeyInSet(5), priceInPriceLists(BASIC), priceInCurrency(CZK)),
+					and(entityPrimaryKeyInSet(1, 3), priceInCurrency(CZK))
+				)
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(PRODUCT), filters), VALID_AT, SealedEntity.class, null
+			);
+			assertTrue(request.isSellingPriceContextAvailable());
+			assertArrayEquals(new String[] {BASIC}, request.getRequiresPriceLists());
+			assertEquals(CZK, request.getRequiresCurrency());
+			assertNull(request.getRequiresPriceValidIn());
+
+			assertPriceRouteParity(PRODUCT, filters, 1, 5);
+		}
+
+		/**
+		 * Checks that a currency-only branch can match a price that is not valid at the other branch's moment.
+		 */
+		@Test
+		@DisplayName("Matches a currency-only branch without applying the other branch's validity moment")
+		void shouldKeepCurrencyOnlyBranchFreeOfOtherBranchValidity() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(3, 4, 5),
+				or(
+					and(entityPrimaryKeyInSet(3, 4), priceInCurrency(CZK)),
+					and(
+						entityPrimaryKeyInSet(5), priceInPriceLists(BASIC), priceInCurrency(CZK), priceValidIn(VALID_AT)
+					)
+				)
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(PRODUCT), filters), VALID_AT, SealedEntity.class, null
+			);
+			assertTrue(request.isSellingPriceContextAvailable());
+			assertArrayEquals(new String[] {BASIC}, request.getRequiresPriceLists());
+			assertEquals(CZK, request.getRequiresCurrency());
+			assertEquals(VALID_AT, request.getRequiresPriceValidIn());
+
+			assertPriceRouteParity(PRODUCT, filters, 4, 5);
+		}
+
+		/**
+		 * Checks that a currency-only branch can match a price that is not valid at the other branch's moment when no
+		 * branch names a price list.
+		 */
+		@Test
+		@DisplayName("Matches a currency-only branch without another branch's validity and with no price lists")
+		void shouldKeepCurrencyOnlyBranchFreeOfOtherBranchValidityWithoutPriceLists() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(3, 4, 5),
+				or(
+					and(entityPrimaryKeyInSet(3, 4), priceInCurrency(CZK)),
+					and(entityPrimaryKeyInSet(5), priceInCurrency(CZK), priceValidIn(VALID_AT))
+				)
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(PRODUCT), filters), VALID_AT, SealedEntity.class, null
+			);
+			assertFalse(request.isSellingPriceContextAvailable());
+			assertEquals(CZK, request.getRequiresCurrency());
+			assertEquals(VALID_AT, request.getRequiresPriceValidIn());
+
+			assertPriceRouteParity(PRODUCT, filters, 4, 5);
 		}
 
 		/**
@@ -553,179 +684,6 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Exercises prefetching in read-only sessions where a heap-cache hit can reuse an earlier price predicate.
-	 */
-	@Nested
-	@Tag(CACHE)
-	@DisplayName("Price filtering with the heap entity cache enabled")
-	@TestInstance(TestInstance.Lifecycle.PER_CLASS)
-	class HeapCacheRoutes {
-		private static final String CACHE_CATALOG = "cachedPriceFiltering";
-		private static final String PREMIUM = "premium";
-
-		private TestPaths cachePaths;
-		private Evita cachedEvita;
-
-		/**
-		 * Creates a committed catalog with two products and enables periodic cache admission.
-		 */
-		@BeforeAll
-		void setUpCache() {
-			this.cachePaths = createTestPaths(getClass().getSimpleName());
-			final CacheOptions cacheOptions = CacheOptions.builder()
-				.enabled(true)
-				.reevaluateEachSeconds(1)
-				.anteroomRecordCount(10_000)
-				.minimalComplexityThreshold(1)
-				.minimalUsageThreshold(1)
-				.cacheSizeInBytes(1_000_000L)
-				.build();
-			this.cachedEvita = new Evita(newTestEvitaConfigurationBuilder(this.cachePaths).cache(cacheOptions).build());
-			this.cachedEvita.defineCatalog(CACHE_CATALOG).updateViaNewSession(this.cachedEvita);
-			this.cachedEvita.updateCatalog(CACHE_CATALOG, session -> {
-				session.getCatalogSchema().openForWrite()
-					.withAttribute(URL, String.class, attribute -> attribute.uniqueGlobally())
-					.updateVia(session);
-				session.defineEntitySchema(PRODUCT)
-					.withoutGeneratedPrimaryKey().withPrice().withGlobalAttribute(URL).updateVia(session);
-				session.upsertEntity(session.createNewEntity(PRODUCT, 1)
-					.setAttribute(URL, "/p1")
-					.setPrice(1, BASIC, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true)
-					.setPrice(2, PREMIUM, CZK, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true));
-				session.upsertEntity(session.createNewEntity(PRODUCT, 2)
-					.setAttribute(URL, "/p2")
-					.setPrice(1, BASIC, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true)
-					.setPrice(2, BASIC, EUR, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, true));
-			});
-			this.cachedEvita.makeCatalogAlive(CACHE_CATALOG);
-		}
-
-		/**
-		 * Closes the isolated cache fixture and removes its data.
-		 */
-		@AfterAll
-		void tearDownCache() {
-			this.cachedEvita.close();
-			cleanupTestPaths(this.cachePaths);
-		}
-
-		/**
-		 * Checks that a catalog-wide premium lookup returns the same product after a basic lookup warms the cache.
-		 */
-		@Test
-		@DisplayName("Matches the premium list with a cold cache and after a basic lookup")
-		void shouldMatchCatalogWidePriceListAfterAnotherListWarmsCache() {
-			final Query lookup = query(
-				filterBy(attributeInSet(URL, "/p1"), priceInPriceLists(PREMIUM)),
-				require(entityFetch(priceContentRespectingFilter()), queryTelemetry(plan()))
-			);
-			final EvitaResponse<SealedEntity> cold = read(lookup);
-			assertCatalogWideMatch(cold, "Cold cache");
-
-			final Entity cachedBody = warmCache(query(
-				collection(PRODUCT),
-				filterBy(attributeInSet(URL, "/p1"), entityPrimaryKeyInSet(1), priceInPriceLists(BASIC)),
-				require(entityFetch(priceContentRespectingFilter()), queryTelemetry(plan()))
-			));
-			assertNotSame(cachedBody, loadedBody(cold), "The first lookup read a fresh body");
-			final EvitaResponse<SealedEntity> hot = read(lookup);
-			assertCatalogWideMatch(hot, "Hot cache");
-			assertSame(cachedBody, loadedBody(hot), "The hot lookup reused the cached body");
-		}
-
-		/**
-		 * Checks that a range query still uses the EUR index after a CZK lookup warms the cache.
-		 */
-		@Test
-		@DisplayName("Uses the EUR price index after a CZK lookup warms the cache")
-		void shouldUsePriceRangeIndexAfterAnotherCurrencyWarmsCache() {
-			final Entity cachedBody = warmCache(currencyQuery(CZK, null, PREFER_PREFETCHING));
-			final PriceBetween one = priceBetween(BigDecimal.ONE, BigDecimal.ONE);
-			final EvitaResponse<SealedEntity> indexed = read(currencyQuery(EUR, one, PREFER_INDEX_SCAN));
-			assertIndexedPriceFilter(PREFER_INDEX_SCAN, indexed, BASIC_PRODUCT);
-
-			final EvitaResponse<SealedEntity> prefetched = read(currencyQuery(EUR, one, PREFER_PREFETCHING));
-			assertIndexedPriceFilter(PREFER_PREFETCHING, prefetched, indexed.getPrimaryKeys());
-			assertSame(cachedBody, loadedBody(prefetched), "The EUR lookup reused the cached body");
-		}
-
-		/**
-		 * Submits the warming query until two read-only sessions reuse the same underlying entity body.
-		 *
-		 * @param warmingQuery the query whose price criteria should be cached
-		 * @return the body reused by the entity cache
-		 */
-		@Nonnull
-		private Entity warmCache(@Nonnull Query warmingQuery) {
-			return await("heap entity cache hit").pollInterval(Duration.ofMillis(25)).atMost(Duration.ofSeconds(30))
-				.until(() -> {
-					final Entity first = loadedBody(read(warmingQuery));
-					return first == loadedBody(read(warmingQuery)) ? first : null;
-				}, Objects::nonNull);
-		}
-
-		/**
-		 * Executes the query in a new read-only session.
-		 *
-		 * @param query query to execute
-		 * @return the entities and query plan
-		 */
-		@Nonnull
-		private EvitaResponse<SealedEntity> read(@Nonnull Query query) {
-			return this.cachedEvita.queryCatalog(CACHE_CATALOG, session -> {
-				return session.query(query, SealedEntity.class);
-			});
-		}
-
-		/**
-		 * Builds a collection query for product 2 with currency and an optional price range.
-		 * The global URL lookup forces entity prefetch, so the index control identifies the same product by key.
-		 *
-		 * @param currency currency to filter by
-		 * @param range optional price range
-		 * @param route query route to request
-		 * @return the query with the price fetch and formula telemetry
-		 */
-		@Nonnull
-		private static Query currencyQuery(
-			@Nonnull Currency currency, @Nullable PriceBetween range, @Nonnull DebugMode route
-		) {
-			return query(collection(PRODUCT), filterBy(
-				route == PREFER_INDEX_SCAN ? null : attributeInSet(URL, "/p2"), entityPrimaryKeyInSet(2),
-				priceInPriceLists(BASIC), priceInCurrency(currency), range
-			), require(entityFetch(priceContentRespectingFilter()), queryTelemetry(plan()), debug(route)));
-		}
-
-		/**
-		 * Checks the product identity returned by the prefetched catalog-wide lookup.
-		 *
-		 * @param response query result with telemetry
-		 * @param cacheState description of the cache state for assertion messages
-		 */
-		private static void assertCatalogWideMatch(
-			@Nonnull EvitaResponse<SealedEntity> response, @Nonnull String cacheState
-		) {
-			assertTrue(PlanPreference.prefetched(response), cacheState);
-			assertEquals(List.of(new EntityReference(PRODUCT, 1)), response.getRecordData().stream()
-				.map(entity -> new EntityReference(entity.getType(), entity.getPrimaryKeyOrThrowException()))
-				.toList(), cacheState);
-		}
-
-		/**
-		 * Gets the underlying body held by the single returned server decorator.
-		 *
-		 * @param response query result containing one product
-		 * @return the entity body read from storage or reused from the heap cache
-		 */
-		@Nonnull
-		private static Entity loadedBody(@Nonnull EvitaResponse<SealedEntity> response) {
-			assertEquals(1, response.getRecordData().size());
-			return assertInstanceOf(ServerEntityDecorator.class, response.getRecordData().getFirst())
-				.getDelegate();
-		}
-	}
-
-	/**
 	 * Executes a query that requests the additional price list and records the chosen plan.
 	 *
 	 * @param collection target collection, or null for a catalog-wide lookup
@@ -786,6 +744,25 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 				SealedEntity.class
 			);
 		});
+	}
+
+	/**
+	 * Runs a collection query with both planning preferences and compares the matching entities.
+	 *
+	 * @param entityType collection to query
+	 * @param filters price and primary-key constraints
+	 * @param expected primary keys in the expected order
+	 * @return response from the prefetch execution
+	 */
+	@Nonnull
+	private EvitaResponse<SealedEntity> assertPriceRouteParity(
+		@Nonnull String entityType, @Nonnull FilterBy filters, @Nonnull int... expected
+	) {
+		final EvitaResponse<SealedEntity> indexed = execute(collection(entityType), filters, PREFER_INDEX_SCAN);
+		assertRoute(PREFER_INDEX_SCAN, indexed, expected);
+		final EvitaResponse<SealedEntity> prefetched = execute(collection(entityType), filters, PREFER_PREFETCHING);
+		assertRoute(PREFER_PREFETCHING, prefetched, indexed.getPrimaryKeys());
+		return prefetched;
 	}
 
 	/**

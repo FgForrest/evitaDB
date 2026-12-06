@@ -34,6 +34,7 @@ import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.infra.SkipFormula;
 import io.evitadb.core.query.algebra.prefetch.EntityFilteringFormula;
 import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
+import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
@@ -92,11 +93,11 @@ public class PriceInPriceListsTranslator extends AbstractPriceRelatedConstraintT
 					priceListFormula, priceLists, currency, null, filterByVisitor.getQueryPriceMode(), null,
 					filterByVisitor.isHistogramSideOutputApplicable()
 				);
-				if (isSellingPricePrefetchPossible(filterByVisitor)) {
+				if (isSellingPricePrefetchPossible(filterByVisitor, priceLists, currency, null)) {
 					return new SelectionFormula(
 						filteringFormula,
-						new SellingPriceAvailableBitmapFilter(
-							filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists()
+						SellingPriceAvailableBitmapFilter.forRequest(
+							filterByVisitor.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
 						)
 					);
 				} else {
@@ -105,7 +106,9 @@ public class PriceInPriceListsTranslator extends AbstractPriceRelatedConstraintT
 			} else {
 				return new EntityFilteringFormula(
 					"price in price lists filter",
-					createCatalogWidePriceFilter(filterByVisitor, priceLists, currency, null)
+					createCatalogWidePriceFilter(
+						filterByVisitor, priceLists, currency, null, PricePredicate.ALL_CONTRACT_FILTER
+					)
 				);
 			}
 		}

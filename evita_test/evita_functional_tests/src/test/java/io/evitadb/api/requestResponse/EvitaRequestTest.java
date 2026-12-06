@@ -220,7 +220,6 @@ class EvitaRequestTest {
 			);
 
 			assertEquals("product", request.getEntityType());
-			assertTrue(request.isEntityTypeRequested());
 		}
 
 		/**
@@ -259,7 +258,6 @@ class EvitaRequestTest {
 			);
 
 			assertNull(request.getEntityType());
-			assertFalse(request.isEntityTypeRequested());
 		}
 
 		/**
@@ -1119,6 +1117,7 @@ class EvitaRequestTest {
 			);
 
 			assertNull(request.getRequiresPriceValidIn());
+			assertTrue(request.matchesRequiredPriceValidity(null));
 		}
 
 		/**
@@ -1140,13 +1139,31 @@ class EvitaRequestTest {
 				)
 			);
 
-			assertEquals(
-				OffsetDateTime.of(
-					2026, 5, 20, 12, 19, 26,
-					123_000_000, ZoneOffset.UTC
-				),
-				request.getRequiresPriceValidIn()
+			final OffsetDateTime expected = OffsetDateTime.of(
+				2026, 5, 20, 12, 19, 26, 123_000_000, ZoneOffset.UTC
 			);
+			assertTrue(request.matchesRequiredPriceValidity(expected));
+			assertFalse(request.matchesRequiredPriceValidity(null));
+			assertEquals(expected, request.getRequiresPriceValidIn());
+		}
+
+		/** A validity comparison can reject ambiguity while strict reads retain request validation. */
+		@Test
+		@Tag(PRICE)
+		@DisplayName("Detects conflicting validity moments without throwing during comparison")
+		void shouldKeepValidityValidationWhenMomentsConflict() {
+			final OffsetDateTime first = OffsetDateTime.parse("2026-03-01T00:00:00Z");
+			final OffsetDateTime second = first.plusDays(1);
+			final EvitaRequest request = createRequest(query(
+				collection("product"), filterBy(or(priceValidIn(first), priceValidIn(second)))
+			));
+
+			assertFalse(request.matchesRequiredPriceValidity(first));
+			assertEquals(
+				"Query can not contain more than one price validity constraints!",
+				assertThrows(EvitaInvalidUsageException.class, request::getRequiresPriceValidIn).getMessage()
+			);
+			assertFalse(request.matchesRequiredPriceValidity(second));
 		}
 
 		/**

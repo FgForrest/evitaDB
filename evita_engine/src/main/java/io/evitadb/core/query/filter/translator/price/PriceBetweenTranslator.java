@@ -58,7 +58,8 @@ public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTransl
 
 	/**
 	 * Builds the range filter with the price lists, currency and validity of the constraint's conjunction.
-	 * The planner can add a prefetched alternative when the decorators carry this request's selling-price context.
+	 * The planner can add a prefetched alternative when the conjunction's price lists, currency and validity equal
+	 * the request's selling-price context.
 	 *
 	 * @param priceBetween    the price range constraint
 	 * @param filterByVisitor visitor resolving the conjunction and available indexes
@@ -126,11 +127,11 @@ public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTransl
 			// tag with PriceBetweenFormula so UserFilterRelaxer can peel it from the price-histogram
 			// baseline; placed inside SelectionFormula so prefetch trees still expose it via getDelegate()
 			final Formula taggedFilteringFormula = new PriceBetweenFormula(filteringFormula);
-			if (isSellingPricePrefetchPossible(filterByVisitor)) {
+			if (isSellingPricePrefetchPossible(filterByVisitor, priceLists, currency, theMoment)) {
 				return new SelectionFormula(
 					taggedFilteringFormula,
-					new SellingPriceAvailableBitmapFilter(
-						filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists(),
+					SellingPriceAvailableBitmapFilter.forRequest(
+						filterByVisitor.getEvitaRequest(),
 						new PriceContractPredicate(
 							priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces
 						)
@@ -145,9 +146,11 @@ public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTransl
 			// irrelevant here since no concrete price-filter formula is produced on this branch
 			return new EntityFilteringFormula(
 				"price between filter",
-				new SellingPriceAvailableBitmapFilter(
-					filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists(),
-					new PriceContractPredicate(priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces)
+				createCatalogWidePriceFilter(
+					filterByVisitor, priceLists, currency, theMoment,
+					new PriceContractPredicate(
+						priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces
+					)
 				)
 			);
 		}

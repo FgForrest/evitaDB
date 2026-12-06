@@ -27,11 +27,13 @@ import io.evitadb.api.query.filter.PriceBetween;
 import io.evitadb.api.query.filter.PriceInCurrency;
 import io.evitadb.api.query.filter.PriceInPriceLists;
 import io.evitadb.api.query.filter.PriceValidIn;
+import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.infra.SkipFormula;
 import io.evitadb.core.query.algebra.prefetch.EntityFilteringFormula;
 import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
+import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
@@ -49,6 +51,16 @@ import java.util.List;
  */
 public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTranslator<PriceInCurrency> {
 
+	/**
+	 * Builds the currency filter unless a more specific price constraint handles the same conjunction.
+	 * Collection queries can filter prefetched visible prices only when prefetch is possible and the request has
+	 * neither a selling-price context nor a validity moment. A prefetched entity selects or shows its prices by the
+	 * request-wide price lists and validity, while the index formula checks every price in the currency.
+	 *
+	 * @param priceInCurrency the currency constraint
+	 * @param filterByVisitor visitor resolving the conjunction and available indexes
+	 * @return the currency filter, or a skip formula when another price constraint applies the currency
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(@Nonnull PriceInCurrency priceInCurrency, @Nonnull FilterByVisitor filterByVisitor) {
@@ -66,21 +78,21 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 					null, currency, null, filterByVisitor.getQueryPriceMode(), null,
 					filterByVisitor.isHistogramSideOutputApplicable()
 				);
-				if (filterByVisitor.isPrefetchPossible()) {
+				// request-wide price lists and validity can come from another branch
+				final EvitaRequest request = filterByVisitor.getEvitaRequest();
+				if (filterByVisitor.isPrefetchPossible() && !request.isSellingPriceContextAvailable() &&
+					request.matchesRequiredPriceValidity(null)) {
 					return new SelectionFormula(
 						filteringFormula,
-						new SellingPriceAvailableBitmapFilter(
-							filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists()
-						)
+						SellingPriceAvailableBitmapFilter.forRequest(request, PricePredicate.ALL_CONTRACT_FILTER)
 					);
-				} else {
-					return filteringFormula;
 				}
+				return filteringFormula;
 			} else {
 				return new EntityFilteringFormula(
 					"price in currency filter",
-					new SellingPriceAvailableBitmapFilter(
-						filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists()
+					createCatalogWidePriceFilter(
+						filterByVisitor, null, currency, null, PricePredicate.ALL_CONTRACT_FILTER
 					)
 				);
 			}
