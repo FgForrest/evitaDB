@@ -59,11 +59,16 @@ public interface HierarchyIndexContract {
 	int UNKNOWN_LEVEL = -1;
 
 	/**
-	 * Method initializes all existing nodes as root nodes. This method should be called at the moment the index is
-	 * created for the first time and all existing entities which are already present but have no parent relation set
-	 * should become as initial root nodes, so that all that are added after that could use them as their parents.
+	 * Rebuilds the index as a set of roots when hierarchy is enabled. The caller must ensure the previous schema
+	 * had hierarchy disabled, since any placements left in this index are discarded.
+	 *
+	 * Every key in `rootNodes` becomes a root, including an entity whose stored body still names a parent, so the
+	 * index and the parent such an entity reports can disagree. Restoring placements from stored entity bodies is
+	 * left to reindexing.
+	 *
+	 * @param rootNodes the current entity primary keys to register as roots
 	 */
-	void initRootNodes(@Nonnull Bitmap rootNodes);
+	void rebuildRootNodes(@Nonnull Bitmap rootNodes);
 
 	/**
 	 * Method indexes `entityPrimaryKey` placement in the hierarchy tree using information about its `parentPrimaryKey`

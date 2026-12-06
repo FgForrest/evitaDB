@@ -1118,7 +1118,7 @@ public final class EntityCollection implements
 
 	/**
 	 * Applies the full entity mutation before validating and exchanging its schema.
-	 * Initializes hierarchy roots when the finished schema enables hierarchy on a non-hierarchical collection.
+	 * Rebuilds hierarchy roots when the finished schema enables hierarchy on a non-hierarchical collection.
 	 *
 	 * @param sessionId the originating session, or null during replay
 	 * @param catalogSchema the catalog schema at this mutation's position in the batch
@@ -1162,7 +1162,12 @@ public final class EntityCollection implements
 
 			/* TOBEDONE #409 JNO - this should be diverted to separate class and handle all necessary DDL operations */
 			if (!originalSchema.isWithHierarchy() && updatedSchema.isWithHierarchy()) {
-				getGlobalIndexIfExists().ifPresent(it -> it.initRootNodes(it.getAllPrimaryKeys()));
+				getGlobalIndexIfExists().ifPresent(globalIndex -> {
+					final GlobalEntityIndex writableIndex = this.dataStoreBuffer.getOrCreateIndexForModification(
+						globalIndex.getIndexKey(), key -> globalIndex
+					);
+					writableIndex.rebuildRootNodes(writableIndex.getAllPrimaryKeys());
+				});
 			}
 			if (updatedSchema.version() > originalSchema.version()) {
 				exchangeSchema(originalSchema, updatedSchema);
