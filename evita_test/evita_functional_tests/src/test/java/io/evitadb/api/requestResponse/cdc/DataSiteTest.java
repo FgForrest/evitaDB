@@ -24,17 +24,23 @@
 package io.evitadb.api.requestResponse.cdc;
 
 import io.evitadb.dataType.ContainerType;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.function.Executable;
 
+import javax.annotation.Nonnull;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.CDC;
@@ -449,6 +455,55 @@ class DataSiteTest implements EvitaTestSupport {
 			// arrays are sorted in constructor, so these should be equal
 			assertEquals(site1, site2);
 			assertEquals(site1.hashCode(), site2.hashCode());
+		}
+	}
+
+	@Nested
+	@DisplayName("Container name validation")
+	class ContainerNameValidation {
+
+		@Test
+		@DisplayName("should refuse a null container name passed to the constructor")
+		void shouldThrowExceptionWhenConstructorGetsNullContainerName() {
+			assertAll(
+				() -> assertNullContainerNameRefused(() -> new DataSite(null, null, null, null, new String[]{null})),
+				() -> assertNullContainerNameRefused(
+					() -> new DataSite(null, null, null, null, new String[]{"name", null})
+				)
+			);
+		}
+
+		@Test
+		@DisplayName("should refuse a null container name passed to the builder")
+		void shouldThrowExceptionWhenBuilderGetsNullContainerName() {
+			assertAll(
+				() -> assertNullContainerNameRefused(() -> DataSite.builder().containerName((String) null).build()),
+				() -> assertNullContainerNameRefused(() -> DataSite.builder().containerName("name", null).build())
+			);
+		}
+
+		@Test
+		@DisplayName("should accept a missing or an empty container name list")
+		void shouldAcceptMissingOrEmptyContainerNames() {
+			final DataSite missing = DataSite.builder().containerName((String[]) null).build();
+			final DataSite empty = new DataSite(null, null, null, null, new String[0]);
+
+			assertNull(missing.containerName());
+			assertArrayEquals(new String[0], empty.containerName());
+		}
+
+		/**
+		 * Asserts that the construction fails with the usage error that names the site type and the field.
+		 *
+		 * @param construction builds a site whose container names hold a null item
+		 */
+		private static void assertNullContainerNameRefused(@Nonnull Executable construction) {
+			final EvitaInvalidUsageException exception =
+				assertThrowsExactly(EvitaInvalidUsageException.class, construction);
+			assertEquals(
+				"Argument `containerName` of `DataSite` must not contain null items.",
+				exception.getMessage()
+			);
 		}
 	}
 }
