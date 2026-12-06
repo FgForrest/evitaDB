@@ -309,14 +309,14 @@ class SellingPriceAvailableBitmapFilterTest {
 		);
 	}
 
-	/** The catalog-wide filter uses local criteria even when the decorator exposes a complete selling-price context. */
+	/** The filter uses local criteria even when the decorator exposes a complete selling-price context. */
 	@Test
 	@DisplayName("Applies local list and validity criteria to prices visible in a complete selling-price context")
 	void shouldUseLocalCriteriaWhenDecoratorHasSellingPriceContext() {
 		final TestQueryExecutionContext context = context(
 			this.entities, QueryPriceMode.WITH_TAX, null, CZK, PRICE_LIST_BASIC, PRICE_LIST_VIP
 		);
-		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forCatalogWideLookup(
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forLocalCriteria(
 			context.getEvitaRequest(), new String[]{PRICE_LIST_VIP}, CZK, OffsetDateTime.now(),
 			PricePredicate.ALL_CONTRACT_FILTER
 		);

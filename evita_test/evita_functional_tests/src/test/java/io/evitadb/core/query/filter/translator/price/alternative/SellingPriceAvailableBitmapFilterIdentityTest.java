@@ -146,10 +146,10 @@ class SellingPriceAvailableBitmapFilterIdentityTest {
 		return key(SellingPriceAvailableBitmapFilter.forRequest(request, PricePredicate.ALL_CONTRACT_FILTER));
 	}
 
-	/** Verifies that catalog-wide criteria contribute independently of the request-wide price context. */
+	/** Verifies that local criteria contribute independently of the request-wide price context. */
 	@Nested
-	@DisplayName("Catalog-wide price criteria")
-	class CatalogWidePriceCriteria {
+	@DisplayName("Local price criteria")
+	class LocalPriceCriteria {
 		private static final OffsetDateTime VALID_AT = OffsetDateTime.parse("2026-01-02T00:00:00Z");
 		private static final Currency EUR = Currency.getInstance("EUR");
 		private final EvitaRequest request = SellingPriceAvailableBitmapFilterIdentityFixture.request(
@@ -159,39 +159,43 @@ class SellingPriceAvailableBitmapFilterIdentityTest {
 		/** A filter can distinguish both list priority and the difference between no restriction and no match. */
 		@Test
 		@DisplayName("Distinguishes local list priority and unrestricted membership")
-		void shouldDistinguishCatalogWidePriceLists() {
-			final FormulaKey basicFirst = catalogKey(new String[]{"basic", "vip"}, CZK, VALID_AT);
-			assertEquals(basicFirst, catalogKey(new String[]{"basic", "vip"}, CZK, VALID_AT));
-			assertDistinctValueKeys(basicFirst, catalogKey(new String[]{"vip", "basic"}, CZK, VALID_AT));
-			assertDistinctValueKeys(basicFirst, catalogKey(new String[]{"basic"}, CZK, VALID_AT));
-			assertDistinctValueKeys(catalogKey(null, CZK, VALID_AT), catalogKey(new String[0], CZK, VALID_AT));
+		void shouldDistinguishLocalPriceLists() {
+			final FormulaKey basicFirst = localCriteriaKey(new String[]{"basic", "vip"}, CZK, VALID_AT);
+			assertEquals(basicFirst, localCriteriaKey(new String[]{"basic", "vip"}, CZK, VALID_AT));
+			assertDistinctValueKeys(basicFirst, localCriteriaKey(new String[]{"vip", "basic"}, CZK, VALID_AT));
+			assertDistinctValueKeys(basicFirst, localCriteriaKey(new String[]{"basic"}, CZK, VALID_AT));
+			assertDistinctValueKeys(
+				localCriteriaKey(null, CZK, VALID_AT), localCriteriaKey(new String[0], CZK, VALID_AT)
+			);
 		}
 
 		/** Local currency can change which visible indexed prices satisfy the filter. */
 		@Test
 		@DisplayName("Distinguishes the local currency from the request currency")
-		void shouldDistinguishCatalogWideCurrency() {
-			final FormulaKey basic = catalogKey(new String[]{"basic"}, CZK, VALID_AT);
-			assertDistinctValueKeys(basic, catalogKey(new String[]{"basic"}, EUR, VALID_AT));
-			assertDistinctValueKeys(basic, catalogKey(new String[]{"basic"}, null, VALID_AT));
+		void shouldDistinguishLocalCurrency() {
+			final FormulaKey basic = localCriteriaKey(new String[]{"basic"}, CZK, VALID_AT);
+			assertDistinctValueKeys(basic, localCriteriaKey(new String[]{"basic"}, EUR, VALID_AT));
+			assertDistinctValueKeys(basic, localCriteriaKey(new String[]{"basic"}, null, VALID_AT));
 		}
 
 		/** The local moment can change membership even when the request moment stays fixed. */
 		@Test
 		@DisplayName("Distinguishes the local validity moment from request validity")
-		void shouldDistinguishCatalogWideValidity() {
-			final FormulaKey basic = catalogKey(new String[]{"basic"}, CZK, VALID_AT);
-			assertDistinctValueKeys(basic, catalogKey(new String[]{"basic"}, CZK, VALID_AT.plusNanos(1_000_000)));
-			assertDistinctValueKeys(basic, catalogKey(new String[]{"basic"}, CZK, null));
+		void shouldDistinguishLocalValidity() {
+			final FormulaKey basic = localCriteriaKey(new String[]{"basic"}, CZK, VALID_AT);
+			assertDistinctValueKeys(
+				basic, localCriteriaKey(new String[]{"basic"}, CZK, VALID_AT.plusNanos(1_000_000))
+			);
+			assertDistinctValueKeys(basic, localCriteriaKey(new String[]{"basic"}, CZK, null));
 		}
 
-		/** Catalog-wide membership without local criteria has different semantics from selling-price evaluation. */
+		/** Unrestricted membership and request-based selling-price evaluation need distinct keys. */
 		@Test
-		@DisplayName("Distinguishes catalog-wide membership from the collection alternative")
-		void shouldDistinguishCatalogWideEvaluation() {
+		@DisplayName("Distinguishes unrestricted membership from request-based selling-price evaluation")
+		void shouldDistinguishLocalCriteriaEvaluation() {
 			assertDistinctValueKeys(
 				key(SellingPriceAvailableBitmapFilter.forRequest(this.request, PricePredicate.ALL_CONTRACT_FILTER)),
-				catalogKey(null, null, null)
+				localCriteriaKey(null, null, null)
 			);
 		}
 
@@ -204,10 +208,10 @@ class SellingPriceAvailableBitmapFilterIdentityTest {
 		 * @return the filter's detached key
 		 */
 		@Nonnull
-		private FormulaKey catalogKey(
+		private FormulaKey localCriteriaKey(
 			@Nullable String[] lists, @Nullable Currency currency, @Nullable OffsetDateTime validIn
 		) {
-			return key(SellingPriceAvailableBitmapFilterIdentityFixture.catalogWide(
+			return key(SellingPriceAvailableBitmapFilterIdentityFixture.localCriteria(
 				this.request, lists, currency, validIn
 			));
 		}
@@ -221,7 +225,7 @@ class SellingPriceAvailableBitmapFilterIdentityTest {
 		private static void assertDistinctValueKeys(@Nonnull FormulaKey first, @Nonnull FormulaKey second) {
 			assertFalse(first.isOpaque());
 			assertFalse(second.isOpaque());
-			assertNotEquals(first, second, "Different catalog-wide criteria must have distinct formula keys");
+			assertNotEquals(first, second, "Different local criteria must have distinct formula keys");
 			assertNotEquals(first.getHash64(), second.getHash64());
 		}
 	}

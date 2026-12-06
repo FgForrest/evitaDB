@@ -28,7 +28,10 @@ import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.Or;
 import io.evitadb.api.query.head.Collection;
+import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.require.DebugMode;
+import io.evitadb.api.query.require.EntityFetch;
+import io.evitadb.api.query.require.Page;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.PriceContract;
@@ -65,6 +68,8 @@ import java.util.stream.Collectors;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
+import static io.evitadb.api.query.order.OrderDirection.ASC;
+import static io.evitadb.api.query.order.OrderDirection.DESC;
 import static io.evitadb.api.query.require.DebugMode.PREFER_INDEX_SCAN;
 import static io.evitadb.api.query.require.DebugMode.PREFER_PREFETCHING;
 import static io.evitadb.test.TestTags.ENGINE;
@@ -684,6 +689,175 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
+	 * Compares currency-only filtering, ordering and histograms on both planning routes.
+	 */
+	@Nested
+	@DisplayName("Currency-only queries")
+	class CurrencyRoutes {
+		/**
+		 * Checks currency membership even when the response fetch exposes prices in every currency.
+		 */
+		@Test
+		@DisplayName("Filters by currency when fetching all prices")
+		void shouldFilterByCurrencyWhenFetchingAllPrices() {
+			assertCurrencyRouteParity(
+				filterBy(entityPrimaryKeyInSet(2, 3), priceInCurrency(CZK)),
+				entityFetch(priceContentAll()), null, null, 2
+			);
+		}
+
+		/**
+		 * Checks currency membership of products that sum their inner record prices.
+		 */
+		@Test
+		@DisplayName("Filters products with summed prices by currency when fetching all prices")
+		void shouldFilterSumPricedProductsByCurrencyWhenFetchingAllPrices() {
+			assertCurrencyRouteParity(
+				filterBy(entityPrimaryKeyInSet(3, 12, 14), priceInCurrency(CZK)),
+				entityFetch(priceContentAll()), null, null, 12, 14
+			);
+		}
+
+		/**
+		 * Checks that ordering which reads no prices keeps currency membership on the prefetched entities.
+		 */
+		@Test
+		@DisplayName("Executes the prefetched currency filter when ordering by primary key")
+		void shouldExecutePrefetchedCurrencyFilterWhenOrderingByPrimaryKey() {
+			final FilterBy filters = filterBy(entityPrimaryKeyInSet(2, 3, 4), priceInCurrency(CZK));
+			final EntityFetch fetch = entityFetch(priceContentRespectingFilter());
+			final OrderBy ordering = orderBy(entityPrimaryKeyNatural(DESC));
+			final EvitaResponse<SealedEntity> indexed = execute(
+				CATALOG, collection(PRODUCT), filters, PREFER_INDEX_SCAN, null, fetch, ordering
+			);
+			final EvitaResponse<SealedEntity> prefetched = execute(
+				CATALOG, collection(PRODUCT), filters, PREFER_PREFETCHING, null, fetch, ordering
+			);
+
+			assertIndexedPriceFilter(PREFER_INDEX_SCAN, indexed, new int[] {4, 2});
+			assertRoute(PREFER_PREFETCHING, prefetched, indexed.getPrimaryKeys());
+			assertSelectionFormulaExecuted(prefetched, "The currency");
+		}
+
+		/**
+		 * Checks currency membership in the subtrahend of a negated filter inside a disjunction.
+		 */
+		@Test
+		@DisplayName("Negates currency membership within a disjunction when fetching all prices")
+		void shouldNegateCurrencyWithinDisjunctionWhenFetchingAllPrices() {
+			assertCurrencyRouteParity(
+				filterBy(
+					entityPrimaryKeyInSet(2, 3, 5),
+					or(
+						and(entityPrimaryKeyInSet(2, 3), not(priceInCurrency(CZK))),
+						entityPrimaryKeyInSet(5)
+					)
+				),
+				entityFetch(priceContentAll()), null, null, 3, 5
+			);
+		}
+
+		/**
+		 * Checks the first page after sorting currency matches by descending price.
+		 */
+		@Test
+		@DisplayName("Returns the highest priced currency match on the first page")
+		void shouldReturnHighestPricedCurrencyMatchOnFirstPage() {
+			assertCurrencyRouteParity(
+				filterBy(entityPrimaryKeyInSet(4, 5), priceInCurrency(CZK)),
+				entityFetch(priceContentRespectingFilter()), orderBy(priceNatural(DESC)), page(1, 1), 5
+			);
+		}
+
+		/**
+		 * Checks the first page when the descending price order applies within the live scope.
+		 */
+		@Test
+		@DisplayName("Returns the highest priced currency match when price ordering is scoped")
+		void shouldReturnHighestPricedCurrencyMatchWhenPriceNaturalIsInsideScope() {
+			assertCurrencyRouteParity(
+				filterBy(entityPrimaryKeyInSet(4, 5), priceInCurrency(CZK)),
+				entityFetch(priceContentRespectingFilter()), orderBy(inScope(Scope.LIVE, priceNatural(DESC))),
+				page(1, 1), 5
+			);
+		}
+
+		/**
+		 * Checks that discount ordering in the first segment keeps the currency index's price records, so the only
+		 * currency match with a `BASIC` reference price precedes the fallback segment on the first page.
+		 */
+		@Test
+		@DisplayName("Returns the currency match with a reference price before the fallback segment")
+		void shouldReturnDiscountSortableCurrencyMatchBeforeFallback() {
+			assertCurrencyRouteParity(
+				filterBy(entityPrimaryKeyInSet(1, 5), priceInCurrency(CZK)),
+				entityFetch(priceContentRespectingFilter()),
+				orderBy(segments(
+					segment(orderBy(priceDiscount(DESC, BASIC))),
+					segment(orderBy(entityPrimaryKeyNatural(ASC)))
+				)),
+				page(1, 1), 5
+			);
+		}
+
+		/**
+		 * Compares the price histogram of the same currency matches on both routes.
+		 */
+		@Test
+		@DisplayName("Includes currency matches in the price histogram")
+		void shouldReturnPriceHistogramForCurrencyMatches() {
+			final FilterBy filters = filterBy(entityPrimaryKeyInSet(4, 5), priceInCurrency(CZK));
+			final EntityFetch fetch = entityFetch(priceContentRespectingFilter());
+			final EvitaResponse<SealedEntity> indexed = execute(
+				CATALOG, collection(PRODUCT), filters, PREFER_INDEX_SCAN, priceHistogram(10), fetch, null
+			);
+			final EvitaResponse<SealedEntity> prefetched = execute(
+				CATALOG, collection(PRODUCT), filters, PREFER_PREFETCHING, priceHistogram(10), fetch, null
+			);
+			assertIndexedPriceFilter(PREFER_INDEX_SCAN, indexed, new int[] {4, 5});
+			final PriceHistogram indexedHistogram = indexed.getExtraResult(PriceHistogram.class);
+			assertNotNull(indexedHistogram);
+			assertEquals(2, indexedHistogram.getOverallCount());
+			assertIndexedPriceFilter(PREFER_PREFETCHING, prefetched, indexed.getPrimaryKeys());
+			assertEquals(indexedHistogram, prefetched.getExtraResult(PriceHistogram.class));
+		}
+
+		/**
+		 * Uses the same query on both routes and verifies the filtering alternative before comparing returned keys.
+		 * Without ordering, the prefetched currency selection must execute. Price ordering reads the price records of
+		 * the index formula, so with it the planner must not offer the prefetched alternative at all.
+		 *
+		 * @param filters price and primary-key constraints
+		 * @param fetch entity fetch for the query
+		 * @param ordering price ordering to apply before pagination, or null for default ordering
+		 * @param page requested page, or null for default pagination
+		 * @param expectedKeys expected keys returned by the currency index
+		 */
+		private void assertCurrencyRouteParity(
+			@Nonnull FilterBy filters, @Nonnull EntityFetch fetch, @Nullable OrderBy ordering,
+			@Nullable Page page, @Nonnull int... expectedKeys
+		) {
+			final EvitaResponse<SealedEntity> indexed = execute(
+				CATALOG, collection(PRODUCT), filters, PREFER_INDEX_SCAN, page, fetch, ordering
+			);
+			final EvitaResponse<SealedEntity> prefetched = execute(
+				CATALOG, collection(PRODUCT), filters, PREFER_PREFETCHING, page, fetch, ordering
+			);
+			assertIndexedPriceFilter(PREFER_INDEX_SCAN, indexed, expectedKeys);
+			assertTrue(PlanPreference.prefetched(prefetched), "The query should prefetch its candidates");
+			if (ordering == null) {
+				assertSelectionFormulaExecuted(prefetched, "The currency");
+			} else {
+				assertFalse(hasSelectionFormula(prefetched), "The currency index should provide records for ordering");
+			}
+			assertArrayEquals(
+				indexed.getPrimaryKeys(), prefetched.getPrimaryKeys(),
+				() -> "The prefetch route returned " + Arrays.toString(prefetched.getPrimaryKeys())
+			);
+		}
+	}
+
+	/**
 	 * Executes a query that requests the additional price list and records the chosen plan.
 	 *
 	 * @param collection target collection, or null for a catalog-wide lookup
@@ -716,7 +890,7 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Executes a price query in the specified test catalog.
+	 * Executes a price query in the specified test catalog with the filter's prices and the additional list.
 	 *
 	 * @param catalog     target catalog
 	 * @param collection  target collection, or null for a catalog-wide lookup
@@ -730,13 +904,35 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 		@Nonnull String catalog, @Nullable Collection collection, @Nonnull FilterBy filterBy, @Nullable DebugMode route,
 		@Nullable RequireConstraint extraResult
 	) {
+		return execute(
+			catalog, collection, filterBy, route, extraResult, entityFetch(priceContentRespectingFilter(OTHER)), null
+		);
+	}
+
+	/**
+	 * Executes a price query with an explicit fetch and optional ordering.
+	 *
+	 * @param catalog target catalog
+	 * @param collection target collection, or null for a catalog-wide lookup
+	 * @param filterBy filter with the price constraints under test
+	 * @param route query route to request, or null for the default policy
+	 * @param additionalRequirement additional requirement, or null when none is needed
+	 * @param fetch entity fetch for the query
+	 * @param ordering order to apply before pagination, or null for default ordering
+	 * @return the entities, query telemetry and requested extra result
+	 */
+	@Nonnull
+	private EvitaResponse<SealedEntity> execute(
+		@Nonnull String catalog, @Nullable Collection collection, @Nonnull FilterBy filterBy, @Nullable DebugMode route,
+		@Nullable RequireConstraint additionalRequirement, @Nonnull EntityFetch fetch, @Nullable OrderBy ordering
+	) {
 		return this.evita.queryCatalog(catalog, session -> {
 			return session.query(
 				query(
-					collection, filterBy,
+					collection, filterBy, ordering,
 					require(
-						entityFetch(priceContentRespectingFilter(OTHER)),
-						extraResult,
+						fetch,
+						additionalRequirement,
 						queryTelemetry(plan()),
 						route == null ? null : debug(route)
 					)
@@ -801,17 +997,56 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Checks the executed formula plan for a selection node with a prefetched alternative.
+	 * Checks the formula plan from query telemetry for a selection node with a prefetched alternative.
 	 *
 	 * @param response query result with formula plan telemetry
 	 * @return whether the executed plan contains a selection node
 	 */
 	private static boolean hasSelectionFormula(@Nonnull EvitaResponse<SealedEntity> response) {
+		return hasSelectionFormula(getExecutedPlan(response));
+	}
+
+	/**
+	 * Retrieves the filtering formula plan that answered the query.
+	 *
+	 * @param response query result with telemetry
+	 * @return the executed filtering formula plan
+	 */
+	@Nonnull
+	private static FormulaPlan getExecutedPlan(@Nonnull EvitaResponse<SealedEntity> response) {
 		final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
 		assertNotNull(telemetry);
 		final FormulaPlan executedPlan = telemetry.getPlan();
 		assertNotNull(executedPlan);
-		return hasSelectionFormula(executedPlan);
+		return executedPlan;
+	}
+
+	/**
+	 * Fails unless a selection node in the executed plan computed its bitmap, which shows that the prefetched
+	 * alternative answered the filter rather than only being offered.
+	 *
+	 * @param response query result with formula plan telemetry
+	 * @param filterName capitalized name of the filter whose selection must execute, used in the failure message
+	 */
+	private static void assertSelectionFormulaExecuted(
+		@Nonnull EvitaResponse<SealedEntity> response, @Nonnull String filterName
+	) {
+		final FormulaPlan plan = getExecutedPlan(response);
+		assertTrue(
+			hasExecutedSelectionFormula(plan),
+			() -> filterName + " selection should execute in the prefetched plan: " + plan
+		);
+	}
+
+	/**
+	 * Finds a selection node whose result count shows it computed a bitmap.
+	 *
+	 * @param plan formula plan or a child node
+	 * @return whether the subtree contains an executed selection node
+	 */
+	private static boolean hasExecutedSelectionFormula(@Nonnull FormulaPlan plan) {
+		return (SELECTION_FORMULA_DESCRIPTION.equals(plan.description()) && plan.resultCount() != null) ||
+			plan.children().stream().anyMatch(PrefetchedPriceFilteringFunctionalTest::hasExecutedSelectionFormula);
 	}
 
 	/**

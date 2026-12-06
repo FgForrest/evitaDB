@@ -73,8 +73,8 @@ import java.util.Map.Entry;
 import java.util.Objects;
 
 /**
- * Filters prefetched entities using their selling price or by checking visible indexed prices against the
- * catalog-wide lookup's local criteria. Selling-price matches also provide price records for downstream consumers.
+ * Filters prefetched entities using their selling price or by checking visible indexed prices against local
+ * criteria. Selling-price matches also provide price records for downstream consumers.
  *
  * The request's price-for-sale context is read only when {@link #identity()} is first requested; a request that
  * cannot expose a single request-wide context gives the filter an opaque key.
@@ -93,8 +93,8 @@ public class SellingPriceAvailableBitmapFilter
 	/** Request defining which prefetched prices are visible. */
 	@IdentityExempt(IdentityExempt.Reason.DECOMPOSED)
 	private final EvitaRequest request;
-	/** Whether the filter uses catalog-wide lookup criteria. */
-	private final boolean catalogWide;
+	/** Whether the local criteria replace the request's price-for-sale context in price evaluation. */
+	private final boolean localCriteria;
 	/** Ordered local price lists, or null when membership is unrestricted by list. */
 	@Nullable private final List<String> constraintPriceLists;
 	/** Local currency, or null when membership is unrestricted by currency. */
@@ -133,17 +133,20 @@ public class SellingPriceAvailableBitmapFilter
 	}
 
 	/**
-	 * Builds a catalog-wide filter constrained by its own conjunction.
+	 * Builds a filter that evaluates prices using the local conjunction's criteria. When both `priceLists` and
+	 * `currency` are supplied and the prefetched entity carries a price-for-sale context, the selling price is
+	 * computed from these lists, the currency and `validIn`, and must satisfy `filter`. Otherwise the entity matches
+	 * when any visible, existing indexed price meets the supplied criteria and satisfies `filter`.
 	 *
 	 * @param request request determining the visible prices and tax mode
 	 * @param priceLists local price lists in priority order, or null for any list
 	 * @param currency local currency, or null for any currency
 	 * @param validIn local validity moment, or null for any validity
 	 * @param filter predicate applied to the calculated selling price or to matching visible indexed prices
-	 * @return the catalog-wide price filter
+	 * @return the prefetched price filter using the local criteria
 	 */
 	@Nonnull
-	public static SellingPriceAvailableBitmapFilter forCatalogWideLookup(
+	public static SellingPriceAvailableBitmapFilter forLocalCriteria(
 		@Nonnull EvitaRequest request,
 		@Nullable String[] priceLists,
 		@Nullable Currency currency,
@@ -158,7 +161,7 @@ public class SellingPriceAvailableBitmapFilter
 	 *
 	 * @param request request determining the visible prices and tax mode
 	 * @param filter predicate applied in either price evaluation mode
-	 * @param catalogWide whether to apply local criteria in a catalog-wide lookup
+	 * @param localCriteria whether the local criteria drive price evaluation
 	 * @param priceLists local price lists in priority order, or null for any list
 	 * @param currency local currency, or null for any currency
 	 * @param validIn local validity moment, or null for any validity
@@ -166,14 +169,14 @@ public class SellingPriceAvailableBitmapFilter
 	private SellingPriceAvailableBitmapFilter(
 		@Nonnull EvitaRequest request,
 		@Nonnull PriceContractPredicate filter,
-		boolean catalogWide,
+		boolean localCriteria,
 		@Nullable String[] priceLists,
 		@Nullable Currency currency,
 		@Nullable OffsetDateTime validIn
 	) {
 		this.request = request;
 		this.filter = filter;
-		this.catalogWide = catalogWide;
+		this.localCriteria = localCriteria;
 		this.constraintPriceLists = priceLists == null ? null : List.of(priceLists);
 		this.constraintCurrency = currency;
 		this.constraintValidIn = validIn;
@@ -239,8 +242,8 @@ public class SellingPriceAvailableBitmapFilter
 					}
 					final int primaryKey = context.translateEntity(entity);
 					if (entity.isPriceForSaleContextAvailable() &&
-						(!this.catalogWide || (localPriority != null && localCurrency != null))) {
-						final PriceContract sellingPrice = this.catalogWide ?
+						(!this.localCriteria || (localPriority != null && localCurrency != null))) {
+						final PriceContract sellingPrice = this.localCriteria ?
 							PricesContract.computePriceForSale(
 								entity.getPrices(), entity.getPriceInnerRecordHandling(), localCurrency,
 								this.constraintValidIn, localPriority, this.filter, queryPriceMode
@@ -362,7 +365,7 @@ public class SellingPriceAvailableBitmapFilter
 
 	/**
 	 * Returns the inputs the filter reads: the additional fetched price lists, the selling-price predicate and the
-	 * request's visibility and price-for-sale context, and the catalog-wide lookup's local criteria.
+	 * request's visibility and price-for-sale context, and the local criteria.
 	 * Ambiguous requests produce an opaque key.
 	 *
 	 * @return the detached, memoized price filter identity
@@ -388,13 +391,13 @@ public class SellingPriceAvailableBitmapFilter
 			return new Identity(
 				this.additionalPriceLists, filterIdentity, List.of(this.request.getRequiresPriceLists()),
 				this.request.getRequiresCurrency(), this.request.getRequiresPriceValidIn(),
-				this.request.getQueryPriceMode(), this.catalogWide, this.constraintPriceLists, this.constraintCurrency,
-				this.constraintValidIn, null
+				this.request.getQueryPriceMode(), this.localCriteria, this.constraintPriceLists,
+				this.constraintCurrency, this.constraintValidIn, null
 			);
 		} catch (EvitaInvalidUsageException ignored) {
 			// Scoped pricing constraints need not define a single request-wide price context.
 			return new Identity(
-				this.additionalPriceLists, filterIdentity, List.of(), null, null, null, this.catalogWide,
+				this.additionalPriceLists, filterIdentity, List.of(), null, null, null, this.localCriteria,
 				this.constraintPriceLists, this.constraintCurrency, this.constraintValidIn, IdentityToken.OPAQUE
 			);
 		}
@@ -410,7 +413,7 @@ public class SellingPriceAvailableBitmapFilter
 	 * @param validIn moment the selling prices must be valid in, absent when the request names none
 	 * @param queryPriceMode price mode deciding which total a cumulated selling price carries, absent when the context
 	 *                       was not captured
-	 * @param catalogWide whether the local criteria drive a catalog-wide lookup
+	 * @param localCriteria whether the local criteria drive price evaluation
 	 * @param constraintPriceLists ordered local list criteria, or null for any list
 	 * @param constraintCurrency local currency criterion, or null for any currency
 	 * @param constraintValidIn local validity criterion, or null for any validity
@@ -424,7 +427,7 @@ public class SellingPriceAvailableBitmapFilter
 		@Nullable Currency currency,
 		@Nullable OffsetDateTime validIn,
 		@Nullable QueryPriceMode queryPriceMode,
-		boolean catalogWide,
+		boolean localCriteria,
 		@Nullable List<String> constraintPriceLists,
 		@Nullable Currency constraintCurrency,
 		@Nullable OffsetDateTime constraintValidIn,
@@ -460,7 +463,7 @@ public class SellingPriceAvailableBitmapFilter
 			accumulator.add(this.currency);
 			accumulator.add(this.validIn);
 			accumulator.add(this.queryPriceMode);
-			accumulator.add(this.catalogWide);
+			accumulator.add(this.localCriteria);
 			accumulator.addStrings(this.constraintPriceLists);
 			accumulator.add(this.constraintCurrency);
 			accumulator.add(this.constraintValidIn);

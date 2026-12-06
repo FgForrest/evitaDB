@@ -27,6 +27,10 @@ import io.evitadb.api.query.filter.PriceBetween;
 import io.evitadb.api.query.filter.PriceInCurrency;
 import io.evitadb.api.query.filter.PriceInPriceLists;
 import io.evitadb.api.query.filter.PriceValidIn;
+import io.evitadb.api.query.order.OrderBy;
+import io.evitadb.api.query.order.PriceDiscount;
+import io.evitadb.api.query.order.PriceNatural;
+import io.evitadb.api.query.visitor.FinderVisitor;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
@@ -53,9 +57,10 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 
 	/**
 	 * Builds the currency filter unless a more specific price constraint handles the same conjunction.
-	 * Collection queries can filter prefetched visible prices only when prefetch is possible and the request has
-	 * neither a selling-price context nor a validity moment. A prefetched entity selects or shows its prices by the
-	 * request-wide price lists and validity, while the index formula checks every price in the currency.
+	 * For collection queries, the prefetched alternative checks visible indexed prices in the constraint's currency
+	 * across all lists and validity periods. Prefetch must be possible and the request must have neither a
+	 * selling-price context nor a validity moment. The planner omits the alternative when a price histogram,
+	 * price ordering or discount ordering needs the price records from the index formula.
 	 *
 	 * @param priceInCurrency the currency constraint
 	 * @param filterByVisitor visitor resolving the conjunction and available indexes
@@ -66,7 +71,9 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 	public Formula translate(@Nonnull PriceInCurrency priceInCurrency, @Nonnull FilterByVisitor filterByVisitor) {
 		// if there are any more specific constraints - skip itself
 		//noinspection unchecked
-		if (filterByVisitor.isAnyConstraintPresentInConjunctionScopeExcludingUserFilter(PriceInPriceLists.class, PriceValidIn.class, PriceBetween.class)) {
+		if (filterByVisitor.isAnyConstraintPresentInConjunctionScopeExcludingUserFilter(
+			PriceInPriceLists.class, PriceValidIn.class, PriceBetween.class
+		)) {
 			return SkipFormula.INSTANCE;
 		} else {
 			verifyEntityPricesAreIndexed(filterByVisitor);
@@ -78,13 +85,13 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 					null, currency, null, filterByVisitor.getQueryPriceMode(), null,
 					filterByVisitor.isHistogramSideOutputApplicable()
 				);
-				// request-wide price lists and validity can come from another branch
 				final EvitaRequest request = filterByVisitor.getEvitaRequest();
-				if (filterByVisitor.isPrefetchPossible() && !request.isSellingPriceContextAvailable() &&
-					request.matchesRequiredPriceValidity(null)) {
+				if (isCurrencyPrefetchPossible(filterByVisitor, request)) {
 					return new SelectionFormula(
 						filteringFormula,
-						SellingPriceAvailableBitmapFilter.forRequest(request, PricePredicate.ALL_CONTRACT_FILTER)
+						SellingPriceAvailableBitmapFilter.forLocalCriteria(
+							request, null, currency, null, PricePredicate.ALL_CONTRACT_FILTER
+						)
 					);
 				}
 				return filteringFormula;
@@ -126,6 +133,39 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 				)
 
 		);
+	}
+
+	/**
+	 * Checks whether currency membership can be evaluated on prefetched visible prices. A request-wide selling-price
+	 * context or validity moment can narrow those prices using criteria from another branch.
+	 *
+	 * @param filterByVisitor visitor determining whether this filter may use prefetched entities
+	 * @param request request supplying the price context, ordering and histogram requirements
+	 * @return whether the planner can offer the membership-only alternative
+	 */
+	private static boolean isCurrencyPrefetchPossible(
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nonnull EvitaRequest request
+	) {
+		return filterByVisitor.isPrefetchPossible() && !request.isSellingPriceContextAvailable() &&
+			request.matchesRequiredPriceValidity(null) && !requiresFilteredPriceRecords(request);
+	}
+
+	/**
+	 * Checks for price record consumers in the request, including price ordering within segments.
+	 *
+	 * @param request request whose requirements and ordering are checked
+	 * @return whether a histogram, price ordering or discount ordering needs the index formula's price records
+	 */
+	private static boolean requiresFilteredPriceRecords(@Nonnull EvitaRequest request) {
+		if (request.isPriceHistogramRequested()) {
+			return true;
+		}
+		final OrderBy orderBy = request.getQuery().getOrderBy();
+		return orderBy != null && !FinderVisitor.findConstraints(
+			orderBy,
+			constraint -> constraint instanceof PriceNatural || constraint instanceof PriceDiscount
+		).isEmpty();
 	}
 
 }

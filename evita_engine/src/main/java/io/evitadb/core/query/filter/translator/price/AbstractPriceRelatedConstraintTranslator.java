@@ -110,7 +110,7 @@ abstract class AbstractPriceRelatedConstraintTranslator<T extends FilterConstrai
 		@Nullable OffsetDateTime validIn,
 		@Nonnull PriceContractPredicate filter
 	) {
-		return SellingPriceAvailableBitmapFilter.forCatalogWideLookup(
+		return SellingPriceAvailableBitmapFilter.forLocalCriteria(
 			filterByVisitor.getEvitaRequest(), priceLists, currency, validIn, filter
 		);
 	}

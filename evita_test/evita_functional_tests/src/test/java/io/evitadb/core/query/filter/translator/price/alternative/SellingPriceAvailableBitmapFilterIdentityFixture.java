@@ -45,8 +45,7 @@ import java.util.Set;
 import static io.evitadb.api.query.QueryConstraints.*;
 
 /**
- * Covers the filter factories for collection selling prices and catalog-wide lookups, including ambiguous
- * request pricing.
+ * Covers the filter factories for request-wide pricing and local criteria, including ambiguous request pricing.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -58,7 +57,7 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 	private static final Currency CZK = Currency.getInstance("CZK");
 
 	/**
-	 * Covers request inputs and the catalog-wide lookup criteria independently.
+	 * Covers request inputs and the local criteria independently.
 	 *
 	 * @return the construction modes and their identity variants
 	 */
@@ -67,7 +66,7 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 	public Map<String, ConstructionMode<SellingPriceAvailableBitmapFilter>> modes() {
 		final PriceContractPredicate between = new PricePredicate.PriceContractPredicate(
 			BigDecimal.ONE, BigDecimal.TEN, QueryPriceMode.WITH_TAX, 2);
-		final EvitaRequest catalogRequest = request(
+		final EvitaRequest baseRequest = request(
 			CZK, null, QueryPriceMode.WITH_TAX, new String[]{"reference"}, "basic"
 		);
 		return Map.of(
@@ -85,7 +84,7 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 						QueryPriceMode.WITHOUT_TAX, "basic")
 				),
 				Map.of(), Map.of(), Map.of(), Set.of(
-					"additionalPriceLists", "filter", "priceContext", "catalogWide",
+					"additionalPriceLists", "filter", "priceContext", "localCriteria",
 					"constraintPriceLists", "constraintCurrency", "constraintValidIn"
 				),
 				Set.of("priceContext"), Set.of()),
@@ -98,18 +97,18 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 					"filter", () -> captured("reference", between, CZK, null, QueryPriceMode.WITH_TAX, "basic")
 				),
 				Map.of(), Map.of(), Map.of(), Set.of(
-					"priceLists", "currency", "validIn", "queryPriceMode", "priceContext", "catalogWide",
+					"priceLists", "currency", "validIn", "queryPriceMode", "priceContext", "localCriteria",
 					"constraintPriceLists", "constraintCurrency", "constraintValidIn"
 				),
 				Set.of("priceContext"), Set.of("request")),
-			"catalog-wide lookup", new ConstructionMode<>(
-				() -> catalogWide(catalogRequest, null, null, null),
+			"local criteria", new ConstructionMode<>(
+				() -> localCriteria(baseRequest, null, null, null),
 				Map.of(
-					"local lists", () -> catalogWide(catalogRequest, new String[]{"basic"}, null, null),
-					"local currency", () -> catalogWide(catalogRequest, null, CZK, null),
-					"local validity", () -> catalogWide(catalogRequest, null, null, NOW),
-					"collection filter", () -> SellingPriceAvailableBitmapFilter.forRequest(
-						catalogRequest, PricePredicate.ALL_CONTRACT_FILTER
+					"local lists", () -> localCriteria(baseRequest, new String[]{"basic"}, null, null),
+					"local currency", () -> localCriteria(baseRequest, null, CZK, null),
+					"local validity", () -> localCriteria(baseRequest, null, null, NOW),
+					"request context", () -> SellingPriceAvailableBitmapFilter.forRequest(
+						baseRequest, PricePredicate.ALL_CONTRACT_FILTER
 					)
 				),
 				Map.of(), Map.of(), Map.of(), Set.of(
@@ -148,7 +147,7 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 	}
 
 	/**
-	 * Creates a catalog-wide filter against an unchanged request-wide view of prices.
+	 * Creates a filter using local criteria with the given request-wide view of prices.
 	 *
 	 * @param request request supplying the visible prices and tax mode
 	 * @param priceLists matching lists, or null for any list
@@ -157,13 +156,13 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 	 * @return the filter with the given local criteria
 	 */
 	@Nonnull
-	static SellingPriceAvailableBitmapFilter catalogWide(
+	static SellingPriceAvailableBitmapFilter localCriteria(
 		@Nonnull EvitaRequest request,
 		@Nullable String[] priceLists,
 		@Nullable Currency currency,
 		@Nullable OffsetDateTime validIn
 	) {
-		return SellingPriceAvailableBitmapFilter.forCatalogWideLookup(
+		return SellingPriceAvailableBitmapFilter.forLocalCriteria(
 			request, priceLists, currency, validIn, PricePredicate.ALL_CONTRACT_FILTER
 		);
 	}
