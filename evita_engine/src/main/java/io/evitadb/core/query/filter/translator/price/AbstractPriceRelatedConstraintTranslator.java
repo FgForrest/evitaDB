@@ -25,6 +25,7 @@ package io.evitadb.core.query.filter.translator.price;
 
 import io.evitadb.api.exception.EntityHasNoPricesException;
 import io.evitadb.api.query.FilterConstraint;
+import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.structure.predicate.PriceContractSerializablePredicate;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -60,6 +61,7 @@ import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Currency;
 import java.util.List;
 
@@ -74,17 +76,28 @@ import static io.evitadb.core.query.algebra.price.predicate.PricePredicate.ALL_C
 abstract class AbstractPriceRelatedConstraintTranslator<T extends FilterConstraint> implements FilteringConstraintTranslator<T> {
 
 	/**
-	 * Checks whether the planner can prefetch entities with this request's selling-price context. The body
-	 * alternative requires the currency and nonempty price-list priority used by
-	 * {@link PriceContractSerializablePredicate} and a decorator that carries the current request's predicate.
+	 * Checks whether the prefetched selling price represents this conjunction. The body alternative requires
+	 * a decorator carrying the current request's {@link PriceContractSerializablePredicate} and local
+	 * criteria that match the selling-price context.
 	 *
 	 * @param filterByVisitor the visitor translating the price filter
-	 * @return whether the planner can offer the prefetched selling-price filter
+	 * @param priceLists      ordered local price lists, or null when the conjunction specifies none
+	 * @param currency        local currency, or null when the conjunction specifies none
+	 * @param validIn         local validity moment, or null when the conjunction specifies none
+	 * @return whether the planner can offer a prefetched selling-price filter for the local criteria
 	 */
-	protected static boolean isSellingPricePrefetchPossible(@Nonnull FilterByVisitor filterByVisitor) {
-		return filterByVisitor.isPrefetchPossible() &&
+	protected static boolean isSellingPricePrefetchPossible(
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nullable String[] priceLists,
+		@Nullable Currency currency,
+		@Nullable OffsetDateTime validIn
+	) {
+		final EvitaRequest request = filterByVisitor.getEvitaRequest();
+		return filterByVisitor.isPrefetchPossible() && priceLists != null && currency != null &&
 			prefetchedDecoratorsCarryRequestPricePredicate(filterByVisitor) &&
-			filterByVisitor.getEvitaRequest().isSellingPriceContextAvailable();
+			request.isSellingPriceContextAvailable() && currency.equals(request.getRequiresCurrency()) &&
+			Arrays.equals(priceLists, request.getRequiresPriceLists()) &&
+			request.matchesRequiredPriceValidity(validIn);
 	}
 
 	/**
