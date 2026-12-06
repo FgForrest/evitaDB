@@ -391,6 +391,30 @@ class PrefetchedPriceFilteringFunctionalTest implements EvitaTestSupport {
 		}
 
 		/**
+		 * Checks that a currency-only branch can match a price that is not valid at the other branch's moment when no
+		 * branch names a price list.
+		 */
+		@Test
+		@DisplayName("Matches a currency-only branch without another branch's validity and with no price lists")
+		void shouldKeepCurrencyOnlyBranchFreeOfOtherBranchValidityWithoutPriceLists() {
+			final FilterBy filters = filterBy(
+				entityPrimaryKeyInSet(3, 4, 5),
+				or(
+					and(entityPrimaryKeyInSet(3, 4), priceInCurrency(CZK)),
+					and(entityPrimaryKeyInSet(5), priceInCurrency(CZK), priceValidIn(VALID_AT))
+				)
+			);
+			final EvitaRequest request = new EvitaRequest(
+				query(collection(PRODUCT), filters), VALID_AT, SealedEntity.class, null
+			);
+			assertFalse(request.isSellingPriceContextAvailable());
+			assertEquals(CZK, request.getRequiresCurrency());
+			assertEquals(VALID_AT, request.getRequiresPriceValidIn());
+
+			assertPriceRouteParity(PRODUCT, filters, 4, 5);
+		}
+
+		/**
 		 * Verifies that the histogram uses the valid selling price when validity and price lists
 		 * are in separate branches.
 		 *

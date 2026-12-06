@@ -27,6 +27,7 @@ import io.evitadb.api.query.filter.PriceBetween;
 import io.evitadb.api.query.filter.PriceInCurrency;
 import io.evitadb.api.query.filter.PriceInPriceLists;
 import io.evitadb.api.query.filter.PriceValidIn;
+import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.infra.SkipFormula;
@@ -53,7 +54,8 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 	/**
 	 * Builds the currency filter unless a more specific price constraint handles the same conjunction.
 	 * Collection queries can filter prefetched visible prices only when prefetch is possible and the request has
-	 * no selling-price context. With a selling-price context, the index formula checks all lists in the currency.
+	 * neither a selling-price context nor a validity moment. A prefetched entity selects or shows its prices by the
+	 * request-wide price lists and validity, while the index formula checks every price in the currency.
 	 *
 	 * @param priceInCurrency the currency constraint
 	 * @param filterByVisitor visitor resolving the conjunction and available indexes
@@ -76,14 +78,13 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 					null, currency, null, filterByVisitor.getQueryPriceMode(), null,
 					filterByVisitor.isHistogramSideOutputApplicable()
 				);
-				// A request-wide selling price can include price lists or validity from another branch.
-				if (filterByVisitor.isPrefetchPossible() &&
-					!filterByVisitor.getEvitaRequest().isSellingPriceContextAvailable()) {
+				// request-wide price lists and validity can come from another branch
+				final EvitaRequest request = filterByVisitor.getEvitaRequest();
+				if (filterByVisitor.isPrefetchPossible() && !request.isSellingPriceContextAvailable() &&
+					request.matchesRequiredPriceValidity(null)) {
 					return new SelectionFormula(
 						filteringFormula,
-						SellingPriceAvailableBitmapFilter.forRequest(
-							filterByVisitor.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
-						)
+						SellingPriceAvailableBitmapFilter.forRequest(request, PricePredicate.ALL_CONTRACT_FILTER)
 					);
 				}
 				return filteringFormula;
