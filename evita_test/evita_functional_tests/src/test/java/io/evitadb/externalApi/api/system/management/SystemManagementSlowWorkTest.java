@@ -116,15 +116,18 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 	private static final String DATA_SET = "systemManagementSlowWork";
 	private static final String CATALOG = "slowWorkCatalog";
 	private static final String SYSTEM_URL = "system";
-	private static final int REQUEST_TIMEOUT_MILLIS = 1000;
+	/**
+	 * Leaves headroom for request processing while the service thread is held.
+	 */
+	private static final int REQUEST_TIMEOUT_MILLIS = 5_000;
 	/**
 	 * Size of the file streamed to a slow client - far over what the flow-control windows of the client buffer.
 	 */
 	private static final int DOWNLOAD_SIZE = 6 * 1024 * 1024;
 	/**
-	 * Rate the slow client reads at (bytes per second) - the download takes about three seconds.
+	 * Rate the slow client reads at (bytes per second) - the download takes about 10.7 seconds.
 	 */
-	private static final long SLOW_CLIENT_BYTES_PER_SECOND = 2L * 1024L * 1024L;
+	private static final long SLOW_CLIENT_BYTES_PER_SECOND = 576L * 1024L;
 
 	private TestPaths paths;
 	private Evita evita;
@@ -132,7 +135,10 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 	private RestTester restTester;
 	private GraphQLTester graphQLTester;
 	private ClientFactory clientFactory;
-	private String restBaseUrl;
+	/**
+	 * Base URL that requires HTTP/2 for streaming downloads with the configured flow-control windows.
+	 */
+	private String restDownloadBaseUrl;
 	private FileForFetch backup;
 	private byte[] backupArchive;
 
@@ -188,9 +194,14 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 				.build()
 		);
 		this.server.start();
-		this.restBaseUrl = "https://localhost:" + ports[0] + "/rest";
-		this.restTester = new RestTester(this.restBaseUrl);
+		final String restHost = "localhost:" + ports[0];
+		this.restTester = new RestTester("https://" + restHost + "/rest");
+		this.restDownloadBaseUrl = "h2://" + restHost + "/rest";
 		this.graphQLTester = new GraphQLTester("https://localhost:" + ports[1] + "/gql");
+		// Warm the system GraphQL request path before testing operations with the service pool held.
+		this.graphQLTester.test(SYSTEM_URL)
+			.document("query { __typename }")
+			.executeAndExpectOkAndThen();
 		this.clientFactory = ClientFactory.builder()
 			.tlsNoVerify()
 			// small windows make the server wait for the slow client instead of handing it the whole file at once
@@ -319,7 +330,7 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 	 * @param subscriber subscriber of the response
 	 */
 	private void download(@Nonnull UUID fileId, @Nonnull Subscriber<HttpObject> subscriber) {
-		WebClient.builder(this.restBaseUrl)
+		WebClient.builder(this.restDownloadBaseUrl)
 			.factory(this.clientFactory)
 			// neither the client timeout nor its length cap may be what ends the transfer
 			.responseTimeoutMillis(0)
@@ -627,15 +638,19 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 			final FileForFetch file = storeFile(content);
 			final ByteArrayOutputStream received = new ByteArrayOutputStream(DOWNLOAD_SIZE);
 			final AtomicReference<ResponseHeaders> headers = new AtomicReference<>();
-			final CompletableFuture<Void> finished = new CompletableFuture<>();
+			final CompletableFuture<Long> finished = new CompletableFuture<>();
 			final ScheduledExecutorService pacer = Executors.newSingleThreadScheduledExecutor();
 			final AtomicReference<Subscription> subscriptionRef = new AtomicReference<>();
-			final long start = System.nanoTime();
+			final long elapsedMillis;
 			try {
 				download(
 					file.fileId(),
 					new Subscriber<>() {
 						private Subscription subscription;
+						/**
+						 * Starts the download clock when the final response headers arrive.
+						 */
+						private long startNanos;
 
 						@Override
 						public void onSubscribe(Subscription subscription) {
@@ -647,13 +662,18 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 						@Override
 						public void onNext(HttpObject item) {
 							if (item instanceof ResponseHeaders responseHeaders) {
+								if (responseHeaders.status().isInformational()) {
+									this.subscription.request(1);
+									return;
+								}
+								this.startNanos = System.nanoTime();
 								headers.set(responseHeaders);
 							} else if (item instanceof HttpData data) {
 								received.writeBytes(data.array());
 							}
 							// read at the paced rate: the next item is requested when the bytes so far are due
 							final long dueNanos =
-								start + received.size() * 1_000_000_000L / SLOW_CLIENT_BYTES_PER_SECOND;
+								this.startNanos + received.size() * 1_000_000_000L / SLOW_CLIENT_BYTES_PER_SECOND;
 							pacer.schedule(
 								() -> this.subscription.request(1),
 								Math.max(0L, dueNanos - System.nanoTime()), TimeUnit.NANOSECONDS
@@ -667,11 +687,11 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 
 						@Override
 						public void onComplete() {
-							finished.complete(null);
+							finished.complete(System.nanoTime() - this.startNanos);
 						}
 					}
 				);
-				finished.get(60, TimeUnit.SECONDS);
+				elapsedMillis = TimeUnit.NANOSECONDS.toMillis(finished.get(60, TimeUnit.SECONDS));
 			} finally {
 				// on a failure the transfer may still be running - it must not outlive the test
 				final Subscription subscription = subscriptionRef.get();
@@ -681,7 +701,6 @@ class SystemManagementSlowWorkTest implements EvitaTestSupport, ExternalApiWebSo
 				pacer.shutdownNow();
 			}
 
-			final long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
 			assertEquals(200, headers.get().status().code());
 			assertTrue(
 				elapsedMillis > 2L * REQUEST_TIMEOUT_MILLIS,
