@@ -77,6 +77,11 @@ public class FilteredPricesSorter implements Sorter {
 	 */
 	protected static final Comparator<PriceRecordContract> DESC_PRICE_WITHOUT_TAX = (o1, o2) -> Integer.compare(o2.priceWithoutTax(), o1.priceWithoutTax());
 	/**
+	 * Breaks ties between equally priced records of the same entity.
+	 */
+	private static final Comparator<PriceRecordContract> PRICE_ID_ORDER =
+		Comparator.comparingInt(PriceRecordContract::priceId).thenComparingInt(PriceRecordContract::internalPriceId);
+	/**
 	 * This collection contains list of {@link FilteredPriceRecordAccessor} that were used in the filtering query
 	 * and already posses limited set of {@link PriceRecord} data that can be used for sorting. We want to avoid sorting
 	 * excessive large data sets and using already prefiltered records allows it.
@@ -106,6 +111,14 @@ public class FilteredPricesSorter implements Sorter {
 		Assert.isTrue(!filteredPriceRecordAccessors.isEmpty(), "Price translate formulas must not be empty!");
 	}
 
+	/**
+	 * Orders and slices the entities by the representative price record selected for each entity.
+	 *
+	 * @param sortingContext candidate entities and pagination window
+	 * @param result destination for sorted entity keys
+	 * @param skippedRecordsConsumer optional consumer of keys skipped before the window
+	 * @return the sorting state with the written and skipped counts and any unsortable keys
+	 */
 	@Nonnull
 	@Override
 	public SortingContext sortAndSlice(
@@ -117,10 +130,12 @@ public class FilteredPricesSorter implements Sorter {
 		final PersistentRoaringBitmap computeResultBitmap = RoaringBitmapBackedBitmap.getRoaringBitmap(sortingContext.nonSortedKeys());
 		// collect price records from the filtering formulas
 		final QueryExecutionContext queryContext = sortingContext.queryContext();
-		final FilteredPriceRecordsLookupResult priceRecordsLookupResult =
+		final FilteredPriceRecordsLookupResult priceRecordsLookupResult = selectPriceRecordsForSorting(
 			new FilteredPriceRecordsCollector(
 				computeResultBitmap, this.filteredPriceRecordAccessors, queryContext
-			).getResult();
+			).getResult(),
+			queryContext.getQueryPriceMode()
+		);
 
 		// initialize the comparator with the lookup result
 		if (this.priceRecordComparator instanceof PriceRecordsLookupResultAware priceRecordsLookupResultAware) {
@@ -179,6 +194,69 @@ public class FilteredPricesSorter implements Sorter {
 			writtenRecords,
 			skippedRecords
 		);
+	}
+
+	/**
+	 * Keeps the least expensive record of each entity in the query price mode, breaking ties by the lower price ID and
+	 * then the lower internal price ID. The collector supplies consecutive records per entity from its first matching
+	 * accessor. Compaction preserves entity-key order for comparator initialization and reuses the lookup result when
+	 * every entity already has a single record. Otherwise it compacts the array of the passed lookup result in place,
+	 * so only the returned result may be used afterwards.
+	 *
+	 * @param lookupResult collected records in entity-key order and the keys without prices
+	 * @param queryPriceMode amount to use when choosing the representative
+	 * @return lookup result containing one record per priced entity
+	 */
+	@Nonnull
+	private static FilteredPriceRecordsLookupResult selectPriceRecordsForSorting(
+		@Nonnull FilteredPriceRecordsLookupResult lookupResult,
+		@Nonnull QueryPriceMode queryPriceMode
+	) {
+		final PriceRecordContract[] prices = lookupResult.getPriceRecords();
+		final Comparator<PriceRecordContract> amountOrder =
+			getPriceRecordComparator(OrderDirection.ASC, queryPriceMode);
+		int selectedCount = 0;
+		for (int i = 0; i < prices.length; i++) {
+			final PriceRecordContract candidate = prices[i];
+			if (selectedCount > 0 && prices[selectedCount - 1].entityPrimaryKey() == candidate.entityPrimaryKey()) {
+				// another record of the entity selected last - it replaces the selected one only when preferred
+				if (isPreferred(candidate, prices[selectedCount - 1], amountOrder)) {
+					prices[selectedCount - 1] = candidate;
+				}
+			} else {
+				// the first record of the next entity moves right behind the record selected for the previous one
+				if (selectedCount < i) {
+					prices[selectedCount] = candidate;
+				}
+				selectedCount++;
+			}
+		}
+		if (selectedCount == prices.length) {
+			return lookupResult;
+		}
+		final PriceRecordContract[] selectedPrices = Arrays.copyOf(prices, selectedCount);
+		final Bitmap entitiesWithoutPrice = lookupResult.getNotFoundEntities();
+		return entitiesWithoutPrice == null ?
+			new FilteredPriceRecordsLookupResult(selectedPrices) :
+			new FilteredPriceRecordsLookupResult(selectedPrices, entitiesWithoutPrice);
+	}
+
+	/**
+	 * Decides whether another record of the same entity replaces the record selected for it so far. The lower amount
+	 * in the query price mode wins; equal amounts go to the lower price ID and then to the lower internal price ID.
+	 *
+	 * @param candidate the record examined now
+	 * @param selected the record selected for the same entity so far
+	 * @param amountOrder ascending order of the amounts in the query price mode
+	 * @return `true` when the candidate replaces the selected record
+	 */
+	private static boolean isPreferred(
+		@Nonnull PriceRecordContract candidate,
+		@Nonnull PriceRecordContract selected,
+		@Nonnull Comparator<PriceRecordContract> amountOrder
+	) {
+		final int amountComparison = amountOrder.compare(candidate, selected);
+		return amountComparison < 0 || (amountComparison == 0 && PRICE_ID_ORDER.compare(candidate, selected) < 0);
 	}
 
 	/**
