@@ -3412,7 +3412,16 @@ public final class Catalog
 		}
 		// TOBEDONE #409 - we should execute all schema operations in asynchronous manner
 		final ProgressingFuture<Void> flushFuture = this.flush();
-		flushFuture.execute(ProgressingFuture.unrejectableExecutor(this.transactionalExecutor));
+		try {
+			flushFuture.execute(ProgressingFuture.unrejectableExecutor(this.transactionalExecutor));
+		} catch (Throwable ex) {
+			// a refused dispatch - realistically an executor that is shutting down, which `unrejectableExecutor`
+			// exempts from the queue limit but not from a shutdown - never runs the flush, and the flush has already
+			// popped changes no later flush can recover. Settled here, its own failure handler raises the barrier and
+			// counts it out, as the session close does with a refused dispatch of its flush
+			flushFuture.completeExceptionally(ex);
+			throw ex;
+		}
 		flushFuture.join();
 	}
 
