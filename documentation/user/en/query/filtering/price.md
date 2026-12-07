@@ -83,29 +83,33 @@ breakdown of the procedure.
 
 
 The price for sale selection depends on <LS to="e,j,r,g"><SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceInnerRecordHandling.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Models/Data/PriceInnerRecordHandling.cs</SourceClass></LS>
-mode the [entity has set](../../use/data-model.md#entity), but for all of the modes there is a common denominator -
-the price for sale is selected from [prices](../../use/data-model.md#prices) marked as `indexed` that conform to
-the selected [currency](#price-in-currency) and [price lists](#price-in-price-lists) and are valid at the specified
-[time](#price-valid-in). The first price that matches all of these criteria in the order of the price lists in the
-[price list constraint argument](#price-in-price-lists) is selected as the price for sale. A price list named more than
-once in the argument keeps the priority of its first position. When the query names no [time](#price-valid-in)
-and the first matching price list has several prices, the entity reports the price with the lowest stored net
-amount. Exact ties go to the lower price ID. For filtering, the engine compares net amounts indexed at the schema's
-`indexedPricePlaces` and breaks ties by price ID. The [price between](#price-between) constraint tests its indexed
-amount in the query's [price type](../requirements/price.md#price-type).
+mode the [entity has set](../../use/data-model.md#entity). In each mode, selling-price selection considers
+[prices](../../use/data-model.md#prices) marked as `indexed` in the requested [currency](#price-in-currency) and
+[price lists](#price-in-price-lists). An evaluation [time](#price-valid-in) limits selection to prices valid then.
+Without an evaluation time, all validity windows are eligible. The first eligible price list in the supplied order
+wins for the entity, variant or component, depending on the mode. Repeated lists retain their first position.
+Within the winning list, the lowest net amount wins, with ties going to the lower price ID. The engine compares
+indexed amounts and the entity compares stored amounts. See
+[stored and indexed prices](../../deep-dive/price-for-sale-calculation.md#stored-and-indexed-prices).
+
+For `NONE`, all eligible prices in a list compete for a single selling price, regardless of inner record ID.
+[`priceBetween`](#price-between) tests that one selected price's indexed amount in the query's
+[price type](../requirements/price.md#price-type).
 
 For non-default price inner record handling modes, the price is calculated this way:
 
 <dl>
    <dt>LOWEST_PRICE</dt>
    <dd>
-      The product matches [price between](#price-between) when at least one variant has an indexed selling
-      amount in the range. The entity reports the lowest stored selling amount across the variants.
+      The engine selects a selling price for each eligible variant. The product matches [`priceBetween`](#price-between)
+      when any variant's indexed selling amount in the query's price type falls in the range. The entity reports
+      the cheapest eligible variant in that price type at full stored precision, even if its price is outside the range.
    </dd>
    <dt>SUM</dt>
    <dd>
-      The entity reports the exact sum of the selling prices of its components. The
-      [price between](#price-between) constraint tests the sum of the individually indexed component amounts.
+      The engine selects a selling price for each eligible component. The entity reports the exact sum of its
+      selected component prices. [`priceBetween`](#price-between) tests the sum of the individually indexed component
+      amounts in the query's price type.
    </dd>
 </dl>
 
@@ -360,10 +364,12 @@ priceBetween(
 </dl>
 
 The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/filter/PriceBetween.java</SourceClass> constraint
-restricts the result set to items that have a price for sale within the specified price range. This constraint is
-typically set by the user interface to allow the user to filter products by price, and should be nested inside
-the [`userFilter`](behavioral.md#user-filter) constraint container so that it can be properly handled by
-the [reference summary](../requirements/reference.md) or [histogram](../requirements/histogram.md) computations.
+tests an inclusive range at indexed precision using the
+[selling-price selection rules](#price-for-sale-selection-in-a-nutshell).
+It tests one selling price for `NONE`, any variant's selling price for `LOWEST_PRICE` and the sum of the selected
+component amounts for `SUM`. Place this constraint in [`userFilter`](behavioral.md#user-filter) when it represents a
+shopper's active price filter for a [reference summary](../requirements/reference.md) or
+[histogram](../requirements/histogram.md).
 
 </LS>
 
@@ -383,10 +389,12 @@ the [reference summary](../requirements/reference.md) or [histogram](../requirem
 </dl>
 
 The <SourceClass>EvitaDB.Client/Queries/Filter/PriceBetween.cs</SourceClass> constraint
-restricts the result set to items that have a price for sale within the specified price range. This constraint is
-typically set by the user interface to allow the user to filter products by price, and should be nested inside
-the [`userFilter`](behavioral.md#user-filter) constraint container so that it can be properly handled by
-the [reference summary](../requirements/reference.md) or [histogram](../requirements/histogram.md) computations.
+tests an inclusive range at indexed precision using the
+[selling-price selection rules](#price-for-sale-selection-in-a-nutshell).
+It tests one selling price for `NONE`, any variant's selling price for `LOWEST_PRICE` and the sum of the selected
+component amounts for `SUM`. Place this constraint in [`userFilter`](behavioral.md#user-filter) when it represents a
+shopper's active price filter for a [reference summary](../requirements/reference.md) or
+[histogram](../requirements/histogram.md).
 
 </LS>
 

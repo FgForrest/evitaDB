@@ -29,8 +29,9 @@ The <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query
 allows output entities to be sorted by their [selling price](../../deep-dive/price-for-sale-calculation.md)
 in their natural numeric order. It requires only the order direction and the price constraints in the `filterBy` section
 of the query. The price variant (with or without tax) is determined by the [`priceType`](../requirements/price.md#price-type)
-requirement of the query (price with tax is used by default). Ordering uses amounts indexed at
-the schema's `indexedPricePlaces`.
+requirement of the query (price with tax is used by default). Ordering uses
+[amounts indexed](../../deep-dive/price-for-sale-calculation.md#stored-and-indexed-prices) at the schema's
+`indexedPricePlaces`.
 
 To sort products by their selling price (currently considering only `basic` price list and `EUR`), we can use
 the following query:
@@ -104,33 +105,33 @@ requirement of the query (price with tax is used by default).
 
 </NoteTitle>
 
-Discount ordering subtracts the indexed selling amount from the indexed reference amount in the query's
-[price type](../requirements/price.md#price-type). The engine selects the reference from the first matching price
-list in the constraint. The entity reports selling and accompanying prices at full stored precision.
+The engine selects reference prices using the same
+[eligibility and price-list rules as for selling prices](../../deep-dive/price-for-sale-calculation.md), with the
+list priority supplied to `priceDiscount`. It considers indexed reference prices in the selling currency that are valid
+at the query's evaluation time, when specified. Within the first eligible list, the lowest indexed net amount wins,
+with ties going to the lower price ID.
+
+The engine subtracts the indexed selling amount from the indexed reference amount in the query's
+[price type](../requirements/price.md#price-type). A reference amount at or below the selling amount gives a discount
+of zero. The entity reports selling and accompanying prices at full stored precision.
 
 If the reference price is not found, the entity / product is considered not sortable by this constraint and will be 
 sorted by the next sort constraint in the query (or by its primary key in ascending order at the end of the list).
 
-However, there are special adjustments for the discount calculation. If the product has a `LOWEST_PRICE` or `SUM` price
-inner record handling strategy, the reference price follows the records of the inner records used to select the price 
-for sale.
-
 ###### Lowest price strategy
 
-The lowest price strategy is typically used for virtual products that represent multiple similar products. In the end, 
-only one of the products is selected for sale. When we query products by currency, set of price lists, validity timestamp, 
-the virtual product with the `LOWEST_PRICE` strategy is represented by the variant with the lowest selling amount
-at indexed precision. The reference price comes from that same variant. The
-[price between constraint](../filtering/price.md#price-between) checks whether any variant sells within the range.
+The `LOWEST_PRICE` strategy is typically used for products that represent several variants. For discount ordering,
+the engine selects the variant with the lowest indexed selling amount and looks up the reference on that same
+variant. [`priceBetween`](../filtering/price.md#price-between) can match a dearer variant while the discount still
+uses the cheapest indexed variant and its reference. Accompanying prices follow the entity's full-precision selection.
 
 ###### Sum price strategy
 
-The sum-price strategy is typically used for products that consist of several sub-products (parts). Its sales price is 
-calculated as the sum of the prices of the sub-products. If a certain subproduct doesn't have a price in the selected 
-price lists, it is excluded from the sum. When we calculate the reference price for this product, we must also omit 
-the prices of these sub-products, even if the reference price is available for them. If a selling component has no
-reference, the calculation uses its selling price as long as at least one component has a reference. The discount
-uses the sums of the individually rounded selling and reference components in indexed units.
+With `SUM`, the engine looks up a reference separately for each component that contributed to the selling total.
+A component without an eligible selling price contributes to neither total, even if it has a reference price.
+If a selling component has no reference price, its selling price also contributes to the reference total.
+At least one selling component must have a reference price for the bundle to be sortable by discount.
+Both totals add the individually indexed component amounts.
 
 </Note>
 

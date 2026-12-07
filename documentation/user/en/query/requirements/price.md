@@ -42,12 +42,16 @@ determines the selling variant and the bounds of the price range by comparing st
 Accompanying prices come from the selected variant, with competing prices within each price list ranked by their
 stored net amount and then by price ID, lowest first.
 
-To demonstrate the effect of this requirement, let's say the user wants to find all products with a selling price
-between `€100` and `€105`. The following query will do that:
+The fetched entity also uses the query's price type when you call `getPriceForSale` with an explicit currency,
+evaluation time and ordered price lists. See
+[stored and indexed prices](../../deep-dive/price-for-sale-calculation.md#stored-and-indexed-prices) for how query
+comparisons and entity reporting use different precision.
+
+The following query selects products that match the inclusive indexed range from `€100` to `€103` with tax.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Example query to filter products with price between `€100` and `€105`](/documentation/user/en/query/requirements/examples/price/price-type.evitaql)
+[Example query to filter products with price between `€100` and `€103`](/documentation/user/en/query/requirements/examples/price/price-type.evitaql)
 
 </SourceCodeTabs>
 
@@ -55,7 +59,7 @@ between `€100` and `€105`. The following query will do that:
 
 <NoteTitle toggles="true">
 
-##### Results filtered by price between €100 and €105
+##### Results filtered by price between €100 and €103
 
 </NoteTitle>
 
@@ -63,19 +67,22 @@ The result contains some products, which you can see in the following table:
 
 <LS to="e,j,c">
 
-<MDInclude>[Results filtered by price between €100 and €105](/documentation/user/en/query/requirements/examples/price/price-type.evitaql.md)</MDInclude>
+<MDInclude>[Results filtered by price between €100 and €103](/documentation/user/en/query/requirements/examples/price/price-type.evitaql.md)</MDInclude>
 
 </LS>
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Results filtered by price between €100 and €105](/documentation/user/en/query/requirements/examples/price/price-type.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Results filtered by price between €100 and €103](/documentation/user/en/query/requirements/examples/price/price-type.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="recordPage">[Results filtered by price between €100 and €105](/documentation/user/en/query/requirements/examples/price/price-type.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Results filtered by price between €100 and €103](/documentation/user/en/query/requirements/examples/price/price-type.rest.json.md)</MDInclude>
 
 </LS>
+
+`alcatel-3` is a product with variants. Its €100 variant matches the range, and the product reports its cheapest
+variant at €80.
 
 </Note>
 
@@ -84,7 +91,7 @@ in this range with the price without tax. To do this, we need to modify the quer
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
-[Example query to filter products with price between `€100` and `€105` without tax](/documentation/user/en/query/requirements/examples/price/price-type-without-tax.evitaql)
+[Example query to filter products with price between `€100` and `€103` without tax](/documentation/user/en/query/requirements/examples/price/price-type-without-tax.evitaql)
 
 </SourceCodeTabs>
 
@@ -92,7 +99,7 @@ in this range with the price without tax. To do this, we need to modify the quer
 
 <NoteTitle toggles="true">
 
-##### Different results filtered by price between €100 and €105 without tax
+##### Different results filtered by price between €100 and €103 without tax
 
 </NoteTitle>
 
@@ -101,17 +108,17 @@ difference - in regular UI you'd choose to show the price without tax) with more
 
 <LS to="e,j,c">
 
-<MDInclude>[Different results filtered by price between €100 and €105 without tax](/documentation/user/en/query/requirements/examples/price/price-type-without-tax.evitaql.md)</MDInclude>
+<MDInclude>[Different results filtered by price between €100 and €103 without tax](/documentation/user/en/query/requirements/examples/price/price-type-without-tax.evitaql.md)</MDInclude>
 
 </LS>
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Different results filtered by price between €100 and €105 without tax](/documentation/user/en/query/requirements/examples/price/price-type-without-tax.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[Different results filtered by price between €100 and €103 without tax](/documentation/user/en/query/requirements/examples/price/price-type-without-tax.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="recordPage">[Different results filtered by price between €100 and €105 without tax](/documentation/user/en/query/requirements/examples/price/price-type-without-tax.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[Different results filtered by price between €100 and €103 without tax](/documentation/user/en/query/requirements/examples/price/price-type-without-tax.rest.json.md)</MDInclude>
 
 </LS>
 

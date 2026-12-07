@@ -69,11 +69,9 @@ The [query](../query/basics.md) allows you to search for prices:
 
 Processing such a query will result in a list of prices, where multiple prices are assigned to a single product. Prices
 belonging to the same product will be sorted according to the order of the price lists in
-the ([`priceInPriceLists`](../query/filtering/price.md#price-in-price-lists)) constraint used in the query. A sorted
-price list is iterated on, taking only the first price for each product and skipping the others until a price is found
-for the next product. This means that at any given moment, there could be exactly one price valid for the combination
-of price list and currency. If this constraint were not enforced, the engine would not be able to select an appropriate
-selling price for the product.
+the ([`priceInPriceLists`](../query/filtering/price.md#price-in-price-lists)) constraint used in the query.
+The first eligible list supplies one selling price for a product with `NONE` handling. For `LOWEST_PRICE` and
+`SUM`, the engine applies the list priorities separately to each variant or component.
 
 <Note type="warning">
 
@@ -88,23 +86,17 @@ handling may still be set after the prices. Like the server, they check only the
 change of the inner record handling moves all of them - so an entity that already holds two such prices stays editable
 as long as neither of them is moved.
 
-An entity may still have several prices in one price list with non-overlapping validity spans. When the evitaDB
-[query](../query/basics.md) is missing the [`priceValidIn`](../query/filtering/price.md#price-valid-in) constraint that
-defines the exact time for price evaluation, all of them are candidates. The entity selects the lowest stored net
-amount, with exact ties going to the lower price ID. This comparison uses net prices in either
-[price type](../query/requirements/price.md#price-type). Specify the evaluation date and time when the catalog
-contains time-dependent prices.
+An entity may have several prices in one price list with non-overlapping validity spans. Without
+[`priceValidIn`](../query/filtering/price.md#price-valid-in), all otherwise eligible prices in the first eligible
+list compete within each variant or component, or across the entity for `NONE`. In either
+[price type](../query/requirements/price.md#price-type), the lowest net amount wins, with ties going to the lower
+price ID. The entity compares stored amounts and the engine compares indexed amounts. Specify an evaluation date and
+time when the intended price depends on validity.
 
 </Note>
 
 A price list named more than once in the [`priceInPriceLists`](../query/filtering/price.md#price-in-price-lists)
 constraint keeps the priority of its first position.
-
-An entity compares amounts at full stored precision when it reports the selling price, accompanying prices and
-price range. Variant selection and range bounds use the [price type](../query/requirements/price.md#price-type)
-of the query, with tax by default. A bundle reports the exact sum of its selected prices. Query filtering,
-ordering and price histograms use amounts indexed at the schema's `indexedPricePlaces`. When amounts differ
-only below that precision, filtering and ordering may use a different price from the one the entity reports.
 
 You need to think carefully about how to model price lists and priorities in evitaDB. One of the more intuitive
 approaches is to convert price lists from <Term>ERP</Term> (in a 1:1 ratio) to evitaDB. That's usually fine - but
@@ -126,6 +118,18 @@ to look at the discount layout. We may find that there are only a few types of d
 model our price lists by user, but by discount value - so we'd need 4 million pre-calculated prices*.
 
 </Note>
+
+## Stored and indexed prices
+
+The entity compares amounts at full stored precision when it reports the selling price, accompanying prices and
+price range. The [query's price type](../query/requirements/price.md#price-type), with tax by default, determines
+which amounts are compared across variants, which amounts define the reported range bounds and which amounts the
+query filters and orders by. Query filtering, ordering and price histograms use amounts rounded to the schema's
+`indexedPricePlaces`. [`priceBetween`](../query/filtering/price.md#price-between) rounds both bounds half-up to
+that precision and compares them inclusively. For example, a stored €10.004 can pass a €10.00 ceiling at two indexed
+places. When amounts differ only below that precision, filtering and ordering may use a different price from the one
+the entity reports. Set `indexedPricePlaces` high enough for the price comparisons and range bounds your
+application needs.
 
 ## Model examples for standard cases
 
@@ -239,10 +243,11 @@ with variants must have a price inner entity reference handling mode
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceInnerRecordHandling.java</SourceClass>
 set to `LOWEST_PRICE`.
 
-In this product setup, the selling price is selected as the lowest selling price of all variants, compared in the price
-type of the query at full stored precision. When two variants have the same amount, the lower price ID wins,
-followed by the lower inner record ID. A product matches a price filter when any variant's indexed selling amount
-falls in the range. Ordering uses the lowest indexed selling amount across all variants.
+The entity reports the cheapest eligible variant at full stored precision in the query's price type. Ties go to the
+lower price ID, then the lower inner record ID. A product matches
+[`priceBetween`](../query/filtering/price.md#price-between) when any variant's indexed selling amount falls in the
+range. The entity still reports the cheapest eligible variant,
+and selling-price ordering still uses the lowest indexed selling amount, even if only a dearer variant matches.
 
 The entity will also provide calculated prices for each of the product variants, selecting the first price ranked by
 priority for each inner entity identifier. This information can be used to display the price range for the product with
@@ -336,8 +341,8 @@ The product record must have the price inner entity reference handling mode
 <SourceClass>evita_api/src/main/java/io/evitadb/api/requestResponse/data/PriceInnerRecordHandling.java</SourceClass>
 set to `SUM`.
 
-In this setup, the product sales price is calculated on the fly as the sum of the sales prices of all its components.
-This aggregated price is used for filtering products by price.
+The entity calculates the bundle's selling price by adding the stored amounts of its selected component prices.
+Filtering, ordering and price histograms use the sum of the individually indexed component amounts.
 
 <Note type="warning">
 
