@@ -155,7 +155,7 @@ public final class SpikeIndexes {
 		@Nonnull MappedVectors base,
 		@Nonnull ScalarEncoding encoding
 	) throws IOException {
-		final Path codeFile = workDir.resolve("click-lucene-" + encoding + ".codes");
+		final Path codeFile = osqCodeFile(workDir, encoding);
 		final Path corpus = workDir.resolve(VectorExportExtractor.TEXT_FILE);
 		// a code file older than the corpus block encodes an earlier extraction of it
 		if (!Files.exists(codeFile)
@@ -163,6 +163,16 @@ public final class SpikeIndexes {
 			OsqCodeFile.write(codeFile, base, encoding);
 		}
 		return OsqCodeFile.open(codeFile);
+	}
+
+	/**
+	 * @param workDir  the work directory holding the code files
+	 * @param encoding the OSQ encoding
+	 * @return the code file of the encoding, `click-lucene-<encoding>.codes`, whether it exists or not
+	 */
+	@Nonnull
+	public static Path osqCodeFile(@Nonnull Path workDir, @Nonnull ScalarEncoding encoding) {
+		return workDir.resolve("click-lucene-" + encoding + ".codes");
 	}
 
 	/**

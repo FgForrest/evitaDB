@@ -2345,6 +2345,183 @@ is the rerun.
   correctness comes from the bitmaps, and a transaction's own inserts reach the graph on commit (0.8–2.3 ms each,
   measurement 12). The practical bound is thousands of pending inserts per transaction.
 
+### 14. Search under a container memory limit
+
+**What is measured.** Latency, throughput and page faults of the agreed default when the container's memory limit
+leaves little room for the page cache. The raw vectors, the 1-bit codes and the graph are three mapped files; a
+mapped page is fast only while it is in the page cache, and inside a container the page cache counts against the
+container's limit (cgroup v2 `memory.max`).
+
+**Why.** Pods are sized for the JVM: the limit is the heap plus a small reserve. Memory the node has to spare is
+out of a pod's reach, so the question is what a search costs when its files do not fit beside the heap, and how
+much room keeps at least the graph and the codes in memory.
+
+**What we expect.** No failure, because a clean mapped page can be dropped and read again; a latency that grows
+with the major faults per query; the graph and the codes, which every query touches, staying in memory longer than
+the raw vectors, which only the rerank reads.
+
+**Setup.**
+
+- **Configuration:** `jvfile-osq1:all` of `ClickSearchLatencyBenchmark`: the jVector graph read from the mapped
+  graph file, walked by our searcher, scored by Lucene's OSQ 1-bit codes, the best 40 candidates reranked with
+  float32. The files are written once by scenario `mapped-files`, outside the measured runs.
+- **Datasets:** corpus D (416,559 × 2,048; files 3,417 MiB: vectors 3,254, codes 108, graph 54; 1,000 queries)
+  and a public news set (100,000 × 1,024; files 418 MiB: vectors 391, codes 13.7, graph 13; 59,146 queries).
+  The public set is the only one whose queries reach every vector; see the first finding.
+- **Memory configurations**, same heap `H` in A and B, 8 CPUs in all. The heap is resident: `-Xms` equal to
+  `-Xmx`, `-XX:+AlwaysPreTouch`.
+
+  | | limit | heap | D: limit / headroom MiB | news: limit / headroom MiB |
+  |---|---|---|---|---|
+  | **A**, spare memory | B's limit + the files + 1 GiB | `H` | 8,830 / 5,480 | 2,905 / 1,660 |
+  | **B**, production sizing | `H / 0.7` | `H` (D 3,072 MiB, news 1,024 MiB) | 4,389 / 1,045 | 1,463 / 280 |
+  | **C**, lower heap ratio | as B | 55 % of the limit | 4,389 / 1,716 | 1,463 / 500 |
+
+  Headroom is `memory.max` minus `anon` of `memory.stat`, measured during the run.
+- **Environments:** Docker (`--memory` and `--memory-swap` both at the limit) and a Kubernetes pod with request
+  equal to limit, both on one OrbStack VM on an Apple-silicon Mac: Linux 7.2 aarch64, 30 GB, the data on a btrfs
+  virtual disk. The page cache of the VM is dropped before every run.
+- **Read-ahead** set to 128 kB for every run. OrbStack's default (8,192 kB on the disks, 4,096 kB on the btrfs
+  volume) made one major fault read about 2.6 MB; with 128 kB a fault reads 4–5 kB.
+- **Workloads:** JMH `SampleTime` on one thread; JMH `Throughput` on 1, 4 and 8 threads; cold start (JMH
+  `SingleShotTime`, 200 queries from the first one); sparse (one query per second, timed in the harness, while a
+  second process of the container reads 4 GiB of other files in a loop, at the speed of the disk or at 20 MB/s).
+- **Headroom sweep:** B's heap, the limit lowered step by step (Docker, latency).
+- Faults per query are the delta of `pgmajfault` of the cgroup; bytes read per query come from `/proc/self/io`
+  of the measured JVM, because `io.stat` is empty inside the pod. Residency is `fincore` after the run.
+
+Every run ended without an OOM kill. Recall@10 was 0.9774 in every run on corpus D and 0.8160 after every JMH
+run on the news set.
+
+#### Warm, back to back
+
+| dataset | environment | config | p50 / p95 / p99 µs | ops/s at 1 / 4 / 8 threads | major faults per query | vectors in cache |
+|---|---|---|---|---|---|---|
+| D | Docker | A | 257 / 367 / 416 | 3,853 / 14,988 / 27,731 | 0 | 300 of 3,254 MiB |
+| D | Docker | B | 259 / 369 / 414 | 3,698 / 14,478 / 27,719 | 0 | 300 |
+| D | Docker | C | 263 / 377 / 438 | 3,775 / 14,945 / 27,225 | 0 | 300 |
+| D | Kubernetes | A | 265 / 379 / 431 | 3,884 / 14,853 / 27,808 | 0 | 300 |
+| D | Kubernetes | B | 256 / 364 / 405 | 3,878 / 14,949 / 27,993 | 0 | 300 |
+| D | Kubernetes | C | 252 / 358 / 399 | 3,826 / 14,910 / 27,837 | 0 | 300 |
+| news | Docker | A | 107 / 146 / 179 | 8,445 / 30,255 / 45,890 | 0 | 384 of 391 MiB |
+| news | Docker | B | 149 / 254 / 357 | 6,794 / 24,917 / 30,425 | 5.3 | 230 |
+| news | Docker | C | 113 / 154 / 179 | 7,757 / 29,306 / 43,776 | 0 | 368–384 |
+| news | Kubernetes | A | 117 / 176 / 236 | 9,157 / 35,329 / 48,889 | 0 | 384 |
+| news | Kubernetes | B | 141 / 225 / 292 | 6,767 / 23,594 / 31,353 | 5.1 | 226 |
+| news | Kubernetes | C | 129 / 206 / 291 | 8,372 / 35,993 / 47,979 | 0 | 384 |
+
+The codes and the graph were fully in the cache in every row.
+
+#### Headroom sweep (Docker, B's heap)
+
+| dataset | limit MiB | headroom MiB | p50 / p95 / p99 µs | major faults per query | read per query kB | vectors in cache MiB | codes MiB | graph MiB |
+|---|---|---|---|---|---|---|---|---|
+| D | 3,945 | 603 | 260 / 370 / 416 | 0 | 0 | 300 | 108 of 108 | 54 of 54 |
+| D | 3,825 | 489 | 255 / 366 / 435 | 0.6 | 2.5 | 292 | 108 | 54 |
+| D | 3,745 | 417 | 398 / 608 / 1,023 | 36 | 146 | 232 | 108 | 54 |
+| D | 3,645 | 310 | 486 / 681 / 1,659 | 75 | 301 | 127 | 108 | 53 |
+| D | 3,565 | 238 | 544 / 849 / 1,683 | 88 | 355 | 65 | 107 | 45 |
+| D | 3,515 | 182 | 681 / 1,118 / 1,649 | 121 | 487 | 25 | 107 | 28 |
+| D | 3,475 | 142 | 955 / 1,479 / 1,919 | 192 | 790 | 15 | 92 | 13 |
+| news | 1,463 | 279 | 149 / 254 / 357 | 5.3 | 22 | 230 | 13 of 13.7 | 12.8 of 13 |
+| news | 1,380 | 198 | 188 / 309 / 418 | 10.6 | 43 | 151 | 13.6 | 13 |
+| news | 1,300 | 115 | 212 / 328 / 492 | 18.4 | 75 | 66 | 13.7 | 13 |
+| news | 1,260 | 79 | 221 / 342 / 595 | 23.1 | 95 | 32 | 13.4 | 12.7 |
+| news | 1,240 | 58 | 229 / 357 / 646 | 26.6 | 110 | 9.5 | 13.1 | 12.7 |
+| news | 1,225 | 42 | 258 / 438 / 740 | 31.0 | 129 | 0.5 | 13.1 | 7.4 |
+| news | 1,210 | 26 | 411 / 691 / 863 | 68.7 | 285 | 0.1 | 4.8 | 0.1 |
+
+#### Cold start
+
+| dataset | first query ms | settles after | p50 of the 200 queries µs |
+|---|---|---|---|
+| D | 56.6–58.7 | 42–50 queries | 585–766 |
+| news | 46.0–59.0 | 29–64 queries | 277–334 |
+
+The ranges cover A, B and C in both environments; no configuration stands out.
+
+#### Sparse, one query per second among other reads
+
+| dataset | other reads | environment | config | p50 / p95 / p99 ms | read per query kB | vectors / codes / graph in cache after the run MiB |
+|---|---|---|---|---|---|---|
+| D | 20 MB/s | Docker | A | 2.8 / 4.3 / 5.5 | 159 | 212 / 108 / 52 |
+| D | 20 MB/s | Docker | B | 3.4 / 5.5 / 7.2 | 336 | 51 / 108 / 40 |
+| D | disk speed | Docker | A | 4.8 / 8.8 / 10.4 | 252 | 43 / 108 / 37 |
+| D | disk speed | Kubernetes | A | 1.0 / 1.6 / 1.8 | 264 | 22 / 105 / 26 |
+| D | disk speed | Docker | B | 1.3 / 2.3 / 2.7 | 707 | 14 / 104 / 24 |
+| D | disk speed | Kubernetes | B | 1.4 / 2.3 / 2.8 | 756 | 5.5 / 98 / 18 |
+| D | disk speed | Docker | C | 1.4 / 2.6 / 3.4 | 805 | 9.9 / 102 / 21 |
+| D | disk speed | Kubernetes | C | 1.4 / 2.5 / 3.0 | 788 | 8.3 / 100 / 20 |
+| news | 20 MB/s | Docker | A | 1.1 / 3.7 / 5.1 | 69 | 18 / 13.7 / 12.7 |
+| news | 20 MB/s | Docker | B | 1.8 / 5.8 / 6.8 | 221 | 8.1 / 13.7 / 11.9 |
+| news | disk speed | both | A, B, C | 4.4–7.8 / 6.5–11.2 / 7.8–22.8 | 7,100–8,100 | 0.2 / 6.3 / 0.4 |
+
+**Findings.**
+
+- **Corpus D shows no difference between A, B and C, and that is a property of its query set.** Its 1,000
+  queries repeat, so the rerank reaches only 300 MiB of the 3,254 MiB of vectors; with the codes and the graph the
+  working set is 462 MiB, which fits B's headroom of 1,045 MiB. The sweep is what measures corpus D under
+  pressure. The news set, whose queries reach every vector, shows the difference at B directly.
+- **B against A, where the working set does not fit (news):** p50 +21 to +39 %, p95 +28 to +74 %, throughput −20
+  to −26 % on one thread, −18 to −33 % on four and −34 to −36 % on eight, at 5 major faults per query.
+- **Latency follows the faults per query.** On corpus D p50 goes from 0.26 to 0.40 ms at 36 faults, 0.49 ms at 75
+  and 0.96 ms at 192; p95 stays under 1.5 ms. Every run is far below the criterion of p95 under 10 ms on one
+  thread, **on this storage**: a major fault costs 4–8 µs here under continuous load.
+- **The graph and the codes stay in memory down to a headroom of about twice their size.** Corpus D: 162 MiB of
+  codes and graph, intact at 310 MiB, the graph thinning at 238 MiB (45 of 54 MiB), both thrashing at 142 MiB.
+  News: 27 MiB, intact at 58 MiB, thinning at 42 MiB, thrashing at 26 MiB. Above that point only the rerank reads
+  go to disk; below it the faults per query exceed what the rerank alone can cause.
+- **Lowering the heap ratio works when it makes the working set fit.** At 55 % C behaves like A on the news set.
+  On corpus D there was nothing to gain, for the reason of the first finding.
+- **A tight limit costs faults, never the process.** No run was OOM-killed, down to a headroom of 26 MiB.
+- **Cold start does not depend on the limit:** the first query takes 46–59 ms and the latency settles within
+  30–64 queries in every configuration.
+- **Among other reads, the codes survive between two searches, the graph partly, the raw vectors do not, not even
+  with spare memory.** At 20 MB/s of other reads A reads 69–159 kB per query and B 221–336 kB; p95 is 3.7–4.3 ms
+  in A and 5.5–5.8 ms in B. Spare memory therefore cuts the reads of a sparse search to a half or a third, and does
+  not remove them.
+- **A fully cold query reads about 1,500 pages** (news, other reads at disk speed: everything is evicted within a
+  second in every configuration, 7–8 MB read per query, p95 6.5–11.2 ms).
+- **Docker and Kubernetes do not differ** beyond run-to-run noise; both enforce the limit through the same cgroup.
+
+**What limits these figures.**
+
+- **The cost of a fault is the VM's.** The transferable figures are the faults and the bytes per query; the
+  latency a production node adds is those times the cost of a 4 kB read on its storage. At 100 µs per read the
+  rerank alone from disk (40–100 reads) would add 4–10 ms. This is an estimate, not a measurement; B was not
+  repeated on an x86 Linux host.
+- **B is more generous here than in production.** The harness uses 160–270 MiB beyond the heap and no catalog
+  files compete for the cache; the deployment of the implementation proposal, section 8.2, has about 1.2 GiB
+  beyond the heap and no room left for the vector files. The sweep rows with a headroom below the working set
+  are the ones that describe it.
+- **Sparse latencies are indicative only.** A sparse query takes 1–2 ms even when it reads nothing, against 0.26
+  ms back to back; the cause was not isolated. One run each: two of them are outliers at the same bytes read
+  (D, Docker A at disk speed, and one news run with p99 22.8 ms). In configuration A on corpus D pages left the
+  cache after about 80 seconds although the container never reached its limit, which points at the VM.
+- **The major fault counter under-reports at one query per second** (0.8–47 faults reported where tens to hundreds
+  of kB were read), so the sparse table gives the bytes read.
+- **Recall after the sparse runs of the news set varied** (0.8135–0.8161 against 0.8160); the search should be
+  deterministic and the cause is open. It did not recur on corpus D.
+- **Read-ahead matters as much as the limit.** With the VM's default a fault read 2.6 MB instead of 4–5 kB. The
+  mapped files should be advised `MADV_RANDOM` in the implementation, so that the cost does not depend on the
+  node's setting.
+- The sweep and the 20 MB/s runs were made in Docker only; the filtered search (`:planner`) was not measured.
+
+**Verdict.**
+
+- **B is acceptable against the criterion on this storage**, with a slowdown of up to +39 % p50, +74 % p95 and
+  −36 % throughput where the vectors do not fit, and under 1.5 ms p95 even when the graph and the codes thrash.
+  Production B is harsher than the harness's: with about 1.2 GiB beyond the heap it leaves no room for the vector
+  files, which is the bottom of the sweep, 69–192 major faults per query. At an estimated 100 µs per read that is
+  7–19 ms added per query, over the criterion. Whether production B is acceptable therefore depends on the cost of
+  a read there, which is the one figure still missing.
+- **The room to reserve beside the heap is twice the size of the codes and the graph** (about 330 MiB for corpus
+  D). It keeps the walk in memory and leaves the 40 rerank reads per query to the disk.
+- **Lowering the heap ratio to 50–60 % is a viable way to make that room** and more: it bought back A's figures
+  on the news set without raising the limit.
+- **Spare memory beyond that pays off for a steady stream of searches, less so for sparse ones:** among other
+  reads the raw vectors leave the cache between two searches whatever the headroom.
+
 ## Deviations and reruns
 
 - Corpus C, `lucene-float32` and `lucene-osq1`: the first runs failed on Lucene's file lock

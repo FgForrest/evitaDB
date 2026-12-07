@@ -227,7 +227,16 @@ public final class P6Harness {
 			d -> TransactionOverlayScenario.overlay(d.base(), d.workDir())),
 		JV_DELETE_REPAIR("jv-delete-repair", "§4.7 churn", "results 12",
 			"jVector deletes on a copy: cleanup() with and without refinement, removeDeletedNodes() alone",
-			d -> TransactionOverlayScenario.deleteRepair(d.base(), d.workDir()));
+			d -> TransactionOverlayScenario.deleteRepair(d.base(), d.workDir())),
+		MAPPED_FILES("mapped-files", "§2.3 storage, §2.8 memory", "results 14",
+			"writes the jVector graph file, the OSQ 1-bit code file and the recall reference, once per dataset",
+			MappedSearchFiles::prepare),
+		MAPPED_RECALL("mapped-recall", "§1.2 recall", "results 14",
+			"recall@10 of the search over the mapped files against the stored reference, without an exact scan",
+			MappedSearchFiles::recall),
+		MAPPED_SPARSE("mapped-sparse", "§1.2 latency, §2.8 memory", "results 14",
+			"searches over the mapped files at a low rate, every query's latency and page faults",
+			MappedSearchFiles::sparse);
 
 		/** The scenario's name on the command line. */
 		private final String id;

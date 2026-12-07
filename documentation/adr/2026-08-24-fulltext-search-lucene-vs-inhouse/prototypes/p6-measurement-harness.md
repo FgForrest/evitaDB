@@ -35,6 +35,8 @@ Module `evita_test/evita_performance_tests` (built only under the `full` Maven p
 | `JVectorFootprintScenarios`, `LuceneFootprintScenarios`, `LuceneWiringScenario`, `JVectorWiringScenario` | results doc measurements 1–3: memory, codecs, the wiring |
 | `ClickSearchLatencyBenchmark` | results doc measurement 4: JMH latency |
 | `LuceneVectorKernelBenchmark` | implementation proposal, section 9.2: JMH latency of Lucene's distance kernels |
+| `MappedSearchFiles` | the search with nothing of the index on the heap (issue #2009): the prepared graph, code and reference files, the recall check, the sparse searches |
+| `CgroupProfiler`, `CgroupCounters` | JMH profiler: major page faults and disk reads per query, and the division of the container's memory limit |
 | `GraphView`, `EvitaGraphSearcher`, `Acceptor`, `MappedGraphFile`, `OsqCodeFile` | the evitaDB-owned seams under test |
 
 ## 2. Running
@@ -78,6 +80,35 @@ benchmark's `@Fork`, so the command line needs none:
 
 One dataset per run. It takes about 25 minutes for 28 configurations. The JSON is the configuration record of
 §4.8; keep it.
+
+**JMH latency under a memory limit** (issue #2009). The `jvgraph-*` configurations build the graph on the heap
+in the fork's setup, which reads every vector and warms the page cache. `jvfile-osq1` is the same search over
+files that exist already: the graph file, the 1-bit code file and the raw block, all mapped.
+
+```shell
+# once per dataset, outside the measured runs: the graph file, the code file, the recall reference
+<JDK 21>/bin/java <flags of "One scenario"> -cp <classpath> io.evitadb.spike.vector.P6Harness <workDir> mapped-files
+
+# inside the memory-limited container
+java -cp <classpath> io.evitadb.spike.vector.ClickSearchLatencyBenchmark ClickSearchLatencyBenchmark \
+  -p workDir=<workDir> -p configuration=jvfile-osq1:all \
+  -jvmArgs "-Xms2g -Xmx2g -XX:+AlwaysPreTouch -Xlog:gc+init" \
+  -prof io.evitadb.spike.vector.CgroupProfiler -rf json -rff <result>.json
+```
+
+- `jvfile-osq1` is not among the default configurations; name it with `-p configuration=`. It refuses a graph
+  or code file that is missing or older than `text.f32` instead of writing it, so a copy of the work directory
+  must keep the modification times (`cp -a`).
+- **The heap goes through `-jvmArgs`**, which replaces the `-Xmx3g` of `@Fork(jvmArgs)` and leaves the SIMD
+  flags of `jvmArgsAppend` alone. `-jvmArgsAppend` would replace the SIMD flags. `-Xms` equal to `-Xmx` with
+  `-XX:+AlwaysPreTouch` makes the heap resident, so that the limit minus the heap is all the page cache gets.
+  The setup line of the fork prints the heap it really got.
+- **Several threads** (`-bm thrpt -t N`) run on `exact`, `jvgraph-*` and `jvfile-*`: every thread has its own
+  searcher and scratch buffers. `lucene-*` and `jvector-*` refuse a second thread.
+- **Cold start**: `-bm ss -wi 0 -i 200` makes every iteration one query, in order from the first after the start.
+- `CgroupProfiler` needs a Linux container (cgroup v2) and counts the whole container, the JMH launcher included.
+- `mapped-recall` checks recall@10 against the stored reference without an exact scan; `mapped-sparse` searches
+  once per `-Dsparse.intervalMs` and prints every query (other traffic comes from a second process).
 
 ## 3. A dataset
 

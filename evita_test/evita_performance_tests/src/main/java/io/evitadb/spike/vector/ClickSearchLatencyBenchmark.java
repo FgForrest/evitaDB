@@ -49,12 +49,15 @@ import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Threads;
 import org.openjdk.jmh.annotations.Warmup;
+import org.openjdk.jmh.infra.ThreadParams;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 /**
  * Latency of the configurations of {@link ClickRecallScenario}, measured with JMH as spec §4.5 requires: the recall
@@ -70,6 +73,13 @@ import java.util.concurrent.TimeUnit;
  * 8: the same jVector graph walked by {@link EvitaGraphSearcher}, scored by the OSQ codes of the code files. The
  * filter is the collection of the clicked records.
  *
+ * The `jvfile-osq1` configurations are `jvgraph-osq1` with nothing of the index on the heap: the graph is our graph
+ * file, mapped, as a published graph is in production, and the graph file and the code file must exist already
+ * (`P6Harness <workDir> mapped-files`). The setup then reads no vector, so the page cache is as cold at the first
+ * query as it was when the fork started. They measure a memory-limited container (issue #2009) and are not among
+ * the default configurations, because a dataset without the prepared files cannot run them: name them with
+ * `-p configuration=jvfile-osq1:all`.
+ *
  * The configuration parameter names the code and the strategy, `<code>:<strategy>`; strategies are those of
  * {@link ClickRecallScenario}. The work directory is a {@link SpikeDataset}, whose descriptor names the filter
  * collection; it carries no default and is passed one dataset per run, because JMH crosses every parameter value:
@@ -80,6 +90,14 @@ import java.util.concurrent.TimeUnit;
  * ```
  *
  * The class-name argument is required: without it JMH runs every benchmark of the module.
+ *
+ * The heap of the fork is 3 GB unless the command line sets it: `-jvmArgs "-Xms2g -Xmx2g -XX:+AlwaysPreTouch"`
+ * replaces the heap flag alone, the SIMD flags stay. `-jvmArgsAppend` must not be used for it, it would replace
+ * the SIMD flags. The setup prints the heap the fork really got.
+ *
+ * Several threads (`-t N`) are supported by the `exact`, `jvgraph-*` and `jvfile-*` configurations: every thread
+ * gets its own searcher and its own scratch buffers over the shared graph, codes and vectors, and starts at its
+ * own position of the query set. The `lucene-*` and `jvector-*` configurations refuse a second thread.
  *
  * Every fork refuses to run unless jVector loaded its Panama provider; Lucene's provider is internal and announces
  * itself in the fork's log ("Java vector incubator API enabled"), which has to be checked before a number is used.
@@ -93,8 +111,8 @@ import java.util.concurrent.TimeUnit;
 @Threads(1)
 @Fork(
 	value = 1,
+	jvmArgs = {"-Xmx3g"},
 	jvmArgsAppend = {
-		"-Xmx3g",
 		"--add-modules", "jdk.incubator.vector",
 		"--enable-native-access=ALL-UNNAMED",
 		"-Djvector.vectorization_provider=panama",
@@ -103,7 +121,7 @@ import java.util.concurrent.TimeUnit;
 )
 public class ClickSearchLatencyBenchmark {
 	/** Oversampling factor the walk's candidates are reranked at. */
-	private static final int FACTOR = 4;
+	private static final int FACTOR = MappedSearchFiles.FACTOR;
 
 	/**
 	 * Runs the benchmark from the command line.
@@ -144,10 +162,8 @@ public class ClickSearchLatencyBenchmark {
 
 		/** The embedded production queries. */
 		float[][] queries;
-		/** The search of one query. */
-		Search search;
-		/** Position of the next query. */
-		int next;
+		/** Creates the search of one thread over the shared index. */
+		SearchFactory searches;
 
 		/**
 		 * Loads the corpus and builds the index of the configuration.
@@ -167,28 +183,57 @@ public class ClickSearchLatencyBenchmark {
 			final Corpus corpus = Corpus.load(dir.resolve(VectorExportExtractor.TEXT_ORDINALS_FILE), base);
 			// a dataset without a filter collection runs the `all` configurations only
 			final Filter filter = dataset.collection() == null ? null : Filter.of(corpus, dataset.collection());
-			final ExactScorer exact = new ExactScorer(base);
 			this.queries = ClickRecallScenario.loadQueries(dir, dimension);
-			this.search = createSearch(this.configuration, dir, base, filter, exact);
+			this.searches = createSearch(this.configuration, dir, base, filter);
 			System.out.println(
-				"JVM " + Runtime.version() + ", jVector " + provider + ", corpus " + base.count() + " x " + dimension
+				"JVM " + Runtime.version() + ", max heap " + VectorMemoryProbe.mb(Runtime.getRuntime().maxMemory())
+					+ ", jVector " + provider + ", corpus " + base.count() + " x " + dimension
 					+ ", filter " + (filter == null ? "none" : filter.count()) + ", queries " + this.queries.length
 			);
 		}
 	}
 
 	/**
+	 * What one benchmark thread owns: its search, with the searcher and the scratch buffers no other thread may
+	 * touch, and its position in the query set.
+	 */
+	@State(Scope.Thread)
+	public static class Session {
+		/** The embedded production queries, shared. */
+		float[][] queries;
+		/** The search of one query. */
+		Search search;
+		/** Position of the next query. */
+		int next;
+
+		/**
+		 * Creates the thread's search and spreads the threads over the query set, so that they do not ask for the
+		 * same pages in step.
+		 *
+		 * @param configuration the configuration under test
+		 * @param threads       the thread's index among the benchmark threads
+		 * @throws IOException when a scorer cannot be created
+		 */
+		@Setup
+		public void setUp(@Nonnull Configuration configuration, @Nonnull ThreadParams threads) throws IOException {
+			this.queries = configuration.queries;
+			this.search = configuration.searches.create();
+			this.next = (int) ((long) threads.getThreadIndex() * this.queries.length / threads.getThreadCount());
+		}
+	}
+
+	/**
 	 * Searches the next query of the set.
 	 *
-	 * @param configuration the configuration under test
+	 * @param session the thread's search and its position in the query set
 	 * @return the ordinals returned, consumed by JMH
 	 * @throws IOException when a scorer fails
 	 */
 	@Benchmark
-	public int[] search(@Nonnull Configuration configuration) throws IOException {
-		final float[] query = configuration.queries[configuration.next];
-		configuration.next = (configuration.next + 1) % configuration.queries.length;
-		return configuration.search.apply(query);
+	public int[] search(@Nonnull Session session) throws IOException {
+		final float[] query = session.queries[session.next];
+		session.next = (session.next + 1) % session.queries.length;
+		return session.search.apply(query);
 	}
 
 	/**
@@ -198,17 +243,15 @@ public class ClickSearchLatencyBenchmark {
 	 * @param workDir       the work directory holding the code files
 	 * @param base          the mapped corpus
 	 * @param filter        the collection filter
-	 * @param exact         the exact scorer of the rerank and the exact scan
-	 * @return the search
+	 * @return the factory of the search, one per thread
 	 * @throws IOException when a code file cannot be read or written
 	 */
 	@Nonnull
-	private static Search createSearch(
+	private static SearchFactory createSearch(
 		@Nonnull String configuration,
 		@Nonnull Path workDir,
 		@Nonnull MappedVectors base,
-		@Nullable Filter filter,
-		@Nonnull ExactScorer exact
+		@Nullable Filter filter
 	) throws IOException {
 		final int separator = configuration.indexOf(':');
 		if (separator < 0) {
@@ -224,19 +267,45 @@ public class ClickSearchLatencyBenchmark {
 		}
 		if ("exact".equals(code)) {
 			return switch (strategy) {
-				case "all" -> q -> exact.exactScan(q, null, ClickRecallScenario.EXACT_DEPTH);
-				case "filtered" -> q -> exact.exactScan(q, filter, ClickRecallScenario.EXACT_DEPTH);
+				case "all" -> () -> {
+					final ExactScorer exact = new ExactScorer(base);
+					return q -> exact.exactScan(q, null, ClickRecallScenario.EXACT_DEPTH);
+				};
+				case "filtered" -> () -> {
+					final ExactScorer exact = new ExactScorer(base);
+					return q -> exact.exactScan(q, filter, ClickRecallScenario.EXACT_DEPTH);
+				};
 				default -> throw new IllegalArgumentException("Unknown exact strategy `" + strategy + "`.");
 			};
 		} else if (code.startsWith("lucene-")) {
-			return luceneSearch(code, strategy, workDir, base, filter, exact);
+			return singleThreaded(
+				configuration, luceneSearch(code, strategy, workDir, base, filter, new ExactScorer(base))
+			);
 		} else if (code.startsWith("jvector-")) {
-			return jvectorSearch(code, strategy, base, filter, exact);
-		} else if (code.startsWith("jvgraph-")) {
-			return combinedSearch(code, strategy, workDir, base, filter, exact);
+			return singleThreaded(configuration, jvectorSearch(code, strategy, base, filter, new ExactScorer(base)));
+		} else if (code.startsWith("jvgraph-") || code.startsWith("jvfile-")) {
+			return combinedSearch(code, strategy, workDir, base, filter);
 		} else {
 			throw new IllegalArgumentException("Unknown code `" + code + "`.");
 		}
+	}
+
+	/**
+	 * @param configuration `<code>:<strategy>`, for the message
+	 * @param search        a search whose graph or searcher serves one thread
+	 * @return a factory that hands the search to the first thread and refuses every other
+	 */
+	@Nonnull
+	private static SearchFactory singleThreaded(@Nonnull String configuration, @Nonnull Search search) {
+		final AtomicBoolean taken = new AtomicBoolean();
+		return () -> {
+			if (!taken.compareAndSet(false, true)) {
+				throw new IllegalStateException(
+					"Configuration `" + configuration + "` runs on one thread only: its graph keeps a cursor."
+				);
+			}
+			return search;
+		};
 	}
 
 	/**
@@ -346,49 +415,65 @@ public class ClickSearchLatencyBenchmark {
 
 	/**
 	 * Builds a search of the library combination of measurement 8: the jVector graph walked by our searcher, its
-	 * walk scored by Lucene's OSQ codes from our code file, the candidates reranked exactly.
+	 * walk scored by Lucene's OSQ codes from our code file, the candidates reranked exactly. A `jvgraph-*` code
+	 * builds the graph on the heap; `jvfile-osq1` maps the graph file and the code file written beforehand and
+	 * builds nothing.
 	 *
-	 * @param code     `jvgraph-osq1` or `jvgraph-osq4`
+	 * @param code     `jvgraph-osq1`, `jvgraph-osq4` or `jvfile-osq1`
 	 * @param strategy `all`, `post-filter`, `in-walk` or `planner`
-	 * @param workDir  the work directory holding the code files
+	 * @param workDir  the work directory holding the code files and the graph file
 	 * @param base     the mapped corpus
 	 * @param filter   the collection filter, null when the dataset declares none (`all` only)
-	 * @param exact    the exact scorer
-	 * @return the search
-	 * @throws IOException when a code file cannot be read or the graph builder cannot be closed
+	 * @return the factory of the search, one per thread
+	 * @throws IOException when a file cannot be read or the graph builder cannot be closed
 	 */
 	@Nonnull
-	private static Search combinedSearch(
+	private static SearchFactory combinedSearch(
 		@Nonnull String code,
 		@Nonnull String strategy,
 		@Nonnull Path workDir,
 		@Nonnull MappedVectors base,
-		@Nullable Filter filter,
-		@Nonnull ExactScorer exact
+		@Nullable Filter filter
 	) throws IOException {
 		final IoFunction<float[], RandomVectorScorer> scorers = switch (code) {
 			case "jvgraph-osq1" -> osqScorers(workDir, base, ScalarEncoding.SINGLE_BIT_QUERY_NIBBLE);
 			case "jvgraph-osq4" -> osqScorers(workDir, base, ScalarEncoding.PACKED_NIBBLE);
+			case "jvfile-osq1" -> SpikeIndexes.luceneOsq(MappedSearchFiles.openCodes(workDir));
 			default -> throw new IllegalArgumentException("Unknown combined code `" + code + "`.");
 		};
-		final ImmutableGraphIndex graph = SpikeIndexes.jvectorGraph(
-			new MappedRavv(base), SpikeIndexes.DEFAULT_ALPHA, true
-		);
-		// the graph is complete and never changed afterwards, so one view serves every query
-		final GraphView view = GraphView.ofJVector(graph, graph.getView());
-		final EvitaGraphSearcher searcher = new EvitaGraphSearcher();
+		// the graph is complete and never changed afterwards; every thread walks it through a view of its own
+		final Supplier<GraphView> views;
+		if (code.startsWith("jvfile-")) {
+			// the reader of the graph file is stateless on its `GraphView` side and shared
+			final MappedGraphFile mapped = MappedSearchFiles.openGraph(workDir);
+			views = () -> mapped;
+		} else {
+			final ImmutableGraphIndex graph = SpikeIndexes.jvectorGraph(
+				new MappedRavv(base), SpikeIndexes.DEFAULT_ALPHA, true
+			);
+			views = () -> GraphView.ofJVector(graph, graph.getView());
+		}
 		final Acceptor accept = filter == null
 			? null : Acceptor.of(filter, Acceptor.Representation.PRIMARY_KEY_BITMAP);
 		final int depth = FACTOR * ClickRecallScenario.TOP_K;
-		final WalkStats stats = new WalkStats();
-		return switch (strategy) {
-			case "all" -> q -> exact.rerank(q, ownWalk(searcher, view, scorers.apply(q), null), depth);
-			case "post-filter" -> q -> exact.rerank(q, ClickRecallScenario.postFilter(
-				ownWalk(searcher, view, scorers.apply(q), null), filter, stats), depth);
-			case "in-walk" -> q -> exact.rerank(q, ownWalk(searcher, view, scorers.apply(q), accept), depth);
-			case "planner" -> q -> exact.rerank(q, GraphSeamScenarios.plannedOwnWalk(searcher, view,
-				NodeScorer.ofLucene(scorers.apply(q)), accept, exact, q, filter, stats), depth);
-			default -> throw new IllegalArgumentException("Unknown combined strategy `" + strategy + "`.");
+		if (!"all".equals(strategy) && !"post-filter".equals(strategy) && !"in-walk".equals(strategy)
+			&& !"planner".equals(strategy)) {
+			throw new IllegalArgumentException("Unknown combined strategy `" + strategy + "`.");
+		}
+		return () -> {
+			final GraphView view = views.get();
+			final EvitaGraphSearcher searcher = new EvitaGraphSearcher();
+			final ExactScorer exact = new ExactScorer(base);
+			final WalkStats stats = new WalkStats();
+			return switch (strategy) {
+				case "all" -> q -> exact.rerank(q, ownWalk(searcher, view, scorers.apply(q), null), depth);
+				case "post-filter" -> q -> exact.rerank(q, ClickRecallScenario.postFilter(
+					ownWalk(searcher, view, scorers.apply(q), null), filter, stats), depth);
+				case "in-walk" -> q -> exact.rerank(q, ownWalk(searcher, view, scorers.apply(q), accept), depth);
+				case "planner" -> q -> exact.rerank(q, GraphSeamScenarios.plannedOwnWalk(searcher, view,
+					NodeScorer.ofLucene(scorers.apply(q)), accept, exact, q, filter, stats), depth);
+				default -> throw new IllegalArgumentException("Unknown combined strategy `" + strategy + "`.");
+			};
 		};
 	}
 
@@ -402,7 +487,7 @@ public class ClickSearchLatencyBenchmark {
 	 * @return candidate ordinals, best first
 	 */
 	@Nonnull
-	private static int[] ownWalk(
+	static int[] ownWalk(
 		@Nonnull EvitaGraphSearcher searcher,
 		@Nonnull GraphView view,
 		@Nonnull RandomVectorScorer scorer,
@@ -423,6 +508,21 @@ public class ClickSearchLatencyBenchmark {
 			throw new IllegalStateException("An unlimited walk cannot stop at its visit limit.");
 		}
 		return candidates;
+	}
+
+	/**
+	 * Creates the search of one benchmark thread. What a search shares with the other threads (the graph, the
+	 * codes, the mapped vectors, the filter) is built once, before the factory exists; a call adds what one thread
+	 * owns.
+	 */
+	@FunctionalInterface
+	interface SearchFactory {
+		/**
+		 * @return the search of the calling thread
+		 * @throws IOException when a scorer cannot be created
+		 */
+		@Nonnull
+		Search create() throws IOException;
 	}
 
 	/**

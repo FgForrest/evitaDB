@@ -195,7 +195,7 @@ public final class GraphSeamScenarios {
 		final ImmutableGraphIndex jvectorGraph = SpikeIndexes.jvectorGraph(ravv, SpikeIndexes.DEFAULT_ALPHA, true);
 		final long jvectorBuild = System.nanoTime() - start;
 		final GraphView jvectorView = GraphView.ofJVector(jvectorGraph, jvectorGraph.getView());
-		final Path jvectorFile = workDir.resolve("graph-jvector.graph");
+		final Path jvectorFile = workDir.resolve(MappedSearchFiles.GRAPH_FILE);
 		final MappedGraphFile jvectorMapped = writeAndOpen("jVector", jvectorView, jvectorFile, jvectorBuild,
 			jvectorGraph);
 		final Function<float[], ScoreFunction> pqScores = SpikeIndexes.jvectorCodes(SpikeIndexes.pq(ravv));
