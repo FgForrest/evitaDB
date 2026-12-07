@@ -108,6 +108,21 @@ public final class ClickRecallScenario {
 	static final int EXACT_DEPTH = 200;
 	/** Timed passes over the query set; the first, untimed one warms the code paths. */
 	private static final int TIMED_PASSES = 3;
+	/**
+	 * System property capping the query set to that many rows, spread evenly over the set. A set of tens of
+	 * thousands of queries makes the deep walks of `walk-depth` run for many hours. The rows are spread rather than
+	 * taken from the start, because a query set may be ordered by the record it asks for: its first rows would then
+	 * ask only for the first records of the corpus, which a graph built in the order of the corpus reaches best.
+	 */
+	static final String QUERY_LIMIT_PROPERTY = "p6.queryLimit";
+	/**
+	 * System property that orders results of an equal exact score by their ordinal when set to `ordinal`. By default
+	 * they keep the order the walk returned them in, so two searchers over one graph can put two records of the
+	 * identical vector in a different order and differ in hit@k without finding anything different.
+	 */
+	static final String TIE_ORDER_PROPERTY = "p6.tieOrder";
+	/** Whether results of an equal exact score are ordered by their ordinal. */
+	private static final boolean TIES_BY_ORDINAL = "ordinal".equals(System.getProperty(TIE_ORDER_PROPERTY));
 	/** jVector vector factory. */
 	private static final VectorTypeSupport VTS = VectorizationProvider.getInstance().getVectorTypeSupport();
 
@@ -174,7 +189,16 @@ public final class ClickRecallScenario {
 		@Nullable String collection
 	) throws IOException {
 		final Corpus corpus = Corpus.load(workDir.resolve(VectorExportExtractor.TEXT_ORDINALS_FILE), base);
-		final float[][] queries = loadQueries(workDir, base.dimension());
+		final float[][] loaded = loadQueries(workDir, base.dimension());
+		final int[] rows = sampledRows(loaded.length);
+		final float[][] queries = new float[rows.length][];
+		for (int i = 0; i < rows.length; i++) {
+			queries[i] = loaded[rows[i]];
+		}
+		if (queries.length < loaded.length) {
+			line("query set capped by -D" + QUERY_LIMIT_PROPERTY + " to " + queries.length + " of " + loaded.length
+				+ " rows, spread evenly");
+		}
 		final Filter filter = collection == null ? null : Filter.of(corpus, collection);
 		final Path clickFile = workDir.resolve(ClickQueryEmbedder.CLICKS_FILE);
 		if (!Files.exists(clickFile)) {
@@ -186,7 +210,7 @@ public final class ClickRecallScenario {
 			return new Evaluator(base, corpus, queries, null, filter);
 		}
 		// without a collection every record can be clicked, and the scenarios run unfiltered only
-		final ClickSet clicks = ClickSet.load(clickFile, corpus, filter, base);
+		final ClickSet clicks = ClickSet.load(clickFile, corpus, filter, base, rows, loaded.length);
 		line(String.format(
 			"corpus %d vectors / %d records; filter: %s; query texts %d; clicks %d, resolved to "
 				+ "a record of the collection %d, distinct (query, record) pairs %d, distinct queries among them %d",
@@ -195,6 +219,21 @@ public final class ClickRecallScenario {
 			clicks.total, clicks.resolved.size(), clicks.pairs.size(), clicks.distinctQueries
 		));
 		return new Evaluator(base, corpus, queries, clicks, filter);
+	}
+
+	/**
+	 * @param total the number of rows of the query set
+	 * @return the rows in use, ascending: all of them, or as many as {@link #QUERY_LIMIT_PROPERTY} allows, spread
+	 * evenly over the set
+	 */
+	@Nonnull
+	static int[] sampledRows(int total) {
+		final int limit = Math.min(total, Integer.getInteger(QUERY_LIMIT_PROPERTY, total));
+		final int[] rows = new int[limit];
+		for (int i = 0; i < limit; i++) {
+			rows[i] = (int) ((long) i * total / limit);
+		}
+		return rows;
 	}
 
 	/**
@@ -309,8 +348,36 @@ public final class ClickRecallScenario {
 		int acornPercent,
 		@Nonnull WalkStats stats
 	) throws IOException {
+		return luceneWalk(scorer, graph, accept, filterCount, visitLimit, acornPercent, CANDIDATES, stats);
+	}
+
+	/**
+	 * One Lucene walk of a given depth.
+	 *
+	 * @param scorer       scorer of the query over the code
+	 * @param graph        the graph
+	 * @param accept       the filter, null for none
+	 * @param filterCount  number of accepted ordinals
+	 * @param visitLimit   the visited-node budget
+	 * @param acornPercent `filteredSearchThreshold` of the strategy: 0 never uses ACORN, 100 always does
+	 * @param depth        the beam of the walk and the number of candidates it returns
+	 * @param stats        receives the visited count
+	 * @return candidate ordinals in approximate order, or null when the walk hit its visit limit
+	 * @throws IOException when the scorer fails
+	 */
+	@Nullable
+	static int[] luceneWalk(
+		@Nonnull RandomVectorScorer scorer,
+		@Nonnull HnswGraph graph,
+		@Nullable Bits accept,
+		int filterCount,
+		int visitLimit,
+		int acornPercent,
+		int depth,
+		@Nonnull WalkStats stats
+	) throws IOException {
 		final TopKnnCollector collector = new TopKnnCollector(
-			CANDIDATES, visitLimit, new KnnSearchStrategy.Hnsw(acornPercent)
+			depth, visitLimit, new KnnSearchStrategy.Hnsw(acornPercent)
 		);
 		if (accept == null) {
 			HnswGraphSearcher.search(scorer, collector, graph, null);
@@ -636,7 +703,9 @@ public final class ClickRecallScenario {
 		 * @param file   the joined click log written by {@link ClickQueryEmbedder}
 		 * @param corpus the corpus mapping
 		 * @param filter the collection the clicked records must belong to, null when any record can be clicked
-		 * @param base   the corpus vectors, for the duplicate check
+		 * @param base    the corpus vectors, for the duplicate check
+		 * @param rows    the query rows in use, ascending; a click of another row is skipped
+		 * @param total   the number of rows of the whole query set
 		 * @return the resolved clicks
 		 * @throws IOException when the file cannot be read
 		 */
@@ -645,8 +714,16 @@ public final class ClickRecallScenario {
 			@Nonnull Path file,
 			@Nonnull Corpus corpus,
 			@Nullable Filter filter,
-			@Nonnull MappedVectors base
+			@Nonnull MappedVectors base,
+			@Nonnull int[] rows,
+			int total
 		) throws IOException {
+			// row of the query set -> its position among the rows in use, -1 when the row is not in use
+			final int[] position = new int[total];
+			Arrays.fill(position, -1);
+			for (int i = 0; i < rows.length; i++) {
+				position[rows[i]] = i;
+			}
 			// URL and locale -> ordinals of the clicked record within the collection
 			final Map<String, List<Integer>> byUrl = new HashMap<>((filter == null ? base.count() : filter.count) * 2);
 			for (int i = 0; i < corpus.url.length; i++) {
@@ -667,13 +744,14 @@ public final class ClickRecallScenario {
 			for (final String line : lines) {
 				final String[] parts = line.split("\t", -1);
 				final List<Integer> ordinals = byUrl.get(parts[1] + '\t' + parts[2]);
-				if (ordinals == null) {
+				final int row = Integer.parseInt(parts[0]);
+				if (ordinals == null || row >= total || position[row] < 0) {
 					continue;
 				}
 				final int[][] target = targets.computeIfAbsent(
 					parts[1] + '\t' + parts[2], k -> resolveTargets(ordinals, corpus, base, vectorHash, scratch)
 				);
-				final Click click = new Click(Integer.parseInt(parts[0]), target[0], target[1]);
+				final Click click = new Click(position[row], target[0], target[1]);
 				resolved.add(click);
 				pairs.putIfAbsent(click.query + "\t" + parts[1] + '\t' + parts[2], click);
 			}
@@ -807,13 +885,32 @@ public final class ClickRecallScenario {
 		 * @param walk   the approximate search
 		 */
 		void approximate(@Nonnull String label, @Nonnull String mode, @Nullable Filter filter, @Nonnull Walk walk) {
+			approximate(label, mode, filter, FACTORS, walk);
+		}
+
+		/**
+		 * Runs an approximate configuration through the given oversampling factors.
+		 *
+		 * @param label   configuration name
+		 * @param mode    filter mode name
+		 * @param filter  the filter, null for none
+		 * @param factors the oversampling factors; the rerank reads `factor × TOP_K` candidates, at most all of them
+		 * @param walk    the approximate search
+		 */
+		void approximate(
+			@Nonnull String label,
+			@Nonnull String mode,
+			@Nullable Filter filter,
+			@Nonnull int[] factors,
+			@Nonnull Walk walk
+		) {
 			try {
 				final WalkStats stats = new WalkStats();
 				final int[][] candidates = new int[this.queries.length][];
 				for (int q = 0; q < this.queries.length; q++) {
 					candidates[q] = walk.search(this.queries[q], stats);
 				}
-				for (final int factor : FACTORS) {
+				for (final int factor : factors) {
 					final int depth = factor * TOP_K;
 					final int[][] ranked = new int[this.queries.length][];
 					final long[] latencies = new long[this.queries.length * TIMED_PASSES];
@@ -832,6 +929,124 @@ public final class ClickRecallScenario {
 			} catch (IOException e) {
 				throw new UncheckedIOException(e);
 			}
+		}
+
+		/**
+		 * Runs a configuration once, untimed, and keeps the outcome of every query apart.
+		 *
+		 * @param walk   the approximate search, null for the exact scan
+		 * @param factor the oversampling factor of the rerank; ignored by the exact scan
+		 * @return per query, the number of its ten results that reach the tenth exact score (recall@10 × 10) at
+		 * index 0, and the 1-based position of its first clicked record among the ten returned records at index 1
+		 * (0 when none is returned, -1 when the query has no click)
+		 */
+		@Nonnull
+		int[][] perQuery(@Nullable Walk walk, int factor) {
+			try {
+				final WalkStats ignored = new WalkStats();
+				final int[] hits = new int[this.queries.length];
+				final int[] rank = new int[this.queries.length];
+				Arrays.fill(rank, -1);
+				final int[][] records = new int[this.queries.length][];
+				for (int q = 0; q < this.queries.length; q++) {
+					final float[] query = this.queries[q];
+					final int[] ranked = walk == null
+						? exactScan(query, null, EXACT_DEPTH)
+						: rerank(query, walk.search(query, ignored), factor * TOP_K);
+					for (int i = 0; i < Math.min(TOP_K, ranked.length); i++) {
+						if (score(query, ranked[i]) >= this.kthAll[q] - 1e-5f) {
+							hits[q]++;
+						}
+					}
+					records[q] = collapse(ranked);
+				}
+				if (this.clicks != null) {
+					for (final Click click : this.clicks.pairs) {
+						final int found = rankOf(records[click.query], click.strict);
+						final int known = rank[click.query];
+						// the best position over the query's clicked records
+						if (known <= 0 || (found > 0 && found < known)) {
+							rank[click.query] = Math.max(found, Math.max(known, 0));
+						}
+					}
+				}
+				return new int[][]{hits, rank};
+			} catch (IOException e) {
+				throw new UncheckedIOException(e);
+			}
+		}
+
+		/**
+		 * Positions of the clicked records in given results.
+		 *
+		 * @param ranked per query, the returned ordinals, best first
+		 * @return per query, the 1-based position of its first clicked record among the ten returned records at
+		 * index 0, and the same counted tolerant to identical vectors at index 1 (0 when none is returned, -1 when
+		 * the query has no click)
+		 */
+		@Nonnull
+		int[][] clickRanks(@Nonnull int[][] ranked) {
+			final int[] strict = new int[ranked.length];
+			final int[] tolerant = new int[ranked.length];
+			Arrays.fill(strict, -1);
+			Arrays.fill(tolerant, -1);
+			if (this.clicks != null) {
+				for (final Click click : this.clicks.pairs) {
+					final int[] records = collapse(ranked[click.query]);
+					strict[click.query] = better(strict[click.query], rankOf(records, click.strict));
+					tolerant[click.query] = better(tolerant[click.query], rankOf(records, click.tolerant));
+				}
+			}
+			return new int[][]{strict, tolerant};
+		}
+
+		/**
+		 * @param known the best position so far, 0 when none was returned, -1 when no click was seen yet
+		 * @param found the position of another click of the query, 0 when it was not returned
+		 * @return the better of the two positions
+		 */
+		private static int better(int known, int found) {
+			if (known <= 0) {
+				return Math.max(found, 0);
+			}
+			return found > 0 ? Math.min(known, found) : known;
+		}
+
+		/**
+		 * @return per query, a corpus ordinal of its first clicked record, -1 when the query has no click
+		 */
+		@Nonnull
+		int[] clickedOrdinals() {
+			final int[] ordinals = new int[this.queries.length];
+			Arrays.fill(ordinals, -1);
+			if (this.clicks != null) {
+				final int[] firstOrdinal = new int[this.corpus.recordCount];
+				Arrays.fill(firstOrdinal, -1);
+				for (int i = this.corpus.record.length - 1; i >= 0; i--) {
+					firstOrdinal[this.corpus.record[i]] = i;
+				}
+				for (final Click click : this.clicks.pairs) {
+					if (ordinals[click.query] < 0) {
+						ordinals[click.query] = firstOrdinal[click.strict[0]];
+					}
+				}
+			}
+			return ordinals;
+		}
+
+		/**
+		 * @param query a query row
+		 * @param depth how many neighbours to score
+		 * @return the exact scores of the query's nearest `depth` vectors, best first
+		 */
+		@Nonnull
+		float[] nearestScores(int query, int depth) {
+			final int[] nearest = exactScan(this.queries[query], null, depth);
+			final float[] scores = new float[nearest.length];
+			for (int i = 0; i < nearest.length; i++) {
+				scores[i] = score(this.queries[query], nearest[i]);
+			}
+			return scores;
 		}
 
 		/**
@@ -1080,7 +1295,7 @@ public final class ClickRecallScenario {
 				final int ordinal = ordinals[i];
 				final float s = scores[i];
 				int j = i - 1;
-				while (j >= 0 && scores[j] < s) {
+				while (j >= 0 && behind(scores[j], ordinals[j], s, ordinal)) {
 					ordinals[j + 1] = ordinals[j];
 					scores[j + 1] = scores[j];
 					j--;
@@ -1089,6 +1304,17 @@ public final class ClickRecallScenario {
 				scores[j + 1] = s;
 			}
 			return ordinals;
+		}
+
+		/**
+		 * @param score        the score of an entry already sorted
+		 * @param ordinal      its ordinal
+		 * @param otherScore   the score of the entry being inserted
+		 * @param otherOrdinal its ordinal
+		 * @return whether the sorted entry belongs behind the inserted one
+		 */
+		private static boolean behind(float score, int ordinal, float otherScore, int otherOrdinal) {
+			return score < otherScore || (TIES_BY_ORDINAL && score == otherScore && ordinal > otherOrdinal);
 		}
 
 		/**

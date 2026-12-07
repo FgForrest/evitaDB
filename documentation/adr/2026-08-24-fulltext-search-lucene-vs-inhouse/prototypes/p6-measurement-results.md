@@ -2357,8 +2357,9 @@ anything about relevance, and with tens to hundreds of clicks. This corpus has t
 pairs, so it separates two losses that add up in what a user sees: what the **embedding model** misses (the exact
 row) and what the **index** misses on top of it (the rows below it). It also shows how both grow with the corpus.
 
-**What we expect.** The exact row near an earlier orientation measurement with the same model (top-5 about 83 % at
-3,000 articles, 77 % at 7,000, 58 % at 100,000), and the default index within a few points of the exact row.
+**What we expect.** The rows near an earlier orientation measurement with the same model and a Lucene index
+(March 2025: top-5 about 83 % at 3,000 articles, 77 % at 7,000, 58 % at 100,000; its sample, queries and index
+settings are not recorded), and the default index within a few points of the exact row.
 
 **Setup.**
 
@@ -2410,9 +2411,11 @@ scenarios do not write it to a file):
 
 Per vector: 4,096 bytes of float32, 144 bytes of 1-bit code, 528 bytes of 4-bit code, 380 to 440 bytes of graph.
 
-- **The model's loss dominates and matches the orientation numbers.** Exact hit@5 is 0.900 / 0.844 / 0.756 / 0.598
-  at 3,000 / 7,000 / 20,000 / 100,000 articles, against 83 % / 77 % / – / 58 % measured earlier. The more articles,
-  the more of them answer a generated query as well as its source does.
+- **The model's loss dominates and is of the size of the orientation numbers.** Exact hit@5 is 0.900 / 0.844 /
+  0.756 / 0.598 at 3,000 / 7,000 / 20,000 / 100,000 articles; the orientation measurement, through a Lucene index,
+  had 83 % / 77 % / – / 58 %, and our Lucene float32 row has 0.884 / 0.813 / 0.704 / 0.534 (table below). The
+  orientation numbers match neither row exactly, and cannot be expected to: its sample and settings are unknown.
+  The more articles, the more of them answer a generated query as well as its source does.
 - **The index's loss grows with the corpus.** The default index loses 1.2 / 2.6 / 4.8 / 7.7 points of hit@5 to the
   exact search, and its recall@10 falls 0.962 / 0.937 / 0.900 / 0.824, below the 0.95 of the spec from 7,000
   articles on.
@@ -2448,13 +2451,242 @@ enabled"):
   than the exact scan (10.65 ms p50); the 4-bit code costs a little under twice the 1-bit one.
 - The filtered configurations were not run: the dataset is one collection and declares no filter.
 
+**Two metrics, two questions.** recall@10 compares an index with the exact scan and is the 0.95 of the spec:
+it is the loss of the index alone. hit@5 asks whether the source article is in the first five and holds the
+model's loss as well: at 100,000 articles the exact scan itself reaches 0.598. A recall@10 of 0.824 therefore
+costs 7.7 points of hit@5, not 17.6.
+
+**Against Lucene as the baseline** (`click-recall`, the same runs; recall@10 / hit@5 at 4× oversampling, walk
+depth 100; Lucene `M = 16`, which is 32 neighbours on level 0, jVector degree 32):
+
+| articles | exact | Lucene graph, float32 | Lucene graph, OSQ 1-bit | **default index** |
+|---|---|---|---|---|
+| 3,000 | 1.000 / 0.900 | 0.970 / 0.884 | 0.949 / 0.880 | 0.962 / 0.888 |
+| 7,000 | 1.000 / 0.844 | 0.943 / 0.813 | 0.918 / 0.807 | 0.937 / 0.818 |
+| 20,000 | 1.000 / 0.756 | 0.897 / 0.704 | 0.866 / 0.695 | 0.900 / 0.708 |
+| 100,000 | 1.000 / 0.598 | 0.821 / 0.534 | 0.781 / 0.521 | 0.824 / 0.521 |
+
+- **The loss is not ours alone.** Lucene's own index with the same code is 1.3 to 4.3 points of recall@10 below
+  the default index at every size, and falls below 0.95 from 7,000 articles on even over the exact vectors. From
+  20,000 articles on, the default index with its 1-bit codes reaches the recall of Lucene over float32.
+
+**Walk depth and `alpha`** (`walk-depth`, run on 2026-11-22 on the host of the virtual machine, JDK 21.0.7 on
+macOS aarch64, 15 cores, 8 GB heap; the 59,146 queries of the table above; our searcher, unfiltered). The depth
+is the beam of the walk and the number of candidates it returns; the default of every other measurement is 100.
+recall@10, with the one-thread harness p50 in ms in brackets:
+
+| articles | `alpha` (mean degree) | code | depth 100 | depth 200 | depth 400 |
+|---|---|---|---|---|---|
+| 20,000 | 1.2 (32.0) | float32 | 0.931 (0.54) | 0.965 (0.98) | 0.984 (1.57) |
+| | | OSQ 1-bit, 4× | 0.900 (0.28) | 0.931 (0.44) | 0.948 (0.70) |
+| | | OSQ 1-bit, 8× | 0.918 (0.29) | 0.954 (0.46) | 0.974 (1.04) |
+| | | OSQ 4-bit, 4× | 0.930 (0.48) | 0.964 (0.79) | 0.983 (1.41) |
+| | 1.0 (17.1) | float32 | 0.917 (0.45) | 0.957 (0.80) | 0.980 (1.44) |
+| | | OSQ 1-bit, 4× | 0.886 (0.22) | 0.923 (0.37) | 0.944 (0.62) |
+| | | OSQ 1-bit, 8× | 0.902 (0.24) | 0.944 (0.40) | 0.969 (0.64) |
+| | | OSQ 4-bit, 4× | 0.916 (0.41) | 0.956 (0.65) | 0.980 (1.17) |
+| 100,000 | 1.2 (32.0) | float32 | 0.869 (0.66) | 0.918 (1.11) | 0.953 (2.08) |
+| | | OSQ 1-bit, 4× | 0.826 (0.21) | 0.874 (0.33) | 0.906 (0.57) |
+| | | OSQ 1-bit, 8× | 0.846 (0.22) | 0.900 (0.33) | 0.936 (0.60) |
+| | | OSQ 4-bit, 4× | 0.867 (0.59) | 0.917 (0.99) | 0.952 (1.70) |
+| | 1.0 (17.0) | float32 | 0.842 (0.54) | 0.897 (0.98) | 0.936 (1.77) |
+| | | OSQ 1-bit, 4× | 0.805 (0.18) | 0.856 (0.31) | 0.891 (0.52) |
+| | | OSQ 1-bit, 8× | 0.822 (0.19) | 0.880 (0.31) | 0.919 (0.53) |
+| | | OSQ 4-bit, 4× | 0.841 (0.48) | 0.896 (0.83) | 0.935 (1.50) |
+
+- **The walk was the limit, and its depth lifts it.** Over the exact vectors, four times the depth takes
+  recall@10 from 0.931 to 0.984 at 20,000 articles and from 0.869 to 0.953 at 100,000, for about three times the
+  visited nodes (1,739 → 5,170 at 100,000). hit@5 of the default index at 100,000 rises from 0.522 to 0.571 of the
+  0.598 the exact scan reaches.
+- **`alpha` 1.0 costs 0.4 to 2.7 points of recall at the same depth**, the more the larger the corpus. Its graph has a mean degree of 17 instead of
+  32 and its walks visit about a fifth fewer nodes; at 100,000 articles it stays below 0.95 at every depth measured.
+- **With a deep walk the 1-bit code becomes the limit, through the rerank.** At depth 400 and 100,000 articles
+  the 4-bit code follows the exact vectors (0.952), while the 1-bit code reaches 0.906 at 4× and 0.936 at 8×: its
+  ten best lie deeper among the candidates than the rerank reads. Deeper walks and reranks of the 1-bit code are
+  the next run (`walk-depth` now goes to depth 800 and to 32×).
+
+**Deeper walks, deeper reranks and Lucene at the same depth** (`walk-depth`, `lucene-walk-depth` and
+`query-profile`, run on 2026-11-25; 10,000 of the 59,146 queries, spread evenly over the set by
+`-Dp6.queryLimit`; 100,000 articles). The quality columns come from a run inside the virtual machine, the p50
+from a run on its host over another 10,000 queries; quality does not depend on the machine. recall@10 of our
+searcher over the `alpha` 1.2 graph, host p50 in ms in brackets:
+
+| code, rerank | depth 100 | depth 200 | depth 400 | depth 800 |
+|---|---|---|---|---|
+| float32 | 0.866 (0.64) | 0.918 (1.10) | 0.952 (1.97) | 0.973 (3.51) |
+| OSQ 4-bit, 4× | 0.866 (0.21) | 0.917 (0.35) | 0.951 (0.68) | 0.972 (1.17) |
+| OSQ 1-bit, 4× | 0.826 (0.12) | 0.874 (0.19) | 0.905 (0.36) | 0.924 (0.65) |
+| OSQ 1-bit, 8× | 0.846 (0.14) | 0.900 (0.21) | 0.934 (0.37) | 0.957 (0.67) |
+| OSQ 1-bit, 16× | 0.848 (0.14) | 0.906 (0.23) | 0.943 (0.39) | 0.966 (0.67) |
+| OSQ 1-bit, 32× | 0.848 (0.14) | 0.906 (0.25) | 0.944 (0.45) | 0.968 (0.73) |
+
+Against Lucene's own searcher over Lucene graphs, OSQ 1-bit at 16×; recall@10 / hit@5 / hit@10 tolerant to
+identical vectors (the exact scan reaches a hit@5 of 0.598):
+
+| depth | **default graph, our searcher** | Lucene `M = 32` | Lucene `M = 16` |
+|---|---|---|---|
+| 100 | 0.848 / 0.510 / 0.588 | 0.843 / 0.543 / 0.612 | 0.801 / 0.514 / 0.582 |
+| 200 | 0.906 / 0.543 / 0.624 | 0.897 / 0.568 / 0.640 | 0.860 / 0.546 / 0.617 |
+| 400 | 0.943 / 0.565 / 0.648 | 0.938 / 0.583 / 0.657 | 0.905 / 0.565 / 0.637 |
+| 800 | 0.966 / 0.577 / 0.663 | 0.963 / 0.590 / 0.667 | 0.938 / 0.578 / 0.653 |
+
+- **The 1-bit code with a 16× rerank follows the exact vectors within 1.2 points at depth 200 and deeper**, at
+  about half the latency of the 4-bit code, which follows them exactly. A 32× rerank adds 0.2 points at most. At
+  depth 100 the rerank has nothing more to read: 8× already reads 80 of the 100 candidates.
+- **0.95 at 100,000 articles takes depth 800** with the 1-bit code (8× and deeper) and depth 400 with the 4-bit
+  code. At 20,000 articles the 1-bit code at 16× reaches it at depth 200 (0.950, host run).
+- **`alpha` 1.0 costs the 1-bit code at 16× 2.7 points at depth 100 and 1.6 at depth 800** (0.821 and 0.950).
+- **In recall the default graph equals Lucene `M = 32`**, which keeps 64 neighbours on level 0 against its 32,
+  and is 3 to 5 points above `M = 16`. At 20,000 articles `M = 32` is 1.0 to 1.4 points ahead over the exact
+  vectors (host run).
+- **In hit@5 Lucene `M = 32` is ahead at the same recall**, by 3.3 points at depth 100 and 1.3 at depth 800, and
+  `M = 16` equals the default graph with 3 to 5 points less recall. About half of the lead is the order among
+  identical vectors: counted tolerant to them it is 2.4 points at depth 100 and 0.4 at depth 800. The rest is the
+  query sample, not the index; see the diagnosis below.
+- **The loss sits in the queries with a flat neighbourhood.** In four groups of the same size by the gap between
+  the 10th and the 100th exact score, recall@10 of the default index (depth 100, 4×) is 0.666 / 0.803 / 0.897 /
+  0.936 and of the exact vectors over the same graph 0.754 / 0.850 / 0.914 / 0.943; hit@5 falls from the exact
+  0.583 to 0.407 in the first group and from 0.517 to 0.507 in the last.
+- **Short queries are harder, short articles are not.** By query length (4 to 9 tokens up to 13 to 38) recall@10
+  of the default index is 0.771 / 0.826 / 0.842 / 0.865 and the exact hit@5 0.560 / 0.580 / 0.592 / 0.631. By
+  length of the article asked for, recall is flat (0.811 to 0.834) and the exact hit@5 falls with the length,
+  from 0.652 for the shortest quarter to 0.520 for the longest.
+- **Corpus D needs none of it.** Over its 416,559 vectors and 1,000 held-out queries the default index reaches
+  0.992 at depth 100 and 0.998 at depth 400; Lucene `M = 16` 0.990 and `M = 32` 0.993 with the same code. The
+  harness p50 of our searcher with the 1-bit code is 0.57 ms there against Lucene's 0.25 to 0.30 ms, a gap the
+  1,024-dimension news vectors do not show (0.14 against 0.12 ms); JMH below does not confirm it.
+- **The host run had the `alpha` 1.2 graph stop at 0.979 at 20,000 articles** over the exact vectors at depth
+  800, below the 0.991 of `alpha` 1.0. It is the first-rows sample of that run: over the spread rows the diagnosis
+  below gives 0.994 to 0.996 in three builds.
+
+**Graph against searcher, and what a graph cannot reach** (`walk-diagnosis`, run on 2026-11-25 inside the
+virtual machine; the exact vectors, so no code takes part; the 10,000 spread queries). Each graph walked by its
+library's searcher and by ours; recall@10 / hit@5 / hit@5 tolerant to identical vectors:
+
+| graph, searcher | 100,000 articles, depth 100 | depth 400 | 20,000 articles, depth 100 | depth 400 |
+|---|---|---|---|---|
+| exact scan | 1.000 / 0.591 / 0.606 | | 1.000 / 0.749 / 0.756 | |
+| jVector `alpha` 1.2, ours | 0.865 / 0.527 / 0.539 | 0.951 / 0.568 / 0.584 | 0.936 / 0.711 / 0.717 | 0.986 / 0.742 / 0.748 |
+| jVector `alpha` 1.2, jVector's | 0.867 / 0.535 / 0.540 | 0.953 / 0.578 / 0.584 | 0.936 / 0.711 / 0.718 | 0.986 / 0.742 / 0.748 |
+| Lucene `M = 32`, Lucene's | 0.863 / 0.552 / 0.557 | 0.948 / 0.584 / 0.590 | 0.924 / 0.712 / 0.717 | 0.983 / 0.740 / 0.746 |
+| Lucene `M = 32`, ours | 0.863 / 0.543 / 0.557 | 0.948 / 0.576 / 0.590 | 0.924 / 0.712 / 0.717 | 0.983 / 0.741 / 0.746 |
+| Lucene `M = 16`, Lucene's | 0.821 / 0.527 / 0.530 | 0.916 / 0.572 / 0.576 | 0.900 / 0.698 / 0.703 | 0.969 / 0.734 / 0.741 |
+
+- **The searcher makes no difference to what is found.** Over one graph both searchers reach the same recall and
+  the same tolerant hit@5. Ours puts a record behind another of the identical vector more often, which costs the
+  strict hit@5 0.8 to 1.0 points at 100,000 articles and nothing at 20,000.
+- **Lucene's lead in hit@5 at 100,000 articles is the query sample.** The queries there ask for the first 20,000
+  articles only (see the deviations), and Lucene inserts in the order of the corpus: those records have a mean
+  in-degree of 35.5 in the `M = 32` graph against 19.3 of every node, and 26 to 28 against 32.0 in the jVector
+  graph. At 20,000 articles, where the queries ask for the whole corpus, the in-degrees are equal and the tolerant
+  hit@5 follows the recall (0.717 for both graphs at depth 100).
+- **The graphs lose the same neighbours.** The share of queries finding the nearest, the second, ... the tenth
+  exact neighbour is 0.865 / 0.802 / ... / 0.534 for the jVector graph and 0.870 / 0.805 / ... / 0.531 for Lucene
+  `M = 32` at depth 100, and 1.5 against 1.4 % of the queries find none of the ten.
+- **Every graph leaves nodes no walk can reach, nearly all of them repeated vectors.** At 100,000 articles the
+  jVector graphs leave 241 to 334 nodes of level 0 unreachable from the entry node (0.24 to 0.33 %, three builds
+  of `alpha` 1.2; 263 for `alpha` 1.0), Lucene `M = 32` 369 and `M = 16` 1,010. Of the 241, 234 carry a vector
+  another node repeats, so the recall by score is not touched: a walk as deep as the corpus reaches 0.998 to
+  1.000. The record itself is never returned, though, which matters where records share a text.
+- **The build is not deterministic, within the third decimal**: three builds of the `alpha` 1.2 graph reach
+  0.974 to 0.977 at depth 800 over 500 queries at 100,000 articles.
+
+**JMH latency of the deeper walks** (`ClickSearchLatencyBenchmark` with `walkDepth`, `factor` and `luceneM`,
+run on 2026-11-25 on the host, JDK 21.0.7, one thread, unfiltered, 100,000 articles; p50 / p95 / p99 in ms,
+with the recall@10 of the table above in brackets):
+
+| configuration | depth 100 | depth 400 | depth 800 |
+|---|---|---|---|
+| **default graph, OSQ 1-bit, 4×** | 0.18 / 0.34 / 0.46 (0.826) | 0.47 / 0.69 / 0.90 (0.905) | 0.79 / 1.22 / 1.45 (0.924) |
+| default graph, OSQ 1-bit, 16× | 0.16 / 0.22 / 0.26 (0.848) | 0.43 / 0.58 / 0.66 (0.943) | 0.81 / 1.16 / 1.40 (0.966) |
+| default graph, OSQ 4-bit, 4× | 0.24 / 0.37 / 0.42 (0.866) | 0.74 / 1.10 / 1.23 (0.951) | 1.47 / 2.06 / 2.29 (0.972) |
+| default graph, OSQ 4-bit, 16× | 0.27 / 0.41 / 0.49 (0.866) | 0.82 / 1.18 / 1.34 (0.951) | 1.60 / 2.24 / 2.54 (0.972) |
+| Lucene `M = 16`, OSQ 1-bit, 16× | 0.17 / 0.25 / 0.34 (0.801) | 0.50 / 0.84 / 1.22 (0.905) | 0.89 / 1.48 / 2.09 (0.938) |
+| Lucene `M = 32`, OSQ 1-bit, 16× | 0.18 / 0.25 / 0.30 (0.843) | 0.51 / 0.71 / 0.84 (0.938) | 0.68 / 0.99 / 1.23 (0.963) |
+
+- **0.95 costs five times the latency of the default**: the 1-bit code at depth 800 and 16× has a p50 of 0.81 ms
+  and a p99 of 1.40 ms, against 0.16 ms and 0.26 ms at depth 100, and 10.65 ms of the exact scan.
+- **The 16× rerank is free for the 1-bit code**: its rows differ from the 4× ones by less than the forks differ
+  among themselves (the first fork, depth 100 at 4×, ran between 0.17 and 0.24 ms per iteration).
+- **The 4-bit code is 1.7 to 2 times slower than the 1-bit code at depth 400 and 800** for 0.6 to 0.8 points of
+  recall over the 1-bit code at 16×.
+- **Our searcher is as fast as Lucene's.** The harness had it twice as slow on corpus D (2,048 dimensions); JMH
+  gives a p50 of 0.279 ms against 0.280 ms there (p99 0.56 against 0.43 ms), at walk depth 100 and 4×.
+
+**Queries of every article, and the production corpora** (run on 2026-11-25 on the host; the walk scenarios of
+the news corpus with `-Dp6.tieOrder=ordinal`). The 100,000 articles are asked by 10,000 queries spread evenly
+over all 295,858, so every article is as likely to be asked for as any other. The exact scan has a hit@5 of
+0.594, 0.611 tolerant to identical vectors. recall@10 by walk depth:
+
+| configuration | depth 100 | depth 200 | depth 400 | depth 800 |
+|---|---|---|---|---|
+| default graph, float32 | 0.864 | 0.915 | 0.950 | 0.971 |
+| **default graph, OSQ 1-bit, 4×** | 0.827 | 0.875 | 0.907 | 0.925 |
+| default graph, OSQ 1-bit, 16× | 0.849 | 0.906 | 0.944 | 0.967 |
+| default graph, OSQ 4-bit, 4× | 0.863 | 0.914 | 0.950 | 0.971 |
+| jVector `alpha` 1.0, OSQ 1-bit, 16× | 0.824 | 0.886 | 0.928 | 0.956 |
+| Lucene `M = 32`, OSQ 1-bit, 16× | 0.840 | 0.896 | 0.938 | 0.962 |
+| Lucene `M = 32`, OSQ 4-bit, 4× | 0.858 | 0.909 | 0.945 | 0.969 |
+| Lucene `M = 32`, OSQ 7-bit, 4× | 0.860 | 0.910 | 0.946 | 0.970 |
+| Lucene `M = 16`, OSQ 1-bit, 16× | 0.800 | 0.859 | 0.905 | 0.936 |
+
+- **The recall does not depend on which articles the queries ask for**: every row is within 0.3 points of the
+  run over the queries of the first 20,000 articles, but for `alpha` 1.0 at depth 800 (0.956 against 0.950).
+- **The hit@5 lead of Lucene is gone.** With every article asked for, the clicked records have the in-degree of
+  any other node (32.4 against 32.0 in the jVector graph, 19.6 against 19.3 in Lucene `M = 32`), and the tolerant
+  hit@5 is 0.545 against 0.550 at depth 100 and 0.586 against 0.588 at depth 400.
+- **With ties ordered by ordinal the two searchers return the same rows**: over a Lucene graph ours and Lucene's
+  agree in every figure to the third decimal, over the jVector graph they differ by 0.003 to 0.004 of recall.
+- **Lucene's 4-bit and 7-bit codes equal its float32 walk**, as ours do; the 1-bit code at 16× stays 0.8 points
+  under them at depth 400 and 800.
+- **`alpha` 1.0 builds a graph of half the degree** (17.0 against 32.0 at level 0) and loses 2.5 points of recall
+  at depth 100 and 1.1 at depth 800. JMH (`alpha = 1.0`, OSQ 1-bit, 16×; p50 / p95 / p99 in ms): 0.13 / 0.17 /
+  0.20 at depth 100, 0.36 / 0.46 / 0.56 at depth 400, 0.61 / 0.77 / 0.94 at depth 800. Depth 800 of `alpha` 1.0
+  (0.956 at 0.61 ms) therefore falls between depth 400 (0.944 at 0.43 ms) and depth 800 (0.967 at 0.81 ms) of
+  `alpha` 1.2: neither graph is better for a given latency.
+- **The loss stays in the queries of a flat neighbourhood**: by quartile of the gap between the 10th and the
+  100th exact score the default index reaches 0.671 / 0.801 / 0.899 / 0.931.
+- **The latencies the harness printed for our searcher in this run are not used.** The 1-bit rows came out 3.4
+  times slower than the same configuration two days earlier (0.47 against 0.14 ms at depth 100), while the Lucene
+  rows and the production corpora of the same run did not. The tie order is not the cause (the two orders differ
+  by under 5 % in a rerun); the cause is not known.
+
+The production corpora, 1,000 held-out vectors as queries (corpus D from the earlier run), recall@10:
+
+| corpus | repeated vectors | default index, depth 100 | 1-bit 16×, depth 800 | `alpha` 1.0, depth 100 | Lucene `M = 16` | Lucene `M = 32` |
+|---|---|---|---|---|---|---|
+| A, 13,837 vectors | 61.72 % | 0.995 | 0.999 | 0.995 | 0.987 | 0.995 |
+| B, 21,895 | 2.81 % | 0.994 | 0.997 | 0.996 | 0.972 | 0.919 |
+| C, 214,410 | 0.98 % | 0.994 | 1.000 | 0.993 | 0.994 | 0.997 |
+| D, 416,559 | 0.76 % | 0.992 | | | | |
+| E, 312,787 | 83.25 % | 0.981 | 0.998 | 0.989 | 0.973 | 0.984 |
+| news, 100,000 | 9.08 % | 0.827 | 0.967 | 0.805 | 0.781 | 0.819 |
+
+The Lucene columns are the OSQ 1-bit code at 4× and depth 100.
+
+- **No production corpus needs a deeper walk**: the default index is at 0.981 to 0.995 and the news corpus is the
+  only one under 0.95. The held-out queries are records of the corpus, though, not short questions.
+- **Repeated vectors are common in production data**: 61.72 % of the vectors of corpus A and 83.25 % of corpus E
+  are repeated by a vector of another record (groups of at most 13 and 12). The recall by score does not suffer,
+  but which record of such a group a graph returns, and whether it can reach each of them, is not measured here.
+- **Lucene `M = 32` on corpus B stays at 0.919 to 0.934 at every depth and every code**, under its own `M = 16`
+  (0.972 to 0.978). A walk as deep as 800 does not help, which points at records the graph cannot reach; the
+  diagnosis scenario was not run on this corpus.
+
 Deviations of this run:
 
 - **100 articles: the exact row only.** Both scenarios stop at jVector's product quantization, which cannot train
   256 clusters on 100 points, before any index row is written. The sample is smaller than one graph neighbourhood,
   so an index row would say nothing.
 - **100,000 articles: the queries of the first 20,000 articles** (59,146 of 295,858), the same queries as at
-  20,000, to bound the run time; the corpus is the full 100,000.
+  20,000, to bound the run time; the corpus is the full 100,000. The block "Queries of every article" repeats
+  the walk scenarios over queries of all the articles.
+- **Corpora A and B are asked by 1,000 held-out vectors** in the run of 2026-11-25, not by the recorded clicks of
+  the earlier measurements, so their rows are not comparable with those.
+- **The run of 2026-11-25 caps the query set to 10,000 rows spread evenly.** Its host run took the first 10,000
+  rows instead, which ask for the first 3,334 articles only: recall@10 moved by 0.5 points at most, but the hit@5
+  of the Lucene graphs came out 1.4 to 1.9 points higher than over the spread rows, above the exact scan at depth
+  800. Only the latencies and the rows marked "host run" are taken from it.
 - **Not run:** the synthetic filter matrix, fulltext and the hybrid of both.
 - **The data stay outside the repository.** The texts, the queries, the vectors and the per-query outputs are kept
   on local disk only; this section holds aggregates.
