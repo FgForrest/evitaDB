@@ -28,6 +28,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.classic.spi.ThrowableProxy;
 import ch.qos.logback.core.AppenderBase;
 import io.evitadb.api.CatalogState;
+import io.evitadb.api.CommitProgress;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.ServerOptions;
@@ -71,6 +72,7 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -609,18 +611,16 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 		final CompletableFuture<Void> spareWorkerHeld = new CompletableFuture<>();
 		final CompletableFuture<Void> releaseSpareWorker = new CompletableFuture<>();
 		final CompletableFuture<Void> publicationDrained = new CompletableFuture<>();
-		final EvitaSessionContract nextWriter;
+		final CommitProgress firstProgress;
 		try {
 			publicationLock.lock();
 			try {
-				// A refused updater completes its session progress early. Its close still flushes the valid prior edit.
-				assertSame(failedUpdate, assertThrowsExactly(
-					InvalidSchemaMutationException.class, () -> this.evita.updateCatalog(TEST_CATALOG, firstUpdate)
-				));
-				nextWriter = this.evita.createReadWriteSession(TEST_CATALOG);
-				// Stage the declaration in the schema index while the workers are parked. A real warm-up schema
-				// update writes its schema part eagerly, which the first collection flush could also pick up.
-				catalog.entitySchemaUpdated(nextWriter.getEntitySchemaOrThrow("alpha")
+				// The refused updater's close still flushes its valid prior edit; that flush waits for the lock.
+				firstProgress = this.evita.updateCatalogAsync(TEST_CATALOG, firstUpdate);
+				// Stage the declaration in the schema index while the workers are parked, as a schema update made
+				// during that flush would. A real warm-up schema update writes its schema part eagerly, which the
+				// first collection flush could also pick up.
+				catalog.entitySchemaUpdated(catalog.getEntitySchema("alpha").orElseThrow()
 					.openForWrite()
 					.withReflectedReferenceToEntity("outer", "beta", "middle", it -> it.withAttributesInherited())
 					.toInstance());
@@ -647,7 +647,15 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 			releaseSpareWorker.complete(null);
 		}
 
+		final CompletionException refusal = assertThrowsExactly(
+			CompletionException.class,
+			() -> firstProgress.onChangesVisible().toCompletableFuture()
+				.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+				.join()
+		);
+		assertSame(failedUpdate, refusal.getCause());
 		assertTrue(catalog.isPublishable(), "the first writer's flush must leave the catalog publishable");
+		final EvitaSessionContract nextWriter = this.evita.createReadWriteSession(TEST_CATALOG);
 		assertRefusesChain(nextWriter::close, "alpha.outer", "beta.middle", "alpha.plain");
 
 		reopenCatalog();
