@@ -38,6 +38,7 @@ import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
+import io.evitadb.api.requestResponse.schema.analysis.NormalizingAnalysisStep;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateGlobalAttributeSchemaMutation;
@@ -58,6 +59,7 @@ import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.exception.CatalogUnpublishableException;
 import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.Scope;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeNormalizationStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.schema.EntitySchemaStoragePart;
 import io.evitadb.store.model.header.EntityCollectionFileHeader;
 import io.evitadb.test.EvitaTestSupport;
@@ -82,6 +84,8 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import static io.evitadb.api.CatalogState.ALIVE;
@@ -94,7 +98,9 @@ import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssert
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.attributeEquals;
 import static io.evitadb.api.query.QueryConstraints.collection;
+import static io.evitadb.api.query.QueryConstraints.directRelation;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
+import static io.evitadb.api.query.QueryConstraints.hierarchyWithinRootSelf;
 import static io.evitadb.api.query.QueryConstraints.referenceHaving;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.lowercase;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.normalizingStep;
@@ -103,9 +109,12 @@ import static io.evitadb.test.Entities.BRAND;
 import static io.evitadb.test.Entities.CATEGORY;
 import static io.evitadb.test.Entities.PRODUCT;
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FULLTEXT;
+import static io.evitadb.test.TestTags.HIERARCHY;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.utils.ReflectionUtils.getNonnullFieldValue;
 import static io.evitadb.test.utils.ReflectionUtils.setFieldValue;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -455,6 +464,42 @@ class NormalizationAfterWarmUpSchemaRefusalTest implements EvitaTestSupport {
 		}
 	}
 
+	/** A hierarchy disabled again by the writer that enabled it can be enabled by a later writer. */
+	@Nested
+	@DisplayName("Hierarchy enablement")
+	@Tag(HIERARCHY)
+	class HierarchyEnablement {
+
+		/** Publishes a disabled schema and then enables hierarchy again in a separate writer. */
+		@ParameterizedTest(name = "live catalog: {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("should publish a disabled schema after toggling hierarchy and allow a later enablement")
+		void shouldReenableHierarchyAfterPublishingEnableThenDisable(boolean live) {
+			publishNonHierarchicalCategories();
+			if (live) {
+				evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+			}
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				enableCategoryHierarchy(session);
+				session.getEntitySchemaOrThrowException(CATEGORY).openForWrite().withoutHierarchy().updateVia(session);
+			}, WAIT_FOR_CHANGES_VISIBLE);
+			if (!live) {
+				reopenCatalog();
+			}
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				assertEquals(live ? ALIVE : WARMING_UP, session.getCatalogState());
+				assertFalse(session.getEntitySchemaOrThrowException(CATEGORY).isWithHierarchy());
+				assertTrue(session.getEntity(CATEGORY, 1).isPresent());
+				assertTrue(session.getEntity(CATEGORY, 3).isPresent());
+			});
+			evita.updateCatalog(
+				TEST_CATALOG, NormalizationAfterWarmUpSchemaRefusalTest::enableCategoryHierarchy,
+				WAIT_FOR_CHANGES_VISIBLE
+			);
+			evita.queryCatalog(TEST_CATALOG, NormalizationAfterWarmUpSchemaRefusalTest::assertCategoryHierarchyRoots);
+		}
+	}
+
 	/** Ordinary refusals and transactional rollback preserve availability. */
 	@Nested
 	@DisplayName("Recoverable refusals")
@@ -497,6 +542,158 @@ class NormalizationAfterWarmUpSchemaRefusalTest implements EvitaTestSupport {
 			evita.queryCatalog(TEST_CATALOG, NormalizationAfterWarmUpSchemaRefusalTest::assertOriginalFilters);
 		}
 
+		/** A provider refusal leaves the roots empty and allows a corrected update in the same warm-up writer. */
+		@Test
+		@Tag(FULLTEXT)
+		@Tag(HIERARCHY)
+		@DisplayName("should initialize roots only on the corrected update in the same warm-up writer")
+		void shouldRetryHierarchyAfterProviderRefusalInSameWriter() {
+			publishNonHierarchicalCategories();
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				assertEquals(WARMING_UP, session.getCatalogState());
+				assertHierarchyProviderRefused(session);
+				assertTrue(catalog().isPublishable());
+				assertAll(
+					() -> assertEquals(List.of(), categoryRoots(), "Refused update left hierarchy roots"),
+					() -> acceptHierarchyAndAssertRoots(session)
+				);
+			});
+		}
+
+		/** A later valid DDL flush and a session close must leave the reopened collection without roots. */
+		@Test
+		@Tag(FULLTEXT)
+		@Tag(HIERARCHY)
+		@DisplayName("should keep refused hierarchy roots out of later warm-up publications")
+		void shouldNotPublishRefusedHierarchyRootsDuringWarmUp() {
+			publishNonHierarchicalCategories();
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				assertHierarchyProviderRefused(session);
+				assertTrue(catalog().isPublishable());
+				// A later write enrolls CATEGORY's global index in the flush.
+				session.createNewEntity(CATEGORY, 5).upsertVia(session);
+				// Creating the collection requests the inline DDL flush while this writer is still open.
+				session.defineEntitySchema(BRAND).updateVia(session);
+			});
+
+			reopenCatalog();
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				assertEquals(WARMING_UP, session.getCatalogState());
+				assertEquals(Set.of(CATEGORY, BRAND), session.getAllEntityTypes());
+				assertTrue(session.getEntity(CATEGORY, 1).isPresent());
+				assertTrue(session.getEntity(CATEGORY, 3).isPresent());
+				assertTrue(session.getEntity(CATEGORY, 5).isPresent());
+				assertFalse(session.getEntitySchemaOrThrowException(CATEGORY).isWithHierarchy());
+				assertEquals(List.of(), categoryRoots(), "Reopened schema has hierarchy disabled");
+			});
+		}
+
+		/** Transaction rollback discards the refused hierarchy change and a new writer can enable it. */
+		@Test
+		@Tag(FULLTEXT)
+		@Tag(HIERARCHY)
+		@DisplayName("should discard refused hierarchy roots on live transaction rollback")
+		void shouldDiscardHierarchyRootsAfterLiveProviderRefusal() {
+			publishNonHierarchicalCategories();
+			evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+			assertThrows(RollbackException.class, () -> evita.updateCatalog(TEST_CATALOG, session -> {
+				assertEquals(ALIVE, session.getCatalogState());
+				assertHierarchyProviderRefused(session);
+				assertTrue(session.isRollbackOnly());
+			}));
+			assertTrue(catalog().isPublishable());
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				assertFalse(session.getEntitySchemaOrThrowException(CATEGORY).isWithHierarchy());
+				assertEquals(List.of(), categoryRoots(), "Rolled-back update left hierarchy roots");
+			});
+			evita.updateCatalog(
+				TEST_CATALOG, NormalizationAfterWarmUpSchemaRefusalTest::acceptHierarchyAndAssertRoots,
+				WAIT_FOR_CHANGES_VISIBLE
+			);
+		}
+
+		/** A failed policy write leaves root cleanup to rollback in live mode and undoes roots directly in warm-up. */
+		@ParameterizedTest(name = "live catalog: {0}")
+		@ValueSource(booleans = {false, true})
+		@Tag(FULLTEXT)
+		@Tag(HIERARCHY)
+		@DisplayName("should clear rebuilt roots when policy persistence fails after seeding")
+		void shouldClearRebuiltRootsWhenPolicyPersistenceFailsAfterSeeding(boolean live) {
+			publishNonHierarchicalCategories();
+			if (live) {
+				evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+			}
+			final InvalidSchemaMutationException injected =
+				new InvalidSchemaMutationException("Normalization policy write");
+			final AtomicReference<List<Integer>> rootsAtFailure = new AtomicReference<>();
+			final AtomicReference<List<Integer>> rootsAtRestore = new AtomicReference<>();
+			final EntityCollection category = catalog().getCollectionForEntityOrThrowException(CATEGORY);
+			interceptCollectionBufferCalls(category, (method, args) -> {
+				if ("update".equals(method) && args[1] instanceof AttributeNormalizationStoragePart &&
+					rootsAtFailure.compareAndSet(null, categoryRoots())) {
+					throw injected;
+				}
+				if ("removeByPrimaryKey".equals(method) && args[2] == AttributeNormalizationStoragePart.class) {
+					rootsAtRestore.compareAndSet(null, categoryRoots());
+				}
+			});
+			final Consumer<EvitaSessionContract> attempt = session -> {
+				assertSame(injected, assertThrows(InvalidSchemaMutationException.class,
+					() -> enableHierarchyWithNormalization(session, trim())));
+				assertEquals(live, session.isRollbackOnly());
+			};
+			if (live) {
+				assertThrows(RollbackException.class, () -> evita.updateCatalog(TEST_CATALOG, attempt));
+			} else {
+				evita.updateCatalog(TEST_CATALOG, attempt);
+			}
+			assertEquals(List.of(1, 3), rootsAtFailure.get());
+			assertEquals(live ? List.of(1, 3) : List.of(), rootsAtRestore.get());
+			assertTrue(catalog().isPublishable());
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				assertFalse(session.getEntitySchemaOrThrowException(CATEGORY).isWithHierarchy());
+				assertEquals(List.of(), categoryRoots());
+			});
+		}
+
+		/** A failed write of a policy that changes without a schema exchange puts the previous policy back. */
+		@Test
+		@Tag(FULLTEXT)
+		@DisplayName("should restore the normalization policy when a policy-only adoption fails")
+		void shouldRestoreNormalizationPolicyWhenPolicyOnlyAdoptionFails() {
+			prepareRetainedPolicy(false, false);
+			final EntityCollection brand = catalog().getCollectionForEntityOrThrowException(BRAND);
+			final EntitySchema schema = brand.getInternalSchema();
+			final InvalidSchemaMutationException injected =
+				new InvalidSchemaMutationException("Normalization policy write");
+			final AtomicReference<EntitySchema> schemaAtFailure = new AtomicReference<>();
+			interceptCollectionBufferCalls(brand, (method, args) -> {
+				if ("update".equals(method) && args[1] instanceof AttributeNormalizationStoragePart &&
+					schemaAtFailure.compareAndSet(null, brand.getInternalSchema())) {
+					throw injected;
+				}
+			});
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.deleteEntity(BRAND, 1);
+				final InvalidSchemaMutationException failure = assertThrows(
+					InvalidSchemaMutationException.class,
+					() -> session.updateCatalogSchema(new ModifyEntitySchemaMutation(
+						BRAND, new SetAttributeSchemaNormalizedMutation("code", lowercase())
+					))
+				);
+				assertSame(injected, failure);
+				assertSame(schema, schemaAtFailure.get(), "The reapplied declaration must not exchange the schema");
+				assertTrue(catalog().isPublishable());
+				session.createNewEntity(BRAND, 2).setAttribute("code", "MiXeD").upsertVia(session);
+				assertTrue(matchesAttribute(session, BRAND, "code", "MiXeD"));
+				assertFalse(matchesAttribute(session, BRAND, "code", "mixed"));
+			});
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				assertTrue(matchesAttribute(session, BRAND, "code", "MiXeD"));
+				assertFalse(matchesAttribute(session, BRAND, "code", "mixed"));
+			});
+		}
+
 		/** An ALIVE transaction discards the exchanged collection and subsequent writes without deactivation. */
 		@Test
 		@DisplayName("should keep the live catalog publishable and aligned after transaction rollback")
@@ -518,6 +715,71 @@ class NormalizationAfterWarmUpSchemaRefusalTest implements EvitaTestSupport {
 			}, WAIT_FOR_CHANGES_VISIBLE);
 			evita.queryCatalog(TEST_CATALOG, NormalizationAfterWarmUpSchemaRefusalTest::assertOriginalFilters);
 		}
+	}
+
+	/** Publishes a collection with two stored keys and hierarchy disabled. */
+	private void publishNonHierarchicalCategories() {
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema(CATEGORY).updateVia(session);
+			session.createNewEntity(CATEGORY, 1).upsertVia(session);
+			session.createNewEntity(CATEGORY, 3).upsertVia(session);
+		});
+	}
+
+	/** Reopens the same catalog from its published bootstrap. */
+	private void reopenCatalog() {
+		this.evita.close();
+		this.evita = new Evita(newTestEvitaConfigurationBuilder(this.paths).build());
+		this.evita.waitUntilFullyInitialized();
+	}
+
+	/** Enables hierarchy without changing any other schema property or writing any entity. */
+	private static void enableCategoryHierarchy(@Nonnull EvitaSessionContract session) {
+		session.getEntitySchemaOrThrowException(CATEGORY).openForWrite().withHierarchy().updateVia(session);
+	}
+
+	/** Observes the real index because hierarchy queries require an enabled hierarchy in the schema. */
+	@Nonnull
+	private List<Integer> categoryRoots() {
+		return Arrays.stream(catalog().getCollectionForEntityOrThrowException(CATEGORY)
+			.getGlobalIndex().getRootHierarchyNodes().getArray()).boxed().toList();
+	}
+
+	/** Checks that the provider refused the combined update and the original schema is still visible. */
+	private static void assertHierarchyProviderRefused(@Nonnull EvitaSessionContract session) {
+		final InvalidSchemaMutationException refusal = assertThrows(InvalidSchemaMutationException.class,
+			() -> enableHierarchyWithNormalization(session, normalizingStep("absent")));
+		assertTrue(refusal.getMessage().contains("absent"), refusal::getMessage);
+		final SealedEntitySchema schema = session.getEntitySchemaOrThrowException(CATEGORY);
+		assertFalse(schema.isWithHierarchy());
+		assertTrue(schema.getAttribute("code").isEmpty());
+	}
+
+	/** Retries with an installed provider and queries just the hierarchy's roots. */
+	private static void acceptHierarchyAndAssertRoots(@Nonnull EvitaSessionContract session) {
+		enableHierarchyWithNormalization(session, trim());
+		assertCategoryHierarchyRoots(session);
+	}
+
+	/** Verifies that every stored category is a direct root through the public query API. */
+	private static void assertCategoryHierarchyRoots(@Nonnull EvitaSessionContract session) {
+		assertTrue(session.getEntitySchemaOrThrowException(CATEGORY).isWithHierarchy());
+		assertEquals(
+			List.of(1, 3),
+			session.queryList(
+				query(collection(CATEGORY), filterBy(hierarchyWithinRootSelf(directRelation()))), EntityReference.class
+			).stream().map(EntityReference::getPrimaryKey).sorted().toList()
+		);
+	}
+
+	/** Sends hierarchy enablement and the normalized attribute as one entity schema update. */
+	private static void enableHierarchyWithNormalization(
+		@Nonnull EvitaSessionContract session, @Nonnull NormalizingAnalysisStep step
+	) {
+		session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+			.withHierarchy()
+			.withAttribute("code", String.class, attribute -> attribute.filterable().nullable().normalized(step))
+			.updateVia(session);
 	}
 
 	/**
@@ -723,15 +985,30 @@ class NormalizationAfterWarmUpSchemaRefusalTest implements EvitaTestSupport {
 		@Nonnull Catalog catalog, @Nonnull String entityType, @Nonnull AtomicInteger writes,
 		@Nonnull InvalidSchemaMutationException failure
 	) {
-		final EntityCollection collection = catalog.getCollectionForEntityOrThrowException(entityType);
+		interceptCollectionBufferCalls(catalog.getCollectionForEntityOrThrowException(entityType), (method, args) -> {
+			if ("update".equals(method) && args[1] instanceof EntitySchemaStoragePart &&
+				writes.incrementAndGet() == 2) {
+				throw failure;
+			}
+		});
+	}
+
+	/**
+	 * Replaces the collection's `dataStoreBuffer` with a proxy that hands each call to `beforeCall` before forwarding
+	 * it to the real buffer. An exception thrown by `beforeCall` aborts the intercepted call, so the real buffer never
+	 * receives it.
+	 *
+	 * @param collection the collection whose buffer is replaced
+	 * @param beforeCall receives the method name and the arguments of each call
+	 */
+	private static void interceptCollectionBufferCalls(
+		@Nonnull EntityCollection collection, @Nonnull BiConsumer<String, Object[]> beforeCall
+	) {
 		final DataStoreMemoryBuffer original = getNonnullFieldValue(collection, "dataStoreBuffer");
 		final DataStoreMemoryBuffer failing = (DataStoreMemoryBuffer) Proxy.newProxyInstance(
 			DataStoreMemoryBuffer.class.getClassLoader(), new Class<?>[] { DataStoreMemoryBuffer.class },
 			(proxy, method, args) -> {
-				if ("update".equals(method.getName()) && args[1] instanceof EntitySchemaStoragePart &&
-					writes.incrementAndGet() == 2) {
-					throw failure;
-				}
+				beforeCall.accept(method.getName(), args);
 				try {
 					return method.invoke(original, args);
 				} catch (InvocationTargetException ex) {

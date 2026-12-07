@@ -1297,7 +1297,7 @@ public final class EntityCollection implements
 
 	/**
 	 * Applies the full entity mutation before validating and exchanging its schema.
-	 * Initializes hierarchy roots when the finished schema enables hierarchy on a non-hierarchical collection.
+	 * Rebuilds hierarchy roots when the finished schema enables hierarchy on a non-hierarchical collection.
 	 *
 	 * @param sessionId the originating session, or null during replay
 	 * @param catalogSchema the catalog schema at this mutation's position in the batch
@@ -1314,7 +1314,6 @@ public final class EntityCollection implements
 	) throws SchemaAlteringException {
 		// internal schema is expected to be produced on the server side
 		final EntitySchema originalSchema = getInternalSchema();
-		final AttributeNormalizationPolicy originalPolicy = getNormalizationPolicy();
 		try {
 			EntitySchema updatedSchema = originalSchema;
 			final Set<String> updatedReferenceSchemas = CollectionUtils.createHashSet(originalSchema.getReferences().size());
@@ -1340,22 +1339,19 @@ public final class EntityCollection implements
 			warnAboutReferenceIndexesMissingStoredEntities(originalSchema, updatedSchema);
 			warnAboutSchemaRenamesOverStoredEntities(originalSchema, schemaMutation);
 
-			/* TOBEDONE #409 JNO - this should be diverted to separate class and handle all necessary DDL operations */
-			if (!originalSchema.isWithHierarchy() && updatedSchema.isWithHierarchy()) {
-				getGlobalIndexIfExists().ifPresent(it -> it.initRootNodes(it.getAllPrimaryKeys()));
-			}
 			if (updatedSchema.version() > originalSchema.version()) {
 				exchangeSchema(originalSchema, updatedSchema);
 			} else {
 				this.catalog.getAnalysisStepRegistry().validateNormalizationDescriptions(updatedSchema);
-				adoptNormalizationPolicy(reconcileNormalization(originalSchema, updatedSchema));
+				final AttributeNormalizationPolicy originalPolicy = getNormalizationPolicy();
+				final AttributeNormalizationPolicy reconciled = reconcileNormalization(originalSchema, updatedSchema);
+				try {
+					adoptNormalizationPolicy(reconciled);
+				} catch (RuntimeException ex) {
+					adoptNormalizationPolicy(originalPolicy);
+					throw ex;
+				}
 			}
-		} catch (RuntimeException ex) {
-			// revert all changes in the schema (for current transaction) if anything failed
-			final EntitySchemaDecorator decorator = new EntitySchemaDecorator(() -> this.catalog.getSchema(), originalSchema);
-			this.schema.set(decorator);
-			adoptNormalizationPolicy(originalPolicy);
-			throw ex;
 		} finally {
 			// finally, store the updated catalog schema to disk
 			final EntitySchema updatedInternalSchema = getInternalSchema();
@@ -3792,8 +3788,15 @@ public final class EntityCollection implements
 	 *
 	 * Schema mutations reconcile the built-with normalization policy against the updated schema and adopt it once
 	 * the exchange has won; startup binding of reflected references restores declarations and keeps the current
-	 * policy. A runtime failure from the exchange onward puts back the original schema and policy before it
-	 * propagates.
+	 * policy. Hierarchy enablement rebuilds the existing global index's roots after the provider validation, the
+	 * policy reconciliation and the version check, and before the exchange.
+	 *
+	 * A failure from the exchange onward puts back the original schema, and the original policy with it, only while
+	 * the candidate is still the current schema. The rebuilt roots are removed again only when no transaction is
+	 * open, because the rollback of an open transaction discards them; when the roots are removed, any failure while
+	 * cleaning up marks the catalog unpublishable. A failure of the rebuild itself is not undone here: the schema
+	 * stays unchanged, and the index may be left cleared or partly seeded until the next enablement rebuilds it from
+	 * the current keys.
 	 *
 	 * @param originalSchema     the original schema to be exchanged
 	 * @param updatedSchema      the updated schema to replace the original
@@ -3807,25 +3810,53 @@ public final class EntityCollection implements
 		final AttributeNormalizationPolicy originalPolicy = getNormalizationPolicy();
 		final AttributeNormalizationPolicy reconciled = adoptNormalization ?
 			reconcileNormalization(originalSchema, updatedSchema) : originalPolicy;
+		final EntitySchemaDecorator currentSchema = Objects.requireNonNull(this.schema.get());
+		Assert.isTrue(
+			currentSchema.version() == originalSchema.version(),
+			() -> new ConcurrentSchemaUpdateException(originalSchema, updatedSchema)
+		);
+		final EntitySchemaDecorator candidate = new EntitySchemaDecorator(
+			() -> this.catalog.getSchema(), updatedSchema
+		);
+
+		/* TOBEDONE #409 JNO - this should be diverted to separate class and handle all necessary DDL operations */
+		final GlobalEntityIndex hierarchyIndex = !originalSchema.isWithHierarchy() && updatedSchema.isWithHierarchy() ?
+			getGlobalIndexIfExists().orElse(null) : null;
+		final Bitmap rootNodes = hierarchyIndex == null ? EmptyBitmap.INSTANCE : hierarchyIndex.getAllPrimaryKeys();
+		if (hierarchyIndex != null) {
+			this.dataStoreBuffer.getOrCreateIndexForModification(hierarchyIndex.getIndexKey(), key -> hierarchyIndex)
+				.rebuildRootNodes(rootNodes);
+		}
 
 		try {
-			final EntitySchemaDecorator originalSchemaBeforeExchange = this.schema.compareAndExchange(
-				this.schema.get(),
-				new EntitySchemaDecorator(() -> this.catalog.getSchema(), updatedSchema)
-			);
-			final EntitySchemaContract finalUpdatedSchema = updatedSchema;
 			Assert.isTrue(
-				Objects.requireNonNull(originalSchemaBeforeExchange).version() == originalSchema.version(),
-				() -> new ConcurrentSchemaUpdateException(originalSchema, finalUpdatedSchema)
+				this.schema.compareAndExchange(currentSchema, candidate) == currentSchema,
+				() -> new ConcurrentSchemaUpdateException(originalSchema, updatedSchema)
 			);
 			// only after the exchange is known to have won the race - a losing exchange changed nothing to align against
 			adoptNormalizationPolicy(reconciled);
 			this.usageRegistry.alignWith(updatedSchema);
 			discardUnmaintainedReducedIndexMemberships(updatedSchema);
 			this.catalog.entitySchemaUpdated(updatedSchema);
-		} catch (RuntimeException ex) {
-			this.schema.set(new EntitySchemaDecorator(() -> this.catalog.getSchema(), originalSchema));
-			adoptNormalizationPolicy(originalPolicy);
+		} catch (RuntimeException | Error ex) {
+			final boolean candidateRestored = this.schema.compareAndExchange(candidate, currentSchema) == candidate;
+			final boolean undoHierarchy = hierarchyIndex != null && !Transaction.isTransactionAvailable();
+			try {
+				if (undoHierarchy) {
+					// The rebuild may have cleared stale placements. The next enablement rebuilds from current keys.
+					rootNodes.forEach(hierarchyIndex::removeNode);
+				}
+				if (candidateRestored) {
+					adoptNormalizationPolicy(originalPolicy);
+				}
+			} catch (RuntimeException | Error rollbackFailure) {
+				if (rollbackFailure != ex) {
+					ex.addSuppressed(rollbackFailure);
+				}
+				if (undoHierarchy) {
+					this.catalog.markUnpublishable(rollbackFailure);
+				}
+			}
 			throw ex;
 		}
 	}
