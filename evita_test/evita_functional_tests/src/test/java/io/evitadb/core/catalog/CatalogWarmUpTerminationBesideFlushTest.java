@@ -1014,7 +1014,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Runs the action and returns the warnings `Catalog` logged about the test catalog meanwhile.
+	 * Runs the action and returns the warnings it logs synchronously about the test catalog.
 	 *
 	 * @param action the action to run
 	 * @return the captured warnings; never null
@@ -1024,11 +1024,19 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 		final Logger logger = assertInstanceOf(
 			Logger.class, LoggerFactory.getLogger(Catalog.class), "Logback backend required to capture log output."
 		);
+		final Thread actionThread = Thread.currentThread();
 		final List<ILoggingEvent> warnings = new CopyOnWriteArrayList<>();
 		final ListAppender<ILoggingEvent> appender = new ListAppender<>() {
+			/**
+			 * Captures warnings emitted by the action on its calling thread.
+			 *
+			 * @param eventObject the event emitted by the catalog logger
+			 */
 			@Override
-			protected void append(ILoggingEvent eventObject) {
-				if (eventObject.getLevel() == Level.WARN && eventObject.getFormattedMessage().contains(TEST_CATALOG)) {
+			protected void append(@Nonnull ILoggingEvent eventObject) {
+				if (Thread.currentThread() == actionThread
+					&& eventObject.getLevel() == Level.WARN
+					&& eventObject.getFormattedMessage().contains(TEST_CATALOG)) {
 					warnings.add(eventObject);
 				}
 			}
