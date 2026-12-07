@@ -26,24 +26,10 @@ In most scenarios, your query for entities with prices will look like this:
 
 </SourceCodeTabs>
 
-To correctly identify an appropriate selling price, you must specify all three constraints in logical disjunction:
-
-1. [`priceInCurrency`](#price-in-currency) - the currency of the price for sale
-2. [`priceValidIn`](#price-valid-in) - the date and time at which the price for the sale must be valid
-3. [`priceInPriceLists`](#price-in-price-lists) - the set of price lists for which the customer is eligible, sorted
-   from most preferred to least preferred.
-
-<Note type="warning">
-
-Only a single occurrence of any of these three constraints is allowed in the filter part of the query. Currently, there
-is no way to switch context between different parts of the filter and build queries such as *find a product whose price
-is either in "CZK" or "EUR" currency at this or that time* using this constraint.
-
-While it's technically possible to implement support for these tasks in evitaDB, they represent edge cases and there
-were more important scenarios to handle. Multiple combinations of these constraints will effectively stop finding
-a correct selling price and would only allow returning matching entities without a selling price.
-
-</Note>
+To select a selling price, combine [`priceInCurrency`](#price-in-currency) and
+[`priceInPriceLists`](#price-in-price-lists) in the same conjunction. List the customer's price lists from highest to
+lowest priority. To select prices valid at an evaluation time, add [`priceValidIn`](#price-valid-in) or
+[`priceValidInNow`](#price-valid-in-now) to the conjunction.
 
 <Note type="info">
 
@@ -204,9 +190,7 @@ defines the allowed set(s) of price lists that the entity must have to be includ
 the price lists in the argument is important for the final price for sale calculation - see the
 [price for sale calculation algorithm documentation](/documentation/user/en/deep-dive/price-for-sale-calculation.md).
 Price list names are represented by plain <LS to="j,e,r,g">[String](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html)</LS><LS to="c">[string](https://docs.microsoft.com/en-us/dotnet/api/system.string)</LS>
-and are case-sensitive. Price lists don't have to be stored in the database as an entity, and if they are, they are not
-currently associated with the price list code defined in the prices of other entities. The pricing structure is simple
-and flat for now (but this may change in the future).
+and are case-sensitive. Prices store these names independently of any price-list entities you define.
 
 Except for the [standard use-case](#typical-usage-of-price-constraints) you can also create query with this constraint
 only:
@@ -275,7 +259,7 @@ List*, using a spring holiday date and time as the reference point for the price
 
 </SourceCodeTabs>
 
-Now let's update the query to use a date and time in December:
+The next query uses a December evaluation time and keeps the same price-list priority.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -283,7 +267,8 @@ Now let's update the query to use a date and time in December:
 
 </SourceCodeTabs>
 
-As you can see, you'll get a somewhat different sale price because the Christmas prices have now been applied:
+The December evaluation falls within the validity window of the Christmas prices. Those prices have `indexed` set to
+`false`, so the displayed selling prices come from the Basic Price List.
 
 <LS to="e,j,c">
 
@@ -309,7 +294,7 @@ As you can see, you'll get a somewhat different sale price because the Christmas
 
 </NoteTitle>
 
-The prices for the sale in May were different, because the Christmas prices were not valid at that time:
+The May evaluation falls outside the validity window of the Christmas prices.
 
 <LS to="e,j,c">
 
@@ -343,23 +328,27 @@ any date and time in the future or in the past as the reference point.
 
 ```evitaql-syntax
 priceBetween(
-    argument:bigDecimal!,
-    argument:bigDecimal!
+    argument:bigDecimal,
+    argument:bigDecimal
 )
 ```
+
+Either bound can be omitted to leave the range open-ended on that side. Pass `null` in Java, bind a `null`
+parameter in evitaQL, or use `null` in the corresponding position of the two-element array in GraphQL or REST.
+The engine rounds each supplied bound half-up to `indexedPricePlaces`.
 
 <LS to="j,e,r,g">
 
 <dl>
-    <dt>argument:bigDecimal!</dt>
+    <dt>argument:bigDecimal</dt>
     <dd>
-        A mandatory argument of the price range lower bound. The price range is inclusive, so the price must be greater
-        than or equal to the lower bound. In the Java language you can use directly [BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html) in plain text format, you must use the string representation of the number.
+        The lower bound (inclusive) of the price range. It may be omitted to leave the range unbounded on the
+        lower side.
     </dd>
-    <dt>argument:bigDecimal!</dt>
+    <dt>argument:bigDecimal</dt>
     <dd>
-        A mandatory argument of the price range upper bound. The price range is inclusive, so the price must be lesser
-        than or equal to the upper bound. In the Java language you can use directly [BigDecimal](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/math/BigDecimal.html) in plain text format, you must use the string representation of the number.
+        The upper bound (inclusive) of the price range. It may be omitted to leave the range unbounded on the
+        upper side.
     </dd>
 </dl>
 
@@ -376,15 +365,15 @@ shopper's active price filter for a [reference summary](../requirements/referenc
 <LS to="c">
 
 <dl>
-    <dt>argument:decimal!</dt>
+    <dt>argument:decimal</dt>
     <dd>
-        A mandatory argument of the price range lower bound. The price range is inclusive, so the price must be greater
-        than or equal to the lower bound. In the C# language you can use directly [decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decimal) in plain text format, you must use the string representation of the number.
+        The lower bound (inclusive) of the price range. It may be omitted to leave the range unbounded on the
+        lower side.
     </dd>
-    <dt>argument:decimal!</dt>
+    <dt>argument:decimal</dt>
     <dd>
-        A mandatory argument of the price range upper bound. The price range is inclusive, so the price must be lesser
-        than or equal to the upper bound. In the C# language you can use directly [decimal](https://learn.microsoft.com/en-us/dotnet/api/system.decimal) in plain text format, you must use the string representation of the number.
+        The upper bound (inclusive) of the price range. It may be omitted to leave the range unbounded on the
+        upper side.
     </dd>
 </dl>
 
@@ -411,16 +400,16 @@ The range is quite narrow, so the result set contains only a single product:
 
 <LS to="e,j,c">
 
-<MDInclude>[Compare December prices with May prices](/documentation/user/en/query/filtering/examples/price/price-between.evitaql.md)</MDInclude>
+<MDInclude>[E-reader result for the €150–€170.50 price range](/documentation/user/en/query/filtering/examples/price/price-between.evitaql.md)</MDInclude>
 
 </LS>
 <LS to="g">
 
-<MDInclude sourceVariable="data.queryProduct.recordPage">[Compare December prices with May prices](/documentation/user/en/query/filtering/examples/price/price-between.graphql.json.md)</MDInclude>
+<MDInclude sourceVariable="data.queryProduct.recordPage">[E-reader result for the €150–€170.50 price range](/documentation/user/en/query/filtering/examples/price/price-between.graphql.json.md)</MDInclude>
 
 </LS>
 <LS to="r">
 
-<MDInclude sourceVariable="recordPage">[Compare December prices with May prices](/documentation/user/en/query/filtering/examples/price/price-between.rest.json.md)</MDInclude>
+<MDInclude sourceVariable="recordPage">[E-reader result for the €150–€170.50 price range](/documentation/user/en/query/filtering/examples/price/price-between.rest.json.md)</MDInclude>
 
 </LS>

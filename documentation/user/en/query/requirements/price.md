@@ -103,8 +103,8 @@ in this range with the price without tax. To do this, we need to modify the quer
 
 </NoteTitle>
 
-And now the result contains completely different products (in the output we show the price with tax to demonstrate the
-difference - in regular UI you'd choose to show the price without tax) with more appropriate price for particular user:
+With `WITHOUT_TAX`, the query matches these products at €102.48 without tax. The result also shows their €124.00 price
+with tax.
 
 <LS to="e,j,c">
 
@@ -141,21 +141,6 @@ defaultAccompanyingPriceLists(
 </dl>
 
 The <LS to="j,e,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/DefaultAccompanyingPriceLists.java</SourceClass></LS><LS to="c"><SourceClass>EvitaDB.Client/Queries/Requires/DefaultAccompanyingPrice.cs</SourceClass></LS> requirement
-defines prioritized list of price list names that will be used for all [`accompanyingPriceContent`](fetching.md#accompanying-price-content)
-requirements that don't specify their own price list sequence. This is useful when you want to specify a default rule
-at the top level of your query, so that you don't have to repeat the same price list sequence in every 
-[`accompanyingPriceContent`](fetching.md#accompanying-price-content) nested in [`entityFetch`](fetching.md#entity-fetch) containers.
-
-<Note type="info">
-
-<NoteTitle toggles="true">
-
-##### What if some requirements name their own price lists and others don't?
-</NoteTitle>
-
-Within a single entity fetch, one accompanying price name must be requested consistently: either every requirement
-for it defers to this default, or every one of them names its own price lists. A pair that mixes the two is refused
-even when the default currently resolves to the very same price lists - see
-[folding accompanyingPriceContent per price name](fetching.md#folding-accompanyingpricecontent-per-price-name).
-
-</Note>
+sets a query-wide price-list priority for [`accompanyingPriceContent`](fetching.md#accompanying-price-content)
+requirements that omit their own list sequence. Set it at the top level of the query to reuse the same priority in
+nested [`entityFetch`](fetching.md#entity-fetch) requirements.

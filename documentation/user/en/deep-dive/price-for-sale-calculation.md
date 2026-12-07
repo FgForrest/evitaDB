@@ -86,6 +86,27 @@ Specify an evaluation date and time when the intended price depends on validity.
 A price list named more than once in the [`priceInPriceLists`](../query/filtering/price.md#price-in-price-lists)
 constraint keeps the priority of its first position.
 
+<Note type="info">
+
+<NoteTitle toggles="true">
+
+##### What if you need to define validity for the entire price list?
+
+</NoteTitle>
+
+Model price-list validity on separate price-list entities with a filterable `DateTimeRange` validity attribute and a
+sortable priority attribute. Query the shopper's price-list entities with
+[`attributeInRange`](../query/filtering/range.md#attribute-in-range) on their validity attribute at the evaluation time
+and order them by priority with `attributeNatural`. Pass the list names in that order to
+[`priceInPriceLists`](../query/filtering/price.md#price-in-price-lists) and use the same evaluation time for
+[`priceValidIn`](../query/filtering/price.md#price-valid-in) if the product query also checks price validity.
+
+To cache price lists for an hour, query the lists whose validity overlaps that hour and store them in priority order.
+Before each product query, use `isValidFor(OffsetDateTime)` on the cached ranges to select the lists that cover the
+evaluation time.
+
+</Note>
+
 You can import existing <Term>ERP</Term> price lists directly. If your <Term>ERP</Term> calculates individual quotes
 using pricing rules, evaluate the rules when importing prices and store the results in price lists. The engine can
 then select those stored quotes through its price indexes. Group customers by shared pricing rules when possible.
@@ -121,25 +142,6 @@ with no stated validity window can be used at any evaluation time.
 | Honor 10      | €10000         |              | €9000<br/>(valid 1.1.2020 00:00:00 - 31.1.2020 23:59:59)   | €7500        |
 | HUAWEI 20 Pro | €12000         | €14000       |                                                            | €8500        |
 | iPhone Xs Max | €21000         | €23000       | €19000<br/>(valid 1.1.2020 01:00:00 - 31.1.2020 22:59:59)  |              |
-
-<Note type="info">
-
-<NoteTitle toggles="true">
-
-##### What if you need to define validity for the entire price list?
-
-</NoteTitle>
-
-You can model price-list validity on separate price-list entities with a filterable `DateTimeRange` attribute
-and a priority attribute. In one query, the application can fetch the lists whose validity overlaps the next hour,
-sorted by priority, and cache them for that hour.
-
-Before querying products, the application can call `isValidFor(OffsetDateTime)` on each cached validity range to
-find the lists that cover the evaluation time. It passes their names in priority order to
-[`priceInPriceLists`](../query/filtering/price.md#price-in-price-lists) and uses the same evaluation time for
-[`priceValidIn`](../query/filtering/price.md#price-valid-in) if the product query also checks price validity.
-
-</Note>
 
 These results are expected for the following queries:
 
@@ -385,9 +387,7 @@ every other part takes its price from `A`. Every part finds a price before the e
 | Drawer  | €420 (€90 + €140 + €190)  |
 | Bed     | €590 (€190 + €220 + €180) |
 
-Price list `B` can now be used because its validity constraint is satisfied by the prices in this price list. The parts
-that don't have a price in price list `B` will use their price from a second price list with the highest priority -
-price list `A`.
+The January evaluation uses the valid prices in `B` and falls back to `A` for the knobs and torso.
 
 #### Fourth query
 

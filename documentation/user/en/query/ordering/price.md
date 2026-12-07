@@ -33,8 +33,7 @@ requirement of the query (price with tax is used by default). Ordering uses
 [amounts indexed](../../deep-dive/price-for-sale-calculation.md#stored-and-indexed-prices) at the schema's
 `indexedPricePlaces`.
 
-To sort products by their selling price (currently considering only `basic` price list and `EUR`), we can use
-the following query:
+This query sorts products by their EUR selling price in the `basic` price list, highest first.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -101,19 +100,20 @@ requirement of the query (price with tax is used by default).
 
 <NoteTitle toggles="true">
 
-##### How the discount is calculated?
+##### How discount ordering works
 
 </NoteTitle>
 
+Selling and reference prices take part in discount ordering only when marked as `indexed`.
 The engine selects reference prices using the same
 [eligibility and price-list rules as for selling prices](../../deep-dive/price-for-sale-calculation.md), with the
-list priority supplied to `priceDiscount`. It considers indexed reference prices in the selling currency that are valid
+list priority supplied to `priceDiscount`. It considers reference prices in the selling currency that are valid
 at the query's evaluation time, when specified. Within the first eligible list, the lowest indexed net amount wins,
 with ties going to the lower price ID.
 
 The engine subtracts the indexed selling amount from the indexed reference amount in the query's
 [price type](../requirements/price.md#price-type). A reference amount at or below the selling amount gives a discount
-of zero. The entity reports selling and accompanying prices at full stored precision.
+of zero.
 
 If the reference price is not found, the entity / product is considered not sortable by this constraint and will be 
 sorted by the next sort constraint in the query (or by its primary key in ascending order at the end of the list).
@@ -123,7 +123,7 @@ sorted by the next sort constraint in the query (or by its primary key in ascend
 The `LOWEST_PRICE` strategy is typically used for products that represent several variants. For discount ordering,
 the engine selects the variant with the lowest indexed selling amount and looks up the reference on that same
 variant. [`priceBetween`](../filtering/price.md#price-between) can match a dearer variant while the discount still
-uses the cheapest indexed variant and its reference. Accompanying prices follow the entity's full-precision selection.
+uses the cheapest indexed variant and its reference.
 
 ###### Sum price strategy
 
@@ -132,21 +132,6 @@ A component without an eligible selling price contributes to neither total, even
 If a selling component has no reference price, its selling price also contributes to the reference total.
 At least one selling component must have a reference price for the bundle to be sortable by discount.
 Both totals add the individually indexed component amounts.
-
-</Note>
-
-<Note type="warning">
-
-<NoteTitle toggles="true">
-
-##### Do prices have to be indexed to calculate the discount?
-
-</NoteTitle>
-
-Yes, prices must be indexed in the database in order to sort products by discount amount. Non-indexed prices are 
-accessible only when the entity body is fetched from disk, which would be very inefficient for sorting large datasets. 
-Therefore, even the "non-indexed" prices must be indexed and kept in memory indexes to be able to calculate the discount 
-amount in an efficient way.
 
 </Note>
 
