@@ -1,7 +1,7 @@
 ---
 title: Index-route price sorting takes prices from the admitting `or` arm, only where computed filter results prove it
 date: 2026-12-08
-updated: 2026-12-08 14:56
+updated: 2026-12-08 14:58
 status: accepted
 kind: fix
 issues: [2228]
@@ -113,8 +113,8 @@ set-difference rewrite and joint precedence rules for enclosing and local price 
 - The reviewer's frozen corpus of 150 probes, re-run one class at a time on the final tree merged with `dev` and
   on `dev` itself, with every probe's observed order captured on both: none fails here that passes on `dev`, and
   16 pass only here. All 17 probes whose observed order changed are branched shapes on the index route; no
-  prefetch probe and no shape outside the fence changed. The seventeenth, a range arm listed second, fails on both
-  trees because filtering omits the range arm's matches, but returns the products it does find in the expected
+  prefetch probe and no shape outside the fence changed. The seventeenth, with a price range in one arm, fails on
+  both trees because filtering omits that arm's matches, but returns the products it does find in the expected
   order here. The 70 probes that fail on both trees expect more than this fix targets, such as nested range
   matches.
 - Price selector gate on the merged tree: 370 classes, 8,058 tests outside the corpus, 0 failures.
