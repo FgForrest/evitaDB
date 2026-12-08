@@ -946,6 +946,27 @@ public class ReferencesStoragePart implements EntityStoragePart {
 	}
 
 	/**
+	 * Replaces the keys of live mirror rows after their primaries have been assigned. Resolving all replacements
+	 * against the original keys allows two rows of one target to be rekeyed even if their keys overlap.
+	 *
+	 * @param replacements exact mirror keys before and after reconciliation
+	 */
+	public void replaceReferenceKeys(@Nonnull Map<ReferenceKey, ReferenceKey> replacements) {
+		final Reference[] references = getReferencesForUpdate();
+		for (int i = 0; i < references.length; i++) {
+			final Reference reference = references[i];
+			final ReferenceKey originalKey = reference.getReferenceKey();
+			final ReferenceKey replacement = reference.exists() ? replacements.get(originalKey) : null;
+			if (replacement != null && replacement.internalPrimaryKey() != originalKey.internalPrimaryKey()) {
+				references[i] = new Reference(replacement.internalPrimaryKey(), reference);
+				this.lastUsedPrimaryKey = Math.max(this.lastUsedPrimaryKey, replacement.internalPrimaryKey());
+				this.dirty = true;
+			}
+		}
+		Arrays.sort(references, ReferenceContract.FULL_COMPARATOR);
+	}
+
+	/**
 	 * Checks if the provided {@link ReferenceKey} is present in the references.
 	 *
 	 * @param referenceKey the key to be checked for presence in the references

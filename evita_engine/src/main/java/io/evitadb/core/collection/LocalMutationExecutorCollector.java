@@ -580,7 +580,13 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 			// and so can already flip a condition for a freshly created entity) and the apply loop below. See
 			// #preMutationConditionState for why the dispatched executor cannot derive this for itself.
 			capturePreMutationConditionState(session, entityIndexUpdater, localMutations, entityRemoval);
+			final boolean changingExistingEntityScope = changeCollector.isChangingExistingEntityScope();
 			if (!entityRemoval) {
+				// the index executor needs the storage executor's answer before `prepare` and the first local
+				// mutation, because the scope write may follow the reference edits it changes the indexing of
+				if (changingExistingEntityScope) {
+					entityIndexUpdater.prepareScopeChange();
+				}
 				entityIndexUpdater.prepare(localMutations);
 			}
 			if (addToWAL) {
@@ -592,6 +598,12 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 				session, changeCollector, entityIndexUpdater, orderedExecutors, localMutations,
 				generateImplicitMutations, entityRemoval
 			);
+
+			// the implicit batches above applied the replacement primaries in their owners' executors, so their
+			// assigned keys are known now and rekey the replacement mirrors before the consistency check runs
+			if (changingExistingEntityScope) {
+				changeCollector.finishMirrorReplacements();
+			}
 
 			// Verify consistency BEFORE dispatching any cross-entity index trigger mutations (index-trigger phase).
 			// The container consistency check is independent of the index-trigger phase; running it first means a
@@ -792,6 +804,7 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 					.applyMutations(
 						session,
 						externalMutation,
+						EntityCollection.NO_REQUESTED_SCOPES,
 						serverMutation.shouldRollbackOnError(),
 						serverMutation.shouldVerifyConsistency(),
 						null,

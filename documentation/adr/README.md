@@ -33,6 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-08 | [A scope change and reference edits in one upsert reconcile the reflected ends inside that upsert, gated on the move](2026-12-08-reflected-reference-scope-change-reconciled-in-one-upsert.md) | fix | accepted | #2223, PR #2243 |
 | 2026-12-06 | [A prefetched price filter is offered only when the entity body can evaluate the constraint's own criteria](2026-12-06-prefetched-price-filters-evaluate-their-own-criteria.md) | fix | accepted | #2196, #2213, #2216, PR #2197 |
 | 2026-12-03 | [A gRPC session applies the commit behaviour it requests; a warming-up session echoes the default](2026-12-03-grpc-session-applies-requested-commit-behaviour.md) | fix | accepted | #2132, #2153, PR #2141, PR #2156 |
 | 2026-12-01 | [Compound elements must be comparable, checked once on the finished entity schema where a change touches them](2026-12-01-compound-elements-checked-on-finished-schema.md) | fix | accepted | #2049, PR #2128 |
