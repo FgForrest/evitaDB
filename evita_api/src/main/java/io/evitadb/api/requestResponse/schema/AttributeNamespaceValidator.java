@@ -21,13 +21,9 @@
  *   limitations under the License.
  */
 
-package io.evitadb.core.collection;
+package io.evitadb.api.requestResponse.schema;
 
 import io.evitadb.api.exception.AttributeAlreadyPresentInEntitySchemaException;
-import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
-import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
-import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
-import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaProvider;
 import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 
 import javax.annotation.Nonnull;
@@ -39,13 +35,15 @@ import static io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilde
 	.checkNamesAreUniqueInAllNamingConventions;
 
 /**
- * Compares attribute and compound names on schema candidates using the builder's comparison and error.
+ * Compares attribute and compound names on schema candidates using {@link
+ * io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper#checkNamesAreUniqueInAllNamingConventions
+ * the schema builders' comparison} and error.
  * An existing clash is permitted until an update introduces a new conflicting name.
  *
- * {@link EntityCollection#updateSchema} runs these checks only for an update applied by a session - never for a
- * replayed mutation or a schema read from storage - so a catalog that already holds such a pair still loads.
+ * The engine's `EntityCollection#updateSchema` runs these checks only for an update applied by a session - never
+ * for a replayed mutation or a schema read from storage - so a catalog that already holds such a pair still loads.
  */
-final class AttributeNamespaceValidator {
+public final class AttributeNamespaceValidator {
 
 	/** Contains only static checks. */
 	private AttributeNamespaceValidator() {
@@ -56,8 +54,10 @@ final class AttributeNamespaceValidator {
 	 *
 	 * @param before the owner before the step, or `null` when the step creates it
 	 * @param after the owner after the step, or `null` when the step removes or renames it
+	 * @throws AttributeAlreadyPresentInEntitySchemaException when an attribute and a sortable attribute
+	 * compound newly share a name in one of the naming conventions
 	 */
-	static void checkDeclarations(
+	public static void checkDeclarations(
 		@Nullable SortableAttributeCompoundSchemaProvider<?, ?> before,
 		@Nullable SortableAttributeCompoundSchemaProvider<?, ?> after
 	) {
@@ -70,8 +70,13 @@ final class AttributeNamespaceValidator {
 	 * @param before the reflection before the update, or `null` when its name is new to the update, so that every
 	 *               name it exposes counts as new
 	 * @param rebound the reflection rebound to the current state of the reference it reflects
+	 * @throws AttributeAlreadyPresentInEntitySchemaException when an attribute and a sortable attribute
+	 * compound newly share a name in one of the naming conventions
 	 */
-	static void checkEffective(@Nullable ReferenceSchemaContract before, @Nonnull ReflectedReferenceSchema rebound) {
+	public static void checkEffective(
+		@Nullable ReferenceSchemaContract before,
+		@Nonnull ReflectedReferenceSchema rebound
+	) {
 		check(before, rebound, false);
 	}
 
@@ -124,7 +129,7 @@ final class AttributeNamespaceValidator {
 	 * Returns the attributes the schema exposes: only a reflection's own declarations when `declarationsOnly` is set
 	 * or the reflection is unbound, otherwise all of them, the inherited ones included. A bound reflection is read as
 	 * it is, which relies on it carrying the names it inherits, as the binding at catalog load and the rebinding in
-	 * {@link EntityCollection#updateSchema} leave it - a renamed reflection included.
+	 * the engine's `EntityCollection#updateSchema` leave it - a renamed reflection included.
 	 *
 	 * @param schema the schema, or `null` for none
 	 * @param declarationsOnly whether to ignore inherited names
@@ -134,11 +139,10 @@ final class AttributeNamespaceValidator {
 	private static Map<String, ? extends AttributeSchemaContract> attributesOf(
 		@Nullable SortableAttributeCompoundSchemaProvider<?, ?> schema, boolean declarationsOnly
 	) {
-		if (schema instanceof ReflectedReferenceSchema reflection &&
-			exposesOnlyDeclarations(reflection, declarationsOnly)) {
+		if (declarationsOnly && schema instanceof ReflectedReferenceSchema reflection) {
 			return reflection.getDeclaredAttributes();
 		}
-		return schema == null ? Map.of() : schema.getAttributes();
+		return SortableAttributeCompoundSchemaValidator.attributesOf(schema);
 	}
 
 	/**
@@ -152,24 +156,9 @@ final class AttributeNamespaceValidator {
 	private static Map<String, ? extends SortableAttributeCompoundSchemaContract> compoundsOf(
 		@Nullable SortableAttributeCompoundSchemaProvider<?, ?> schema, boolean declarationsOnly
 	) {
-		if (schema instanceof ReflectedReferenceSchema reflection &&
-			exposesOnlyDeclarations(reflection, declarationsOnly)) {
+		if (declarationsOnly && schema instanceof ReflectedReferenceSchema reflection) {
 			return reflection.getDeclaredSortableAttributeCompounds();
 		}
-		return schema == null ? Map.of() : schema.getSortableAttributeCompounds();
-	}
-
-	/**
-	 * Decides whether a reflection is read by its own declarations only. An unbound reflection is, because it cannot
-	 * answer the names it inherits.
-	 *
-	 * @param reflection the reflected reference being read
-	 * @param declarationsOnly whether to ignore inherited names
-	 * @return whether to read only the declarations
-	 */
-	private static boolean exposesOnlyDeclarations(
-		@Nonnull ReflectedReferenceSchema reflection, boolean declarationsOnly
-	) {
-		return declarationsOnly || !reflection.isReflectedReferenceAvailable();
+		return SortableAttributeCompoundSchemaValidator.compoundsOf(schema);
 	}
 }
