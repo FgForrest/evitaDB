@@ -1,7 +1,7 @@
 ---
 title: Index-route price sorting takes prices from the admitting `or` arm, only where computed filter results prove it
 date: 2026-12-08
-updated: 2026-12-08 14:37
+updated: 2026-12-08 14:56
 status: accepted
 kind: fix
 issues: [2228]
@@ -110,11 +110,13 @@ set-difference rewrite and joint precedence rules for enclosing and local price 
   - Without the shape fence, the negated-disjunction and enclosing-priority cases change order.
   - With a `SelectionFormula` source treated as unsupported, the two prefetch-alternative cases fail and the other
     58 targeted tests stay green, also after merging `dev`, where only one arm keeps a prefetch alternative.
-- The reviewer's frozen corpus of 150 probes, re-run on the final tree merged with `dev` and compared with `dev`
-  itself: none fails here that passes on `dev`, and 16 pass only here. Every probe whose observed order changed
-  (16 of the 114 traced on both trees) is a branched shape on the index route; no prefetch probe and no shape
-  outside the fence changed. The 70 probes that fail on both trees expect more than this fix targets, such as
-  nested range matches.
+- The reviewer's frozen corpus of 150 probes, re-run one class at a time on the final tree merged with `dev` and
+  on `dev` itself, with every probe's observed order captured on both: none fails here that passes on `dev`, and
+  16 pass only here. All 17 probes whose observed order changed are branched shapes on the index route; no
+  prefetch probe and no shape outside the fence changed. The seventeenth, a range arm listed second, fails on both
+  trees because filtering omits the range arm's matches, but returns the products it does find in the expected
+  order here. The 70 probes that fail on both trees expect more than this fix targets, such as nested range
+  matches.
 - Price selector gate on the merged tree: 370 classes, 8,058 tests outside the corpus, 0 failures.
 
 ## Consequences & open follow-ups
