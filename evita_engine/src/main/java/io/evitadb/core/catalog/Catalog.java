@@ -89,7 +89,6 @@ import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
-import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation.CatalogSchemaWithImpactOnEntitySchemas;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
@@ -4297,8 +4296,8 @@ public final class Catalog
 	/**
 	 * Refuses a collection rename or replacement before it changes anything when retargeting the reflections of the
 	 * renamed collection would give one entity schema two reflections of the same source reference, which an entity
-	 * schema cannot hold. Only the schemas the rename notifies are checked, and a retargeted reflection can collide
-	 * only with a reflection that already reflects the same reference of the collection named `newName`.
+	 * schema cannot hold. The rule is {@link EntitySchema#assertReflectionsCanBeRetargeted(String, String)}; this
+	 * method decides which schemas it applies to - only the schemas the rename notifies.
 	 *
 	 * @param oldName         current name of the renamed collection
 	 * @param newName         name the renamed collection takes - a free name, or the name of the collection it replaces
@@ -4322,20 +4321,7 @@ public final class Catalog
 			if (entry.getKey().equals(excludedCollection)) {
 				continue;
 			}
-			final EntitySchema schema = entry.getValue().getInternalSchema();
-			for (final ReferenceSchemaContract reference : schema.getReferences().values()) {
-				if (reference instanceof ReflectedReferenceSchema reflection &&
-					reflection.isReferencedEntityTypeManaged() &&
-					oldName.equals(reflection.getReferencedEntityType())) {
-					final String sourceReferenceName = reflection.getReflectedReferenceName();
-					schema.getReflectedReferenceFor(newName, sourceReferenceName).ifPresent(existing -> {
-						throw new InvalidSchemaMutationException(
-							"Reflected reference `" + reflection.getName() + "` cannot be retargeted because `" +
-								existing.getName() + "` already reflects `" + newName + "." + sourceReferenceName + "`."
-						);
-					});
-				}
-			}
+			entry.getValue().getInternalSchema().assertReflectionsCanBeRetargeted(oldName, newName);
 		}
 	}
 

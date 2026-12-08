@@ -901,6 +901,16 @@ class CreateReflectedReferenceSchemaMutationTest {
 			assertEquals(Set.of(REFERENCE_NAME, SECOND_REFLECTION_NAME), updatedSchema.getReferences().keySet());
 		}
 
+		@Test
+		@DisplayName("should not refuse retargeting reflections to the entity type they already reference")
+		void shouldNotRefuseRetargetingWhenEntityTypeIsUnchanged() {
+			final EntitySchema entitySchema = assertInstanceOf(
+				EntitySchema.class, createSchemaReflecting(REFERENCE_TYPE, REFLECTED_REFERENCE_NAME)
+			);
+
+			assertDoesNotThrow(() -> entitySchema.assertReflectionsCanBeRetargeted(REFERENCE_TYPE, REFERENCE_TYPE));
+		}
+
 		/**
 		 * Creates a mutation declaring an inherited reflection of the given source reference.
 		 */
