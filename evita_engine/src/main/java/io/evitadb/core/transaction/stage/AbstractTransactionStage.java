@@ -64,7 +64,8 @@ public sealed abstract class AbstractTransactionStage<T extends TransactionTask>
 	 */
 	private Flow.Subscription subscription;
 	/**
-	 * Represents the "lag" of the next stage observed during {@link SubmissionPublisher#offer(Object, BiPredicate)}.
+	 * The result of the last {@link SubmissionPublisher#offer(Object, BiPredicate)} to the next stage: the estimated
+	 * lag when positive, the number of drops as a negative value, and zero when no subscriber took the task.
 	 *
 	 * @see SubmissionPublisher#offer(Object, BiPredicate)
 	 */
@@ -119,6 +120,17 @@ public sealed abstract class AbstractTransactionStage<T extends TransactionTask>
 	 * @param ex The exception that was thrown.
 	 */
 	protected void handleException(@Nonnull T task, @Nonnull Throwable ex) {
+		handleException(task, ex, true);
+	}
+
+	/**
+	 * Reports a task failure and delivers it to progress if this stage owns the completion.
+	 *
+	 * @param task the failed task
+	 * @param ex the failure to report
+	 * @param completeProgress whether to deliver the failure to the task's progress record
+	 */
+	protected void handleException(@Nonnull T task, @Nonnull Throwable ex, boolean completeProgress) {
 		if (!(ex instanceof ConflictingCatalogMutationException)) {
 			// conflicting mutation exceptions are expected in some stages, and we should not log them as errors
 			log.error("Error while processing {} task for catalog `{}`!", getName(), task.catalogName(), ex);
@@ -130,7 +142,9 @@ public sealed abstract class AbstractTransactionStage<T extends TransactionTask>
 				getName(), task.catalogName(), ex.getMessage()
 			);
 		}
-		failTask(task, ex);
+		if (completeProgress) {
+			failTask(task, ex);
+		}
 		this.onException.accept(task, ex);
 	}
 
@@ -174,29 +188,37 @@ public sealed abstract class AbstractTransactionStage<T extends TransactionTask>
 	protected abstract void handleNext(@Nonnull T task);
 
 	/**
-	 * Pushes a target task to the next transaction stage.
-	 * If the target task's future is null, it completes the future with a new catalog version.
+	 * Offers a task to the next stage and leaves any progress completion to the caller. The offer passes no drop
+	 * handler, so a full queue is reported only through the negative result and the caller must deliver the failure.
 	 *
-	 * @param sourceTask The source task to be pushed.
-	 * @param targetTask The target task to be created.
-	 * @param publisher The publisher to which the target task is pushed.
+	 * @param targetTask the task offered to the next stage
+	 * @param publisher the publisher of the next stage
+	 * @return the publisher's offer result: the estimated lag when positive, negative when the next stage's queue
+	 * refused the task, and zero when no subscriber took it
 	 */
-	protected <F extends TransactionTask> void push(@Nonnull T sourceTask, @Nonnull F targetTask, @Nonnull SubmissionPublisher<F> publisher) {
-		this.stageHandoff = publisher.offer(
-			targetTask,
-			(subscriber, theTask) -> {
-				final String text = targetTask.getClass().isAnnotationPresent(NonRepeatableTask.class) ?
-					" - some committed data will be lost" : "";
-				handleException(
-					sourceTask,
-					new TransactionException(
-						"The task " + getName() + " is completed, but cannot push " + targetTask.getClass().getSimpleName() +
-							" to next stage" + text + ".",
-						new RejectedExecutionException()
-					)
-				);
-				return false;
-			}
+	protected <F extends TransactionTask> int push(
+		@Nonnull F targetTask, @Nonnull SubmissionPublisher<F> publisher
+	) {
+		final int handoff = publisher.offer(targetTask, null);
+		this.stageHandoff = handoff;
+		return handoff;
+	}
+
+	/**
+	 * Creates the stage failure for a task refused by the next stage's bounded queue.
+	 *
+	 * @param targetTask the refused task
+	 * @return the failure to report for the source task, naming this stage and the refused task type, and warning of
+	 * lost committed data when the task cannot be repeated
+	 */
+	@Nonnull
+	protected TransactionException handoffRefused(@Nonnull TransactionTask targetTask) {
+		final String text = targetTask.getClass().isAnnotationPresent(NonRepeatableTask.class) ?
+			" - some committed data will be lost" : "";
+		return new TransactionException(
+			"The task " + getName() + " is completed, but cannot push " + targetTask.getClass().getSimpleName() +
+				" to next stage" + text + ".",
+			new RejectedExecutionException()
 		);
 	}
 

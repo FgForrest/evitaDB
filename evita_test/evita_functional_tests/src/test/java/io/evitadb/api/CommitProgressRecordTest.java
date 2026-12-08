@@ -43,14 +43,16 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Tag;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static io.evitadb.test.TestTags.CONTRACT;
-import static io.evitadb.test.TestTags.QUERY;
+import static io.evitadb.test.TestTags.TRANSACTION;
 
 /**
  * Unit tests for {@link CommitProgressRecord} focused on completion semantics and
@@ -65,7 +67,7 @@ import static io.evitadb.test.TestTags.QUERY;
  */
 @DisplayName("CommitProgressRecord functionality")
 @Tag(CONTRACT)
-@Tag(QUERY)
+@Tag(TRANSACTION)
 class CommitProgressRecordTest implements EvitaTestSupport {
 
 	/**
@@ -228,6 +230,65 @@ class CommitProgressRecordTest implements EvitaTestSupport {
 			executor.runAll();
 
 			assertEquals(List.of("conflict resolved", "wal appended"), worklog);
+		}
+
+		/**
+		 * Verifies that an unexpected executor failure cannot strand a successful acknowledgement or its successor.
+		 */
+		@Test
+		@DisplayName("should deliver success and advance the queue when dispatch throws an illegal state exception")
+		void shouldRecoverSuccessFromUnexpectedDispatchFailure() throws Exception {
+			final DeferredExecutor executor = new DeferredExecutor();
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final CommitVersions versions = new CommitVersions(1L, 1);
+			record.complete(CommitBehavior.WAIT_FOR_CONFLICT_RESOLUTION, versions, executor);
+			record.complete(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, versions, task -> {
+				throw new IllegalStateException("dispatch failed");
+			});
+			record.complete(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, versions, Runnable::run);
+			executor.runAll();
+
+			assertEquals(versions, record.onWalAppended().toCompletableFuture().get(30, TimeUnit.SECONDS));
+			assertEquals(versions, record.onChangesVisible().toCompletableFuture().get(30, TimeUnit.SECONDS));
+		}
+
+		/**
+		 * A synchronous completion made inside a WAL listener must settle before that listener returns.
+		 */
+		@Test
+		@DisplayName("should deliver synchronous visibility from inside a WAL listener")
+		void shouldDeliverSynchronousVisibilityFromWalListener() throws Exception {
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final CommitVersions versions = new CommitVersions(1L, 1);
+			final CompletableFuture<CommitVersions> observed = record.onWalAppended().thenApply(wal -> {
+				record.complete(CommitBehavior.WAIT_FOR_CHANGES_VISIBLE, wal);
+				return assertDoesNotThrow(
+					() -> record.onChangesVisible().toCompletableFuture().get(2, TimeUnit.SECONDS)
+				);
+			}).toCompletableFuture();
+
+			record.complete(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, versions, Runnable::run);
+
+			assertEquals(versions, observed.get(2, TimeUnit.SECONDS));
+		}
+
+		/**
+		 * A synchronous failure made inside a WAL listener must settle before that listener returns.
+		 */
+		@Test
+		@DisplayName("should deliver synchronous failure from inside a WAL listener")
+		void shouldDeliverSynchronousFailureFromWalListener() throws Exception {
+			final CommitProgressRecord record = new CommitProgressRecord();
+			final IllegalArgumentException cause = new IllegalArgumentException("visibility failed");
+			final CompletableFuture<Throwable> observed = record.onWalAppended().thenApply(wal -> {
+				record.completeExceptionally(cause);
+				return assertThrows(ExecutionException.class,
+					() -> record.onChangesVisible().toCompletableFuture().get(2, TimeUnit.SECONDS)).getCause();
+			}).toCompletableFuture();
+
+			record.complete(CommitBehavior.WAIT_FOR_WAL_PERSISTENCE, new CommitVersions(1L, 1), Runnable::run);
+
+			assertSame(cause, observed.get(2, TimeUnit.SECONDS));
 		}
 	}
 

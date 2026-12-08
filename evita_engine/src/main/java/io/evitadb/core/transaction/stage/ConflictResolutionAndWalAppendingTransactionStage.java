@@ -343,7 +343,10 @@ public final class ConflictResolutionAndWalAppendingTransactionStage
 	 *
 	 * A failure while releasing one transaction must not strand the rest, so each is released under its own
 	 * guard - the WAL itself is fine at this point, the transaction is durable, and the only thing that can
-	 * throw here is downstream bookkeeping.
+	 * throw here is downstream bookkeeping. When the acknowledgement or the handoff throws, or the trunk queue
+	 * refuses the task, the commit's visibility fails and the drainer is woken to publish its durable version
+	 * (`failDurableHandoff`). An `Error` is handled the same way and then rethrown; the transactions behind it are
+	 * released by the sync task that `syncPendingTransactions` dispatches again on its way out.
 	 *
 	 * @param durableUpTo the highest catalog version the completed force covered
 	 */
@@ -360,6 +363,8 @@ public final class ConflictResolutionAndWalAppendingTransactionStage
 			} finally {
 				this.pendingDurabilityLock.unlock();
 			}
+			final TrunkIncorporationTransactionTask targetTask;
+			final int handoff;
 			try {
 				// notify the client - at this point the transaction genuinely survives a crash
 				pending.task().commitProgress()
@@ -374,20 +379,48 @@ public final class ConflictResolutionAndWalAppendingTransactionStage
 					.finish(pending.task().mutationCount() + 1, pending.writtenLength())
 					.commit();
 				// and continue with trunk incorporation
-				push(
-					pending.task(),
-					new TrunkIncorporationTransactionTask(
-						pending.task().catalogName(),
-						pending.commitVersions().catalogVersion(),
-						pending.commitVersions().catalogSchemaVersion(),
-						pending.task().transactionId(),
-						pending.task().commitProgress()
-					),
-					this.publisher
+				targetTask = new TrunkIncorporationTransactionTask(
+					pending.task().catalogName(),
+					pending.commitVersions().catalogVersion(),
+					pending.commitVersions().catalogSchemaVersion(),
+					pending.task().transactionId(),
+					pending.task().commitProgress()
 				);
-			} catch (RuntimeException ex) {
-				handleException(pending.task(), ex);
+				handoff = push(targetTask, this.publisher);
+			} catch (RuntimeException | Error failure) {
+				failDurableHandoff(pending, failure);
+				if (failure instanceof Error error) {
+					throw error;
+				}
+				continue;
 			}
+			if (handoff < 0) {
+				failDurableHandoff(pending, handoffRefused(targetTask));
+			} else if (handoff == 0) {
+				// no trunk subscriber took the task, so wake the drainer to publish its durable version
+				this.transactionManager.scheduleWalDrain();
+			}
+		}
+	}
+
+	/**
+	 * Claims the commit's failed visibility so neither the trunk stage nor the drainer can complete it as visible,
+	 * wakes the drainer to publish the forced WAL entry, and only then reports the failure, so a client callback that
+	 * blocks or throws cannot prevent the wake; `finally` reports it even when the wake fails. The client receives the
+	 * failure only when this claim wins; otherwise the earlier claimant settles the record and the failure is only
+	 * logged.
+	 *
+	 * @param pending the forced transaction whose handoff failed
+	 * @param failure the original handoff failure
+	 */
+	private void failDurableHandoff(@Nonnull PendingDurability pending, @Nonnull Throwable failure) {
+		// claim before the wake, so a woken drainer cannot complete this commit as visible first
+		final boolean ownsFailure = this.transactionManager.getPendingCommitProgressRegistry()
+			.claimChangesVisibleFailure(pending.commitVersions().catalogVersion(), pending.task().commitProgress());
+		try {
+			this.transactionManager.scheduleWalDrain();
+		} finally {
+			handleException(pending.task(), failure, ownsFailure);
 		}
 	}
 

@@ -46,6 +46,7 @@ import org.junit.jupiter.api.Tag;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.ENGINE;
@@ -340,6 +341,33 @@ class PendingCommitProgressRegistryTest {
 
 			assertEquals(1, terminations.get(), "the failure must not terminate the session a second time");
 			assertTrue(record.isCompletedSuccessfully(), "the success that claimed the record first must stand");
+		}
+
+		/**
+		 * Models recovery publishing in the interval between a handoff's failure claim and delivery.
+		 */
+		@Test
+		@DisplayName("should reserve failure before recovery can complete visibility")
+		void shouldReserveFailureBeforeRecoveryCanCompleteVisibility() {
+			final PendingCommitProgressRegistry registry = new PendingCommitProgressRegistry();
+			final AtomicInteger terminations = new AtomicInteger();
+			final CommitProgressRecord record = new CommitProgressRecord((versions, failure) -> {
+				terminations.incrementAndGet();
+			});
+			final CommitVersions versions = new CommitVersions(5L, 1);
+			final TransactionException failure = new TransactionException("trunk handoff refused");
+			registry.register(5L, record, versions);
+			preCompleteUpstreamStages(record, versions);
+
+			assertTrue(registry.claimChangesVisibleFailure(5L, record));
+			registry.completeChangesVisibleInRange(4L, 5L, SYNCHRONOUS);
+			registry.completeChangesVisible(record, versions, SYNCHRONOUS);
+			assertFalse(record.onChangesVisible().toCompletableFuture().isDone());
+			assertEquals(0, terminations.get());
+
+			record.completeExceptionally(failure);
+			assertSame(failure, record.onChangesVisible().toCompletableFuture().exceptionNow());
+			assertEquals(1, terminations.get());
 		}
 	}
 
