@@ -153,12 +153,12 @@ public class MakeCatalogAliveMutationOperator implements EngineMutationOperator<
 					// **Restoring the warm-up instance is right in both cases that reach it, and neither is obvious.**
 					// (a) The flush failed: `Catalog#flush` has already called `markUnpublishable` and scheduled a
 					// deactivation, so the restored catalog serves readers while every write and every flush refuses
-					// with `CatalogUnpublishableException` - which is what happens after any other warm-up flush
-					// failure - and the deactivation settles the name. That mutation loses the conflict-key race
-					// against this operation's own finalization, which is exactly the case `Catalog#scheduleDeactivation`
-					// retries: the key is released as this operation finalizes and a later attempt takes it. Should
-					// every attempt lose it, the failure is logged and the catalog stays published and refusing, which
-					// is the property that method guarantees whether or not the deactivation ever lands.
+					// with `CatalogUnpublishableException`, as after any other warm-up flush failure.
+					// The catalog's automatic deactivation must wait for this mutation's finalization.
+					// Once this operation releases the conflict key, recovery can use that key to deactivate
+					// the restored catalog through the normal lifecycle path. If recovery fails, the catalog logs
+					// it and keeps refusing every write and every flush, so no untrustworthy state is published
+					// and the last published state stays intact.
 					// (b) The ALIVE bootstrap is published but the new instance never reached `aliveCatalog`, and two
 					// failures land in it. `goLive()` itself threw past `persistenceService.goLive(1L)`: its own catch
 					// has already recorded the unpublishable cause and scheduled the deactivation, so the restored
