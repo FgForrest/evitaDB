@@ -1054,6 +1054,8 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * @return TRUE if collection was successfully renamed
 	 * @throws EntityTypeAlreadyPresentInCatalogSchemaException when there is already entity collection with `newName`
 	 *                                                          present
+	 * @throws InvalidSchemaMutationException when the rename would give one entity schema two reflected references of
+	 *                                        the same source reference
 	 */
 	boolean renameCollection(@Nonnull String entityType, @Nonnull String newName)
 		throws EntityTypeAlreadyPresentInCatalogSchemaException;
@@ -1069,6 +1071,8 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * @param entityTypeToBeReplaced     name of the collection that will be replaced and dropped
 	 * @param entityTypeToBeReplacedWith name of the collection that will become the successor of the original catalog
 	 * @return TRUE if collection was successfully replaced
+	 * @throws InvalidSchemaMutationException when the replacement would give one entity schema two reflected references
+	 *                                        of the same source reference
 	 */
 	boolean replaceCollection(@Nonnull String entityTypeToBeReplaced, @Nonnull String entityTypeToBeReplacedWith);
 

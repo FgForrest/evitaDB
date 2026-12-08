@@ -154,7 +154,7 @@ Where `{version}` is the milestone title from Step 3 (e.g. `2026.1`) and `{base_
 
 Then **aggregate** the two outputs into a single release notes body following these rules:
 
-1. **Issues from `list-issues.sh` are authoritative** — they have proper issue numbers and milestone categorization. Always include all of them.
+1. **Issues from `list-issues.sh` are authoritative** — they have proper issue numbers and milestone categorization. Always include all of them, each with its reference kept byte-for-byte, the `[upgrade note](URL)` link of a breaking change included.
 2. **Commits from `list-commits.sh` supplement** — include commit entries that represent meaningful user-facing features or bug fixes not already covered by an issue entry. Match by description similarity to avoid duplicates.
 3. **Filter out non-user-facing items** from the commits list:
    - CI/CD fixes (GitHub Actions, Docker workflows)

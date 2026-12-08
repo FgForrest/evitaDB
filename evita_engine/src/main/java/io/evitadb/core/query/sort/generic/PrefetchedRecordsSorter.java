@@ -52,7 +52,8 @@ import java.util.function.IntConsumer;
  * The comparator is driven through one lifecycle per {@link #sortAndSlice(SortingContext, int[], IntConsumer)} call:
  *
  * 1. **reset** - {@link EntityComparator#prepareFor(int)} drops whatever the previous call left behind,
- * 2. **prepare the selection** - {@link EntityComparator#prepareForSelection(Bitmap)} learns the whole selection,
+ * 2. **prepare the selection** - the comparator learns the whole selection through
+ *    {@link EntityComparator#prepareForSelection(Bitmap, QueryExecutionContext)},
  * 3. **bind the block key** - an {@link EntityReferenceSensitiveComparator} is bound to the key of the sorted block of
  *    a traversal ordering, when the sorting context carries one,
  * 4. **classify** - {@link EntityComparator#canSort(EntityContract)} decides for every selected entity, exactly once,
@@ -126,7 +127,7 @@ public class PrefetchedRecordsSorter implements Sorter {
 
 			// reset the comparator and let it learn the selection
 			this.entityComparator.prepareFor(recomputedEndIndex - recomputedStartIndex);
-			this.entityComparator.prepareForSelection(selectedRecordIds);
+			this.entityComparator.prepareForSelection(selectedRecordIds, queryContext);
 
 			// classify every entity once and sort only the sortable ones - within the block key when there is one
 			final List<EntityContract> sortedEntities = new ArrayList<>(selectedRecordIds.size());
