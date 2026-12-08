@@ -331,7 +331,8 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 
 	/**
 	 * Evaluates the predicate once on every prefetched entity and memoizes the outcome, including the selling
-	 * records and the filtered-out entities.
+	 * records and the filtered-out entities. The predicate controls whether a record is emitted. Every filter
+	 * selects that record through the same request-wide context on the decorator.
 	 *
 	 * @param context execution context supplying the prefetched entities and query price mode
 	 * @return query entity keys whose selling price, or without a selling-price context a visible price, satisfies

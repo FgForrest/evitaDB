@@ -53,9 +53,9 @@ import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceContract
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.core.query.fetch.ReferencedEntityFetcher;
-import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.dataType.DataChunk;
 import io.evitadb.function.Functions;
+import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.spi.store.catalog.persistence.EntityCollectionPersistenceService.ReadRecord;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
@@ -127,7 +127,8 @@ public class ServerEntityDecorator extends EntityDecorator implements EntityFetc
 	private static final ReadRecord[] UNIDENTIFIED_READ_RECORDS = new ReadRecord[0];
 
 	/**
-	 * Indexed selling price emitted by a price filter for this prefetched entity and its request context.
+	 * Indexed selling price emitted by a price filter for this prefetched entity. All writers use this decorator's
+	 * request-wide currency, price-list priority and validity, so a later filter can only write an equivalent record.
 	 */
 	@Nullable private transient PriceRecordContract prefetchedSellingPriceRecord;
 
@@ -889,9 +890,9 @@ public class ServerEntityDecorator extends EntityDecorator implements EntityFetc
 	}
 
 	/**
-	 * Records the indexed selling amount used by the filter so that price sorters can reuse it.
+	 * Records the indexed selling price selected from this decorator's request-wide context for use by price sorters.
 	 *
-	 * @param record indexed selling price for the request's price context
+	 * @param record indexed record emitted when the entity passes a price filter
 	 */
 	public void setPrefetchedSellingPriceRecord(@Nonnull PriceRecordContract record) {
 		this.prefetchedSellingPriceRecord = record;

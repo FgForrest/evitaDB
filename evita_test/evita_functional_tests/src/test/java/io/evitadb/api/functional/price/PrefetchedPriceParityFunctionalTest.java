@@ -37,6 +37,7 @@ import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.PricesContract.AccompanyingPrice;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.CumulatedPrice;
+import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.extraResult.PriceHistogram;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.DateTimeRange;
@@ -78,13 +79,15 @@ import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.PRICE;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 
 /**
  * An ERP imports individual products, variants and kit components at 21% VAT. Quotes derived from their net or
  * gross amounts can carry fractions of a cent, and the catalog indexes two decimal places.
  *
- * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+ * @author Jan Novotný, FG Forrest a.s. (c) 2026
  */
 @DisplayName("Indexed price parity across query execution routes")
 @ExtendWith(EvitaParameterResolver.class)
@@ -689,7 +692,7 @@ class PrefetchedPriceParityFunctionalTest {
 	}
 
 	/**
-	 * The returned entity's stored prices, selling price and accompanying price retain decimal precision.
+	 * The returned entity uses its own selling-price context and retains the precision of the stored quotes.
 	 *
 	 * @param key selected product
 	 * @param priceId expected stored selling quote
@@ -716,6 +719,11 @@ class PrefetchedPriceParityFunctionalTest {
 		final EvitaResponse<SealedEntity> prefetched = execute(evita, request);
 		final EvitaResponse<SealedEntity> indexed = execute(evita, request, debug(DebugMode.PREFER_INDEX_SCAN));
 		assertPriceResults(prefetched, indexed, List.of(key));
+		final EntityDecorator returned = assertInstanceOf(EntityDecorator.class, prefetched.getRecordData().getFirst());
+		assertNotSame(
+			returned.getPricePredicate().getPriceForSaleContext().orElseThrow(),
+			returned.getPriceForSaleContext().orElseThrow()
+		);
 		for (final EvitaResponse<SealedEntity> response : List.of(prefetched, indexed)) {
 			final SealedEntity entity = response.getRecordData().getFirst();
 			final PriceContract selling = entity.getPriceForSale().orElseThrow();
