@@ -475,7 +475,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Checks on the index route that the undated arm cannot supply an expired reference for the dated arm.
+	 * Checks on both routes that the undated arm cannot supply an expired reference for the dated arm.
 	 */
 	@Test
 	void discountUsesValidityOfSellingPriceSource() {
@@ -483,7 +483,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Checks on the index route that reversing the arms still excludes the expired reference from discount ordering.
+	 * Checks on both routes that reversing the arms still excludes the expired reference from discount ordering.
 	 */
 	@Test
 	void discountUsesValidityOfSellingPriceSourceWithReversedArms() {
@@ -540,8 +540,9 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 
 	/**
 	 * Checks that product 1 sorts by its basic price of 50 in either arm order when the planner picks the route.
-	 * A filter without primary keys leaves nothing to prefetch, so the index route runs, while each price filter
-	 * keeps the alternative it would offer to prefetched entities and the selling prices are read through it.
+	 * A filter without primary keys leaves nothing to prefetch, so the index route runs. The price filter of the arm
+	 * whose price context matches the request's keeps the alternative it would offer to prefetched entities, and
+	 * that arm's selling prices are read through it.
 	 */
 	@Test
 	void naturalOrderUsesSellingPriceFromAdmittingArmBehindPrefetchAlternative() {
@@ -558,8 +559,8 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 
 	/**
 	 * Checks that all three products have zero discount against basic in either arm order when the planner picks
-	 * the route. The index route then reads the selling prices through the alternatives the price filters offer to
-	 * prefetched entities.
+	 * the route. The index route then reads the selling prices of the arm whose price context matches the request's
+	 * through the alternative its price filter offers to prefetched entities.
 	 */
 	@Test
 	void discountOrderUsesSellingPriceFromAdmittingArmBehindPrefetchAlternative() {
@@ -741,7 +742,8 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Checks that sorting prefetched products leaves the unused price index delegates uncomputed.
+	 * Checks that sorting prefetched products leaves the unused price index delegate uncomputed. Only the arm whose
+	 * price context matches the request's offers prefetched entities an alternative with such a delegate.
 	 */
 	@Test
 	void leavesPrefetchedPriceIndexDelegatesUncomputed() {
@@ -756,7 +758,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 			.flatMap(node -> node.children().stream())
 			.filter(node -> node.description() != null && node.description().startsWith("PRICE FILTER CONTAINER"))
 			.toList();
-		assertEquals(2, delegates.size(), "Price index delegates");
+		assertEquals(1, delegates.size(), "Price index delegates");
 		for (final FormulaPlan delegate : delegates) {
 			assertNull(delegate.resultCount(), "Unused price index delegate");
 		}
@@ -854,8 +856,8 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Checks that the price filter of each of the two arms sits behind a prefetch alternative and that the index
-	 * route computed its price index delegate.
+	 * Checks that the price filter of the arm whose price context matches the request's sits behind a prefetch
+	 * alternative, the other arm's does not, and that the index route computed the delegate behind the alternative.
 	 *
 	 * @param telemetry telemetry of a query over the arms of {@link #selectorBranchFilter(boolean)}
 	 */
@@ -865,14 +867,14 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 			.flatMap(node -> node.children().stream())
 			.filter(node -> node.description() != null && node.description().startsWith("PRICE FILTER CONTAINER"))
 			.toList();
-		assertEquals(2, delegates.size(), "Price index delegates behind prefetch alternatives");
+		assertEquals(1, delegates.size(), "Price index delegates behind prefetch alternatives");
 		for (final FormulaPlan delegate : delegates) {
 			assertNotNull(delegate.resultCount(), "Price index delegate computed on the index route");
 		}
 	}
 
 	/**
-	 * Queries both validity branches and checks that only product 62 has an eligible reference price.
+	 * Queries both validity branches on both routes and checks that only product 62 has an eligible reference price.
 	 *
 	 * @param reversed whether to place the undated arm first
 	 */
@@ -881,9 +883,11 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 			entityPrimaryKeyInSet(61, 62), priceInCurrency(CZK), priceInPriceLists(BASIC), priceValidIn(VALID_AT)
 		);
 		final FilterConstraint undated = and(entityPrimaryKeyInSet(63), priceInCurrency(CZK));
-		assertOrder(
-			REFERENCE_VALIDITY_PRODUCT, filterBy(reversed ? or(undated, dated) : or(dated, undated)),
-			orderBy(priceDiscount(DESC, REF)), null, PREFER_INDEX_SCAN, 62, 61, 63
+		final FilterBy filter = filterBy(reversed ? or(undated, dated) : or(dated, undated));
+		final OrderBy order = orderBy(priceDiscount(DESC, REF));
+		assertAll(
+			() -> assertOrder(REFERENCE_VALIDITY_PRODUCT, filter, order, null, PREFER_INDEX_SCAN, 62, 61, 63),
+			() -> assertOrder(REFERENCE_VALIDITY_PRODUCT, filter, order, null, PREFER_PREFETCHING, 62, 61, 63)
 		);
 	}
 
