@@ -1148,7 +1148,9 @@ public final class EntityCollection implements
 			final Set<String> updatedReferenceSchemas = CollectionUtils.createHashSet(originalSchema.getReferences().size());
 			final boolean validateNamespace = sessionId != null;
 			// renames are followed on replay too, so that the replay rebinds a renamed reflected reference exactly as
-			// the session that validated it did - only the namespace checks are reserved for a session
+			// the session that validated it did - only the namespace checks are reserved for a session; a name renamed
+			// away or removed maps to `null`, which `getOrDefault` returns as stored, so a reference created under that
+			// name later in the batch is checked as new rather than against the reference it replaced
 			final Map<String, String> referenceOrigins = CollectionUtils.createHashMap(0);
 			for (final EntitySchemaMutation mutation : schemaMutation) {
 				final EntitySchema before = updatedSchema;
@@ -3602,7 +3604,10 @@ public final class EntityCollection implements
 						updatedSchema, updatedSchema, updatedReference.get(), referenceBeforeUpdate
 					);
 				} else {
-					// notify the target entity schema about the reference change in our schema
+					// notify the target entity schema about the reference change in our schema; each target checks and
+					// exchanges its rebind at once, so a later target may refuse after an earlier one has exchanged -
+					// in a transaction the refusal rolls that exchange back with it, and a refused warm-up batch keeps
+					// it until reload (`2026-12-01-compound-elements-checked-on-finished-schema`)
 					EntitySchema finalUpdatedSchema = updatedSchema;
 					this.catalog.getCollectionForEntity(referenceInStake.getReferencedEntityType())
 						.ifPresent(it -> ((EntityCollection) it).notifyAboutExternalReferenceUpdate(
