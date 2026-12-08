@@ -24,6 +24,7 @@
 package io.evitadb.index.array;
 
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
+import io.evitadb.core.transaction.memory.WarmUpSavepoint;
 import io.evitadb.utils.ArrayUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -155,6 +156,21 @@ class TransactionalIntArrayTest {
 			array.remove(5);
 
 			assertTransactionalArrayIs(new int[]{1, 10}, array);
+		}
+
+		/** A warm-up clear empties the array and records a pre-image for savepoint rollback. */
+		@Test
+		@DisplayName("clears the array during warm-up and restores it on savepoint rollback")
+		void shouldRestoreClearedArrayWhenWarmUpSavepointRollsBack() {
+			final TransactionalIntArray array = new TransactionalIntArray(new int[]{1, 5, 10});
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
+			try {
+				array.clear();
+				assertTransactionalArrayIs(new int[0], array);
+			} finally {
+				savepoint.rollback();
+			}
+			assertTransactionalArrayIs(new int[]{1, 5, 10}, array);
 		}
 
 		@Test
@@ -322,6 +338,48 @@ class TransactionalIntArrayTest {
 	@Nested
 	@DisplayName("Transactional commit")
 	class TransactionalCommitTest {
+
+		/** Adding records after a clear makes only those records part of the committed array. */
+		@Test
+		@DisplayName("commits only the records added after clearing")
+		void shouldCommitOnlyRecordsAddedAfterClear() {
+			final TransactionalIntArray array = new TransactionalIntArray(new int[]{1, 5, 10});
+			assertStateAfterCommit(
+				array,
+				original -> {
+					original.clear();
+					assertTransactionalArrayIs(new int[0], original);
+					original.add(5);
+					original.add(7);
+					assertTransactionalArrayIs(new int[]{5, 7}, original);
+				},
+				(original, committed) -> {
+					assertArrayEquals(new int[]{5, 7}, committed);
+					assertTransactionalArrayIs(new int[]{1, 5, 10}, original);
+				}
+			);
+		}
+
+		/** A clear drops the original records and any changes already made in the writer. */
+		@Test
+		@DisplayName("commits an empty array after clearing pending insertions and removals")
+		void shouldCommitEmptyArrayWhenClearedAfterEarlierChanges() {
+			final TransactionalIntArray array = new TransactionalIntArray(new int[]{1, 5, 10});
+			assertStateAfterCommit(
+				array,
+				original -> {
+					original.add(3);
+					original.remove(5);
+					assertTransactionalArrayIs(new int[]{1, 3, 10}, original);
+					original.clear();
+					assertTransactionalArrayIs(new int[0], original);
+				},
+				(original, committed) -> {
+					assertArrayEquals(new int[0], committed);
+					assertTransactionalArrayIs(new int[]{1, 5, 10}, original);
+				}
+			);
+		}
 
 		/**
 		 * Adds items on first, last, and middle positions.
@@ -710,6 +768,24 @@ class TransactionalIntArrayTest {
 	@Nested
 	@DisplayName("Transactional rollback")
 	class TransactionalRollbackTest {
+
+		/** Rolling back a clear leaves the original contents intact. */
+		@Test
+		@DisplayName("rolls back a clear")
+		void shouldRestoreRecordsWhenClearRollsBack() {
+			final TransactionalIntArray array = new TransactionalIntArray(new int[]{1, 5, 10});
+			assertStateAfterRollback(
+				array,
+				original -> {
+					original.clear();
+					assertTransactionalArrayIs(new int[0], original);
+				},
+				(original, committed) -> {
+					assertNull(committed);
+					assertTransactionalArrayIs(new int[]{1, 5, 10}, original);
+				}
+			);
+		}
 
 		/**
 		 * Rolls back added items on first, last, and middle positions.

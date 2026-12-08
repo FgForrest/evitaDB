@@ -23,6 +23,7 @@
 
 package io.evitadb.store.catalog;
 
+import io.evitadb.api.CatalogContract;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
@@ -47,8 +48,10 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -65,6 +68,7 @@ import static io.evitadb.test.TestTags.STORAGE;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -268,12 +272,28 @@ class CatalogRelabelAfterDeferredCompactionTest implements EvitaTestSupport {
 		assertEquals(scenario.names(), readNames(theEvita, RENAMED), "The renamed catalog must serve the newest data.");
 
 		final TestPaths image = allocatePaths("relabelRenameCrashImage");
-		final SortedMap<String, String> beforeCopy = listFiles(paths.storage());
-		copyRecursively(paths.storage(), image.storage());
-		assertEquals(
-			beforeCopy, listFiles(paths.storage()),
-			"The storage of the engine changed while it was being copied - the image is not the state of one moment"
-		);
+		final List<CatalogDirectoryReadHold> directoryReadHolds = new ArrayList<>();
+		try {
+			// Every catalog folder in the image may have a sweep scheduled, including the replacement fixture.
+			for (final CatalogContract catalog : theEvita.getCatalogs()) {
+				if (catalog instanceof final Catalog liveCatalog) {
+					final CatalogPersistenceService<?, ?, ?> service = liveCatalog.getPersistenceService();
+					final DefaultCatalogPersistenceService storage = (DefaultCatalogPersistenceService) service;
+					if (storage.getCatalogStoragePath().startsWith(paths.storage())) {
+						directoryReadHolds.add(storage.acquireDirectoryReadHold());
+					}
+				}
+			}
+			assertFalse(directoryReadHolds.isEmpty(), "No live catalog stores its data inside the copied folder.");
+			final SortedMap<String, String> beforeCopy = listFiles(paths.storage());
+			copyRecursively(paths.storage(), image.storage());
+			assertEquals(
+				beforeCopy, listFiles(paths.storage()),
+				"The storage of the engine changed while it was being copied - the image is not the state of one moment"
+			);
+		} finally {
+			directoryReadHolds.forEach(CatalogDirectoryReadHold::close);
+		}
 		final String afterRelabel = describeDisk(image);
 		theEvita.close();
 		this.evita = null;
@@ -465,9 +485,38 @@ class CatalogRelabelAfterDeferredCompactionTest implements EvitaTestSupport {
 		final CatalogBootstrap last = lastPublishedRecord(paths);
 		return "Last bootstrap record: version " + last.catalogVersion() + ", catalog file index " +
 			last.catalogFileIndex() + ", offset index at " + last.fileLocation() + ". Catalog folder: " +
-			listFiles(EvitaTestSupport.catalogDirectory(paths.storage(), CATALOG)).entrySet().stream()
+			listCatalogFiles(EvitaTestSupport.catalogDirectory(paths.storage(), CATALOG)).entrySet().stream()
 				.map(it -> it.getKey() + " (" + it.getValue() + ")")
 				.collect(Collectors.joining(", ")) + ".";
+	}
+
+	/**
+	 * Lists catalog files for an assertion message. Reclamation may unlink a file after enumeration.
+	 *
+	 * @param directory the catalog directory
+	 * @return the file names mapped to their length and modification time
+	 */
+	@Nonnull
+	private static SortedMap<String, String> listCatalogFiles(@Nonnull Path directory) {
+		final SortedMap<String, String> listing = new TreeMap<>();
+		try (final Stream<Path> files = Files.list(directory)) {
+			for (final Path file : files.toList()) {
+				try {
+					final BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class);
+					if (attributes.isRegularFile()) {
+						listing.put(
+							file.getFileName().toString(),
+							attributes.size() + " B, mtime " + attributes.lastModifiedTime().toMillis()
+						);
+					}
+				} catch (NoSuchFileException ignored) {
+					// A maintenance task reclaimed this file after enumeration.
+				}
+			}
+		} catch (IOException ex) {
+			throw new IllegalStateException("Cannot list `" + directory + "`!", ex);
+		}
+		return listing;
 	}
 
 	/**

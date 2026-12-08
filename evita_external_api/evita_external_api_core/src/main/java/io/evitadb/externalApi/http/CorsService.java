@@ -44,7 +44,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -65,6 +64,10 @@ public class CorsService extends SimpleDecoratingHttpService implements WebSocke
 
 	private final boolean preflightEnabled;
 
+	/**
+	 * Lower-case names of the allowed methods, so that the requested method matches case-insensitively. The preflight
+	 * response upper-cases them, because browsers compare the advertised names case-sensitively.
+	 */
 	@Nonnull
 	private final Set<String> allowedMethods;
 	@Nonnull
@@ -204,12 +207,20 @@ public class CorsService extends SimpleDecoratingHttpService implements WebSocke
 		return HttpMethod.OPTIONS.equals(req.method());
 	}
 
+	/**
+	 * Builds the preflight response with canonical upper-case method names for the browser's case-sensitive check.
+	 */
 	@Nonnull
 	private HttpResponse handlePreflightRequest() {
 		final HttpResponseBuilder responseBuilder = HttpResponse.builder();
 
 		responseBuilder.header(HttpHeaderNames.ACCESS_CONTROL_ALLOW_ORIGIN, "*");
-		responseBuilder.header(HttpHeaderNames.ACCESS_CONTROL_ALLOW_METHODS, this.allowedMethods.stream().map(Objects::toString).collect(Collectors.joining(", ")));
+		responseBuilder.header(
+			HttpHeaderNames.ACCESS_CONTROL_ALLOW_METHODS,
+			this.allowedMethods.stream()
+				.map(method -> method.toUpperCase(Locale.ROOT))
+				.collect(Collectors.joining(", "))
+		);
 		responseBuilder.header(HttpHeaderNames.ACCESS_CONTROL_ALLOW_HEADERS, String.join(", ", this.allowedHeaders));
 		responseBuilder.header(HttpHeaderNames.ACCESS_CONTROL_MAX_AGE, CORS_MAX_AGE);
 		responseBuilder.status(HttpStatus.OK);

@@ -26,8 +26,8 @@ package io.evitadb.externalApi.rest.api.testSuite;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.swagger.v3.core.util.Json31;
-import io.swagger.v3.core.util.Yaml31;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
@@ -52,6 +52,9 @@ import static org.junit.jupiter.api.Assertions.fail;
 @Slf4j
 public final class OpenApiAssertions {
 
+	private static final ObjectMapper JSON_MAPPER = new JsonMapper();
+	private static final ObjectMapper YAML_MAPPER = new YAMLMapper();
+
 	/**
 	 * Prevents instantiation of this assertion utility.
 	 */
@@ -68,8 +71,8 @@ public final class OpenApiAssertions {
 		@Nonnull final String body
 	) throws JsonProcessingException {
 		final ObjectMapper mapper = switch (mediaType) {
-			case APPLICATION_JSON -> Json31.mapper();
-			case APPLICATION_YAML -> Yaml31.mapper();
+			case APPLICATION_JSON -> JSON_MAPPER;
+			case APPLICATION_YAML -> YAML_MAPPER;
 			default -> fail("Unsupported OpenAPI representation: " + mediaType);
 		};
 		final JsonNode specification = mapper.readTree(body);

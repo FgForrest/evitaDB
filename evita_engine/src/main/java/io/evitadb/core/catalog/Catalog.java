@@ -62,6 +62,7 @@ import io.evitadb.api.exception.SchemaAlteringException;
 import io.evitadb.api.exception.SchemaNotFoundException;
 import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.api.exception.TransactionException;
+import io.evitadb.api.exception.TransactionTimedOutException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.observability.trace.TracingContext;
 import io.evitadb.api.proxy.ProxyFactory;
@@ -201,6 +202,7 @@ import java.util.*;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -267,14 +269,15 @@ public final class Catalog
 	 * therefore does not exist yet. Three zeroes is the truthful reading of that state, not a missing measurement.
 	 */
 	private static final SessionStatistics NO_ACTIVE_SESSIONS = new SessionStatistics(0, 0, 0);
+	/** Number of deferred attempts before logging that automatic deactivation is still waiting. */
+	private static final int DEACTIVATION_ATTEMPTS_BEFORE_WARNING = 5;
+	/** Initial delay between attempts to deactivate an unpublishable catalog. */
+	private static final long INITIAL_DEACTIVATION_RETRY_DELAY_MILLIS = 200L;
 	/**
-	 * How many times {@link #attemptDeactivation(int)} issues the deactivation mutation before giving up, and how
-	 * long it waits between attempts. Sized for the one thing that refuses it - a lifecycle mutation for this same
-	 * catalog still holding the conflict key - which releases the key as it finalizes, so the window to wait out is
-	 * the tail of another mutation rather than anything open-ended.
+	 * Maximum delay between attempts to deactivate an unpublishable catalog; the attempts have no count limit,
+	 * because a conflicting mutation holds the catalog's conflict key for as long as it runs.
 	 */
-	private static final int DEACTIVATION_ATTEMPTS = 5;
-	private static final long DEACTIVATION_RETRY_DELAY_MILLIS = 200L;
+	private static final long MAX_DEACTIVATION_RETRY_DELAY_MILLIS = 3_200L;
 	/**
 	 * The bit of {@link #warmUpFlushState} the termination of a warming-up instance sets. The bits below it count the
 	 * warm-up flushes in progress.
@@ -3027,8 +3030,8 @@ public final class Catalog
 				// `super.completeExceptionally` no-ops - but the mark behind it is compare-and-set guarded, so MARKING
 				// twice is impossible and the first cause is the one that survives. The failed flush is counted out
 				// only once the barrier stands: a termination that finds no flush in progress must never find the
-				// barrier still missing for one that failed. Counted out even when the mark throws - scheduling the
-				// deactivation fails on a shut-down scheduler after the barrier is already raised.
+				// barrier still missing for one that failed. The barrier logs a rejected deactivation dispatch
+				// while the engine is active. The finally also counts out an unexpected failure while marking.
 				failure -> {
 					try {
 						markUnpublishable(failure);
@@ -3412,7 +3415,16 @@ public final class Catalog
 		}
 		// TOBEDONE #409 - we should execute all schema operations in asynchronous manner
 		final ProgressingFuture<Void> flushFuture = this.flush();
-		flushFuture.execute(ProgressingFuture.unrejectableExecutor(this.transactionalExecutor));
+		try {
+			flushFuture.execute(ProgressingFuture.unrejectableExecutor(this.transactionalExecutor));
+		} catch (Throwable ex) {
+			// a refused dispatch - realistically an executor that is shutting down, which `unrejectableExecutor`
+			// exempts from the queue limit but not from a shutdown - never runs the flush, and the flush has already
+			// popped changes no later flush can recover. Settled here, its own failure handler raises the barrier and
+			// counts it out, as the session close does with a refused dispatch of its flush
+			flushFuture.completeExceptionally(ex);
+			throw ex;
+		}
 		flushFuture.join();
 	}
 
@@ -3449,105 +3461,174 @@ public final class Catalog
 	}
 
 	/**
-	 * Hands the catalog over for deactivation, so the engine stops serving a catalog it can no longer trust.
+	 * Hands the catalog to the engine mutation pipeline via the scheduler. The pipeline quiesces sessions and
+	 * serializes deactivation with other lifecycle operations. The request is scheduled rather than run inline
+	 * because this runs while the failing mutation is still unwinding on the writer thread, and deactivation closes
+	 * exactly the sessions that thread runs under. The publication barrier protects the catalog while a conflicting
+	 * operation finalizes.
 	 *
-	 * Routed through the engine mutation pipeline rather than done here, because deactivation has to quiesce the
-	 * catalog's sessions, swap the engine's reference for an unusable placeholder and terminate this instance - work
-	 * that must be serialized against every other catalog lifecycle operation. It is scheduled rather than executed
-	 * inline because this runs while a failing mutation is still unwinding on the writer thread, and because
-	 * deactivation closes exactly the sessions that thread is running under.
-	 *
-	 * The barrier set by {@link #recordUnpublishableCause(Throwable)} is what protects the window until this lands:
-	 * every publication route and every further mutation already refuses. A refusal by the conflict key is waited
-	 * out ({@link #attemptDeactivation(int)}); any other failure, and an exhausted retry, are logged rather than
-	 * propagated - the catalog stays refusing, which is the property that matters.
+	 * Does nothing once the engine is no longer active. A rejected dispatch is logged rather than propagated: the
+	 * catalog keeps refusing every write and every flush either way.
 	 */
 	private void scheduleDeactivation() {
-		this.scheduler.execute(() -> attemptDeactivation(1));
+		if (!this.evita.isActive()) {
+			return;
+		}
+		final String catalogName = getName();
+		try {
+			this.scheduler.execute(() -> attemptDeactivation(
+				catalogName, DEACTIVATION_ATTEMPTS_BEFORE_WARNING, INITIAL_DEACTIVATION_RETRY_DELAY_MILLIS
+			));
+		} catch (RejectedExecutionException ex) {
+			logFailedDeactivation(catalogName, ex);
+		}
 	}
 
 	/**
-	 * Issues one attempt at the deactivation mutation, re-scheduling itself while another lifecycle mutation for
-	 * this catalog still holds the conflict key.
+	 * Attempts to deactivate the barred instance through the ordinary engine mutation path.
 	 *
-	 * The conflict is transient by construction - the key is released when the mutation holding it finalizes - and
-	 * the case is not hypothetical: {@link #markUnpublishable(Throwable)} is called from the go-live operator's own
-	 * flush failure handler, which runs while that operator's mutation is still finalizing. Waiting the key out is
-	 * the difference between a catalog an operator can reactivate and one that needs the engine restarted, and it
-	 * costs nothing to wait: the barrier is already raised, so the catalog refuses every write and every flush for
-	 * the whole retry window.
-	 *
-	 * When the attempts run out, the catalog stays published and refusing. That is safe rather than merely
-	 * tolerable - nothing untrustworthy can be published from it - but it is a state only a restart clears.
-	 *
-	 * @param attempt 1-based number of this attempt
+	 * @param catalogName name at the time the request was made
+	 * @param attemptsUntilWarning deferred attempts left before the one-time warning, or zero after it
+	 * @param retryDelayMillis delay before the next attempt if deactivation must wait
 	 */
-	private void attemptDeactivation(int attempt) {
-		final String catalogName = getName();
+	private void attemptDeactivation(@Nonnull String catalogName, int attemptsUntilWarning, long retryDelayMillis) {
 		try {
-			// an engine that is already shutting down terminates this catalog anyway, and issuing a lifecycle
-			// mutation into a closing engine would only trade a clean shutdown for a logged failure
-			if (!this.evita.isActive()) {
+			final CatalogContract binding = getDeactivationBinding(catalogName);
+			if (binding == null) {
+				return;
+			}
+			if (binding != this) {
+				// the go-live placeholder holds the name and its undo may put this instance back; the deactivation
+				// is issued by name, so it is submitted only once the name resolves to this instance again
+				scheduleDeactivationRetry(catalogName, attemptsUntilWarning, retryDelayMillis);
 				return;
 			}
 			this.evita.deactivateCatalogWithProgress(catalogName)
 				.onCompletion()
 				// the mutation is accepted on this thread but applied elsewhere, so a failure past acceptance
-				// surfaces only on this stage - without it a deactivation that failed while being applied would
-				// leave the catalog refusing everything with nothing in the log to say why
+				// surfaces only on this stage
 				.whenComplete((__, failure) -> {
 					if (failure != null) {
-						handleFailedDeactivation(catalogName, failure, attempt);
+						handleFailedDeactivation(catalogName, failure, attemptsUntilWarning, retryDelayMillis);
 					}
 				});
 		} catch (RuntimeException ex) {
-			handleFailedDeactivation(catalogName, ex, attempt);
+			handleFailedDeactivation(catalogName, ex, attemptsUntilWarning, retryDelayMillis);
 		}
 	}
 
 	/**
-	 * Decides what a failed deactivation attempt earns: another attempt when a lifecycle conflict refused it and
-	 * attempts remain, a log record otherwise.
+	 * Schedules another attempt after a transient refusal, as long as the name still resolves to this instance or to
+	 * the go-live placeholder that may restore it; otherwise the request ends, with a debug record while the engine
+	 * is active. Any other failure, and a failure while queueing the retry, ends the request with an error record
+	 * while the engine is active.
 	 *
-	 * The conflict is looked for down the cause chain rather than on the exception itself, because the refusal is
-	 * raised at submission but may reach here through the returned progress instead - and a wrapped conflict that
-	 * went unrecognised would silently cost the retry rather than fail loudly.
+	 * The cause chain is walked rather than only the failure itself, so that a wrapper cannot hide a transient
+	 * refusal and end a request that only had to wait.
 	 *
-	 * @param catalogName name of the catalog that could not be deactivated
-	 * @param failure     what stopped it
-	 * @param attempt     1-based number of the attempt that failed
+	 * @param catalogName name at the time the request was made
+	 * @param failure what stopped the attempt
+	 * @param attemptsUntilWarning deferred attempts left before the one-time warning, or zero after it
+	 * @param retryDelayMillis delay before the next attempt
 	 */
-	private void handleFailedDeactivation(@Nonnull String catalogName, @Nonnull Throwable failure, int attempt) {
-		if (attempt < DEACTIVATION_ATTEMPTS && isLifecycleConflict(failure)) {
-			this.scheduler.schedule(
-				() -> attemptDeactivation(attempt + 1),
-				DEACTIVATION_RETRY_DELAY_MILLIS, TimeUnit.MILLISECONDS
-			);
+	private void handleFailedDeactivation(
+		@Nonnull String catalogName, @Nonnull Throwable failure, int attemptsUntilWarning, long retryDelayMillis
+	) {
+		if (isTransientDeactivationFailure(failure)) {
+			try {
+				if (getDeactivationBinding(catalogName) != null) {
+					scheduleDeactivationRetry(catalogName, attemptsUntilWarning, retryDelayMillis);
+				}
+			} catch (RuntimeException ex) {
+				logFailedDeactivation(catalogName, ex);
+			}
 			return;
 		}
-		// Silent during shutdown: the engine going down under the deactivation fails it by construction, the
-		// catalog is being terminated anyway, and the advice the message carries - restart to reload - is
-		// precisely what is already happening.
+		logFailedDeactivation(catalogName, failure);
+	}
+
+	/**
+	 * Queues a new attempt after a transient refusal or while go-live may still restore the catalog. The delay starts
+	 * at {@link #INITIAL_DEACTIVATION_RETRY_DELAY_MILLIS} and doubles with each deferral up to
+	 * {@link #MAX_DEACTIVATION_RETRY_DELAY_MILLIS}; the fifth deferral logs one warning, only while the engine runs.
+	 *
+	 * @param catalogName name at the time the request was made
+	 * @param attemptsUntilWarning deferred attempts left before the one-time warning, or zero after it
+	 * @param retryDelayMillis delay before the next attempt
+	 */
+	private void scheduleDeactivationRetry(
+		@Nonnull String catalogName, int attemptsUntilWarning, long retryDelayMillis
+	) {
 		if (!this.evita.isActive()) {
 			return;
 		}
-		log.error(
-			"Failed to deactivate catalog `{}` after it became unpublishable. It keeps refusing every write " +
-				"and every flush, so no untrustworthy state can be published; restart the engine to reload it.",
-			catalogName, failure
+		this.scheduler.schedule(
+			() -> attemptDeactivation(
+				catalogName, Math.max(0, attemptsUntilWarning - 1),
+				Math.min(MAX_DEACTIVATION_RETRY_DELAY_MILLIS, retryDelayMillis * 2)
+			),
+			retryDelayMillis, TimeUnit.MILLISECONDS
 		);
+		// During shutdown the scheduler can discard a retry without throwing.
+		if (attemptsUntilWarning == 1 && !this.scheduler.isShutdown() && this.evita.isActive()) {
+			log.warn(
+				"Automatic deactivation of catalog `{}` is still waiting for a conflicting engine operation.",
+				catalogName
+			);
+		}
 	}
 
 	/**
-	 * Tells whether the passed failure is the engine refusing a lifecycle mutation because another one for the same
-	 * catalog is still in flight.
+	 * Resolves the name for recovery, allowing an in-flight go-live to restore the barred instance on rollback.
 	 *
-	 * @param failure the failure to classify; must not be null
-	 * @return true when a {@link ConflictingEngineMutationException} appears anywhere in its cause chain
+	 * @param catalogName name at the time the request was made
+	 * @return this instance for submission, the go-live placeholder to wait for, or null to stop
 	 */
-	private static boolean isLifecycleConflict(@Nonnull Throwable failure) {
+	@Nullable
+	private CatalogContract getDeactivationBinding(@Nonnull String catalogName) {
+		if (!this.evita.isActive()) {
+			return null;
+		}
+		final CatalogContract binding = this.evita.getCatalogInstance(catalogName).orElse(null);
+		// Only GOING_ALIVE can restore the original Catalog on failure. Creation and activation install new
+		// instances. Drop and deactivation never restore the original, even if a failed drain or commit
+		// leaves the BEING_DELETED or BEING_DEACTIVATED placeholder in place.
+		if (binding == this || (binding != null && binding.getCatalogState() == CatalogState.GOING_ALIVE)) {
+			return binding;
+		}
+		if (this.evita.isActive()) {
+			log.debug("Stopping automatic deactivation of catalog `{}` because the engine no longer serves it.",
+				catalogName);
+		}
+		return null;
+	}
+
+	/**
+	 * Reports a terminal failure while the engine is active.
+	 *
+	 * @param catalogName name at the time the request was made
+	 * @param failure what stopped recovery
+	 */
+	private void logFailedDeactivation(@Nonnull String catalogName, @Nonnull Throwable failure) {
+		if (this.evita.isActive()) {
+			log.error(
+				"Failed to deactivate catalog `{}` after it became unpublishable. It keeps refusing every write " +
+					"and every flush, so no untrustworthy state can be published; restart the engine to reload it.",
+				catalogName, failure
+			);
+		}
+	}
+
+	/**
+	 * Recognizes conflicts and engine state lock timeouts, including interrupted lock acquisition.
+	 *
+	 * @param failure the failure to classify
+	 * @return true if the cause chain contains a transient refusal
+	 */
+	private static boolean isTransientDeactivationFailure(@Nonnull Throwable failure) {
 		for (Throwable current = failure; current != null; current = current.getCause()) {
-			if (current instanceof ConflictingEngineMutationException) {
+			if (current instanceof ConflictingEngineMutationException ||
+				current instanceof TransactionTimedOutException) {
 				return true;
 			}
 			if (current.getCause() == current) {
