@@ -1,7 +1,7 @@
 ---
 title: Every scope a reference is indexed in must carry REFERENCED_ENTITY; a stored catalog lacking it loads, and every query and schema change over it refuses loudly
 date: 2026-09-28
-updated: 2026-11-21 11:10
+updated: 2026-12-08 12:50
 status: accepted
 kind: fix
 issues: [1601, 1583]
@@ -11,7 +11,8 @@ supersedes: []
 superseded-by: []
 relates: [2026-10-20-reference-content-filter-row-by-row, 2026-09-17-row-scoped-reference-having-body,
   2026-09-15-bidirectional-reference-counterpart-rewrite, 2026-11-20-reference-owner-scope,
-  2026-11-24-self-reference-work-runs-on-the-entity-executor]
+  2026-11-24-self-reference-work-runs-on-the-entity-executor,
+  2026-12-08-reflected-reference-scope-change-reconciled-in-one-upsert]
 ---
 
 # Every scope a reference is indexed in must carry `REFERENCED_ENTITY`, and a stored catalog lacking it refuses loudly
