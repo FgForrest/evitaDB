@@ -33,6 +33,7 @@ import io.evitadb.utils.Assert;
 import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -45,7 +46,8 @@ import java.util.function.Supplier;
 @RequiredArgsConstructor
 public class NestedContextSorter {
 	/**
-	 * The context of the query execution.
+	 * The execution captured when the nested ordering was planned. Its indexes serve every sort: a live sort runs in
+	 * it directly, a verification run sorts in a nested dry run derived from it.
 	 */
 	private final QueryExecutionContext context;
 	/**
@@ -70,6 +72,8 @@ public class NestedContextSorter {
 	 * Sorts and slices a set of non-sorted record IDs from the provided bitmap.
 	 * This method processes the input formula by applying a series of {@link Sorter} instances for sorting
 	 * and slicing, and if necessary, appends unsorted records to the output.
+	 * Runs in the captured context, which is a dry run when its planning context was verifying at the time it was
+	 * created; only {@link #sortAndSlice(Bitmap, QueryExecutionContext)} follows the calling execution.
 	 *
 	 * @param nonSortedRecordIds a {@link Bitmap} containing the record IDs to be sorted and sliced; must not be null
 	 * @return an array of sorted and sliced record IDs
@@ -82,19 +86,49 @@ public class NestedContextSorter {
 	 * Sorts and slices a set of non-sorted record IDs from the provided bitmap.
 	 * This method processes the input bitmap by applying a series of {@link Sorter} instances for sorting
 	 * and slicing, and if necessary, appends unsorted records to the output.
+	 * This overload uses the captured context, including its verification mode.
 	 *
 	 * @param nonSortedRecordIds a {@link Bitmap} containing the record IDs to be sorted and sliced; must not be null
 	 * @return an array of sorted and sliced record IDs
 	 */
 	@Nonnull
 	public int[] sortAndSlice(@Nonnull Bitmap nonSortedRecordIds) {
+		return sortAndSlice(nonSortedRecordIds, null);
+	}
+
+	/**
+	 * Sorts records using the captured indexes and the calling execution's verification mode.
+	 *
+	 * @param nonSortedRecordIds the records to sort
+	 * @param activeContext the execution invoking this sorter, or null for a standalone sort
+	 * @return the sorted record IDs
+	 */
+	@Nonnull
+	public int[] sortAndSlice(@Nonnull Bitmap nonSortedRecordIds, @Nullable QueryExecutionContext activeContext) {
+		if (activeContext != null && activeContext.isDryRun()) {
+			try (final QueryExecutionContext dryRun = this.context.createNestedDryRun(activeContext)) {
+				return sortInContext(nonSortedRecordIds, dryRun);
+			}
+		}
+		return sortInContext(nonSortedRecordIds, this.context);
+	}
+
+	/**
+	 * Applies the sorter chain with the context selected for this invocation.
+	 *
+	 * @param nonSortedRecordIds the records to sort
+	 * @param sortContext the context providing indexes and telemetry for this invocation
+	 * @return the sorted record IDs
+	 */
+	@Nonnull
+	private int[] sortInContext(@Nonnull Bitmap nonSortedRecordIds, @Nonnull QueryExecutionContext sortContext) {
 		final int[] result = new int[nonSortedRecordIds.size()];
 
 		try {
-			this.context.pushStep(QueryPhase.EXECUTION_SORT_AND_SLICE, this.stepDescriptionSupplier);
+			sortContext.pushStep(QueryPhase.EXECUTION_SORT_AND_SLICE, this.stepDescriptionSupplier);
 
 			SortingContext sortingContext = new SortingContext(
-				this.context,
+				sortContext,
 				nonSortedRecordIds,
 				0, nonSortedRecordIds.size(),
 				0, 0
@@ -123,7 +157,7 @@ public class NestedContextSorter {
 			return result;
 
 		} finally {
-			this.context.popStep();
+			sortContext.popStep();
 		}
 	}
 

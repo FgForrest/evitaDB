@@ -244,6 +244,7 @@ public class QueryPlan {
 	 * Passing a non-null `frozenRandom` puts the execution context into "dry run" mode: results are computed for
 	 * plan-comparison purposes only, and telemetry collection is suppressed - see
 	 * {@link QueryExecutionContext#isDryRun()}.
+	 * The execution context guards both pushes and pops so verification leaves the planning steps balanced.
 	 *
 	 * @param <S> the serializable record type requested for the response page
 	 * @param <T> the response subtype selected by the request's result form

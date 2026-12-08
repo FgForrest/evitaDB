@@ -80,20 +80,19 @@ public final class SortResolutionStrategies {
 
 	/**
 	 * Allocates a per-sort tally of resolution strategies (indexed by {@link SortResolutionStrategy#ordinal()}), or
-	 * `null` during verification or when no telemetry step is open - the caller then skips tallying and pays no
-	 * overhead.
+	 * `null` when no live telemetry step is open - telemetry is off, or the execution is a verification dry run -
+	 * in which case the caller skips tallying entirely and pays no overhead.
 	 *
-	 * The probe checks dry-run state and whether a telemetry step is open, the preconditions {@link #report} actually
+	 * The probe is whether a telemetry step is currently open, which is the precondition {@link #report} actually
 	 * needs - there is no point tallying into an array that would have nowhere to be reported to. Deciding it once
 	 * here, up front, is what lets the per-record {@link #tally} collapse to a single null check.
 	 *
 	 * @param queryContext the execution context whose telemetry state is probed
-	 * @return a zeroed tally array, or `null` when no step is open to report into
+	 * @return a zeroed tally array, or `null` when no live step is open to report into
 	 */
 	@Nullable
 	public static int[] newStrategyTally(@Nonnull QueryExecutionContext queryContext) {
-		return queryContext.isDryRun() || queryContext.getQueryContext().getCurrentStep() == null ?
-			null : new int[STRATEGIES.length];
+		return queryContext.getCurrentTelemetryStep() == null ? null : new int[STRATEGIES.length];
 	}
 
 	/**
@@ -114,7 +113,7 @@ public final class SortResolutionStrategies {
 	 * (e.g. `sortResolution=TREE_DENSE_WALKx1,ARRAY_MERGE_WALKx2`). A no-op when `tally` is `null` or the current
 	 * step is absent.
 	 *
-	 * Like pushed execution steps, this annotation is suppressed during verification dry runs.
+	 * The execution context exposes an annotation target only for live queries that requested telemetry.
 	 *
 	 * The tally is an argument *of* the sort step, not a step of its own. It used to be emitted as a child step, which
 	 * nothing ever finished - so it reported a `spentTime` of `0` and was indistinguishable from a span that genuinely
@@ -128,10 +127,10 @@ public final class SortResolutionStrategies {
 	 * @param tally        the accumulated per-strategy counts, or `null` when telemetry is off
 	 */
 	public static void report(@Nonnull QueryExecutionContext queryContext, @Nullable int[] tally) {
-		if (tally == null || queryContext.isDryRun()) {
+		if (tally == null) {
 			return;
 		}
-		final QueryTelemetry currentStep = queryContext.getQueryContext().getCurrentStep();
+		final QueryTelemetry currentStep = queryContext.getCurrentTelemetryStep();
 		if (currentStep != null) {
 			currentStep.annotate(formatTally(tally));
 		}

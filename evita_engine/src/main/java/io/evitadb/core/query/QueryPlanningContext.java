@@ -234,13 +234,17 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * Contains {@link QueryTelemetry} information that measures the costs of each {@link #evitaRequest} processing
 	 * phases.
 	 *
-	 * **An empty stack means telemetry was not requested.** The stack is seeded in the constructor only when a root
-	 * {@link QueryTelemetry} node is passed in, and every telemetry method here starts by testing the stack for
-	 * emptiness - so when the query did not ask for telemetry, the whole mechanism collapses into a series of no-ops
-	 * and costs a single reference check per call. The bottom of the stack is the root node, the head is the
-	 * innermost step that is still open.
+	 * The planner seeds the stack with a {@link QueryTelemetry} root for a profiled query. Each telemetry operation
+	 * checks whether the stack has a root and verification is inactive.
+	 * The bottom of the stack is the root node and the head is the innermost step that is still open.
 	 */
 	@Nonnull private final Deque<QueryTelemetry> telemetryStack;
+	/**
+	 * Whether translation belongs to plan verification. New nested planning contexts inherit this decision.
+	 * {@link #suppressVerificationTelemetry()} sets it for the duration of its scope and restores it on close, and
+	 * every execution this context creates while it is set is a verification dry run.
+	 */
+	private boolean inVerification;
 	/**
 	 * Collection of search indexes prepared to handle queries, keyed by their {@link IndexKey}. This is the map
 	 * the query planner consults when it translates a constraint into an index lookup.
@@ -589,7 +593,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param entityCollection   collection targeted by the query, NULL for catalog-wide queries
 	 * @param evitaSession       the enveloping session, NULL when the query runs outside any session
 	 * @param evitaRequest       the request describing the query
-	 * @param telemetry          root telemetry node, NULL disables telemetry collection entirely
+	 * @param telemetry          root telemetry node, NULL disables telemetry collection entirely; ignored when
+	 *                           the parent context is verifying plans
 	 * @param indexes            indexes available for the query, keyed by their {@link IndexKey}
 	 * @param indexesByPk        the very same indexes keyed by their primary key
 	 * @param cacheSupervisor    the supervisor the engine offers; ignored by a nested context, which takes its parent's,
@@ -623,6 +628,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		boolean topLevelQuery
 	) {
 		this.parentContext = parentQueryContext;
+		this.inVerification = parentQueryContext != null && parentQueryContext.inVerification;
 		this.topLevelQuery = topLevelQuery;
 		this.useBitmapPolicyForChildren = policyOverride == PrefetchForcingPolicy.INSTANCE;
 		this.verificationSibling = parentQueryContext == null ?
@@ -672,15 +678,16 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		}
 		this.telemetryStack = new ArrayDeque<>(16);
 		// Runtime body fetching may plan more queries; dry-run planning must not attach to the real profile.
-		ofNullable(this.verificationSibling ||
-			isVerificationExecutionActive() ? null : telemetry
-		).ifPresent(this.telemetryStack::push);
+		if (telemetry != null && !this.verificationSibling && !this.inVerification &&
+			!isVerificationExecutionActive()) {
+			this.telemetryStack.push(telemetry);
+		}
 		//noinspection unchecked
 		this.indexes = (Map<IndexKey, Index<?>>) indexes;
 		//noinspection unchecked
 		this.indexesByPk = (Map<Integer, Index<?>>) indexesByPk;
 		this.queryFinishedEvent = this.verificationSibling ? null : event;
-		this.internalExecutionContext = createExecutionContext(false, null, true);
+		this.internalExecutionContext = createExecutionContext(false, null, true, null);
 	}
 
 	/**
@@ -1760,7 +1767,39 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @return whether telemetry has an open root and no verification execution is active
 	 */
 	private boolean isTelemetryRecording() {
-		return !this.telemetryStack.isEmpty() && !isVerificationExecutionActive();
+		return !this.telemetryStack.isEmpty() && !this.inVerification && !isVerificationExecutionActive();
+	}
+
+	/**
+	 * Returns whether a planning scope explicitly suppresses verification telemetry.
+	 *
+	 * @return true when new executions inherit the planning scope's dry-run mode
+	 */
+	boolean isVerificationTelemetrySuppressed() {
+		return this.inVerification;
+	}
+
+	/**
+	 * Suppresses telemetry while a captured operation plans or executes as part of verification.
+	 * Nested scopes keep the suppression in place until the enclosing scope closes.
+	 *
+	 * @return the scope that restores live telemetry on close
+	 */
+	@Nonnull
+	VerificationScope suppressVerificationTelemetry() {
+		final boolean previous = this.inVerification;
+		this.inVerification = true;
+		return () -> this.inVerification = previous;
+	}
+
+	/**
+	 * Restores the planning context's telemetry recording state after verification.
+	 */
+	@FunctionalInterface
+	interface VerificationScope extends AutoCloseable {
+		/** Restores the state at scope entry. */
+		@Override
+		void close();
 	}
 
 	/**
@@ -1768,8 +1807,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *
 	 * The new step becomes a child of the currently open one and the new innermost step, so the sequence of
 	 * `pushStep` / `popStep` calls made while planning builds the telemetry tree. **When telemetry was not
-	 * requested the stack is empty and this method does nothing** - which also means the paired
-	 * {@link #popStep()} does nothing, so the two stay balanced without the caller ever testing for it.
+	 * requested or verification suppresses recording, this method and its paired {@link #popStep()} do nothing.**
 	 * Callers are still expected to pop in a `finally` block: a step that is never popped is closed only by
 	 * {@link #finalizeTelemetry()}, and its reported duration then stretches all the way to the end of the query.
 	 *
@@ -3222,7 +3260,18 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 */
 	@Nonnull
 	public QueryExecutionContext createExecutionContext(boolean prefetchExecution, @Nullable byte[] frozenRandom) {
-		return createExecutionContext(prefetchExecution, frozenRandom, false);
+		return createExecutionContext(prefetchExecution, frozenRandom, false, null);
+	}
+
+	/**
+	 * Creates an execution for a nested fetch, inheriting verification from the caller.
+	 *
+	 * @param parent the execution that requested the fetch
+	 * @return the nested execution context, owned by the caller
+	 */
+	@Nonnull
+	public QueryExecutionContext createExecutionContext(@Nonnull QueryExecutionContext parent) {
+		return createExecutionContext(false, null, false, parent);
 	}
 
 	/**
@@ -3231,17 +3280,24 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param prefetchExecution whether filtering uses prefetched entities rather than indexes
 	 * @param frozenRandom serialized random state retained without copying for this execution, or `null` to use
 	 *     the query's shared execution state
-	 * @param planningEvaluation whether this context eagerly evaluates formulas during planning and bypasses the cache
+	 * @param planningEvaluation whether formulas are evaluated eagerly during planning, bypassing the cache
+	 * @param parent execution that requested a nested fetch, or null for a standalone execution
 	 * @return a fresh execution context bound to this planning context
 	 */
 	@Nonnull
 	private QueryExecutionContext createExecutionContext(
-		boolean prefetchExecution, @Nullable byte[] frozenRandom, boolean planningEvaluation
+		boolean prefetchExecution, @Nullable byte[] frozenRandom, boolean planningEvaluation,
+		@Nullable QueryExecutionContext parent
 	) {
 		final BiFunction<Class<?>, SealedEntity, Object> converter =
 			this.evitaSession != null ? this.evitaSession::createEntityProxy : (type, entity) -> {
 				throw new GenericEvitaInternalError("Entity proxy creation is not available without a session.");
 			};
+		if (parent != null && parent.isDryRun()) {
+			return new QueryExecutionContext(
+				this, prefetchExecution, planningEvaluation, parent.getVerificationRandom(), converter, true
+			);
+		}
 		return new QueryExecutionContext(this, prefetchExecution, planningEvaluation, frozenRandom, converter);
 	}
 

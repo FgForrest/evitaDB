@@ -29,6 +29,7 @@ import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
+import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.sort.entity.comparator.EntityNestedQueryComparator;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.collection.IntegerIntoBitmapCollector;
@@ -48,7 +49,8 @@ import java.util.stream.IntStream;
 
 /**
  * This DTO envelopes cached access to referenced entity group primary key to referenced entity primary keys mapping.
- * This mapping is used in {@link EntityNestedQueryComparator#setFilteredEntities(int[], int[], Function, boolean)}
+ * This mapping is used in
+ * {@link EntityNestedQueryComparator#setFilteredEntities(QueryExecutionContext, int[], int[], Function, boolean)}
  * method when the references are sorted first by group entity and then by referenced entity.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025

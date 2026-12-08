@@ -134,6 +134,10 @@ public class QueryExecutionContext implements Closeable {
 	 */
 	private final BiFunction<Class<?>, SealedEntity, Object> converter;
 	/**
+	 * Whether the enclosing planning or execution operation is verifying plans.
+	 */
+	private final boolean nestedDryRun;
+	/**
 	 * Contains list of prefetched entities if they were considered worthwhile to prefetch -
 	 * see {@link SelectionFormula} for more information.
 	 */
@@ -183,8 +187,27 @@ public class QueryExecutionContext implements Closeable {
 		@Nullable byte[] frozenRandom,
 		@Nonnull BiFunction<Class<?>, SealedEntity, Object> converter
 	) {
+		this(queryContext, prefetchExecution, planningEvaluation, frozenRandom, converter, false);
+	}
+
+	/**
+	 * Creates an execution context, including a dry run explicitly inherited from another execution.
+	 *
+	 * @param queryContext the planning context the execution belongs to
+	 * @param prefetchExecution true when the execution filters prefetched entities instead of indexes
+	 * @param planningEvaluation true for the eager evaluation of formulas while the plan is being built
+	 * @param frozenRandom serialized verification seed, or null to use the query's shared state
+	 * @param converter converts a fetched entity to the type the caller requested
+	 * @param nestedDryRun whether an enclosing execution is verifying plans
+	 */
+	QueryExecutionContext(
+		@Nonnull QueryPlanningContext queryContext, boolean prefetchExecution, boolean planningEvaluation,
+		@Nullable byte[] frozenRandom, @Nonnull BiFunction<Class<?>, SealedEntity, Object> converter,
+		boolean nestedDryRun
+	) {
 		this.queryContext = queryContext;
 		this.prefetchExecution = prefetchExecution;
+		this.nestedDryRun = nestedDryRun || queryContext.isVerificationTelemetrySuppressed();
 		this.formulaCacheUsable = queryContext.isFormulaCacheEnabled() && !planningEvaluation &&
 			!prefetchExecution && !Transaction.isTransactionAvailable();
 		this.verificationState = frozenRandom == null ? queryContext.getVerificationState() :
@@ -221,15 +244,51 @@ public class QueryExecutionContext implements Closeable {
 	}
 
 	/**
-	 * Returns true while a verification seed is active during seeded planning or dry execution, including in
-	 * nested executions and captured sorter contexts. The preferred plan's real execution records its own
-	 * telemetry and finished event.
-	 * Ordinary queries pay one field read and one null check, independently of context depth.
+	 * Returns whether plan verification owns this execution through a seed or an enclosing verification scope.
 	 *
-	 * @return whether this context carries an active verification seed for planning or dry execution
+	 * @return true during a verification dry run
 	 */
 	public boolean isDryRun() {
-		return this.verificationState != null && this.verificationState.frozenRandom != null;
+		return this.nestedDryRun || getVerificationRandom() != null;
+	}
+
+	/**
+	 * Creates a throw-away execution over the planning context of this captured execution, for a captured operation
+	 * that the verification run `parent` invoked. The new execution is a verification dry run, so steps and
+	 * annotations recorded through it never reach the live telemetry tree, and it takes over the frozen random source
+	 * of `parent` when `parent` carries one, so a captured random order repeats in every plan compared with it.
+	 * The caller owns the returned context and closes it after the operation.
+	 *
+	 * @param parent the verification execution that invoked the captured operation
+	 * @return a fresh dry-run execution for that operation
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when `parent` is not a verification dry run
+	 */
+	@Nonnull
+	public QueryExecutionContext createNestedDryRun(@Nonnull QueryExecutionContext parent) {
+		Assert.isPremiseValid(parent.isDryRun(), "A nested dry run requires a verification execution!");
+		return new QueryExecutionContext(
+			this.queryContext, this.prefetchExecution, false, parent.getVerificationRandom(), this.converter, true
+		);
+	}
+
+	/**
+	 * Finds the current step for live telemetry annotations.
+	 *
+	 * @return the live step, or null during verification or without telemetry
+	 */
+	@Nullable
+	public QueryTelemetry getCurrentTelemetryStep() {
+		return isDryRun() ? null : this.queryContext.getCurrentStep();
+	}
+
+	/**
+	 * Returns the active seed used to reproduce random choices in nested verification.
+	 *
+	 * @return serialized random state, or null when the execution has no frozen random source
+	 */
+	@Nullable
+	byte[] getVerificationRandom() {
+		return this.verificationState == null ? null : this.verificationState.frozenRandom;
 	}
 
 	/**
@@ -241,7 +300,7 @@ public class QueryExecutionContext implements Closeable {
 	 */
 	@Nonnull
 	public Random getRandom() {
-		return RandomUtils.getRandom(this.verificationState == null ? null : this.verificationState.frozenRandom);
+		return RandomUtils.getRandom(getVerificationRandom());
 	}
 
 	/**

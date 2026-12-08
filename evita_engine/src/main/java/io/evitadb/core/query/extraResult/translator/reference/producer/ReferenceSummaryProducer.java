@@ -96,6 +96,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
 import java.util.function.IntPredicate;
@@ -1124,19 +1125,21 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		 * @param theFacetStatistics map of facet statistics, where the key is the facet primary key and the value
 		 *                           is the facet accumulator
 		 * @param sorter             nested context sorter used for sorting the facets
+		 * @param context            the execution fabricating the summary
 		 * @return array of sorted facet primary keys
 		 */
 		@Nonnull
 		private static int[] getSortedFacets(
 			@Nonnull Map<Integer, FacetAccumulator> theFacetStatistics,
-			@Nonnull NestedContextSorter sorter
+			@Nonnull NestedContextSorter sorter,
+			@Nonnull QueryExecutionContext context
 		) {
 			final RoaringBitmapWriter<PersistentRoaringBitmap> writer = RoaringBitmapBackedBitmap.buildWriter();
 			// iterate the accumulators directly to read the facet id as primitive int — avoids boxing each Integer key
 			for (final FacetAccumulator facetAcc : theFacetStatistics.values()) {
 				writer.add(facetAcc.getFacetId());
 			}
-			return sorter.sortAndSlice(new BaseBitmap(writer.get()));
+			return sorter.sortAndSlice(new BaseBitmap(writer.get()), context);
 		}
 
 		/**
@@ -1159,24 +1162,26 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 		 * @param sortedGroupIds the sorted group ids by reference name
 		 * @param o1             the first GroupAccumulator object to compare
 		 * @param o2             the second GroupAccumulator object to compare
+		 * @param groupOrder     nested ordering bound to the execution fabricating the summary
 		 * @return a negative integer, zero, or a positive integer as o1 is less than, equal to, or greater than o2
 		 */
 		private static int compareFacetGroupSummaries(
 			@Nonnull Map<String, Bitmap> groupIdIndex,
 			@Nonnull Map<String, int[]> sortedGroupIds,
 			@Nonnull GroupAccumulator o1,
-			@Nonnull GroupAccumulator o2
+			@Nonnull GroupAccumulator o2,
+			@Nonnull BiFunction<NestedContextSorter, Bitmap, int[]> groupOrder
 		) {
 			if (o1.getReferenceSchema() != o2.getReferenceSchema()) {
 				return Integer.compare(o1.getReferenceSummaryRequest().order(), o2.getReferenceSummaryRequest().order());
 			} else if (o1.getReferenceSummaryRequest().groupSorter() != null) {
 				final NestedContextSorter sorter = o1.getReferenceSummaryRequest().groupSorter();
-				// create sorted array using the sorter
 				final String referenceName = o1.getReferenceSummaryRequest().referenceSchema().getName();
-				final int[] sortedEntities = sortedGroupIds.computeIfAbsent(
-					referenceName,
-					theReferenceName -> sorter.sortAndSlice(groupIdIndex.get(theReferenceName))
-				);
+				int[] sortedEntities = sortedGroupIds.get(referenceName);
+				if (sortedEntities == null) {
+					sortedEntities = groupOrder.apply(sorter, groupIdIndex.get(referenceName));
+					sortedGroupIds.put(referenceName, sortedEntities);
+				}
 				return Integer.compare(
 					ArrayUtils.indexOf(Objects.requireNonNull(o1.getGroupId()), sortedEntities),
 					ArrayUtils.indexOf(Objects.requireNonNull(o2.getGroupId()), sortedEntities)
@@ -1265,9 +1270,15 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 					getFacetEntitiesIndexedByReferenceName(this.context, entityAcc.values());
 				final Map<String, Bitmap> groupIdIndex = getGroupIdsByReferenceName(entityAcc);
 				final Map<String, int[]> sortedGroupIds = createHashMap(groupIdIndex.size());
+				final QueryExecutionContext execution = this.context;
+				final BiFunction<NestedContextSorter, Bitmap, int[]> groupOrder = execution.isDryRun() ?
+					(sorter, groups) -> sorter.sortAndSlice(groups, execution) : NestedContextSorter::sortAndSlice;
 
 				final GroupAccumulator[] sortedGroups = entityAcc.values().toArray(new GroupAccumulator[0]);
-				Arrays.sort(sortedGroups, (o1, o2) -> compareFacetGroupSummaries(groupIdIndex, sortedGroupIds, o1, o2));
+				Arrays.sort(
+					sortedGroups,
+					(o1, o2) -> compareFacetGroupSummaries(groupIdIndex, sortedGroupIds, o1, o2, groupOrder)
+				);
 
 				final List<T> result = new ArrayList<>(sortedGroups.length);
 				for (final GroupAccumulator groupAcc : sortedGroups) {
@@ -1308,7 +1319,7 @@ public class ReferenceSummaryProducer implements ExtraResultProducer {
 					// by leaving a null slot in the array and skipping it below
 					final FacetAccumulator[] orderedFacets;
 					if (facetSorter != null) {
-						final int[] sortedIds = getSortedFacets(theFacetStatistics, facetSorter);
+						final int[] sortedIds = getSortedFacets(theFacetStatistics, facetSorter, this.context);
 						orderedFacets = new FacetAccumulator[sortedIds.length];
 						for (int i = 0; i < sortedIds.length; i++) {
 							orderedFacets[i] = theFacetStatistics.get(sortedIds[i]);

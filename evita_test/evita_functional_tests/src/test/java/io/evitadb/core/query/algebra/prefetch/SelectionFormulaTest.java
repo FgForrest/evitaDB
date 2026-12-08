@@ -419,10 +419,10 @@ class SelectionFormulaTest {
 	}
 
 	/**
-	 * Initializes the formula with a non-prefetch execution context so that
-	 * `computeInternal()` follows the delegate path. Uses a mock
-	 * `QueryPlanningContext` because constructing a real one requires full
-	 * engine infrastructure.
+	 * Initializes the formula with a real, non-prefetch {@link QueryExecutionContext}, so that it follows its
+	 * delegate path. A mocked execution would not do: it hands out an empty list of prefetched entities instead
+	 * of `null` and silently routes the formula to its prefetch branch. The planning context is a mock because
+	 * the mock disables formula caching without creating a catalog.
 	 *
 	 * @param formula the formula to initialize
 	 */
@@ -436,6 +436,8 @@ class SelectionFormulaTest {
 				throw new UnsupportedOperationException();
 			}
 		);
+		// the formula takes its delegate path exactly when no entities were prefetched
+		assertNull(context.getPrefetchedEntities(), "A non-prefetch execution has no prefetched entities!");
 		formula.initialize(context);
 	}
 

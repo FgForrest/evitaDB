@@ -61,8 +61,8 @@ public class PriceValidInTranslator extends AbstractPriceRelatedConstraintTransl
 
 	/**
 	 * Builds the validity filter with the price lists and currency resolved in the constraint's conjunction.
-	 * Collection queries can use the prefetched alternative when the planner can load this request's
-	 * selling-price context. Catalog-wide queries evaluate the filter on prefetched entities.
+	 * Collection queries can use the prefetched alternative when the local criteria match the selling-price context.
+	 * Catalog-wide queries evaluate the filter on prefetched entities.
 	 *
 	 * @param priceValidIn    the validity constraint
 	 * @param filterByVisitor visitor resolving the conjunction and available indexes

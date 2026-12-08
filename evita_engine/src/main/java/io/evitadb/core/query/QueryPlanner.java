@@ -223,7 +223,7 @@ public class QueryPlanner {
 				createExtraResultProducers(context, queryPlanBuilders);
 				createSlicer(context, queryPlanBuilders);
 				// and verify consistent results
-				verifyConsistentResultsInAllPlans(queryPlanBuilders, preferredPlan);
+				verifyConsistentResultsInAllPlans(context, queryPlanBuilders, preferredPlan);
 				if (context.isPrefetchRouteVerificationRequired()) {
 					verifyPrefetchRoute(context);
 				}
@@ -302,7 +302,7 @@ public class QueryPlanner {
 			if (context.isAlternativeIndexVerificationRequired()) {
 				// create sorters for all possible plans
 				createSorter(context, targetIndexes, queryPlanBuilders);
-				verifyConsistentResultsInAllPlans(queryPlanBuilders, preferredPlan);
+				verifyConsistentResultsInAllPlans(context, queryPlanBuilders, preferredPlan);
 			} else {
 				// create sorter only for preferred plan
 				createSorter(context, targetIndexes, Collections.singletonList(preferredPlan));
@@ -314,6 +314,31 @@ public class QueryPlanner {
 		} finally {
 			context.popStep();
 		}
+	}
+
+	/**
+	 * Plans the ordering requested by an active reference fetch. Unlike
+	 * {@link #planNestedQuery(QueryPlanningContext, Supplier)} it takes the execution that requested the fetch,
+	 * because whether the fetch serves plan verification is decided by that execution: for a verification dry run
+	 * the nested planning runs with live telemetry suspended, otherwise the two overloads are identical.
+	 *
+	 * @param context planning context targeting the referenced collection
+	 * @param nestedQueryDescription description of the nested ordering
+	 * @param execution execution that requested the fetch
+	 * @return the nested query plan
+	 */
+	@Nonnull
+	public static QueryPlan planNestedQuery(
+		@Nonnull QueryPlanningContext context,
+		@Nonnull Supplier<String> nestedQueryDescription,
+		@Nonnull QueryExecutionContext execution
+	) {
+		if (execution.isDryRun()) {
+			try (final QueryPlanningContext.VerificationScope ignored = context.suppressVerificationTelemetry()) {
+				return planNestedQuery(context, nestedQueryDescription);
+			}
+		}
+		return planNestedQuery(context, nestedQueryDescription);
 	}
 
 	/**
@@ -876,26 +901,36 @@ public class QueryPlanner {
 	 * All verification executions share a frozen random seed so randomized ordering remains comparable.
 	 * The finished event starts at plan construction; its execution interval includes these dry runs.
 	 *
+	 * @param context planning context whose telemetry is suppressed for the comparison
 	 * @param queryPlanBuilders the candidate plans to execute with the same frozen random state
 	 * @param mainBuilder the preferred candidate whose response is the comparison baseline; its identical reference
 	 *     is skipped in the alternatives
 	 * @throws InconsistentResultsException when an alternative produces a different response
 	 */
 	static void verifyConsistentResultsInAllPlans(
+		@Nonnull QueryPlanningContext context,
 		@Nonnull List<QueryPlanBuilder> queryPlanBuilders,
 		@Nonnull QueryPlanBuilder mainBuilder
 	) {
-		final byte[] frozenRandom = RandomUtils.getFrozenRandom();
-		final EvitaResponse<EntityClassifier> mainResponse = mainBuilder.build().execute(frozenRandom);
-		for (final QueryPlanBuilder alternativeBuilder : queryPlanBuilders) {
-			if (alternativeBuilder != mainBuilder) {
-				final EvitaResponse<EntityClassifier> alternativeResponse = alternativeBuilder.build().execute(frozenRandom);
-				Assert.isPremiseValid(
-					QueryResponseComparator.matches(mainResponse, alternativeResponse),
-					() -> new InconsistentResultsException(mainBuilder, mainResponse, alternativeBuilder, alternativeResponse)
-				);
-				if (log.isDebugEnabled()) {
-					log.debug("Results consistent for: {} and {}", mainBuilder.getDescription(), alternativeBuilder.getDescription());
+		try (final QueryPlanningContext.VerificationScope ignored = context.suppressVerificationTelemetry()) {
+			final byte[] frozenRandom = RandomUtils.getFrozenRandom();
+			final EvitaResponse<EntityClassifier> mainResponse = mainBuilder.build().execute(frozenRandom);
+			for (final QueryPlanBuilder alternativeBuilder : queryPlanBuilders) {
+				if (alternativeBuilder != mainBuilder) {
+					final EvitaResponse<EntityClassifier> alternativeResponse =
+						alternativeBuilder.build().execute(frozenRandom);
+					Assert.isPremiseValid(
+						QueryResponseComparator.matches(mainResponse, alternativeResponse),
+						() -> new InconsistentResultsException(
+							mainBuilder, mainResponse, alternativeBuilder, alternativeResponse
+						)
+					);
+					if (log.isDebugEnabled()) {
+						log.debug(
+							"Results consistent for: {} and {}",
+							mainBuilder.getDescription(), alternativeBuilder.getDescription()
+						);
+					}
 				}
 			}
 		}

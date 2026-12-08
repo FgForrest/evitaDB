@@ -430,11 +430,6 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		 */
 		private final IntIntMap memoizedDiscounts = new IntIntHashMap(128);
 		/**
-		 * Contains result of the matching algorithm that pairs {@link PriceRecord} of selling prices to entity primary
-		 * keys visible in formula result.
-		 */
-		private PriceRecordContract[] sellingPriceRecords;
-		/**
 		 * Contains result of the matching algorithm that pairs {@link PriceRecord} of reference prices to entity
 		 * primary keys visible in formula result.
 		 */
@@ -454,19 +449,25 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 			this.referencePriceFormulas = referencePriceFormulas;
 		}
 
+		/**
+		 * Resolves reference records using the selected selling record of each entity for inner-record matching.
+		 *
+		 * @param queryContext the execution context for reference price collection
+		 * @param filteredEntityPrimaryKeys the keys to look up reference prices for
+		 * @param priceRecordsLookupResult the selling records, one per entity, in entity-key order
+		 */
 		@Override
 		public void setPriceRecordsLookupResult(
 			@Nonnull QueryExecutionContext queryContext,
 			@Nonnull PersistentRoaringBitmap filteredEntityPrimaryKeys,
 			@Nonnull FilteredPriceRecordsLookupResult priceRecordsLookupResult
 		) {
-			// initialize the selling price records
-			this.sellingPriceRecords = priceRecordsLookupResult.getPriceRecords();
+			// the selling records, one per entity in entity-key order, for the inner-record matching predicates below
+			final PriceRecordContract[] sellingPriceRecords = priceRecordsLookupResult.getPriceRecords();
 
 			// the terminations get a predicate factory rather than one predicate, because the predicate advances a
 			// cursor over the selling prices and every clone of a termination must start from the beginning; the
-			// factories read these locals, so the records assigned by a later call do not leak into these clones
-			final PriceRecordContract[] sellingPriceRecords = this.sellingPriceRecords;
+			// factories capture the records from this lookup for all of its clones
 			final ToIntFunction<PriceRecordContract> priceExtractor = this.priceExtractor;
 
 			// now calculate the reference prices to be used for calculating the discount
@@ -479,11 +480,15 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 							formula -> {
 								if (formula instanceof SumPriceTerminationFormula sptf) {
 									return sptf.withIndividualPricePredicateFactory(
-										() -> new InnerRecordInSellingPricesMatchingPredicate(sellingPriceRecords, priceExtractor)
+										() -> new InnerRecordInSellingPricesMatchingPredicate(
+											sellingPriceRecords, priceExtractor
+										)
 									);
 								} else if (formula instanceof LowestPriceTerminationFormula fvptf) {
 									return fvptf.withIndividualPricePredicateFactory(
-										() -> new InnerRecordInSellingPricesMatchingPredicate(sellingPriceRecords, priceExtractor)
+										() -> new InnerRecordInSellingPricesMatchingPredicate(
+											sellingPriceRecords, priceExtractor
+										)
 									);
 								} else {
 									return formula;
@@ -527,32 +532,28 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		}
 
 		/**
-		 * Calculates the discount for the provided price record.
+		 * Calculates the discount of the entity the passed record belongs to. The sorter passes one selling record per
+		 * entity, so the record's own amount is the selling price, while the reference record is looked up by the
+		 * entity's primary key. The result is memoized per entity.
 		 *
-		 * @param priceRecord the price record for which the discount is calculated; must not be null
-		 * @return the calculated discount or a constant indicating that the discount cannot be calculated;
-		 * never null
+		 * @param priceRecord the selling record of the entity
+		 * @return the calculated discount or a constant indicating that the discount cannot be calculated
 		 */
 		private int getDiscountFor(@Nonnull PriceRecordContract priceRecord) {
 			final int discount = this.memoizedDiscounts.get(priceRecord.entityPrimaryKey());
 			if (discount != 0) {
 				return discount == ZERO_DISCOUNT ? 0 : discount;
 			} else {
-				final int sellingPriceIndex = ArrayUtils.binarySearch(
-					this.sellingPriceRecords,
-					priceRecord,
-					(p1, p2) -> Integer.compare(p1.entityPrimaryKey(), p2.entityPrimaryKey())
-				);
 				final int referencePriceIndex = ArrayUtils.binarySearch(
 					this.referencePriceRecords,
 					priceRecord,
 					(p1, p2) -> Integer.compare(p1.entityPrimaryKey(), p2.entityPrimaryKey())
 				);
-				if (sellingPriceIndex < 0 || referencePriceIndex < 0) {
+				if (referencePriceIndex < 0) {
 					this.memoizedDiscounts.put(priceRecord.entityPrimaryKey(), DISCOUNT_CANNOT_BE_CALCULATED);
 					return DISCOUNT_CANNOT_BE_CALCULATED;
 				} else {
-					final int sellingPrice = this.priceExtractor.applyAsInt(this.sellingPriceRecords[sellingPriceIndex]);
+					final int sellingPrice = this.priceExtractor.applyAsInt(priceRecord);
 					final int referencePrice = this.priceExtractor.applyAsInt(this.referencePriceRecords[referencePriceIndex]);
 					final int theDiscount = sellingPrice >= referencePrice ? 0 : referencePrice - sellingPrice;
 					this.memoizedDiscounts.put(priceRecord.entityPrimaryKey(), theDiscount == 0 ? ZERO_DISCOUNT : theDiscount);

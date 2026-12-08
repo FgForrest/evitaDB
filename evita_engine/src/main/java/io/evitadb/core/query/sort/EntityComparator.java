@@ -24,6 +24,7 @@
 package io.evitadb.core.query.sort;
 
 import io.evitadb.api.requestResponse.data.EntityContract;
+import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.index.bitmap.Bitmap;
 
 import javax.annotation.Nonnull;
@@ -53,15 +54,16 @@ public interface EntityComparator extends Comparator<EntityContract> {
 	 * the referenced entities of the selection in the very order the index route walks them.
 	 *
 	 * @param entityPrimaryKeys primary keys of the entities to be sorted
+	 * @param context execution invoking the comparator, also used to run any captured target sorter
 	 */
-	default void prepareForSelection(@Nonnull Bitmap entityPrimaryKeys) {}
+	default void prepareForSelection(@Nonnull Bitmap entityPrimaryKeys, @Nonnull QueryExecutionContext context) {}
 
 	/**
 	 * Classifies the entity before any comparison: tells whether it carries the data this comparator sorts along.
 	 * {@link io.evitadb.core.query.sort.generic.PrefetchedRecordsSorter} calls the method exactly once for every entity
-	 * of the selection - after {@link #prepareFor(int)} and {@link #prepareForSelection(Bitmap)}, and, for an
-	 * {@link EntityReferenceSensitiveComparator}, while the key of the sorted block is bound - and sorts only the
-	 * entities classified as sortable. The others are never compared: they are handed to the next sorter.
+	 * of the selection after {@link #prepareFor(int)} and {@link #prepareForSelection(Bitmap, QueryExecutionContext)}.
+	 * An {@link EntityReferenceSensitiveComparator} has the sorted block's key bound during classification.
+	 * The sorter compares sortable entities and hands the others to the next sorter.
 	 *
 	 * Classifying up front is what makes an entity without the data detectable in every selection. A comparator that
 	 * detects missing data only inside {@link #compare(Object, Object)} never sees an entity that is sorted alone -
