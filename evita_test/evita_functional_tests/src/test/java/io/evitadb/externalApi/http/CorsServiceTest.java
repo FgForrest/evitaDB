@@ -29,6 +29,7 @@ import com.linecorp.armeria.common.HttpMethod;
 import com.linecorp.armeria.common.HttpRequest;
 import com.linecorp.armeria.common.HttpStatus;
 import com.linecorp.armeria.common.RequestHeaders;
+import com.linecorp.armeria.common.RequestHeadersBuilder;
 import com.linecorp.armeria.common.ResponseHeaders;
 import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.ServiceRequestContext;
@@ -40,9 +41,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -179,6 +182,90 @@ class CorsServiceTest {
 					.add(HttpHeaderNames.ACCESS_CONTROL_REQUEST_HEADERS, "x-evitadb-clientid")
 					.build()
 			);
+			return service.serve(ServiceRequestContext.of(request), request).aggregate().get(10, TimeUnit.SECONDS);
+		}
+	}
+
+	/**
+	 * Verifies preflight validation with and without a request header list.
+	 */
+	@Nested
+	@DisplayName("Preflight request headers")
+	class PreflightRequestHeadersTest {
+
+		/**
+		 * Checks that an allowed method succeeds with a missing, blank, or allowed header list.
+		 */
+		@DisplayName("Should accept an allowed method when every requested header is allowed")
+		@ParameterizedTest
+		@NullAndEmptySource
+		@ValueSource(strings = {" \t ", "x-evitadb-clientid", "x-evitadb-clientid , TraceParent"})
+		void shouldAcceptPreflightWhenEveryRequestedHeaderIsAllowed(@Nullable String requestedHeaders)
+			throws Exception {
+			assertEquals(HttpStatus.OK, sendPreflight("DELETE", requestedHeaders).status());
+		}
+
+		/**
+		 * Checks that method and header restrictions each reject a preflight independently, and that a field made
+		 * only of delimiters is refused rather than read as requesting no headers.
+		 */
+		@DisplayName("Should refuse a preflight when the method or a requested header is disallowed")
+		@ParameterizedTest
+		@CsvSource({
+			"DELETE, x-not-allowed",
+			"DELETE, 'x-evitadb-clientid, x-not-allowed'",
+			"DELETE, ','",
+			"PATCH, x-evitadb-clientid",
+			"PATCH,"
+		})
+		void shouldRefusePreflightWhenMethodOrHeaderIsDisallowed(
+			@Nonnull String requestedMethod,
+			@Nullable String requestedHeaders
+		) throws Exception {
+			assertEquals(HttpStatus.FORBIDDEN, sendPreflight(requestedMethod, requestedHeaders).status());
+		}
+
+		/**
+		 * Checks that an empty first field does not bypass validation of a later field.
+		 */
+		@Test
+		@DisplayName("Should refuse a disallowed header in a later field after an empty field")
+		void shouldRefusePreflightWhenLaterFieldRequestsDisallowedHeader() throws Exception {
+			assertEquals(HttpStatus.FORBIDDEN, sendPreflight("DELETE", "", "x-not-allowed").status());
+		}
+
+		/**
+		 * Checks that allowed names can be supplied across multiple fields.
+		 */
+		@Test
+		@DisplayName("Should accept repeated fields when every requested header is allowed")
+		void shouldAcceptPreflightWhenRepeatedFieldsRequestAllowedHeaders() throws Exception {
+			assertEquals(HttpStatus.OK, sendPreflight("DELETE", "x-evitadb-clientid", "traceparent").status());
+		}
+
+		/**
+		 * Sends a preflight for an endpoint configured for DELETE and the default tracing headers.
+		 * A null entry omits the request header field.
+		 */
+		@Nonnull
+		private AggregatedHttpResponse sendPreflight(
+			@Nonnull String requestedMethod,
+			@Nullable String... requestedHeaderValues
+		) throws Exception {
+			final CorsEndpoint endpoint = new CorsEndpoint(new HeaderOptions());
+			endpoint.addMetadata(Set.of(HttpMethod.DELETE), false, false);
+			final HttpService service = endpoint.toHandler();
+			final RequestHeadersBuilder requestHeaders = RequestHeaders.builder(HttpMethod.OPTIONS, "/")
+				.scheme("http")
+				.authority("localhost")
+				.add(HttpHeaderNames.ORIGIN, "http://localhost")
+				.add(HttpHeaderNames.ACCESS_CONTROL_REQUEST_METHOD, requestedMethod);
+			for (final String requestedHeaderValue : requestedHeaderValues) {
+				if (requestedHeaderValue != null) {
+					requestHeaders.add(HttpHeaderNames.ACCESS_CONTROL_REQUEST_HEADERS, requestedHeaderValue);
+				}
+			}
+			final HttpRequest request = HttpRequest.of(requestHeaders.build());
 			return service.serve(ServiceRequestContext.of(request), request).aggregate().get(10, TimeUnit.SECONDS);
 		}
 	}
