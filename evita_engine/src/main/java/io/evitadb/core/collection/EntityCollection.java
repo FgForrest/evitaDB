@@ -253,6 +253,13 @@ public final class EntityCollection implements
 		"Stored values stay under the old name. Load the entities again (a full reindex) with their values " +
 			"under the new name.";
 
+	/**
+	 * Requested-scope mask of a mutation that writes no scope: entity removals and the counterpart mutations that
+	 * reference propagation generates, which never carry a scope write. Such a mutation never starts scope
+	 * reconciliation in the storage executor.
+	 */
+	static final int NO_REQUESTED_SCOPES = 0;
+
 	@Getter private final long id = TransactionalObjectVersion.SEQUENCE.nextId();
 	/**
 	 * Contains a unique identifier of the entity type that is assigned on entity collection creation and never changes.
@@ -2784,6 +2791,7 @@ public final class EntityCollection implements
 			case ServerEntityRemoveMutation removeMutation -> applyMutations(
 				session,
 				removeMutation,
+				NO_REQUESTED_SCOPES,
 				removeMutation.shouldRollbackOnError(),
 				removeMutation.shouldVerifyConsistency(),
 				null,
@@ -2794,6 +2802,7 @@ public final class EntityCollection implements
 			case EntityRemoveMutation entityRemoveMutation -> applyMutations(
 				session,
 				entityRemoveMutation,
+				NO_REQUESTED_SCOPES,
 				true,
 				true,
 				null,
@@ -2809,7 +2818,14 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Deletes passed entity both from indexes and the storage.
+	 * Deletes the entity from the indexes and storage.
+	 *
+	 * @param primaryKey key of the entity to delete
+	 * @param session session issuing the deletion
+	 * @param returnDeletedEntity content to fetch from the entity before deletion, or null
+	 * @param returnType type of deletion result requested by the session
+	 * @param <T> result type selected by the caller
+	 * @return the requested result if the entity was deleted
 	 */
 	@Nonnull
 	private <T> Optional<T> deleteEntityInternal(
@@ -2821,6 +2837,7 @@ public final class EntityCollection implements
 		return applyMutations(
 			session,
 			new EntityRemoveMutation(getEntityType(), primaryKey),
+			NO_REQUESTED_SCOPES,
 			true,
 			true,
 			returnDeletedEntity,
@@ -2836,8 +2853,10 @@ public final class EntityCollection implements
 	 *
 	 * @param primaryKey the primary key of the entity whose scope is to be changed
 	 * @param scope the new scope to be assigned to the entity
+	 * @param session session issuing the move
 	 * @param returnEntity request to return the archived entity if present, otherwise null
 	 * @param returnType the class type of the object to be returned
+	 * @param <T> result type selected by the caller
 	 * @return the result of the mutation operation, which can be null if the operation fails or no entity is found
 	 */
 	@Nonnull
@@ -2856,6 +2875,7 @@ public final class EntityCollection implements
 				EntityExistence.MAY_EXIST,
 				new SetEntityScopeMutation(scope)
 			),
+			1 << scope.ordinal(),
 			true,
 			true,
 			returnEntity,
@@ -4274,9 +4294,7 @@ public final class EntityCollection implements
 					"evitaDB assign one automatically."
 			)
 		);
-		if (session != null) {
-			verifyInsertedReferencePrimaryKeys(entityMutation);
-		}
+		final int requestedScopes = inspectUpsertMutations(entityMutation, session != null);
 		entityMutation.verifyOrEvolveSchema(catalogSchema, getSchema(), this.emptyOnStart && isEmpty())
 			.ifPresent(
 				it -> {
@@ -4313,6 +4331,7 @@ public final class EntityCollection implements
 			return applyMutations(
 				session,
 				entityMutationToUpsert,
+				requestedScopes,
 				veum.shouldRollbackOnError(),
 				veum.shouldVerifyConsistency(),
 				returnUpdatedEntity,
@@ -4325,6 +4344,7 @@ public final class EntityCollection implements
 			return applyMutations(
 				session,
 				entityMutationToUpsert,
+				requestedScopes,
 				true,
 				true,
 				returnUpdatedEntity,
@@ -4336,36 +4356,44 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Rejects new references to the key reserved to mean no entity. Only session writes are checked: write-ahead
-	 * log replay must still apply inserts committed before the refusal existed. Attribute updates and removals
-	 * remain available for existing references to that key, because only an insert is refused.
+	 * Collects requested scopes while checking inserts to the key reserved to mean no entity.
+	 * Replay still applies inserts committed before the reserved-key check was introduced.
 	 *
-	 * @param entityMutation the upsert submitted by the session
-	 * @throws InvalidMutationException when an insert targets the reserved primary key
+	 * @param entityMutation the upsert whose local mutations will be executed in their submitted order
+	 * @param validateInserts whether to enforce the reserved target key rule on this write
+	 * @return bit mask of scopes explicitly requested anywhere in the upsert
+	 * @throws InvalidMutationException when a checked insert targets the reserved primary key
 	 */
-	private static void verifyInsertedReferencePrimaryKeys(@Nonnull EntityMutation entityMutation) {
+	private static int inspectUpsertMutations(@Nonnull EntityMutation entityMutation, boolean validateInserts) {
 		final List<? extends LocalMutation<?, ?>> localMutations = entityMutation.getLocalMutations();
-		// indexed traversal allocates no iterator, but stays linear only on a random-access list
+		int requestedScopes = 0;
+		// Indexed traversal allocates no iterator, but stays linear only on a random-access list.
 		if (localMutations instanceof RandomAccess) {
 			final int mutationCount = localMutations.size();
 			for (int i = 0; i < mutationCount; i++) {
-				verifyInsertedReferencePrimaryKey(localMutations.get(i));
+				requestedScopes |= inspectUpsertMutation(localMutations.get(i), validateInserts);
 			}
 		} else {
 			for (final LocalMutation<?, ?> mutation : localMutations) {
-				verifyInsertedReferencePrimaryKey(mutation);
+				requestedScopes |= inspectUpsertMutation(mutation, validateInserts);
 			}
 		}
+		return requestedScopes;
 	}
 
 	/**
-	 * Checks the target key of a reference insert.
+	 * Reads the requested scope or checks an inserted reference target.
 	 *
-	 * @param mutation the local mutation to validate
-	 * @throws InvalidMutationException when the mutation inserts a reference to the reserved primary key
+	 * @param mutation the local mutation to inspect
+	 * @param validateInserts whether the insert is subject to session validation
+	 * @return the requested scope bit, or zero for any other local mutation
+	 * @throws InvalidMutationException when a checked insert targets the reserved primary key
 	 */
-	private static void verifyInsertedReferencePrimaryKey(@Nonnull LocalMutation<?, ?> mutation) {
-		if (mutation instanceof InsertReferenceMutation insert) {
+	private static int inspectUpsertMutation(@Nonnull LocalMutation<?, ?> mutation, boolean validateInserts) {
+		if (mutation instanceof SetEntityScopeMutation setScope) {
+			return 1 << setScope.getScope().ordinal();
+		}
+		if (validateInserts && mutation instanceof InsertReferenceMutation insert) {
 			final ReferenceKey referenceKey = insert.getReferenceKey();
 			if (referenceKey.primaryKey() == EvitaDataTypes.RESERVED_PRIMARY_KEY) {
 				throw new InvalidMutationException(
@@ -4375,6 +4403,7 @@ public final class EntityCollection implements
 				);
 			}
 		}
+		return 0;
 	}
 
 	/**
@@ -4425,22 +4454,31 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Method applies all `localMutations` on entity with passed `entityPrimaryKey`.
+	 * Applies one entity mutation through the shared collector: creates the storage and index executors of the entity,
+	 * prepares scope reconciliation when the mutation moves an existing entity, and lets the collector execute it.
 	 *
+	 * @param session                   session issuing the write, or null during replay
 	 * @param entityMutation            entity mutation to apply
+	 * @param requestedScopes           bit mask of the scopes the upsert writes: bit `n` is set when the scope with
+	 *                                  ordinal `n` is requested ({@code 1 << scope.ordinal()});
+	 *                                  {@link #NO_REQUESTED_SCOPES} when the mutation writes no scope
 	 * @param atomicRollback            whether a failed mutation should be atomically reverted via the
 	 *                                  diff-layer savepoint; only effective when a transaction
 	 *                                  is active — pass {@code false} for WAL replay, where no rollback is needed
 	 * @param checkConsistency          whether to check the consistency of the entity after the mutation
 	 *                                  (if set to false, the consistency will not be checked)
-	 * @param generateImplicitMutations set of implicit mutations to generate
-	 *                                  (if set to empty set, no implicit mutations will be generated)
-	 * @return entity with fetch count
+	 * @param returnUpdatedEntity       content requested by a fetching mutation, or null for a reference result
+	 * @param generateImplicitMutations set of implicit work to generate for this write
+	 * @param localMutationExecutorCollector collector shared by the root and generated entity mutations
+	 * @param requestedType             type of result to return to the session
+	 * @param <T>                       result type selected by the caller
+	 * @return the requested mutation result when one was produced
 	 */
 	@Nonnull
 	<T> Optional<T> applyMutations(
 		@Nullable EvitaSessionContract session,
 		@Nonnull EntityMutation entityMutation,
+		int requestedScopes,
 		boolean atomicRollback,
 		boolean checkConsistency,
 		@Nullable EvitaRequest returnUpdatedEntity,
@@ -4467,6 +4505,9 @@ public final class EntityCollection implements
 			this::nextInternalPriceId,
 			entityMutation instanceof EntityRemoveMutation
 		);
+		if (requestedScopes != NO_REQUESTED_SCOPES) {
+			changeCollector.prepareScopeChange(requestedScopes);
+		}
 		final String entityType = getInternalSchema().getName();
 		final EntityIndexLocalMutationExecutor entityIndexUpdater = new EntityIndexLocalMutationExecutor(
 			changeCollector,

@@ -84,5 +84,11 @@
 			<artifactId>swagger-core</artifactId>
 			<version>${swagger.version}</version>
 		</dependency>
+		<dependency>
+			<!-- Keep the OpenAPI writer on the Jackson 3 version used by Swagger Core. -->
+			<groupId>tools.jackson.core</groupId>
+			<artifactId>jackson-databind</artifactId>
+			<version>3.2.3</version>
+		</dependency>
 	</dependencies>
 </project>
