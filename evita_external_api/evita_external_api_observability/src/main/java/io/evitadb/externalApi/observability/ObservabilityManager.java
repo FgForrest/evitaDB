@@ -65,6 +65,7 @@ import io.evitadb.externalApi.observability.task.JfrRecorderTask;
 import io.evitadb.externalApi.observability.task.JfrRecorderTask.RecordingSettings;
 import io.evitadb.externalApi.serialization.OffsetDateTimeSerializer;
 import io.evitadb.utils.Assert;
+import io.prometheus.metrics.model.registry.PrometheusRegistry;
 import jdk.jfr.FlightRecorder;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
@@ -242,6 +243,23 @@ public class ObservabilityManager {
 		@Nonnull ObservabilityOptions config,
 		@Nonnull Evita evita
 	) {
+		this(headers, config, evita, PrometheusRegistry.defaultRegistry);
+	}
+
+	/**
+	 * Initializes the observability routes and serves metrics from the supplied registry.
+	 *
+	 * @param headers the HTTP header configuration
+	 * @param config the observability configuration
+	 * @param evita the engine instance
+	 * @param prometheusRegistry the registry used by the Prometheus endpoint
+	 */
+	public ObservabilityManager(
+		@Nonnull HeaderOptions headers,
+		@Nonnull ObservabilityOptions config,
+		@Nonnull Evita evita,
+		@Nonnull PrometheusRegistry prometheusRegistry
+	) {
 		this.headers = headers;
 		this.config = config;
 		this.evita = evita;
@@ -249,7 +267,7 @@ public class ObservabilityManager {
 		// the error consumers are wired from this class's static initializer, long before any configuration is
 		// read, so the logger starts on its own default and is only narrowed or widened here
 		ErrorOriginLogger.configure(config.getErrorOriginLogging());
-		createAndRegisterPrometheusServlet();
+		createAndRegisterPrometheusServlet(prometheusRegistry);
 		registerJfrControlEndpoints();
 		registerRecordingFileResourceHandler();
 
@@ -444,11 +462,13 @@ public class ObservabilityManager {
 
 	/**
 	 * Creates and registers Prometheus scraping servlet for metrics publishing.
+	 *
+	 * @param prometheusRegistry the registry to scrape when serving metrics
 	 */
-	private void createAndRegisterPrometheusServlet() {
+	private void createAndRegisterPrometheusServlet(@Nonnull PrometheusRegistry prometheusRegistry) {
 		this.observabilityRouter.addPrefixPath(
 			"/" + METRICS_SUFFIX,
-			new PrometheusMetricsHttpService(this.evita)
+			new PrometheusMetricsHttpService(this.evita, prometheusRegistry)
 		);
 	}
 
