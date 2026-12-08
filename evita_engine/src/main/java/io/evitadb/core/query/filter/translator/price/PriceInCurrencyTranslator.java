@@ -50,6 +50,9 @@ import java.util.List;
 public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTranslator<PriceInCurrency> {
 
 	/**
+	 * Translates the currency constraint into a formula over the price index, with a prefetch alternative when the
+	 * selling price can be selected from prefetched entities.
+	 *
 	 * @param priceInCurrency requested price currency
 	 * @param filterByVisitor visitor resolving indexes and the active price context
 	 * @return formula selecting entities with a price in the requested currency

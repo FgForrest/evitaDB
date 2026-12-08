@@ -172,6 +172,8 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 	}
 
 	/**
+	 * Creates the prefetch and the index sorters that order by the indexed discount.
+	 *
 	 * @param priceDiscount direction and reference lists of the discount ordering
 	 * @param orderByVisitor the query's price mode, filter tree and ordered scopes
 	 * @return the sorters that apply the discount ordering to the selected scopes
@@ -252,19 +254,48 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 	 * are passed to the next ordering constraint.
 	 */
 	private static class EntityPriceDiscountEntityComparator implements EntityComparator {
+		/**
+		 * Marker of an entity whose discount cannot be computed; no real discount is negative.
+		 */
 		private static final int MISSING_DISCOUNT = -1;
 
+		/**
+		 * Price mode selecting the with-tax or without-tax amounts the discount is computed from.
+		 */
 		private final QueryPriceMode queryPriceMode;
+		/**
+		 * Direction of the ordering.
+		 */
 		private final OrderDirection direction;
+		/**
+		 * Reference price lists mapped to their priority.
+		 */
 		private final Map<String, Integer> referencePriority;
+		/**
+		 * Membership check for a selling record emitted by the price filter, or `null` when every entity qualifies.
+		 */
 		@Nullable private final Predicate<EntityContract> hasPriceRecord;
+		/**
+		 * Whether a lone entity of a segment or narrowed scope must still prove it has a discount.
+		 */
 		private final boolean requiresDiscountForSingleton;
+		/**
+		 * Indexed discounts by entity primary key, reset for each selection.
+		 */
 		private final IntIntMap memoizedDiscounts = new IntIntHashMap(64);
+		/**
+		 * Entities found to have no discount, or `null` when none was found yet in this selection.
+		 */
 		@Nullable private CompositeObjectArray<EntityContract> nonSortedEntities;
+		/**
+		 * Whether the current selection holds a single entity that must be checked for a discount.
+		 */
 		private boolean checkSingletonDiscount;
 
 		/**
-		 * @param queryPriceMode amount used for the discount
+		 * Creates a comparator that resolves reference prices from the given price lists.
+		 *
+		 * @param queryPriceMode selects the with-tax or without-tax amounts the discount is computed from
 		 * @param direction direction of the discount ordering
 		 * @param referencePriceLists price lists in priority order
 		 * @param hasPriceRecord check for a selling record emitted by the price filter
@@ -299,8 +330,8 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		}
 
 		/**
-		 * Lets comparisons resolve references. A singleton in a segment or narrowed scope still needs its
-		 * discount checked to decide whether it belongs in that part of the ordering.
+		 * Accepts every entity, except that a lone entity in a segment or narrowed scope must have a discount to
+		 * belong in that part of the ordering.
 		 *
 		 * @param entity the entity to classify
 		 * @return whether to include the entity in the sortable collection
@@ -311,6 +342,8 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		}
 
 		/**
+		 * Returns the entity's discount, computing and memoizing it on first use and noting entities without one.
+		 *
 		 * @param entity the entity whose discount is needed
 		 * @return indexed discount, or the missing discount marker
 		 */
@@ -385,7 +418,8 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 				return MISSING_DISCOUNT;
 			}
 			final int indexedPricePlaces = entity.getSchema().getIndexedPricePlaces();
-			// The decorator can hide references fetched with the stored entity.
+			// The decorator can hide fetched prices, such as reference price lists outside the request's lists;
+			// the delegate holds all of them.
 			final Collection<PriceContract> storedPrices = entity.getDelegate().getPrices();
 			final SumPriceForDiscount prices = PricesContract.computeSumPriceForDiscount(
 				storedPrices, context.currency().orElseThrow(ContextMissingException::new),
@@ -499,6 +533,13 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		 */
 		@Nullable private Bitmap nonSortedEntities;
 
+		/**
+		 * Creates the comparator over the index records of the selling and reference prices.
+		 *
+		 * @param priceComparator compares two discounts in the requested direction
+		 * @param priceExtractor reads the with-tax or without-tax amount from an indexed price record
+		 * @param referencePriceFormulas formulas supplying the indexed reference records
+		 */
 		public DiscountIndexComparator(
 			@Nonnull IntComparator priceComparator,
 			@Nonnull ToIntFunction<PriceRecordContract> priceExtractor,

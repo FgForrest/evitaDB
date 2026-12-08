@@ -66,6 +66,8 @@ import java.util.stream.Stream;
 public class PriceNaturalTranslator implements OrderingConstraintTranslator<PriceNatural> {
 
 	/**
+	 * Creates the prefetch and the index sorters that order by the indexed selling amount.
+	 *
 	 * @param priceNatural the requested price ordering
 	 * @param orderByVisitor the query's price mode, filter tree and ordered scopes
 	 * @return the sorters that apply the price ordering to the selected scopes
@@ -123,9 +125,21 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 	 */
 	@RequiredArgsConstructor
 	private static class PriceForSaleEntityComparator implements EntityComparator {
+		/**
+		 * Price mode selecting the with-tax or without-tax amount to compare.
+		 */
 		private final QueryPriceMode queryPriceMode;
+		/**
+		 * Direction of the ordering.
+		 */
 		private final OrderDirection direction;
+		/**
+		 * Membership check for a selling record emitted by the price filter, or `null` when every entity qualifies.
+		 */
 		@Nullable private final Predicate<EntityContract> hasPriceRecord;
+		/**
+		 * Indexed selling amounts by entity primary key, filled by {@link #canSort}.
+		 */
 		private final IntIntMap memoizedPrices = new IntIntHashMap(64);
 
 		/**

@@ -68,20 +68,49 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 	 * Contains brief description of what predicate does.
 	 */
 	private final String description;
+	/**
+	 * Selects the with-tax or without-tax amount the predicate tests, or `null` for an unconditional predicate.
+	 */
 	@Getter private final QueryPriceMode queryPriceMode;
+	/**
+	 * Inclusive lower bound as requested, or `null` for no lower bound.
+	 */
 	@Getter private final BigDecimal from;
+	/**
+	 * Inclusive upper bound as requested, or `null` for no upper bound.
+	 */
 	@Getter private final BigDecimal to;
+	/**
+	 * Decimal places of the indexed integer amounts, taken from the entity schema.
+	 */
 	@Getter private final int indexedPricePlaces;
+	/**
+	 * Lower bound in index integer units; `Integer.MIN_VALUE` when unbounded.
+	 */
 	private final int fromAsInt;
+	/**
+	 * Upper bound in index integer units; `Integer.MAX_VALUE` when unbounded.
+	 */
 	private final int toAsInt;
+	/**
+	 * Reads the with-tax or without-tax amount of an indexed price record, according to the query price mode.
+	 */
 	protected final ToIntFunction<PriceRecordContract> priceRecordExtractor;
+	/**
+	 * Describes the requested bounds and tests a decimal amount by converting it to index integer units.
+	 */
 	protected final PriceAmountPredicate amountPredicate;
+	/**
+	 * Tests an amount already in index integer units against the bounds.
+	 */
 	protected final IntPredicate intAmountPredicate;
 
 	/**
+	 * Converts the bounds to the index's integer units, so that the predicate compares exactly what the index holds.
+	 *
 	 * @param from inclusive lower bound, or `null` for no lower bound
 	 * @param to inclusive upper bound, or `null` for no upper bound
-	 * @param queryPriceMode amount tested by the predicate, or `null` for an unconditional predicate
+	 * @param queryPriceMode selects the with-tax or without-tax amount tested, or `null` for an unconditional predicate
 	 * @param indexedPricePlaces decimal places in the indexed amounts
 	 */
 	protected PricePredicate(
@@ -131,8 +160,8 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 	 *
 	 * @param price a stored price or a bundle
 	 * @param indexedPricePlaces the schema's price precision
-	 * @param queryPriceMode the amount to convert
-	 * @return the indexed amount
+	 * @param queryPriceMode selects the with-tax or the without-tax amount of the price
+	 * @return the amount in index integer units, as the index route stored it
 	 */
 	public static int toIndexedPrice(
 		@Nonnull PriceContract price,
@@ -150,8 +179,8 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 	 *
 	 * @param components selected bundle components
 	 * @param indexedPricePlaces the schema's price precision
-	 * @param queryPriceMode the amount to convert
-	 * @return the indexed bundle total
+	 * @param queryPriceMode selects the with-tax or the without-tax amount of each component
+	 * @return the sum of the components' amounts in index integer units
 	 */
 	public static int toIndexedPrice(
 		@Nonnull Collection<PriceContract> components,
@@ -169,18 +198,29 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 	 * Reads an already indexed amount in the query price mode.
 	 *
 	 * @param record indexed selling or reference record
-	 * @param mode the amount to read
-	 * @return the indexed amount
+	 * @param mode selects the with-tax or the without-tax amount of the record
+	 * @return the record's amount in index integer units, unchanged
 	 */
 	public static int toIndexedPrice(@Nonnull PriceRecordContract record, @Nonnull QueryPriceMode mode) {
 		return mode == QueryPriceMode.WITH_TAX ? record.priceWithTax() : record.priceWithoutTax();
 	}
 
 	/**
-	 * @param price a stored amount
-	 * @param indexedPricePlaces the schema's price precision
-	 * @param queryPriceMode the amount to convert
-	 * @return the indexed amount for one price
+	 * Converts the stored amount of one price, in the query price mode, to the index's integer units at
+	 * `indexedPricePlaces`. The result must equal {@link NumberUtils#convertExternalNumberToInt} for the same
+	 * amount, because that is the value the index route stored.
+	 *
+	 * A `double` fast path is used when the amount's scale does not exceed `indexedPricePlaces`, its precision is
+	 * at most 10 digits, and both the scale and `indexedPricePlaces` are within the range of
+	 * {@link #POWERS_OF_TEN}. The scaled amount is then integral and the `double` error stays far below one indexed
+	 * unit, so rounding gives the exact result. Every other amount, and any fast path result outside the `int`
+	 * range, uses the exact conversion, which throws {@link io.evitadb.exception.EvitaInvalidUsageException} when the
+	 * value does not fit into `int`.
+	 *
+	 * @param price a stored price, never a bundle
+	 * @param indexedPricePlaces the schema's price precision, i.e. decimal places kept in the index
+	 * @param queryPriceMode selects the with-tax or the without-tax amount of the price
+	 * @return the amount in index integer units, half-up rounded
 	 */
 	private static int toIndexedStoredPrice(
 		@Nonnull PriceContract price,
@@ -259,8 +299,10 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 		}
 
 		/**
+		 * Accepts every bundle, because this predicate has no price bounds.
+		 *
 		 * @param components stored selling components
-		 * @return true for every bundle with a selling selection
+		 * @return always `true`
 		 */
 		@Override
 		public boolean testSum(@Nonnull Collection<PriceContract> components) {
@@ -274,9 +316,11 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 	public static final class PriceContractPredicate extends PricePredicate implements io.evitadb.core.query.algebra.price.predicate.PriceContractPredicate {
 
 		/**
+		 * Creates a predicate over stored prices bounded by `from` and `to`.
+		 *
 		 * @param from inclusive lower bound, or `null` for no lower bound
 		 * @param to inclusive upper bound, or `null` for no upper bound
-		 * @param queryPriceMode amount tested by the predicate
+		 * @param queryPriceMode selects the with-tax or without-tax amount tested
 		 * @param indexedPricePlaces decimal places in the indexed amounts
 		 */
 		public PriceContractPredicate(
@@ -302,7 +346,9 @@ public sealed abstract class PricePredicate implements PricePredicateContract
 		}
 
 		/**
-		 * @param components stored selling components
+		 * Tests the sum of the components' indexed amounts, as the index route sums a mixed-VAT bundle.
+		 *
+		 * @param components stored selling components of one bundle
 		 * @return whether their indexed total is within the requested bounds
 		 */
 		@Override

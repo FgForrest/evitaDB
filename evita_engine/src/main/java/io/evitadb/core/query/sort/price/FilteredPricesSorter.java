@@ -132,6 +132,9 @@ public class FilteredPricesSorter implements Sorter {
 			}
 		}
 		return priceFilters.isEmpty() ? null : new Predicate<>() {
+			/**
+			 * Union of the keys matched by the prefetch price filters, resolved on first use.
+			 */
 			@Nullable private Bitmap matchingRecords;
 
 			/**
@@ -157,6 +160,8 @@ public class FilteredPricesSorter implements Sorter {
 	}
 
 	/**
+	 * Reads the selling record that the prefetch price filter stored on the entity.
+	 *
 	 * @param entity entity being sorted
 	 * @return the selling record already emitted by the prefetch filter, or `null` when there is none
 	 */

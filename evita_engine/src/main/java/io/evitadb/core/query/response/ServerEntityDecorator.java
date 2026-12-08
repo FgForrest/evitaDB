@@ -862,7 +862,7 @@ public class ServerEntityDecorator extends EntityDecorator implements EntityFetc
 	 *
 	 * @param representativeObserver optional observer that receives, during the selection, the price representing
 	 *                               each inner record of a `LOWEST_PRICE` entity; other strategies never call it
-	 * @return the indexed selection, or empty when the entity lacks a selling price or a
+	 * @return the indexed selection, or empty when no selling price qualifies or the entity has no
 	 * {@link PriceForSaleContextWithCachedResult}
 	 */
 	@Nonnull
@@ -879,6 +879,8 @@ public class ServerEntityDecorator extends EntityDecorator implements EntityFetc
 	}
 
 	/**
+	 * Exposes the selling record stored by the prefetch price filter, so that price sorters can reuse it.
+	 *
 	 * @return the indexed selling price already emitted in this request, or `null` if there is none
 	 */
 	@Nullable

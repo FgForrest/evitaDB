@@ -149,6 +149,9 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 * Shared membership check for price ordering when a Boolean price branch can be bypassed.
 	 */
 	@Nullable private Predicate<EntityContract> prefetchedPriceRecordCheck;
+	/**
+	 * Whether {@link #prefetchedPriceRecordCheck} was already resolved, so that a `null` result is not recomputed.
+	 */
 	private boolean prefetchedPriceRecordCheckResolved;
 	/**
 	 * Contemporary stack for auxiliary data resolved for each level of the query.
@@ -170,7 +173,8 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 * Shares the prefetch membership check across all price orderings based on this filter tree.
 	 *
 	 * @param accessors selling-price record sources of the price order
-	 * @return the shared membership check, or `null` for conjunctive price filters
+	 * @return the shared membership check, or `null` when no price filter can be bypassed by a disjunction or
+	 *         negation, or when no prefetch price filter exists
 	 */
 	@Nullable
 	public Predicate<EntityContract> getPrefetchedPriceRecordCheck(

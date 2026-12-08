@@ -239,7 +239,7 @@ public interface PricesContract extends Versioned, Serializable {
 
 	/**
 	 * Computes the selling price and range from full-precision amounts in the requested price mode. Public
-	 * callers can use {@code computePriceForSale} or {@code computePriceRangeForSale} for those views.
+	 * callers can use `computePriceForSale` or `computePriceRangeForSale` for those views.
 	 *
 	 * The caller passes a pre-computed {@code priorityIndex} (built once via
 	 * {@link #getPriceListPriorityIndex}) so that long-lived cache instances do not rebuild the same
@@ -595,7 +595,8 @@ public interface PricesContract extends Versioned, Serializable {
 	 * @param currency currency of the selling price
 	 * @param atTheMoment moment the prices must be valid at, `null` ignores validity
 	 * @param priorityIndex price-list priorities
-	 * @param filterPredicate tests the selling price or each representative under `LOWEST_PRICE`
+	 * @param filterPredicate tests the selling price or each representative under `LOWEST_PRICE`; under `SUM` it is
+	 *                        not applied when `selectSumComponents` is set
 	 * @param queryPriceMode price mode used to compare inner records
 	 * @param indexedPricePlaces decimal places used to compare amounts; `FULL_PRECISION` compares the stored decimals
 	 * @param selectSumComponents whether to return the selected SUM components for the engine
@@ -806,8 +807,8 @@ public interface PricesContract extends Versioned, Serializable {
 	/**
 	 * Single, shared accompanying-price selection helper. Each accompanying-price request resolves to the price
 	 * with the highest price-list priority among the supplied `candidates` (already filtered to whatever scope the
-	 * caller wants). This collapses the previously divergent NONE / LOWEST_PRICE / SUM accompanying-price code
-	 * paths into one routine — the strategy-specific logic lives only in choosing the candidate collection.
+	 * caller wants). The NONE / LOWEST_PRICE accompanying-price paths share this routine; the strategy-specific
+	 * logic lives only in choosing the candidate collection.
 	 *
 	 * Absent matches are returned as present `Optional.empty()` keys — every requested accompanying
 	 * price always appears in the resulting map (with an empty optional when no candidate matched).
@@ -841,6 +842,11 @@ public interface PricesContract extends Versioned, Serializable {
 	/**
 	 * Filters the supplied entity prices by currency / validity (no inner-record / price-list / indexed checks).
 	 * Used as the candidate basis for accompanying-price calculation under the `NONE` strategy.
+	 *
+	 * @param entityPrices all prices of the entity
+	 * @param currency requested currency
+	 * @param atTheMoment requested validity moment, or `null` to ignore validity
+	 * @return the prices that exist, have the currency and are valid at the moment
 	 */
 	@Nonnull
 	private static List<PriceContract> filterCandidatesByCurrencyAndValidity(
@@ -868,6 +874,12 @@ public interface PricesContract extends Versioned, Serializable {
 	 * {@link #filterCandidatesByCurrencyAndValidity}) and with the {@link #computeInternal} fast path that
 	 * already applies {@link #isNotCandidate} before bucketing — the `entityPrices` collection passed by
 	 * external callers may contain prices in other currencies / dropped or out-of-validity prices.
+	 *
+	 * @param entityPrices all prices of the entity
+	 * @param priceForSale the selling price whose inner record the candidates must share
+	 * @param currency requested currency
+	 * @param atTheMoment requested validity moment, or `null` to ignore validity
+	 * @return the eligible prices with the selling price's inner record id
 	 */
 	@Nonnull
 	private static List<PriceContract> filterCandidatesByInnerRecordRelation(
@@ -894,8 +906,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * Calculates accompanying prices under `SUM` strategy — for every accompanying-price requirement we sum
 	 * the per-inner-record component prices that match the requirement's price-list priority. When the
 	 * accompanying-price selection misses some inner records (their price list isn't part of the priority), we
-	 * fall back to the components from the cumulated selling price for those records, mirroring the original
-	 * behaviour.
+	 * fall back to the components from the cumulated selling price for those records.
 	 *
 	 * @param priceForSale the selling price with its selected components
 	 * @param entityPrices prices available for the entity
@@ -1030,6 +1041,8 @@ public interface PricesContract extends Versioned, Serializable {
 	}
 
 	/**
+	 * Maps a price to the key under which the index groups its inner record.
+	 *
 	 * @param price candidate price
 	 * @return the price's inner record id, or the index's key `0` when it has none
 	 */
@@ -1040,7 +1053,7 @@ public interface PricesContract extends Versioned, Serializable {
 
 	/**
 	 * Decides whether `candidate` should replace `current` as the running best price-for-sale candidate
-	 * under LOWEST_PRICE strategy. The comparison is total and deterministic, independent of input
+	 * under the LOWEST_PRICE and SUM strategies. The comparison is total and deterministic, independent of input
 	 * iteration order:
 	 *
 	 * 1. lower (or higher, depending on `preferLower`) amount in the `queryPriceMode` at the supplied precision wins,
@@ -2048,6 +2061,7 @@ public interface PricesContract extends Versioned, Serializable {
 	 * Returns one selling price per sellable variant with `LOWEST_PRICE` handling, or one selling price for
 	 * the entire entity with `NONE` or `SUM` handling. Selection uses full stored precision.
 	 *
+	 * @return each sellable variant's price or the entity's single selling price, with an empty list if none qualify
 	 * @throws ContextMissingException when no prices were fetched along with entity but might exist, but is not thrown
 	 *                                 when some (but not all) prices were fetched along with entity
 	 */

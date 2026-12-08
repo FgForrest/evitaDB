@@ -258,6 +258,8 @@ public class SelectionFormula extends AbstractFormula implements ChildrenDepende
 	}
 
 	/**
+	 * Tells whether the prefetch alternative can supply selling price records for price sorting.
+	 *
 	 * @return whether the alternative supplies records for price sorting
 	 */
 	public boolean hasPrefetchedPriceRecordAccessor() {
@@ -265,9 +267,9 @@ public class SelectionFormula extends AbstractFormula implements ChildrenDepende
 	}
 
 	/**
-	 * Returns the memoized membership of the prefetch filter for sorting a Boolean price branch.
+	 * Returns the membership of the prefetch filter, for sorting a price branch under a disjunction or negation.
 	 *
-	 * @return query entity keys matching the prefetch filter, including its selling-record keys in a complete context
+	 * @return query entity keys that satisfy the prefetch price filter
 	 */
 	@Nonnull
 	public Bitmap getPrefetchedPriceFilterBitmap() {

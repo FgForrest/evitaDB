@@ -80,6 +80,9 @@ import java.util.function.Consumer;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, FilteredPriceRecordAccessor, FilteredOutPriceRecordAccessor {
+	/**
+	 * Default fetch: prices respecting the request's price filter, without additional price lists.
+	 */
 	private static final EntityFetch ENTITY_REQUIRE = new EntityFetch(new PriceContent(PriceContentMode.RESPECTING_FILTER));
 
 	/**
@@ -117,8 +120,14 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 	 */
 	private Bitmap memoizedResult;
 
+	/**
+	 * Whether the filter retains every variant representative for the price histogram.
+	 */
 	private final boolean collectPerInnerRecordPrices;
-	private FilteredPriceRecords perInnerRecordPriceRecords;
+	/**
+	 * Variant representatives gathered for the histogram by {@link #filter}, or `null` when none were emitted.
+	 */
+	@Nullable private FilteredPriceRecords perInnerRecordPriceRecords;
 
 	/**
 	 * Creates a prefetch price filter with local membership criteria for decorators without a selling-price context
@@ -290,7 +299,9 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 	}
 
 	/**
-	 * @return whether this filter is configured to collect variant prices for the histogram
+	 * Tells whether the filter was configured to collect variant representatives for the histogram.
+	 *
+	 * @return `true` when it collects them, regardless of whether any were emitted
 	 */
 	public boolean collectsPerInnerRecordHistogramPrices() {
 		return this.collectPerInnerRecordPrices;
@@ -305,6 +316,8 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 	}
 
 	/**
+	 * Runs the filter if needed and returns the variant representatives collected for the histogram.
+	 *
 	 * @param context execution context supplying the prefetched entities
 	 * @return variant observations, or empty records when none were emitted
 	 */
@@ -317,8 +330,12 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 	}
 
 	/**
+	 * Evaluates the predicate once on every prefetched entity and memoizes the outcome, including the selling
+	 * records and the filtered-out entities.
+	 *
 	 * @param context execution context supplying the prefetched entities and query price mode
-	 * @return query entity keys whose available prices satisfy the filter
+	 * @return query entity keys whose selling price, or without a selling-price context a visible price, satisfies
+	 *         the filter
 	 */
 	@Nonnull
 	@Override
@@ -342,7 +359,7 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 		int indexedPricePlaces = 0;
 		String entityType = null;
 		for (final ServerEntityDecorator entity : entities) {
-			// Prefetch fetches entities of each type in bulk.
+			// Entities of one type are usually adjacent, so the schema precision is re-read only on a type change.
 			final EntitySchemaContract entitySchema = entity.getSchema();
 			if (!Objects.equals(entityType, entitySchema.getName())) {
 				entityType = entitySchema.getName();
@@ -431,13 +448,30 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 	 * remain eligible for the selling price and the histogram.
 	 */
 	private static final class LowestPriceMatcher implements Consumer<PriceContract> {
+		/**
+		 * Predicate tested on each representative.
+		 */
 		private final PriceContractPredicate filter;
+		/**
+		 * Indexed records of all observed representatives, or `null` when the histogram is not collected.
+		 */
 		@Nullable private final CompositeObjectArray<PriceRecordContract> histogramRecords;
+		/**
+		 * Query entity id of the entity being observed.
+		 */
 		private int entityPrimaryKey;
+		/**
+		 * Price precision of the observed entity's schema.
+		 */
 		private int indexedPricePlaces;
+		/**
+		 * Whether any representative of the current entity satisfied the predicate.
+		 */
 		private boolean matches;
 
 		/**
+		 * Creates a matcher; each entity is observed after {@link #startEntity}.
+		 *
 		 * @param filter the query price predicate
 		 * @param collectHistogram whether this filter contributes per-inner-record histogram prices
 		 */
@@ -459,7 +493,8 @@ public class SellingPriceAvailableBitmapFilter implements EntityToBitmapFilter, 
 		}
 
 		/**
-		 * Records the representative without restricting the choice of selling price.
+		 * Tests the representative against the predicate and, when collecting, keeps it for the histogram. The choice
+		 * of the selling price is not restricted.
 		 *
 		 * @param representative price selected for the current variant
 		 */
