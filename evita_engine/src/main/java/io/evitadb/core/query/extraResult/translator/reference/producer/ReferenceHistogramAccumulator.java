@@ -82,6 +82,7 @@ import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.*;
 import java.util.Map.Entry;
+import java.util.function.Function;
 import java.util.function.IntPredicate;
 import java.util.function.Predicate;
 
@@ -267,7 +268,9 @@ final class ReferenceHistogramAccumulator {
 		final Map<String, HistogramGroupFetcher> groupFetchers = grouped ? createHashMap(requests.size()) : Map.of();
 		for (final RegisteredHistogram registration : requests) {
 			final HistogramRequest req = registration.request();
-			final NestedContextSorter facetSorter = registration.facetSorter();
+			final NestedContextSorter registeredSorter = registration.facetSorter();
+			final Function<Bitmap, int[]> facetSorter = registeredSorter == null ?
+				null : bitmap -> registeredSorter.sortAndSlice(bitmap, context);
 			final AttributeSchemaContract attributeSchema = resolveSourceAttributeSchema(req, context);
 			@SuppressWarnings("rawtypes") final Comparator comparator = FilterIndex.getComparator(
 				AttributeIndex.createAttributeKey(
@@ -355,7 +358,7 @@ final class ReferenceHistogramAccumulator {
 		@Nonnull String referenceName,
 		@Nullable Formula attributeHistogramBaselineFormula,
 		@Nonnull QueryExecutionContext context,
-		@Nullable NestedContextSorter facetSorter,
+		@Nullable Function<Bitmap, int[]> facetSorter,
 		@Nullable IntPredicate groupPredicate,
 		@Nonnull BoundaryScopeOrder scopeOrder,
 		@Nonnull List<PendingHistogram> pending
@@ -539,7 +542,7 @@ final class ReferenceHistogramAccumulator {
 		int groupPk,
 		@Nullable Formula attributeHistogramBaselineFormula,
 		@Nonnull QueryExecutionContext context,
-		@Nullable NestedContextSorter facetSorter,
+		@Nullable Function<Bitmap, int[]> facetSorter,
 		@Nonnull BoundaryScopeOrder scopeOrder
 	) {
 		final HistogramRequest req = resolved.request();
@@ -725,7 +728,7 @@ final class ReferenceHistogramAccumulator {
 		@Nonnull List<FilterIndex> ownerFilterIndexes,
 		@Nullable Formula baselineFormula,
 		@Nonnull QueryExecutionContext context,
-		@Nullable NestedContextSorter facetSorter,
+		@Nullable Function<Bitmap, int[]> facetSorter,
 		@Nullable QueryPlanningContext partitionContext,
 		@Nonnull BoundaryScopeOrder scopeOrder
 	) {
@@ -785,7 +788,7 @@ final class ReferenceHistogramAccumulator {
 		@Nonnull List<FilterIndex> ownerFilterIndexes,
 		@Nullable Formula baselineFormula,
 		@Nonnull QueryExecutionContext context,
-		@Nullable NestedContextSorter facetSorter,
+		@Nullable Function<Bitmap, int[]> facetSorter,
 		@Nullable QueryPlanningContext partitionContext,
 		@Nonnull BoundaryScopeOrder scopeOrder
 	) {
@@ -867,7 +870,7 @@ final class ReferenceHistogramAccumulator {
 		@Nonnull Serializable maxValue,
 		@Nonnull List<FilterIndex> ownerFilterIndexes,
 		@Nullable Formula baselineFormula,
-		@Nullable NestedContextSorter facetSorter,
+		@Nullable Function<Bitmap, int[]> facetSorter,
 		@Nullable QueryPlanningContext partitionContext,
 		@Nonnull BoundaryScopeOrder scopeOrder
 	) {
@@ -1024,7 +1027,7 @@ final class ReferenceHistogramAccumulator {
 		@Nonnull List<FilterIndex> ownerFilterIndexes,
 		@Nullable Formula baselineFormula,
 		@Nonnull Bitmap inScope,
-		@Nullable NestedContextSorter facetSorter,
+		@Nullable Function<Bitmap, int[]> facetSorter,
 		@Nullable QueryPlanningContext partitionContext,
 		@Nonnull BoundaryScopeOrder scopeOrder
 	) {
@@ -1439,7 +1442,7 @@ final class ReferenceHistogramAccumulator {
 		@Nonnull EntityIndex[] boundaryContext,
 		@Nonnull List<FilterIndex> ownerFilterIndexes,
 		@Nullable Formula baselineFormula,
-		@Nullable NestedContextSorter facetSorter,
+		@Nullable Function<Bitmap, int[]> facetSorter,
 		@Nullable QueryPlanningContext partitionContext,
 		@Nonnull BoundaryScopeOrder scopeOrder
 	) {
@@ -1509,7 +1512,7 @@ final class ReferenceHistogramAccumulator {
 	private static BoundaryPick pickOwnedBoundaryPk(
 		@Nonnull PersistentRoaringBitmap ownedCandidates,
 		@Nonnull PersistentRoaringBitmap candidatesInGroup,
-		@Nullable NestedContextSorter facetSorter,
+		@Nullable Function<Bitmap, int[]> facetSorter,
 		@Nonnull BoundaryScopeOrder scopeOrder
 	) {
 		if (ownedCandidates.isEmpty()) {
@@ -1534,7 +1537,7 @@ final class ReferenceHistogramAccumulator {
 	private static Integer intersectAndPickBoundaryPk(
 		@Nonnull Bitmap candidates,
 		@Nonnull Bitmap tracked,
-		@Nullable NestedContextSorter facetSorter,
+		@Nullable Function<Bitmap, int[]> facetSorter,
 		@Nonnull BoundaryScopeOrder scopeOrder
 	) {
 		if (candidates.isEmpty()) {
@@ -1557,7 +1560,7 @@ final class ReferenceHistogramAccumulator {
 	@Nullable
 	private static Integer pickBoundaryPkAmong(
 		@Nonnull PersistentRoaringBitmap candidates,
-		@Nullable NestedContextSorter facetSorter,
+		@Nullable Function<Bitmap, int[]> facetSorter,
 		@Nonnull BoundaryScopeOrder scopeOrder
 	) {
 		if (candidates.isEmpty()) {
@@ -1585,7 +1588,7 @@ final class ReferenceHistogramAccumulator {
 	 */
 	private static int pickBoundaryPkAmongNonEmpty(
 		@Nonnull PersistentRoaringBitmap candidates,
-		@Nullable NestedContextSorter facetSorter
+		@Nullable Function<Bitmap, int[]> facetSorter
 	) {
 		// short-circuit when only one PK survives the intersection — the sorter cannot reorder a
 		// single element, so skipping the allocation + sortAndSlice call is a straight win
@@ -1597,7 +1600,7 @@ final class ReferenceHistogramAccumulator {
 			// intersection and we keep only [0] — a bounded `sortAndSlice(Bitmap, int limit)` overload
 			// would avoid the waste on large groups. Bounded to ≤ 4× per pending histogram: a pick and its
 			// alternative for each of the two bounds.
-			final int[] sorted = facetSorter.sortAndSlice(new BaseBitmap(candidates));
+			final int[] sorted = facetSorter.apply(new BaseBitmap(candidates));
 			if (sorted.length > 0) {
 				return sorted[0];
 			}

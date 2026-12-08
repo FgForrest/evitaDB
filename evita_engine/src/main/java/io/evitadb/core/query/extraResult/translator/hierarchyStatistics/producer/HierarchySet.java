@@ -219,7 +219,7 @@ public class HierarchySet {
 			final PersistentRoaringBitmap bitmap = writer.get();
 			// replace the output with the sorted one
 			final int[] normalizedSortedResult = this.sorter.sortAndSlice(
-				bitmap.isEmpty() ? EmptyBitmap.INSTANCE : new BaseBitmap(bitmap)
+				bitmap.isEmpty() ? EmptyBitmap.INSTANCE : new BaseBitmap(bitmap), context
 			);
 			for (Entry<String, List<LevelInfo>> entry : unsortedResult.entrySet()) {
 				entry.setValue(sort(entry.getValue(), normalizedSortedResult));

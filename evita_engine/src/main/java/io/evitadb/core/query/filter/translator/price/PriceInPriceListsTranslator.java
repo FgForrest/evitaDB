@@ -59,8 +59,8 @@ public class PriceInPriceListsTranslator extends AbstractPriceRelatedConstraintT
 
 	/**
 	 * Builds the price-list filter from the requested lists and the currency in the same conjunction.
-	 * Collection queries can use the prefetched alternative when the planner can load this request's
-	 * selling-price context. Catalog-wide queries evaluate the filter on prefetched entities.
+	 * Collection queries can use the prefetched alternative when the local criteria match the selling-price context.
+	 * Catalog-wide queries evaluate the filter on prefetched entities.
 	 *
 	 * @param priceInPriceLists the price-list constraint
 	 * @param filterByVisitor   visitor resolving the conjunction and available indexes
@@ -92,7 +92,7 @@ public class PriceInPriceListsTranslator extends AbstractPriceRelatedConstraintT
 					priceListFormula, priceLists, currency, null, filterByVisitor.getQueryPriceMode(), null,
 					filterByVisitor.isHistogramSideOutputApplicable()
 				);
-				if (isSellingPricePrefetchPossible(filterByVisitor)) {
+				if (isSellingPricePrefetchPossible(filterByVisitor, priceLists, currency, null)) {
 					return new SelectionFormula(
 						filteringFormula,
 						new SellingPriceAvailableBitmapFilter(
