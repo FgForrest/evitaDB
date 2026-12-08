@@ -52,6 +52,8 @@ import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.Serial;
+import java.io.Serializable;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -124,7 +126,9 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 	 * as the index sorter does.
 	 */
 	@RequiredArgsConstructor
-	private static class PriceForSaleEntityComparator implements EntityComparator {
+	private static class PriceForSaleEntityComparator implements EntityComparator, Serializable {
+		@Serial private static final long serialVersionUID = 5350421028034052368L;
+
 		/**
 		 * Price mode selecting the with-tax or without-tax amount to compare.
 		 */
