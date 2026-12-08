@@ -40,6 +40,7 @@ import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.PlanPreference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -87,6 +88,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * @author Jan Novotný, FG Forrest a.s. (c) 2026
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@DisplayName("Price record selection for product ordering")
 @Tag(ENGINE)
 @Tag(ORDER)
 @Tag(PRICE)
@@ -271,6 +273,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 *
 	 * @param route requested execution route
 	 */
+	@DisplayName("Emits one row per matching product")
 	@ParameterizedTest
 	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
 	void sortsEachProductOnce(@Nonnull DebugMode route) {
@@ -284,6 +287,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * @param pageNumber  one-based page number
 	 * @param expectedKey key expected on the page
 	 */
+	@DisplayName("Paginates by distinct products")
 	@ParameterizedTest(name = "{0}, page {1}")
 	@MethodSource("oneEntityPages")
 	void pagesByDistinctProduct(@Nonnull DebugMode route, int pageNumber, int expectedKey) {
@@ -309,6 +313,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 *
 	 * @param route requested execution route
 	 */
+	@DisplayName("Counts distinct products toward the segment limit")
 	@ParameterizedTest
 	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
 	void countsDistinctProductsTowardSegmentLimit(@Nonnull DebugMode route) {
@@ -324,6 +329,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 *
 	 * @param route requested execution route
 	 */
+	@DisplayName("Emits one row per product when currency and validity are specified")
 	@ParameterizedTest
 	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
 	void sortsEachProductOnceWithCurrencyAndValidity(@Nonnull DebugMode route) {
@@ -336,6 +342,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 *
 	 * @param route requested execution route
 	 */
+	@DisplayName("Emits one row per product when only currency is specified")
 	@ParameterizedTest
 	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
 	void sortsEachProductOnceWithCurrencyOnly(@Nonnull DebugMode route) {
@@ -347,6 +354,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * Checks that the index sorter selects the lowest eligible amount in the query price mode before applying
 	 * either direction and preserves a selling price already selected by price-list priority.
 	 */
+	@DisplayName("Selects the lowest eligible amount in the query tax mode")
 	@Test
 	void selectsLowestEligibleAmountInQueryPriceMode() {
 		final FilterBy mixedFilter = filterBy(
@@ -384,6 +392,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * ahead of product 3, whose valid amount is 10, and its other valid amount of 40 would put it behind product 4,
 	 * whose amount is 30.
 	 */
+	@DisplayName("Ignores expired amounts when ordering by price on the index route")
 	@Test
 	void excludesExpiredPriceFromIndexOrder() {
 		final FilterBy filter = filterBy(priceInCurrency(CZK), priceValidIn(VALID_AT));
@@ -394,6 +403,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * Checks that tax mode affects both record selection and descending order. Product 55 sorts before
 	 * product 57 at 25 versus 24 with tax, and after it at 10 versus 16 without tax.
 	 */
+	@DisplayName("Applies the requested tax mode to descending price order")
 	@Test
 	void changesIndexOrderWithQueryPriceMode() {
 		final FilterBy filter = filterBy(priceInCurrency(CZK), priceValidIn(VALID_AT));
@@ -412,6 +422,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	/**
 	 * Checks that product 1, admitted by key and carrying only an expired price, is placed after the priced keys.
 	 */
+	@DisplayName("Places a product with only expired prices after priced products")
 	@Test
 	void placesKeyWithoutEligiblePriceAfterPricedKeys() {
 		final FilterBy filter = filterBy(or(
@@ -425,6 +436,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * Checks that products 1 and 5, admitted by key without an eligible price, follow the priced products also when
 	 * each priced product has a single record and the collected lookup result is kept as it is.
 	 */
+	@DisplayName("Places unpriced products after products with one eligible record each")
 	@Test
 	void placesKeysWithoutEligiblePriceAfterSingleRecordKeys() {
 		final FilterBy filter = filterBy(or(
@@ -441,6 +453,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * whose discounts are 30 and 10. Without a price list in the filter every reference price is eligible as a
 	 * selling price too, but it is never the cheapest one.
 	 */
+	@DisplayName("Uses the cheapest eligible selling price to calculate the discount")
 	@Test
 	void ordersByDiscountOfCheapestEligibleRecord() {
 		final FilterBy filter = filterBy(priceInCurrency(CZK), priceValidIn(VALID_AT));
@@ -458,6 +471,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * Checks the slots on both sides of the boundary. Product 4 takes the third price slot and product 5 starts
 	 * the descending key segment. If product 4 fell through, product 5 would precede it in that segment.
 	 */
+	@DisplayName("Fills the price segment before applying descending key order")
 	@Test
 	void fillsIndexPriceSegmentBeforeDescendingFallback() {
 		final FilterBy filter = filterBy(or(
@@ -477,6 +491,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	/**
 	 * Checks on both routes that the undated arm cannot supply an expired reference for the dated arm.
 	 */
+	@DisplayName("Uses the selling context's validity for the discount reference")
 	@Test
 	void discountUsesValidityOfSellingPriceSource() {
 		assertReferenceValidityOrder(false);
@@ -485,6 +500,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	/**
 	 * Checks on both routes that reversing the arms still excludes the expired reference from discount ordering.
 	 */
+	@DisplayName("Keeps expired discount references excluded when arms are reversed")
 	@Test
 	void discountUsesValidityOfSellingPriceSourceWithReversedArms() {
 		assertReferenceValidityOrder(true);
@@ -496,6 +512,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * no reference valid at the moment and follows product 62. The undated reference lookup would find its expired
 	 * reference price of 110 and sort it first.
 	 */
+	@DisplayName("Uses the same reference validity for repeated selling contexts")
 	@Test
 	void discountUsesValidityOfRepeatedSellingPriceContext() {
 		final FilterBy filter = filterBy(or(
@@ -513,6 +530,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 *
 	 * @param route requested execution route
 	 */
+	@DisplayName("Orders by the selling price from the admitting arm")
 	@ParameterizedTest
 	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
 	void naturalOrderUsesSellingPriceFromAdmittingArm(@Nonnull DebugMode route) {
@@ -528,6 +546,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 *
 	 * @param route requested execution route
 	 */
+	@DisplayName("Calculates the discount using the selling price from the admitting arm")
 	@ParameterizedTest
 	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
 	void discountOrderUsesSellingPriceFromAdmittingArm(@Nonnull DebugMode route) {
@@ -544,6 +563,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * whose price context matches the request's keeps the alternative it would offer to prefetched entities, and
 	 * that arm's selling prices are read through it.
 	 */
+	@DisplayName("Finds the admitting arm's selling price behind a prefetch alternative")
 	@Test
 	void naturalOrderUsesSellingPriceFromAdmittingArmBehindPrefetchAlternative() {
 		final OrderBy order = orderBy(priceNatural(ASC));
@@ -562,6 +582,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * the route. The index route then reads the selling prices of the arm whose price context matches the request's
 	 * through the alternative its price filter offers to prefetched entities.
 	 */
+	@DisplayName("Uses the admitting arm's prefetch alternative to find the selling price for the discount")
 	@Test
 	void discountOrderUsesSellingPriceFromAdmittingArmBehindPrefetchAlternative() {
 		final OrderBy order = orderBy(priceDiscount(ASC, BASIC));
@@ -581,6 +602,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 *
 	 * @param route requested execution route
 	 */
+	@DisplayName("Honors price-list priority within the admitting arm")
 	@ParameterizedTest
 	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
 	void keepsPriceListPriorityInAdmittingArm(@Nonnull DebugMode route) {
@@ -601,6 +623,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * Checks on the index route that product 1 sorts by its basic price of 50 when its admitting arm also restricts
 	 * the price range. The lookup of the first arm would give it the other price of 5 and sort it first.
 	 */
+	@DisplayName("Uses the admitting arm's selling price when the arm has a price range")
 	@Test
 	void naturalOrderUsesSellingPriceFromAdmittingArmWithPriceRange() {
 		final FilterBy filter = filterBy(
@@ -622,6 +645,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * although only the basic arm admits it. Taking its price from the admitting arm would sort it last at 50.
 	 * The arm with the negated currency admits no product, as every product has a price in that currency.
 	 */
+	@DisplayName("Keeps filter lookup order for negated prices, including double negation")
 	@Test
 	void retainsPriceLookupWithNegatedPriceConstraint() {
 		final FilterConstraint currencyAndValidity =
@@ -646,6 +670,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * Checks on the index route that an outer arm can reject a key that matches the nested price arm.
 	 * Products 1 and 2 have prices but reach the descending fallback through the key-only outer arm.
 	 */
+	@DisplayName("Requires a product to match every enclosing arm before using its price")
 	@Test
 	void requiresAdmissionThroughEveryEnclosingArm() {
 		final FilterBy filter = filterBy(or(
@@ -668,6 +693,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 *
 	 * @param route requested execution route
 	 */
+	@DisplayName("Preserves price order when a negated disjunction becomes a set difference")
 	@ParameterizedTest
 	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
 	void preservesPriceOrderThroughNegatedDisjunction(@Nonnull DebugMode route) {
@@ -688,6 +714,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 *
 	 * @param route requested execution route
 	 */
+	@DisplayName("Keeps the enclosing price-list priority around a nested disjunction")
 	@ParameterizedTest
 	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
 	void retainsPriceLookupWithEnclosingPriceListPriority(@Nonnull DebugMode route) {
@@ -711,6 +738,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	/**
 	 * Checks that prefetched discount ordering can use an accompanying price present only in the entity body.
 	 */
+	@DisplayName("Reads a discount reference that exists only on the prefetched entity")
 	@Test
 	void usesNonIndexedDiscountReferenceFromPrefetchedEntity() {
 		final OrderBy order = orderBy(priceDiscount(DESC, OFF_INDEX));
@@ -728,6 +756,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	/**
 	 * Checks that prefetched natural and discount ordering distinguish prices that tie at index precision.
 	 */
+	@DisplayName("Distinguishes decimal amounts that tie at index precision")
 	@Test
 	void preservesDecimalPricePrecisionInPrefetchedOrdering() {
 		final FilterBy filter = filterBy(
@@ -745,6 +774,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 * Checks that sorting prefetched products leaves the unused price index delegate uncomputed. Only the arm whose
 	 * price context matches the request's offers prefetched entities an alternative with such a delegate.
 	 */
+	@DisplayName("Leaves unused price index delegates uncomputed during prefetch")
 	@Test
 	void leavesPrefetchedPriceIndexDelegatesUncomputed() {
 		final QueryTelemetry telemetry = assertOrder(
@@ -770,6 +800,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	 *
 	 * @param route requested execution route
 	 */
+	@DisplayName("Leaves inner arms uncomputed when their outer arm matches no products")
 	@ParameterizedTest
 	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
 	void leavesInnerArmsOfEmptyOuterArmUncomputed(@Nonnull DebugMode route) {
