@@ -1563,12 +1563,18 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Notifies that other entity type in catalog has been renamed. When any of reference in this schema refers to
-	 * the renamed entity schema, it needs to be automatically altered to refer to the new name.
+	 * Retargets the managed references of this schema after another collection was renamed or took the name of a
+	 * replaced one: a referenced entity type, a referenced group type or the source of a reflected reference equal to
+	 * `oldName` is changed to the name of `newCollection`.
+	 *
+	 * The retargeted schema keeps its version, so exchanging it in memory alone would never reach the disk and a
+	 * restart would load the old target. The method therefore also stores it in the data store buffer, which the next
+	 * flush (warm-up) or commit (live catalog) persists.
 	 *
 	 * @param oldName       the old name of the entity type
 	 * @param newCollection the instance of the updated (renamed) collection
-	 * @return {@code true} if the schema was updated, {@code false} otherwise
+	 * @return `true` if any reference was retargeted and the schema was stored, `false` if no reference pointed
+	 *         to `oldName` and nothing was stored
 	 */
 	public boolean notifyEntityTypeRenamed(@Nonnull String oldName, @Nonnull EntityCollection newCollection) {
 		final EntitySchema originalSchema = getInternalSchema();
@@ -1599,14 +1605,17 @@ public final class EntityCollection implements
 			}
 			if (referenceSchemaContract.isReferencedGroupTypeManaged() && Objects.equals(referenceSchemaContract.getReferencedGroupType(), oldName)) {
 				if (referenceSchemaContract instanceof ReferenceSchema referenceSchema) {
+					// the entity type retarget above may have replaced this reference already - build on that version
 					updatedSchema = updatedSchema.withReplacedReferenceSchema(
-						referenceSchema.withUpdatedReferencedGroupType(newSchemaName)
+						updatedSchema.getReferenceOrThrowException(referenceSchema.getName())
+							.withUpdatedReferencedGroupType(newSchemaName)
 					);
 				}
 			}
 		}
 		if (originalSchema != updatedSchema) {
 			exchangeSchema(originalSchema, updatedSchema);
+			this.dataStoreBuffer.update(this.catalog.getVersion(), new EntitySchemaStoragePart(updatedSchema));
 			return true;
 		} else {
 			return false;
