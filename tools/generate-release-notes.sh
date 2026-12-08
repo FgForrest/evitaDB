@@ -184,7 +184,7 @@ _extract_section() {
 
 # Helper: dedupe bullet lines that already appear in `existing` from `incoming`,
 # keyed by lower-cased description (the part after the leading `* `, with any
-# trailing `(#NNN)` issue ref stripped). The dedupe is intentionally fuzzy
+# trailing `(#NNN)` or `(#NNN, [upgrade note](URL))` reference stripped). The dedupe is intentionally fuzzy
 # so commits with the same wording as an issue title are dropped.
 _dedupe_bullets() {
   local existing="$1"
@@ -192,14 +192,14 @@ _dedupe_bullets() {
   local existing_keys
   existing_keys=$(printf "%s\n" "$existing" \
     | sed -n 's/^\* \(.*\)$/\1/p' \
-    | sed -E 's/[[:space:]]*\(#[0-9]+\)[[:space:]]*$//' \
+    | sed -E 's/[[:space:]]*\(#[0-9]+(, \[upgrade note\]\([^)]*\))?\)[[:space:]]*$//' \
     | tr '[:upper:]' '[:lower:]')
 
   printf "%s\n" "$incoming" | while IFS= read -r line; do
     case "$line" in
       \*\ *)
         key=$(printf "%s" "${line#\* }" \
-          | sed -E 's/[[:space:]]*\(#[0-9]+\)[[:space:]]*$//' \
+          | sed -E 's/[[:space:]]*\(#[0-9]+(, \[upgrade note\]\([^)]*\))?\)[[:space:]]*$//' \
           | tr '[:upper:]' '[:lower:]')
         if printf "%s\n" "$existing_keys" | grep -Fxq "$key"; then
           continue
@@ -266,8 +266,10 @@ elif [ -n "$extra" ]; then
   merged_breaking="$extra"
 fi
 
+# A commit-derived feature or fix is also dropped when it repeats a breaking bullet: a breaking pull request listed
+# by list-issues.sh carries the same description as its commits.
 merged_features="$issues_features"
-extra=$(_dedupe_bullets "$issues_features" "$commits_features")
+extra=$(_dedupe_bullets "$(printf "%s\n%s" "$issues_features" "$issues_breaking")" "$commits_features")
 if [ -n "$extra" ] && [ -n "$merged_features" ]; then
   merged_features=$(printf "%s\n%s" "$merged_features" "$extra")
 elif [ -n "$extra" ]; then
@@ -275,7 +277,7 @@ elif [ -n "$extra" ]; then
 fi
 
 merged_bugfixes="$issues_bugfixes"
-extra=$(_dedupe_bullets "$issues_bugfixes" "$commits_bugfixes")
+extra=$(_dedupe_bullets "$(printf "%s\n%s" "$issues_bugfixes" "$issues_breaking")" "$commits_bugfixes")
 if [ -n "$extra" ] && [ -n "$merged_bugfixes" ]; then
   merged_bugfixes=$(printf "%s\n%s" "$merged_bugfixes" "$extra")
 elif [ -n "$extra" ]; then
