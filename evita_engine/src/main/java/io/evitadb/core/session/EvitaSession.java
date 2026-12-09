@@ -1976,7 +1976,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 							// a reopened catalog is past the version gate in validateCatalogSchema and so never
 							// revalidates - so validating after the flush would report a refusal about a schema that
 							// is already on disk and from then on permanent
-							validateCatalogSchema(this.catalog);
+							validateWarmUpCatalogSchema(this.catalog);
 						} catch (Throwable ex) {
 							// keeping THIS session from writing is not enough. The exchange stays in the
 							// running catalog - EntityCollection#updateSchema has already swapped it into
@@ -2178,7 +2178,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			new CommitVersions(theCatalog.getVersion(), theCatalog.getSchema().version())
 		);
 		try {
-			validateCatalogSchema(theCatalog);
+			validateWarmUpCatalogSchema(theCatalog);
 		} catch (Throwable refusal) {
 			try {
 				theCatalog.markUnpublishableDueToInvalidSchema(refusal);
@@ -2257,6 +2257,18 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		final WeakReference<Stream<?>> theStream = new WeakReference<>(stream);
 		this.returnedStreams.add(theStream);
 		return stream.onClose(() -> this.returnedStreams.remove(theStream));
+	}
+
+	/**
+	 * Validates the schema left by a closing warm-up session. Reflection chains are checked against the
+	 * publication baseline before ordinary validation, which is gated by this session's starting schema version.
+	 *
+	 * @param theCatalog the warming-up catalog
+	 * @throws SchemaAlteringException when validation refuses the schema or a new reflection chain
+	 */
+	private void validateWarmUpCatalogSchema(@Nonnull Catalog theCatalog) throws SchemaAlteringException {
+		theCatalog.validateWarmUpReflectionChains();
+		validateCatalogSchema(theCatalog);
 	}
 
 	/**

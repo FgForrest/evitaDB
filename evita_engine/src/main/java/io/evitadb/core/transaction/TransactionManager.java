@@ -2557,6 +2557,12 @@ public class TransactionManager implements Closeable {
 						"actual mutation count: " + atomicMutationCount + "."
 				);
 				if (schemaMutations != null) {
+					// replaying a WAL written before reflection chains were refused can introduce one, and it is
+					// refused here as on the live path - against the schema before this replay round, because the
+					// transactions of a round share one transactional memory
+					lastFinalizedCatalog.validateReflectionChains(
+						transaction.getTransactionalMemory().getTransactionalLayerMaintainer()
+					);
 					final SealedCatalogSchema actualSchema = lastFinalizedCatalog.getSchema();
 					this.engineMutationsQueue.add(
 						new ModifyCatalogSchemaMutationWithCatalogVersion(

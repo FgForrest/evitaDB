@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.mutation.MutationPredicate;
 import io.evitadb.api.requestResponse.mutation.conflict.CollectionConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContext;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.EntitySchemaConflictKey;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper;
@@ -40,6 +41,7 @@ import io.evitadb.api.requestResponse.schema.mutation.EntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.NamedSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
 import io.evitadb.exception.GenericEvitaInternalError;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -176,7 +178,18 @@ public class ModifyEntitySchemaMutation
 	public Stream<ConflictKey> collectConflictKeys(
 		@Nonnull ConflictGenerationContext context
 	) {
-		return Stream.of(new CollectionConflictKey(this.name));
+		// Introducing a reflection reads the source schema. A concurrent change of that source must conflict
+		// before WAL admission, even when each transaction's own snapshot independently has no new chain.
+		return Stream.concat(
+			Stream.of(new CollectionConflictKey(this.name)),
+			Arrays.stream(this.schemaMutations)
+				.filter(CreateReflectedReferenceSchemaMutation.class::isInstance)
+				.map(CreateReflectedReferenceSchemaMutation.class::cast)
+				.map(CreateReflectedReferenceSchemaMutation::getReferencedEntityType)
+				.filter(source -> !this.name.equals(source))
+				.distinct()
+				.map(EntitySchemaConflictKey::new)
+		);
 	}
 
 	@Nonnull

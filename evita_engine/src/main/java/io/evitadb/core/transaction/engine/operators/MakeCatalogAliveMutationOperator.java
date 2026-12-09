@@ -284,17 +284,20 @@ public class MakeCatalogAliveMutationOperator implements EngineMutationOperator<
 				// `SessionRegistry#DRAIN_GIVE_UP_TIMEOUT_MILLIS` carries the full statement.
 				sessionRegistry.ifPresent(it -> it.closeAllActiveSessionsAndSuspend(SuspendOperation.REJECT));
 
-				// A warm-up catalog whose schema does not validate must not go live, and this is the last place that
-				// can say so: the flush below publishes, and `goLive()` after it publishes the ALIVE bootstrap
-				// record. An ordinary warm-up session close refuses exactly this state - but the session-driven
-				// go-live never reaches that check, because `EvitaSession#goLiveAndCloseWithProgress` terminates its
-				// own session through `executeTerminationSteps` rather than through `closeInternal`, where the
-				// validation lives. All three go-live entry points funnel through this operator, so the check sits
-				// here, ahead of the first publication, and raises the same barrier an ordinary close would.
+				// A warm-up catalog whose schema fails validation or adds a reflection chain to the warm-up baseline
+				// must not go live, and this is the last place that can say so: the flush below publishes, and
+				// `goLive()` after it publishes the ALIVE bootstrap record. An ordinary warm-up session close refuses
+				// exactly this state - but the session-driven go-live never reaches that check, because
+				// `EvitaSession#goLiveAndCloseWithProgress` terminates its own session through
+				// `executeTerminationSteps` rather than through `closeInternal`, where the validation lives. All three
+				// go-live entry points funnel through this operator, so the check sits here, ahead of the first
+				// publication, and raises the same barrier an ordinary close would.
 				// caught as any exception for the same reason as the warm-up close in `EvitaSession#closeInternal`:
-				// `validate()` refuses in two vocabularies, only the narrower one is a `SchemaAlteringException`, and
-				// an exception outside both leaves the schema unvalidated - none of them may reach a publication
+				// the chain check refuses with a `SchemaAlteringException` of its own, but `validate()` refuses in two
+				// vocabularies, only the narrower one is a `SchemaAlteringException`, and an exception outside both
+				// leaves the schema unvalidated - none of them may reach a publication
 				try {
+					theCatalog.validateWarmUpReflectionChains();
 					theCatalog.getSchema().validate();
 				} catch (Throwable ex) {
 					theCatalog.markUnpublishableDueToInvalidSchema(ex);
