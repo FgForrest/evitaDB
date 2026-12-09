@@ -1088,6 +1088,18 @@ public final class EntitySchema implements EntitySchemaContract {
 	 */
 	@Nonnull
 	public EntitySchema withReplacedReferenceSchema(@Nonnull ReferenceSchemaContract... referenceSchema) {
+		return withReplacedReferenceSchema(this.version, referenceSchema);
+	}
+
+	/**
+	 * Replaces the given references and adopts the supplied schema version.
+	 *
+	 * @param version the version to assign to the updated schema
+	 * @param referenceSchema the reference schemas to replace
+	 * @return the updated schema, or this instance when no references were supplied
+	 */
+	@Nonnull
+	public EntitySchema withReplacedReferenceSchema(int version, @Nonnull ReferenceSchemaContract... referenceSchema) {
 		final Stream<ReferenceSchemaContract> newSchemaStream;
 		if (referenceSchema.length == 1) {
 			newSchemaStream = Stream.concat(
@@ -1117,7 +1129,7 @@ public final class EntitySchema implements EntitySchemaContract {
 			"Reflected reference schema was not found in the current EntitySchema!"
 		);
 		return new EntitySchema(
-			this.version,
+			version,
 			this.name,
 			this.nameVariants,
 			this.description,

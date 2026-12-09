@@ -1,7 +1,7 @@
 ---
 title: Conditional (partial) facet indexing via schema-compiled expression triggers, not per-mutation full-entity evaluation
 date: 2026-04-23
-updated: 2026-11-30 08:55
+updated: 2026-12-09 22:16
 status: accepted
 kind: feature
 issues: [8, 1734]
@@ -14,6 +14,7 @@ relates:
   - 2026-05-06-reference-histogram-statistics
   - 2026-05-27-range-and-multi-histogram-schema
   - 2026-09-09-sibling-resolver-partition-cardinality
+  - 2026-12-09-collection-rename-retargets-owners-in-place
 ---
 
 # Conditional (partial) facet indexing
@@ -239,11 +240,12 @@ not a parallel mechanism.
     A full rebuild from the merged schemas on every commit was rejected: it walks every schema and reference per
     commit, and its factories can refuse a definition after the WAL is durable, when the commit can no longer be
     refused. Revisit only if the registry stops being built incrementally inside the transaction.
-  - **Not fixed with it: a collection rename or replace never purges the source name** (#2109), in warm-up and live
+  - **Follow-up resolved separately: source-name purge** (#2109). At the time of this fix, a collection rename or
+    replace left its source name in place, in warm-up and live
     alike, so the next write of a referenced entity dispatches to the old name and throws
     `CollectionNotFoundException`. Purging it at the rename was tried and held back: in `ALIVE` the renamed
     collection is notified about its own rename only after the loop, so its self-references keep the old name, and
-    the stale entry is what currently keeps their trigger build working. The two have to be fixed together.
+    the stale entry was what kept their trigger build working. The collection rename follow-up fixes both together.
   - Verified by `ConditionalFacetReferenceAddedInAliveCatalogTest` (11 tests; 7 fail before the fix: `ALIVE` and
     WAL recovery for facets and triggers, reference removal, owner collection deletion, histogram). Changing the
     expression of a reference that already has owners still re-indexes nothing; see "Schema evolution remains
@@ -431,6 +433,9 @@ not a parallel mechanism.
   point at this record.
 
 ## Related work
+
+- Collection rename retires the old owner name and rebuilds dispatch from the surviving schemas.
+  [Collection rename retargets owners in place](2026-12-09-collection-rename-retargets-owners-in-place.md)
 
 - **Histogram indexing** ([[2026-04-23-bucketed-histogram-indexing]], same issue #8, same PR #1136;
   plus its query-time sibling [[2026-05-06-reference-histogram-statistics]] and the later

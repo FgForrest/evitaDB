@@ -93,6 +93,12 @@ class TransactionWalFinalizerTest {
 			return 0;
 		}
 
+		/** {@inheritDoc} */
+		@Override
+		public boolean containsCollectionRename() {
+			return false;
+		}
+
 		@Override
 		public long getMutationSizeInBytes() {
 			return 0L;

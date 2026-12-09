@@ -28,6 +28,7 @@ import io.evitadb.api.CommitProgressRecord;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.exception.ConflictingCatalogMutationException;
 import io.evitadb.api.exception.TransactionException;
+import io.evitadb.api.requestResponse.mutation.conflict.CatalogConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.core.catalog.Catalog;
@@ -149,6 +150,7 @@ public final class ConflictResolutionAndWalAppendingTransactionStage
 		this.publisher.subscribe(subscriber);
 	}
 
+	/** {@inheritDoc} */
 	@Override
 	public void handleNext(@Nonnull ConflictResolutionAndWalAppendingTransactionTask task) {
 
@@ -189,10 +191,13 @@ public final class ConflictResolutionAndWalAppendingTransactionStage
 			// then append the transaction to the shared WAL - a CatalogWriteAheadLastTransactionMismatchException
 			// thrown here means the WAL is ahead of the transaction manager and is handled in the outer catch
 			final long writtenLength = appendToSharedWal(task, commitVersions);
-			// WAL append succeeded — the reserved version is now durable, clear the rollback
+			if (task.containsCollectionRename()) {
+				this.transactionManager.recordAppendedCollectionRename(commitVersions.catalogVersion());
+			}
+			// WAL append succeeded and the reserved version is written. Clear the rollback
 			// accounting BEFORE running any post-append bookkeeping (client notification,
 			// last-written-version bump, event commit, push to next stage). Those side-effects
-			// must not trigger a rollback if they fail, because the WAL itself is already durable
+			// must not trigger a rollback if they fail, because the bytes are already in the WAL
 			// and the version cannot be reclaimed without corrupting the mutation stream
 			droppedCatalogVersions = 0;
 			droppedCatalogSchemaVersionDelta = 0;
@@ -596,10 +601,23 @@ public final class ConflictResolutionAndWalAppendingTransactionStage
 	 *
 	 * @param task the {@link ConflictResolutionAndWalAppendingTransactionTask} containing the necessary details of the transaction,
 	 *             including catalog name, conflict keys, and commit progress
-	 * @param expectedCatalogVersion the expected catalog version prior to resolving conflicts
+	 * @param expectedCatalogVersion the version to reserve after conflict detection
+	 * @return the reserved catalog version and estimated schema version
 	 */
 	@Nonnull
-	private CommitVersions resolveConflicts(@Nonnull ConflictResolutionAndWalAppendingTransactionTask task, long expectedCatalogVersion) {
+	private CommitVersions resolveConflicts(
+		@Nonnull ConflictResolutionAndWalAppendingTransactionTask task, long expectedCatalogVersion
+	) {
+		// Trunk derives the retargets again and must see the state the session validated. This precedes
+		// ordinary conflict detection because even a writer without conflict keys can change that state.
+		final long base = task.sessionCatalogVersion();
+		final long tip = expectedCatalogVersion - 1L;
+		final long lastRename = this.transactionManager.getLastRenameCatalogVersion();
+		if ((task.containsCollectionRename() && base != tip) || base < lastRename) {
+			throw new ConflictingCatalogMutationException(
+				task.catalogName(), new CatalogConflictKey(task.catalogName()), base < lastRename ? lastRename : tip
+			);
+		}
 		final TransactionAcceptedEvent conflictResolutionEvent = new TransactionAcceptedEvent(task.catalogName());
 
 		// the expected catalog version doubles as the reservation under which the transaction's conflict
@@ -666,6 +684,7 @@ public final class ConflictResolutionAndWalAppendingTransactionStage
 	 *
 	 * @param task the {@link ConflictResolutionAndWalAppendingTransactionTask} containing details of the transaction,
 	 *             including catalog name, transaction ID, mutation count, WAL reference, and commit progress
+	 * @param commitVersions the assigned catalog and schema versions
 	 * @return the number of bytes written to the WAL
 	 */
 	private long appendToSharedWal(
@@ -742,6 +761,7 @@ public final class ConflictResolutionAndWalAppendingTransactionStage
 	 * @param walSizeInBytes the size of the WAL file in bytes (size of the mutations excluding the leading mutation)
 	 * @param catalogSchemaVersionDelta the difference between catalog schema version at the start of transaction and
 	 *                                  the end of transaction
+	 * @param containsCollectionRename whether the isolated WAL contains a rename or replacement
 	 * @param conflictKeys the set of conflict keys involved in the transaction
 	 * @param walReference the reference to the WAL file
 	 * @param commitProgress the commit progress record for the transaction
@@ -755,12 +775,27 @@ public final class ConflictResolutionAndWalAppendingTransactionStage
 		int mutationCount,
 		long walSizeInBytes,
 		int catalogSchemaVersionDelta,
+		boolean containsCollectionRename,
 		@Nonnull Set<ConflictKey> conflictKeys,
 		@Nonnull LogRecordReference walReference,
 		@Nonnull CommitProgressRecord commitProgress,
 		@Nonnull TransactionQueuedEvent transactionQueuedEvent
 	) implements TransactionTask {
 
+		/**
+		 * Creates a commit task with a queue event. Parameters match the record components of the same name.
+		 *
+		 * @param catalogName the catalog name
+		 * @param sessionCatalogVersion the session's base version
+		 * @param transactionId the transaction identifier
+		 * @param mutationCount the number of WAL mutations
+		 * @param walSizeInBytes the isolated WAL size
+		 * @param catalogSchemaVersionDelta the catalog schema version delta
+		 * @param containsCollectionRename whether the WAL contains a rename or replacement
+		 * @param conflictKeys the transaction's conflict keys
+		 * @param walReference the isolated WAL contents
+		 * @param commitProgress the commit progress record
+		 */
 		public ConflictResolutionAndWalAppendingTransactionTask(
 			@Nonnull String catalogName,
 			long sessionCatalogVersion,
@@ -768,6 +803,7 @@ public final class ConflictResolutionAndWalAppendingTransactionStage
 			int mutationCount,
 			long walSizeInBytes,
 			int catalogSchemaVersionDelta,
+			boolean containsCollectionRename,
 			@Nonnull Set<ConflictKey> conflictKeys,
 			@Nonnull LogRecordReference walReference,
 			@Nonnull CommitProgressRecord commitProgress
@@ -779,6 +815,7 @@ public final class ConflictResolutionAndWalAppendingTransactionStage
 				mutationCount,
 				walSizeInBytes,
 				catalogSchemaVersionDelta,
+				containsCollectionRename,
 				conflictKeys,
 				walReference,
 				commitProgress,

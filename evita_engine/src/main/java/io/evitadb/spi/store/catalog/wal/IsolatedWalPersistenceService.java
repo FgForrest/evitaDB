@@ -69,6 +69,11 @@ public interface IsolatedWalPersistenceService extends Closeable {
 	long getMutationSizeInBytes();
 
 	/**
+	 * @return whether the WAL contains a collection rename or replacement
+	 */
+	boolean containsCollectionRename();
+
+	/**
 	 * Writes a mutation to the IsolatedWalPersistenceService connected to the particular catalog version.
 	 *
 	 * @param catalogVersion we expect the catalog version might conflict - because we're writing WAL before

@@ -470,6 +470,7 @@ class TransactionManagerSuspensionTest {
 			0,
 			0L,
 			0,
+			false,
 			Set.of(),
 			mock(LogRecordReference.class),
 			new CommitProgressRecord()

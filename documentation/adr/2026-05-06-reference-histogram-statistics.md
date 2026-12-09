@@ -1,7 +1,7 @@
 ---
 title: Expose reference histograms via ReferenceSummary plus a first-class histogramHaving constraint, with group-scoped baseline relaxation
 date: 2026-05-06
-updated: 2026-11-20 01:45
+updated: 2026-12-09 22:16
 status: accepted
 kind: feature
 issues: [8]
@@ -10,7 +10,8 @@ areas: [evita_engine/src/main/java/io/evitadb/core/query/extraResult, evita_engi
 supersedes: []
 superseded-by: []
 relates: [2026-04-23-bucketed-histogram-indexing, 2026-05-27-range-and-multi-histogram-schema,
-  2026-11-19-one-histogram-store-per-group, 2026-11-05-nested-inscope-requested-scopes]
+  2026-11-19-one-histogram-store-per-group, 2026-11-05-nested-inscope-requested-scopes,
+  2026-12-09-collection-rename-retargets-owners-in-place]
 ---
 
 # Expose reference histograms via ReferenceSummary, with a dedicated histogramHaving constraint
@@ -191,6 +192,9 @@ feature was located.
   cross-feature bug, not one scoped to this record.
 
 ## Related work
+
+- Collection rename updates the schemas histogram descriptors resolve against during replay and restart.
+  [Collection rename retargets owners in place](2026-12-09-collection-rename-retargets-owners-in-place.md)
 
 - [Nested inScope, requested scopes](2026-11-05-nested-inscope-requested-scopes.md) — a histogram is computed over
   the scopes it is requested in: one histogram over all searched scopes, or those of an enclosing `inScope` (#2035).

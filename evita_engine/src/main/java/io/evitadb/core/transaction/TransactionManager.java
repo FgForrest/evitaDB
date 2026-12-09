@@ -223,6 +223,8 @@ public class TransactionManager implements Closeable {
 	 * diagnostic path want this counter, because they reason about what the WAL file already contains.
 	 */
 	private final AtomicLong lastWrittenCatalogVersion;
+	/** Latest appended rename in this catalog incarnation, initially the recovered tip. */
+	@Getter private volatile long lastRenameCatalogVersion;
 	/**
 	 * Contains the last catalog version whose WAL bytes are durable on the device.
 	 *
@@ -479,6 +481,7 @@ public class TransactionManager implements Closeable {
 		this.lastCatalogSchemaVersion = new AtomicInteger(catalog.getSchema().version());
 		this.accumulatedCatalogSchemaVersionDelta = new AtomicInteger(0);
 		this.lastWrittenCatalogVersion = new AtomicLong(bootstrapAssignedVersion);
+		this.lastRenameCatalogVersion = bootstrapAssignedVersion;
 		// whatever the WAL already contains at bootstrap is durable by definition - it survived a restart
 		this.lastDurableCatalogVersion = new AtomicLong(bootstrapAssignedVersion);
 		this.lastVisibleCatalogVersion = new AtomicLong(catalog.getVersion());
@@ -716,6 +719,7 @@ public class TransactionManager implements Closeable {
 					walPersistenceService.getMutationCount(),
 					walPersistenceService.getMutationSizeInBytes(),
 					catalogSchemaVersionDelta,
+					walPersistenceService.containsCollectionRename(),
 					walPersistenceService.getConflictKeys(),
 					walPersistenceService.getWalReference(),
 					commitProgress
@@ -875,6 +879,15 @@ public class TransactionManager implements Closeable {
 		} finally {
 			this.conflictRingBuffer.setEffectiveLastCatalogVersion(catalogVersion);
 		}
+	}
+
+	/**
+	 * Records a rename in the serialized append stage immediately after the WAL write succeeds.
+	 *
+	 * @param catalogVersion the committed rename's version
+	 */
+	public void recordAppendedCollectionRename(long catalogVersion) {
+		this.lastRenameCatalogVersion = catalogVersion;
 	}
 
 	/**

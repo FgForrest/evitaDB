@@ -558,6 +558,7 @@ class ConflictResolutionAndWalAppendingTransactionStageTest {
 			0,
 			0L,
 			0,
+			false,
 			conflictKeys,
 			walReference,
 			new CommitProgressRecord()

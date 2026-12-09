@@ -33,6 +33,7 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
 import io.evitadb.core.transaction.stage.mutation.ServerEntityMutation;
 import io.evitadb.dataType.array.CompositeObjectArray;
 import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
@@ -101,6 +102,8 @@ public class DefaultIsolatedWalService implements IsolatedWalPersistenceService 
 	 * The mutationSizeInBytes is the total size of the mutations written to this isolated WAL instance.
 	 */
 	@Getter private long mutationSizeInBytes;
+	/** Whether a collection rename or replacement has been written to this isolated WAL. */
+	private boolean containsCollectionRename;
 	/**
 	 * Container for the conflict keys registered for each of the mutations written to this isolated WAL instance.
 	 */
@@ -166,6 +169,13 @@ public class DefaultIsolatedWalService implements IsolatedWalPersistenceService 
 				.orElse(this.conflictResolution.policy());
 	}
 
+	/** {@inheritDoc} */
+	@Override
+	public boolean containsCollectionRename() {
+		return this.containsCollectionRename;
+	}
+
+	/** {@inheritDoc} */
 	@Override
 	public void write(long catalogVersion, @Nonnull Mutation mutation) {
 		this.mutationSizeInBytes += this.writeHandle.checkAndExecute(
@@ -211,6 +221,7 @@ public class DefaultIsolatedWalService implements IsolatedWalPersistenceService 
 						return mutationToWrite;
 					}
 				);
+				this.containsCollectionRename |= mutationToWrite instanceof ModifyEntitySchemaNameMutation;
 				return record.fileLocation().recordLength();
 			}
 		);

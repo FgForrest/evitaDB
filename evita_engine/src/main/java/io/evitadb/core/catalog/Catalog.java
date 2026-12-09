@@ -224,6 +224,7 @@ import java.util.stream.Stream;
 
 import static io.evitadb.core.transaction.Transaction.isTransactionAvailable;
 import static io.evitadb.utils.CollectionUtils.createHashMap;
+import static io.evitadb.utils.CollectionUtils.createLinkedHashMap;
 import static java.util.Optional.empty;
 import static java.util.Optional.of;
 import static java.util.Optional.ofNullable;
@@ -4182,6 +4183,7 @@ public final class Catalog
 	/**
 	 * Modifies the name of an entity schema.
 	 *
+	 * @param sessionId                  the session applying the rename, or null during replay
 	 * @param renameEntitySchemaMutation The mutation to rename the entity schema.
 	 * @param transactionRef             The reference to the transaction.
 	 * @param catalogSchema              The updated catalog schema.
@@ -4492,24 +4494,17 @@ public final class Catalog
 	 *
 	 * @param oldName         current name of the renamed collection
 	 * @param newName         name the renamed collection takes - a free name, or the name of the collection it replaces
-	 * @param transactionOpen true in a transactional catalog, where the notification runs after the renamed collection
-	 *                        has left the collection map, so the collection under `oldName` is skipped; false in a
-	 *                        warming-up catalog, where it runs after the renamed collection has taken the place of the
-	 *                        one under `newName`, so the replaced collection is skipped and the renamed one is checked
 	 * @throws InvalidSchemaMutationException if the change would give one entity schema two reflections of one source
 	 */
 	private void verifyReflectedReferencesBeforeCollectionRename(
 		@Nonnull String oldName,
-		@Nonnull String newName,
-		boolean transactionOpen
+		@Nonnull String newName
 	) {
 		if (oldName.equals(newName)) {
 			return;
 		}
-		// Transactional notification follows removal of the source. Warm-up notification follows replacement.
-		final String excludedCollection = transactionOpen ? oldName : newName;
 		for (final Entry<String, EntityCollection> entry : this.entityCollections.entrySet()) {
-			if (entry.getKey().equals(excludedCollection)) {
+			if (entry.getKey().equals(newName)) {
 				continue;
 			}
 			entry.getValue().getInternalSchema().assertReflectionsCanBeRetargeted(oldName, newName);
@@ -4521,7 +4516,7 @@ public final class Catalog
 	 *
 	 * The change is refused before any part of it is applied when retargeting the reflections of the renamed
 	 * collection would give one entity schema two reflections of the same source reference
-	 * ({@link #verifyReflectedReferencesBeforeCollectionRename(String, String, boolean)}).
+	 * ({@link #verifyReflectedReferencesBeforeCollectionRename(String, String)}).
 	 *
 	 * In a warming-up catalog the collection being renamed - its name and primary key - must be on the published
 	 * catalog header, or the rename is refused before any part of it is applied. The storage step resolves the
@@ -4549,9 +4544,12 @@ public final class Catalog
 		@Nonnull EntityCollection entityCollectionToBeReplacedWith,
 		boolean transactionOpen
 	) {
-		verifyReflectedReferencesBeforeCollectionRename(
-			entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced, transactionOpen
-		);
+		// Only sessions refuse here. Older WAL batches could remove a survivor collision in a later record.
+		if (sessionId != null) {
+			verifyReflectedReferencesBeforeCollectionRename(
+				entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced
+			);
+		}
 		if (!transactionOpen) {
 			// the storage step below finds the data file of the renamed collection through the published catalog
 			// header, by its name and primary key; asking the same question before the schema is exchanged keeps a
@@ -4570,6 +4568,43 @@ public final class Catalog
 				)
 			);
 		}
+		final EntitySchema beforeRename = entityCollectionToBeReplacedWith.getInternalSchema();
+		try {
+			installRenamedCollection(
+				sessionId, modifyEntitySchemaName, entityCollectionNameToBeReplaced,
+				entityCollectionNameToBeReplacedWith, entityCollectionToBeReplacedWith, transactionOpen
+			);
+		} catch (RuntimeException | Error ex) {
+			// Once the name was exchanged, warm-up has no undo for a partly retargeted catalog.
+			if (!transactionOpen && beforeRename != entityCollectionToBeReplacedWith.getInternalSchema()) {
+				try {
+					markUnpublishable(ex);
+				} catch (RuntimeException | Error markingFailure) {
+					ex.addSuppressed(markingFailure);
+				}
+			}
+			throw ex;
+		}
+	}
+
+	/**
+	 * Exchanges the source name, installs the survivor and retargets the schemas that refer to it.
+	 *
+	 * @param sessionId the writing session, or null during replay
+	 * @param modifyEntitySchemaName the mutation that renames the survivor
+	 * @param entityCollectionNameToBeReplaced the installed name
+	 * @param entityCollectionNameToBeReplacedWith the original name
+	 * @param entityCollectionToBeReplacedWith the surviving collection
+	 * @param transactionOpen whether the operation runs in a transaction
+	 */
+	private void installRenamedCollection(
+		@Nullable UUID sessionId,
+		@Nonnull ModifyEntitySchemaNameMutation modifyEntitySchemaName,
+		@Nonnull String entityCollectionNameToBeReplaced,
+		@Nonnull String entityCollectionNameToBeReplacedWith,
+		@Nonnull EntityCollection entityCollectionToBeReplacedWith,
+		boolean transactionOpen
+	) {
 		entityCollectionToBeReplacedWith.updateSchema(
 			sessionId,
 			getSchema(),
@@ -4580,6 +4615,7 @@ public final class Catalog
 			"Entity collection is expected to be removed from the catalog!"
 		);
 		if (!entityCollectionNameToBeReplacedWith.equals(entityCollectionNameToBeReplaced)) {
+			// The source no longer owns a schema-index entry or expression triggers.
 			entitySchemaRemoved(entityCollectionNameToBeReplacedWith);
 		}
 		if (!transactionOpen) {
@@ -4589,39 +4625,42 @@ public final class Catalog
 			);
 			final long catalogVersion = getVersion();
 			Assert.isPremiseValid(catalogVersion == 0L, "Catalog version is expected to be `0`!");
-			final EntityCollectionPersistenceService<StorageDescriptor, EntityCollectionHeader> newPersistenceService = this.persistenceService.replaceCollectionWith(
-				catalogVersion, entityCollectionNameToBeReplacedWith,
-				entityCollectionToBeReplacedWith.getEntityTypePrimaryKey(),
-				entityCollectionNameToBeReplaced
-			);
+			final EntityCollectionPersistenceService<StorageDescriptor, EntityCollectionHeader> newPersistenceService =
+				this.persistenceService.replaceCollectionWith(
+					catalogVersion, entityCollectionNameToBeReplacedWith,
+					entityCollectionToBeReplacedWith.getEntityTypePrimaryKey(),
+					entityCollectionNameToBeReplaced
+				);
 			this.entityCollections.put(
 				entityCollectionNameToBeReplaced,
 				entityCollectionToBeReplacedWith.createCopyWithNewPersistenceService(
 					catalogVersion, this.getCatalogState(), newPersistenceService
 				)
 			);
-			// update managed reference entity types and groups that target renamed entity
-			for (EntityCollection otherCollection : this.entityCollections.values()) {
-				boolean schemaUpdated = otherCollection.notifyEntityTypeRenamed(
-					entityCollectionNameToBeReplacedWith, entityCollectionToBeReplacedWith
-				);
-				if (schemaUpdated) {
-					updateIndexIfNecessary(
-						// TOBEDONE #409 - we should execute all schema operations in asynchronous manner
-						otherCollection.flush()
-					);
-				}
-			}
-			// store catalog with a new file pointer
-			flushMidSessionIfSchemaValid();
 		} else {
-			// update managed reference entity types and groups that target renamed entity
-			for (EntityCollection otherCollection : this.entityCollections.values()) {
-				otherCollection.notifyEntityTypeRenamed(
-					entityCollectionNameToBeReplacedWith, entityCollectionToBeReplacedWith
-				);
-			}
+			// Match warm-up so self-references see the survivor and the discarded collection cannot exchange a schema.
 			this.entityCollections.put(entityCollectionNameToBeReplaced, entityCollectionToBeReplacedWith);
+		}
+		final String source = entityCollectionNameToBeReplacedWith;
+		final String destination = entityCollectionNameToBeReplaced;
+		final Map<String, EntitySchema> previousSchemas = createLinkedHashMap(this.entityCollections.size());
+		previousSchemas.put(destination, getCollectionForEntityOrThrowException(destination).getInternalSchema());
+		this.entityCollections.forEach((name, collection) -> previousSchemas.put(name, collection.getInternalSchema()));
+		for (final String name : previousSchemas.keySet()) {
+			getCollectionForEntityOrThrowException(name)
+				.retargetRenamedCollection(source, destination, sessionId == null);
+		}
+		// A reflection can inherit from a reference owned by a later collection in the name phase.
+		// Look up each installed instance again because a warm-up flush can replace it with a copy.
+		for (final Entry<String, EntitySchema> entry : previousSchemas.entrySet()) {
+			final EntityCollection owner = getCollectionForEntityOrThrowException(entry.getKey());
+			owner.bindAfterCollectionRename(previousSchemas, destination);
+			if (!transactionOpen && owner.getInternalSchema() != entry.getValue()) {
+				updateIndexIfNecessary(owner.flush());
+			}
+		}
+		if (!transactionOpen) {
+			flushMidSessionIfSchemaValid();
 		}
 	}
 

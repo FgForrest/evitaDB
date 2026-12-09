@@ -205,6 +205,14 @@ Here `quantity` (and every other `INHERITED` field) still collides with any conc
 
 Schema mutations don't allow customizable conflict policies and always use the same conflict key strategy: entity schema mutations deny changes to the same entity collection, and catalog schema mutations deny changes to the same catalog.
 
+##### Collection rename admission
+
+Renaming a collection updates managed references that name it as their target or group. Each affected collection
+gets a new schema version. When a write transaction overlaps a collection rename, the transaction that reaches
+commit second receives a retryable `ConflictingCatalogMutationException` and can retry in a new session.
+A rename can also receive this conflict before an earlier commit becomes visible. This applies under every
+conflict policy, including `NONE`.
+
 #### Containment — a coarse policy always beats a finer one
 
 Conflict detection is based on **containment, not just equality**. A coarse conflict key conflicts with every finer key it contains, in **both** temporal directions (regardless of which transaction committed first). The key hierarchy climbs `reference-attribute → reference → entity`, `attribute / associated-data / price / hierarchy → entity`, and `entity → collection`; a `CATALOG` key contains everything in the catalog.

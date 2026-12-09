@@ -1108,7 +1108,8 @@ When selecting conflict policies for your application, consider:
 
 Set `conflictPolicy` to `{ policy: NONE }` or use the shorthand `conflictPolicy: NONE` to disable write conflict
 detection where this policy applies. Concurrent writes to the same data can both commit, and the later write can
-overwrite the earlier one.
+overwrite the earlier one. [Collection rename admission](../deep-dive/transactions.md#collection-rename-admission)
+still applies.
 
 ## Cache configuration
 

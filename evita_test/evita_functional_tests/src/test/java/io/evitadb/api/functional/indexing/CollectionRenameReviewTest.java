@@ -28,34 +28,53 @@ import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.configuration.EvitaConfiguration;
+import io.evitadb.api.exception.ConflictingCatalogMutationException;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
+import io.evitadb.api.requestResponse.mutation.conflict.CatalogConflictKey;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
+import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.EntitySchemaEditor;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.entity.ModifyEntitySchemaDescriptionMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.catalog.CatalogExpressionTriggerRegistry;
+import io.evitadb.core.transaction.TransactionManager;
 import io.evitadb.dataType.Scope;
 import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
+import io.evitadb.store.catalog.model.CatalogBootstrap;
+import io.evitadb.store.model.header.CollectionFileReference;
+import io.evitadb.store.model.header.EntityCollectionFileHeader;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.test.utils.ReflectionUtils;
 import io.evitadb.utils.UUIDUtil;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.collection;
@@ -71,29 +90,33 @@ import static io.evitadb.test.TestTags.HISTOGRAM;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.WAL;
+import static io.evitadb.utils.ExceptionUtils.findInCauseChain;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Probes the first two findings from the #2109 review of the rename purge.
+ * Verifies collection name changes, trigger ownership and admission of overlapping writes.
  */
-@DisplayName("Collection rename and replacement findings from the #2109 review")
+@DisplayName("Collection rename and replacement")
 @Tag(INDEXING)
 @Tag(SCHEMA)
 class CollectionRenameReviewTest implements EvitaTestSupport {
 	private static final String A = "A";
 	private static final String B = "B";
+	private static final String UNRELATED = "unrelated";
 	private static final String CATEGORY = "category";
 	private static final String LABELS = "labels";
 	private static final String DISCARDED_LABELS = "discardedLabels";
 	private static final String SELF_REFERENCE = "related";
 	private static final String WEIGHT = "weight";
 	private static final String TITLE = "title";
+	private static final String BATCH_DESCRIPTION = "added by the schema batch";
 	private static final String FACET_CONDITION = "($reference.referencedEntity.attributes['title'] ?? '') == 'SHOWN'";
 
 	/**
@@ -274,6 +297,309 @@ class CollectionRenameReviewTest implements EvitaTestSupport {
 	}
 
 	/**
+	 * Verifies warm-up replacement publishes the surviving owner and its trigger.
+	 */
+	@Test
+	@DisplayName("Publishes the surviving collection and facet trigger after warm-up replacement")
+	void shouldReplaceInWarmUp() {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		try {
+			try (Evita evita = new Evita(configuration)) {
+				evita.defineCatalog(TEST_CATALOG);
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					createReplacementFixture(session, true);
+				});
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					assertTrue(session.replaceCollection(B, A));
+				});
+				assertNotNull(getTriggers(evita).getLocalTrigger(B, LABELS, Scope.LIVE));
+				assertNull(getTriggers(evita).getLocalTrigger(B, DISCARDED_LABELS, Scope.LIVE));
+			}
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				evita.queryCatalog(TEST_CATALOG, session -> {
+					assertEquals(Set.of(B, CATEGORY), session.getAllEntityTypes());
+					assertEquals(Set.of(LABELS), session.getEntitySchemaOrThrowException(B).getReferences().keySet());
+				});
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Blocks creation of the renamed file while leaving the source available for the warm-up flush.
+	 *
+	 * @throws IOException if the destination cannot be occupied
+	 */
+	@Test
+	@DisplayName("Keeps the previous bootstrap after a warm-up relabel failure")
+	void shouldBarPublicationAfterWarmUpRelabelFails() throws IOException {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		try {
+			try (Evita evita = new Evita(configuration)) {
+				evita.defineCatalog(TEST_CATALOG);
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					createReplacementFixture(session, false);
+				});
+				final Catalog catalog = (Catalog) evita.getCatalogInstance(TEST_CATALOG).orElseThrow();
+				final EntityCollectionFileHeader sourceHeader = (EntityCollectionFileHeader)
+					catalog.getCollectionForEntityOrThrowException(A).getEntityCollectionHeader();
+				final Path blockedPath = new CollectionFileReference(
+					B, sourceHeader.entityTypePrimaryKey(), sourceHeader.entityTypeFileIndex() + 1, null
+				).toFilePath(EvitaTestSupport.catalogDirectory(paths.storage(), TEST_CATALOG));
+				Files.createDirectory(blockedPath);
+				final CatalogBootstrap bootstrap = lastBootstrap(configuration, TEST_CATALOG);
+				final RuntimeException failure = assertThrows(RuntimeException.class, () ->
+					evita.updateCatalog(TEST_CATALOG, session -> {
+						session.replaceCollection(B, A);
+					})
+				);
+				assertTrue(
+					failure.getMessage().contains("Cannot create new entity collection file"), failure::toString
+				);
+				assertFalse(catalog.isPublishable(), "The name exchange must bar publication after the relabel fails");
+				assertEquals(bootstrap, lastBootstrap(configuration, TEST_CATALOG));
+			}
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				evita.queryCatalog(TEST_CATALOG, session -> {
+					assertEquals(Set.of(A, B, CATEGORY), session.getAllEntityTypes());
+					assertEquals(Set.of("source"), session.getEntitySchemaOrThrowException(B).getReferences().keySet());
+				});
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Commits each kind of name change and an owner schema edit in both orders.
+	 *
+	 * @param operation the entry point used for the name change
+	 * @param renameFirst whether to commit the rename before the owner edit
+	 * @throws Exception if a commit did not complete
+	 */
+	@ParameterizedTest(name = "{0}, name change commits first: {1}")
+	@CsvSource({
+		"RENAME, true", "RENAME, false", "REPLACE, true", "REPLACE, false", "SCHEMA_BATCH, true", "SCHEMA_BATCH, false"
+	})
+	@DisplayName("Retries overlapping renames and owner schema edits in both commit orders")
+	void shouldRetryOverlappingOwnerEdit(@Nonnull RenameOperation operation, boolean renameFirst) throws Exception {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		try (Evita evita = new Evita(newTestEvitaConfigurationBuilder(paths).build())) {
+			prepareAdmissionFixture(evita, ConflictPolicy.ENTITY);
+			if (operation == RenameOperation.REPLACE) {
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.defineEntitySchema(B).withDescription("discarded destination").updateVia(session);
+				});
+			}
+			// Close at explicitly chosen commit boundaries. A repeated close also observes a failed commit.
+			final EvitaSessionContract rename = evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract edit = evita.createReadWriteSession(TEST_CATALOG);
+			changeCollectionName(rename, operation);
+			editOwner(edit);
+			final EvitaSessionContract first = renameFirst ? rename : edit;
+			final EvitaSessionContract second = renameFirst ? edit : rename;
+			final long firstVersion = awaitVisibility(first.closeNowWithProgress()).catalogVersion();
+			assertAdmissionConflict(second.closeNowWithProgress(), firstVersion);
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				if (renameFirst) {
+					assertEquals(B, session.getEntitySchemaOrThrowException(CATEGORY)
+						.getReferenceOrThrowException(LABELS).getReferencedEntityType());
+					editOwner(session);
+				} else {
+					changeCollectionName(session, operation);
+				}
+			});
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final EntitySchemaContract owner = session.getEntitySchemaOrThrowException(CATEGORY);
+				assertEquals(B, owner.getReferenceOrThrowException(LABELS).getReferencedEntityType());
+				assertEquals("edited owner", owner.getDescription());
+				assertFalse(session.getAllEntityTypes().contains(A));
+				assertEquals(
+					operation == RenameOperation.SCHEMA_BATCH ? BATCH_DESCRIPTION : null,
+					session.getEntitySchemaOrThrowException(B).getDescription()
+				);
+			});
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Checks admission with an entity or catalog policy that produces no keys for the stale writer.
+	 *
+	 * @param policy the catalog's policy
+	 * @throws Exception if a commit did not complete
+	 */
+	@ParameterizedTest(name = "catalog conflict policy: {0}")
+	@ValueSource(strings = {"ENTITY", "NONE"})
+	@DisplayName("Retries a writer without conflict keys and accepts a fresh writer")
+	void shouldRetryWriterWithConflictResolutionDisabled(@Nonnull ConflictPolicy policy) throws Exception {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		try (Evita evita = new Evita(newTestEvitaConfigurationBuilder(paths).build())) {
+			prepareAdmissionFixture(evita, policy);
+			final EvitaSessionContract stale = evita.createReadWriteSession(TEST_CATALOG);
+			stale.createNewEntity(UNRELATED, 1).upsertVia(stale);
+			final EvitaSessionContract rename = evita.createReadWriteSession(TEST_CATALOG);
+			assertTrue(rename.renameCollection(A, B));
+			final long renameVersion = awaitVisibility(rename.closeNowWithProgress()).catalogVersion();
+			// Move the tip past the rename so the diagnostic must identify the rename's version.
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(UNRELATED, 2).upsertVia(session);
+			});
+			assertAdmissionConflict(stale.closeNowWithProgress(), renameVersion);
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(UNRELATED, 1).upsertVia(session);
+			});
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				assertTrue(session.getEntity(UNRELATED, 1).isPresent());
+			});
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Opens a rename session after a WAL commit returns but before its changes become visible.
+	 *
+	 * @throws Exception if a commit stage cannot be observed
+	 */
+	@Test
+	@DisplayName("Retries a rename started after a durable commit whose changes are still unpublished")
+	void shouldRetryRenameWhileAnEarlierCommitIsNotVisible() throws Exception {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		try (Evita evita = new Evita(newTestEvitaConfigurationBuilder(paths).build())) {
+			prepareAdmissionFixture(evita, ConflictPolicy.ENTITY);
+			final Catalog catalog = (Catalog) evita.getCatalogInstance(TEST_CATALOG).orElseThrow();
+			final TransactionManager manager = catalog.getTransactionManager();
+			// Hold replay at its existing lock to make the visibility gap deterministic with a single writer at a time.
+			final ReentrantLock replayLock = ReflectionUtils.getFieldValue(manager, "trunkIncorporationLock");
+			final CommitProgress write;
+			replayLock.lock();
+			try {
+				write = evita.updateCatalogAsync(TEST_CATALOG, session -> {
+					session.createNewEntity(UNRELATED, 1).upsertVia(session);
+				}, CommitBehavior.WAIT_FOR_WAL_PERSISTENCE);
+				final long writeVersion = write.onWalAppended().toCompletableFuture()
+					.get(15, TimeUnit.SECONDS).catalogVersion();
+				final EvitaSessionContract rename = evita.createReadWriteSession(TEST_CATALOG);
+				assertFalse(write.onChangesVisible().toCompletableFuture().isDone());
+				assertEquals(writeVersion - 1, rename.getCatalogVersion());
+				assertEquals(writeVersion, manager.getLastAssignedCatalogVersion());
+				assertTrue(rename.renameCollection(A, B));
+				assertAdmissionConflict(rename.closeNowWithProgress(), writeVersion);
+			} finally {
+				replayLock.unlock();
+			}
+			awaitVisibility(write);
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				assertTrue(session.renameCollection(A, B));
+			});
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				assertTrue(session.getEntity(UNRELATED, 1).isPresent());
+				assertFalse(session.getAllEntityTypes().contains(A));
+				assertEquals(B, session.getEntitySchemaOrThrowException(CATEGORY)
+					.getReferenceOrThrowException(LABELS).getReferencedEntityType());
+			});
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Changes the name using the selected session entry point.
+	 *
+	 * @param session the applying session
+	 * @param operation the entry point to exercise
+	 */
+	private static void changeCollectionName(
+		@Nonnull EvitaSessionContract session,
+		@Nonnull RenameOperation operation
+	) {
+		switch (operation) {
+			case RENAME -> assertTrue(session.renameCollection(A, B));
+			case REPLACE -> assertTrue(session.replaceCollection(B, A));
+			case SCHEMA_BATCH -> session.updateCatalogSchema(
+				new ModifyEntitySchemaNameMutation(A, B, false),
+				new ModifyEntitySchemaMutation(B, new ModifyEntitySchemaDescriptionMutation(BATCH_DESCRIPTION))
+			);
+		}
+	}
+
+	/**
+	 * Sets up an owner whose schema edit does not ordinarily conflict with a rename of its target.
+	 *
+	 * @param evita the engine for the transaction test
+	 * @param policy the catalog's conflict policy
+	 */
+	private static void prepareAdmissionFixture(@Nonnull Evita evita, @Nonnull ConflictPolicy policy) {
+		evita.defineCatalog(TEST_CATALOG);
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.getCatalogSchema().openForWrite().withConflictResolution(new ConflictResolution(policy))
+				.updateVia(session);
+			session.defineEntitySchema(A).updateVia(session);
+			session.defineEntitySchema(CATEGORY)
+				.withReferenceToEntity(
+					LABELS, A, Cardinality.ZERO_OR_MORE, reference -> reference.indexedForFiltering()
+				)
+				.updateVia(session);
+			final EntitySchemaEditor.EntitySchemaBuilder unrelated =
+				session.defineEntitySchema(UNRELATED).withoutGeneratedPrimaryKey();
+			if (policy == ConflictPolicy.ENTITY) {
+				unrelated.withConflictResolution(new ConflictResolution(ConflictPolicy.NONE));
+			}
+			unrelated.updateVia(session);
+			session.goLiveAndClose();
+		});
+	}
+
+	/**
+	 * Makes a versioned edit to the owner without changing its reference target.
+	 *
+	 * @param session the editing session
+	 */
+	private static void editOwner(@Nonnull EvitaSessionContract session) {
+		session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+			.withDescription("edited owner").updateVia(session);
+	}
+
+	/**
+	 * Asserts that admission refused the transaction with the retryable conflict and did not append its WAL.
+	 *
+	 * @param progress the progress record of the stale transaction
+	 * @param conflictingVersion the version of the write or rename that made the session stale
+	 */
+	private static void assertAdmissionConflict(@Nonnull CommitProgress progress, long conflictingVersion) {
+		final ExecutionException exception = assertThrows(ExecutionException.class, () ->
+			progress.onWalAppended().toCompletableFuture().get(15, TimeUnit.SECONDS)
+		);
+		final ConflictingCatalogMutationException conflict = findInCauseChain(
+			exception, ConflictingCatalogMutationException.class
+		);
+		assertNotNull(conflict, exception::toString);
+		assertEquals(new CatalogConflictKey(TEST_CATALOG), conflict.getConflictKey());
+		assertEquals(conflictingVersion, conflict.getCatalogVersion());
+		assertNull(conflict.getResolvedConflictResolution());
+		assertNull(conflict.getResolutionLayer());
+	}
+
+	/**
+	 * Waits for the first commit to become visible to sessions opened for a retry.
+	 *
+	 * @param progress the first commit's progress record
+	 * @return the versions made visible to new sessions
+	 * @throws Exception if the transaction fails or times out
+	 */
+	@Nonnull
+	private static CommitVersions awaitVisibility(@Nonnull CommitProgress progress) throws Exception {
+		return progress.onChangesVisible().toCompletableFuture().get(15, TimeUnit.SECONDS);
+	}
+
+	/**
 	 * Creates the live source with an expression histogram over its managed self-reference.
 	 *
 	 * @param evita the engine for this case
@@ -349,15 +675,36 @@ class CollectionRenameReviewTest implements EvitaTestSupport {
 		@Nonnull CatalogSchemaContract catalogSchema,
 		@Nonnull EntitySchemaContract sourceSchema
 	) {
+		return appendWal(
+			configuration, catalogSchema, entityType -> A.equals(entityType) ? sourceSchema : null,
+			renameAndRemoveSelfReference()
+		);
+	}
+
+	/**
+	 * Appends schema mutations to a stopped catalog without changing the last bootstrap.
+	 *
+	 * @param configuration the configuration of the stopped engine
+	 * @param catalogSchema the published catalog schema
+	 * @param schemaLookup finds published entity schemas
+	 * @param mutations the mutations to record
+	 * @return the appended catalog version
+	 */
+	static long appendWal(
+		@Nonnull EvitaConfiguration configuration,
+		@Nonnull CatalogSchemaContract catalogSchema,
+		@Nonnull Function<String, EntitySchemaContract> schemaLookup,
+		@Nonnull LocalCatalogSchemaMutation... mutations
+	) {
 		return withOfflineCatalog(configuration, TEST_CATALOG, service -> {
 			final long catalogVersion = service.getLastCatalogVersion();
 			assertEquals(catalogVersion, service.getLastCatalogVersionInMutationStream());
 			final long nextVersion = catalogVersion + 1;
 			final UUID transactionId = UUIDUtil.randomUUID();
 			try (IsolatedWalPersistenceService wal = service.createIsolatedWalPersistenceService(
-				transactionId, catalogSchema, entityType -> A.equals(entityType) ? sourceSchema : null
+				transactionId, catalogSchema, schemaLookup
 			)) {
-				for (final LocalCatalogSchemaMutation mutation : renameAndRemoveSelfReference()) {
+				for (final LocalCatalogSchemaMutation mutation : mutations) {
 					wal.write(catalogVersion, mutation);
 				}
 				service.appendWalAndDiscardDeferringSync(
@@ -427,5 +774,10 @@ class CollectionRenameReviewTest implements EvitaTestSupport {
 				EntityReferenceContract.class
 			).getRecordData().stream().map(EntityReferenceContract::getPrimaryKey).toList();
 		});
+	}
+
+	/** Session entry points that record a collection name change. */
+	private enum RenameOperation {
+		RENAME, REPLACE, SCHEMA_BATCH
 	}
 }

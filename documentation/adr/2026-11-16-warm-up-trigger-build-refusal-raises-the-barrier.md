@@ -1,7 +1,7 @@
 ---
 title: A warm-up schema change refused when its expression triggers are built raises the unpublishable barrier, and the inline DDL flush waits until they build
 date: 2026-11-16
-updated: 2026-11-16 18:45
+updated: 2026-12-09 22:16
 status: accepted
 kind: fix
 issues: [1922]
@@ -9,7 +9,8 @@ prs: [1970]
 areas: [evita_engine/src/main/java/io/evitadb/core/catalog, evita_api/src/main/java/io/evitadb/api, evita_engine/src/main/java/io/evitadb/core/expression/trigger/IndexingExpressionInputValidator.java]
 supersedes: []
 superseded-by: []
-relates: [2026-09-08-warm-up-invalid-schema-refuses-to-publish, 2026-11-03-schema-builder-no-op-mutation-pruning]
+relates: [2026-09-08-warm-up-invalid-schema-refuses-to-publish, 2026-11-03-schema-builder-no-op-mutation-pruning,
+  2026-12-09-collection-rename-retargets-owners-in-place]
 ---
 
 # A warm-up schema change refused when its expression triggers are built raises the unpublishable barrier
@@ -382,6 +383,9 @@ Two limits of the payload validator itself are accepted as edge cases, documente
 depth of an indexing expression would cover both.
 
 ## Related work
+
+- The collection rename applies the same publication barrier to failures after the name exchange.
+  [Collection rename retargets owners in place](2026-12-09-collection-rename-retargets-owners-in-place.md)
 
 - `2026-09-08-warm-up-invalid-schema-refuses-to-publish` - introduced the validation barrier, its message and the
   validity gate on the inline DDL flushes. This record adds the build as a second cause and a second condition on the

@@ -1563,53 +1563,69 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Notifies that other entity type in catalog has been renamed. When any of reference in this schema refers to
-	 * the renamed entity schema, it needs to be automatically altered to refer to the new name.
+	 * Retargets the managed reference declarations that name the renamed collection.
 	 *
-	 * @param oldName       the old name of the entity type
-	 * @param newCollection the instance of the updated (renamed) collection
-	 * @return {@code true} if the schema was updated, {@code false} otherwise
+	 * @param oldName the source collection's original name
+	 * @param newName the installed name of the source collection
+	 * @param replay whether an already accepted mutation is being replayed
 	 */
-	public boolean notifyEntityTypeRenamed(@Nonnull String oldName, @Nonnull EntityCollection newCollection) {
-		final EntitySchema originalSchema = getInternalSchema();
-		final SealedEntitySchema newSchema = newCollection.getSchema();
-		final String newSchemaName = newSchema.getName();
-
-		EntitySchema updatedSchema = originalSchema;
-		for (ReferenceSchemaContract referenceSchemaContract : originalSchema.getReferences().values()) {
-			if (referenceSchemaContract.isReferencedEntityTypeManaged() && referenceSchemaContract.getReferencedEntityType().equals(oldName)) {
-				if (referenceSchemaContract instanceof ReflectedReferenceSchema referenceSchema) {
-					final Optional<ReferenceSchemaContract> updatedReference = newSchema.getReference(referenceSchema.getReflectedReferenceName());
-					if (updatedReference.isPresent()) {
-						updatedSchema = updatedSchema.withReplacedReferenceSchema(
-							// a rename changes no indexed scope, so the plain binding is exact
-							referenceSchema.withReferencedSchema(updatedReference.get())
-								.withUpdatedReferencedEntityType(newSchemaName)
-						);
-					} else {
-						updatedSchema = updatedSchema.withReplacedReferenceSchema(
-							referenceSchema.withUpdatedReferencedEntityType(newSchemaName)
-						);
-					}
-				} else if (referenceSchemaContract instanceof ReferenceSchema referenceSchema) {
-					updatedSchema = updatedSchema.withReplacedReferenceSchema(
-						referenceSchema.withUpdatedReferencedEntityType(newSchemaName)
-					);
+	public void retargetRenamedCollection(@Nonnull String oldName, @Nonnull String newName, boolean replay) {
+		if (oldName.equals(newName)) {
+			return;
+		}
+		final EntitySchema original = getInternalSchema();
+		final List<ReferenceSchemaContract> changes = new ArrayList<>();
+		for (final ReferenceSchemaContract reference : original.getReferences().values()) {
+			final boolean moveTarget = reference.isReferencedEntityTypeManaged() &&
+				oldName.equals(reference.getReferencedEntityType());
+			if (reference instanceof ReflectedReferenceSchema reflection) {
+				// Old WAL batches may remove a colliding self-reflection in a following record. The original
+				// live rename skipped the source collection, so leave that declaration for the later record.
+				if (moveTarget && (!replay || !newName.equals(original.getName()) ||
+					original.getReflectedReferenceFor(newName, reflection.getReflectedReferenceName()).isEmpty())) {
+					changes.add(reflection.withUpdatedReferencedEntityType(newName));
 				}
-			}
-			if (referenceSchemaContract.isReferencedGroupTypeManaged() && Objects.equals(referenceSchemaContract.getReferencedGroupType(), oldName)) {
-				if (referenceSchemaContract instanceof ReferenceSchema referenceSchema) {
-					updatedSchema = updatedSchema.withReplacedReferenceSchema(
-						referenceSchema.withUpdatedReferencedGroupType(newSchemaName)
-					);
+			} else if (reference instanceof ReferenceSchema plain) {
+				final ReferenceSchemaContract target =
+					moveTarget ? plain.withUpdatedReferencedEntityType(newName) : plain;
+				// Compose the group edit with the target edit. Reflections inherit their group from the binding.
+				if (target.isReferencedGroupTypeManaged() && oldName.equals(target.getReferencedGroupType())) {
+					changes.add(((ReferenceSchema) target).withUpdatedReferencedGroupType(newName));
+				} else if (target != reference) {
+					changes.add(target);
 				}
 			}
 		}
-		if (originalSchema != updatedSchema) {
-			exchangeSchema(originalSchema, updatedSchema);
-			return true;
-		} else {
-			return false;
+		if (!changes.isEmpty()) {
+			// Retargeting changes the owner's schema. The survivor already advanced when its name was exchanged.
+			final int version = original.version() + (newName.equals(original.getName()) ? 0 : 1);
+			final EntitySchema updated = original.withReplacedReferenceSchema(
+				version, changes.toArray(ReferenceSchemaContract[]::new)
+			);
+			exchangeSchema(original, updated);
+			this.dataStoreBuffer.update(this.catalog.getVersion(), new EntitySchemaStoragePart(updated));
+		}
+	}
+
+	/**
+	 * Resolves reflections against the final declarations, using the same binding as catalog load.
+	 *
+	 * @param previousSchemas the survivor schemas before the name phase, indexed by their installed names
+	 * @param renamedCollection the installed name of the renamed collection
+	 */
+	public void bindAfterCollectionRename(@Nonnull Map<String, EntitySchema> previousSchemas,
+	                                      @Nonnull String renamedCollection) {
+		final EntitySchema original = getInternalSchema();
+		final EntitySchema previous = previousSchemas.get(original.getName());
+		final int version = original.version() +
+			(original == previous && !renamedCollection.equals(original.getName()) ? 1 : 0);
+		final EntitySchema bound = bindReflectedReferences(
+			original, type -> this.catalog.getCollectionForEntity(type).map(EntityCollectionContract::getSchema),
+			previousSchemas, version
+		);
+		if (bound != original) {
+			exchangeSchema(original, bound);
+			this.dataStoreBuffer.update(this.catalog.getVersion(), new EntitySchemaStoragePart(bound));
 		}
 	}
 
@@ -1647,6 +1663,25 @@ public final class EntityCollection implements
 		@Nonnull EntitySchema schema,
 		@Nonnull Function<String, Optional<? extends EntitySchemaContract>> schemaLookup
 	) {
+		return bindReflectedReferences(schema, schemaLookup, null, schema.version());
+	}
+
+	/**
+	 * Binds reflections against the current schemas.
+	 *
+	 * @param schema the schema whose reflections are being bound
+	 * @param schemaLookup finds the current schema of an entity type
+	 * @param beforeRename the schemas before retargeting, or null when loading
+	 * @param version the version to assign when a reference is rebound
+	 * @return the schema with changed bindings, or the original schema when no binding changes
+	 */
+	@Nonnull
+	private static EntitySchema bindReflectedReferences(
+		@Nonnull EntitySchema schema,
+		@Nonnull Function<String, Optional<? extends EntitySchemaContract>> schemaLookup,
+		@Nullable Map<String, EntitySchema> beforeRename,
+		int version
+	) {
 		final Collection<ReferenceSchemaContract> referenceSchemas = schema.getReferences().values();
 		final List<ReferenceSchemaContract> updatedReferenceSchemas = new ArrayList<>(referenceSchemas.size());
 		for (ReferenceSchemaContract referenceSchema : referenceSchemas) {
@@ -1655,7 +1690,8 @@ public final class EntityCollection implements
 				// goLive / handover rebuilds), where the schema is the stored one and nothing about it has changed - a
 				// stored scope indexed without components never indexed anything, and filling it here would make it
 				// claim indexes that were never built and silence the checks that refuse it
-				findReflectedReference(schema, reflectedReferenceSchema, schemaLookup, new HashSet<>(4))
+				findReflectedReference(schema, reflectedReferenceSchema, schemaLookup, new HashSet<>(4), beforeRename)
+					.filter(source -> needsRenameBinding(schema, reflectedReferenceSchema, source, beforeRename))
 					.ifPresent(
 						originalReference -> updatedReferenceSchemas.add(
 							reflectedReferenceSchema.withReferencedSchema(originalReference)
@@ -1665,7 +1701,30 @@ public final class EntityCollection implements
 		}
 		return updatedReferenceSchemas.isEmpty() ?
 			schema :
-			schema.withReplacedReferenceSchema(updatedReferenceSchemas.toArray(ReferenceSchemaContract[]::new));
+			schema.withReplacedReferenceSchema(
+				version, updatedReferenceSchemas.toArray(ReferenceSchemaContract[]::new)
+			);
+	}
+
+	/**
+	 * Tests whether a rename changed the declaration or the source instance of a reflection.
+	 *
+	 * @param owner the schema holding the reflection
+	 * @param reflection the current declaration
+	 * @param source the current source reference
+	 * @param previousSchemas the schemas before retargeting, or null when loading
+	 * @return whether the reflection needs a new binding
+	 */
+	private static boolean needsRenameBinding(
+		@Nonnull EntitySchemaContract owner,
+		@Nonnull ReflectedReferenceSchema reflection,
+		@Nonnull ReferenceSchemaContract source,
+		@Nullable Map<String, EntitySchema> previousSchemas
+	) {
+		return previousSchemas == null || !reflection.isReflectedReferenceAvailable() ||
+			previousSchemas.get(owner.getName()).getReferences().get(reflection.getName()) != reflection ||
+			previousSchemas.get(reflection.getReferencedEntityType()).getReferences()
+				.get(reflection.getReflectedReferenceName()) != source;
 	}
 
 	/**
@@ -1682,6 +1741,7 @@ public final class EntityCollection implements
 	 * @param reflectedReference the reflected reference whose source is looked up
 	 * @param schemaLookup       finds the schema of another entity type of the catalog by its name
 	 * @param visited            the reflected references already met on the chain, as entity type and reference name
+	 * @param previousSchemas    the schemas before retargeting, or null when loading
 	 * @return the source reference, bound when it is a reflected reference itself, or empty when it cannot be found
 	 */
 	@Nonnull
@@ -1689,7 +1749,8 @@ public final class EntityCollection implements
 		@Nonnull EntitySchemaContract schema,
 		@Nonnull ReflectedReferenceSchema reflectedReference,
 		@Nonnull Function<String, Optional<? extends EntitySchemaContract>> schemaLookup,
-		@Nonnull Set<Entry<String, String>> visited
+		@Nonnull Set<Entry<String, String>> visited,
+		@Nullable Map<String, EntitySchema> previousSchemas
 	) {
 		if (!visited.add(Map.entry(schema.getName(), reflectedReference.getName()))) {
 			return empty();
@@ -1708,10 +1769,12 @@ public final class EntityCollection implements
 		if (
 			sourceReference.isPresent() &&
 				sourceReference.get() instanceof ReflectedReferenceSchema reflectedSource &&
-				!reflectedSource.isReflectedReferenceAvailable()
+				(previousSchemas != null || !reflectedSource.isReflectedReferenceAvailable())
 		) {
-			return findReflectedReference(targetSchema, reflectedSource, schemaLookup, visited)
-				.map(reflectedSource::withReferencedSchema);
+			return findReflectedReference(targetSchema, reflectedSource, schemaLookup, visited, previousSchemas)
+				.filter(source -> needsRenameBinding(targetSchema, reflectedSource, source, previousSchemas))
+				.<ReferenceSchemaContract>map(reflectedSource::withReferencedSchema)
+				.or(() -> reflectedSource.isReflectedReferenceAvailable() ? sourceReference : empty());
 		}
 		return sourceReference;
 	}
