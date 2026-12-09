@@ -23,6 +23,11 @@
 
 package io.evitadb.externalApi.graphql.api.system.model;
 
+import io.evitadb.externalApi.api.system.model.progress.EngineMutationProgressStatusDescriptor;
+import io.evitadb.externalApi.api.system.model.task.FileForFetchDescriptor;
+import io.evitadb.externalApi.api.system.model.task.FileForFetchPageDescriptor;
+import io.evitadb.externalApi.api.system.model.task.TaskStatusDescriptor;
+import io.evitadb.externalApi.api.system.model.task.TaskStatusPageDescriptor;
 import io.evitadb.externalApi.api.catalog.model.cdc.ChangeCatalogCaptureDescriptor;
 import io.evitadb.externalApi.api.model.EndpointDescriptor;
 import io.evitadb.externalApi.api.system.model.CatalogUnionDescriptor;
@@ -343,5 +348,136 @@ public interface SystemRootDescriptor {
             fields for each implementation.
             """)
 		.type(nonNullRef(ChangeCatalogCaptureDescriptor.THIS_GENERIC))
+		.build();
+	EndpointDescriptor BACKUP_CATALOG = EndpointDescriptor.builder()
+		.operation("backupCatalog")
+		.description("""
+			Starts a backup of the catalog into a ZIP archive in the export storage of the server. A read-only catalog
+			cannot be backed up.
+
+			The mutation returns as soon as the task is created. Observe it with the `task` query or the
+			`onTaskStatusChange` subscription by its `taskId` - not with `onEngineMutationProgressChange`, which serves
+			the `progressId` of the `...WithProgress` mutations. Checks that precede the creation of the task still fail
+			the mutation, and when the response cannot be delivered (e.g. the request timed out), the task is
+			cancelled.
+
+			A finished backup task carries the archive in `resultFile`; download it from its `downloadUrl`. A backup
+			exceeding the size limit of the export storage ends as `FAILED` with the reason in `publicExceptionMessage`.
+			""")
+		.type(nonNullRef(TaskStatusDescriptor.THIS))
+		.build();
+	EndpointDescriptor FULL_BACKUP_CATALOG = EndpointDescriptor.builder()
+		.operation("fullBackupCatalog")
+		.description("""
+			Starts a full backup of the catalog - a copy of all its data files including the whole history and the
+			write-ahead log - into a ZIP archive in the export storage of the server. A read-only catalog cannot be
+			backed up.
+
+			The mutation returns as soon as the task is created. Observe it with the `task` query or the
+			`onTaskStatusChange` subscription by its `taskId` - not with `onEngineMutationProgressChange`, which serves
+			the `progressId` of the `...WithProgress` mutations. Checks that precede the creation of the task still fail
+			the mutation, and when the response cannot be delivered (e.g. the request timed out), the task is
+			cancelled.
+			""")
+		.type(nonNullRef(TaskStatusDescriptor.THIS))
+		.build();
+	EndpointDescriptor RESTORE_CATALOG_FROM_FILE = EndpointDescriptor.builder()
+		.operation("restoreCatalogFromFile")
+		.description("""
+			Restores a catalog from a backup archive stored on the server (e.g. the result of a backup). The restored
+			catalog is inactive and has to be activated. To restore from an archive on the client, upload it to
+			the plain HTTP route `catalogs-async/restore-upload` next to this GraphQL endpoint.
+
+			The mutation returns as soon as the task is created. Observe it with the `task` query or the
+			`onTaskStatusChange` subscription by its `taskId` - not with `onEngineMutationProgressChange`, which serves
+			the `progressId` of the `...WithProgress` mutations. Checks that precede the creation of the task still fail
+			the mutation, and when the response cannot be delivered (e.g. the request timed out), the task is
+			cancelled.
+			""")
+		.type(nonNullRef(TaskStatusDescriptor.THIS))
+		.build();
+	EndpointDescriptor RESTORE_CATALOG_TO_VERSION = EndpointDescriptor.builder()
+		.operation("restoreCatalogToVersion")
+		.description("""
+			Restores the catalog to an earlier version or moment and serves the result under `targetCatalogName` (the
+			source catalog itself by default), replacing the catalog of that name. The source catalog keeps serving
+			until the swap.
+
+			The mutation returns as soon as the task is created. Observe it with the `task` query or the
+			`onTaskStatusChange` subscription by its `taskId` - not with `onEngineMutationProgressChange`, which serves
+			the `progressId` of the `...WithProgress` mutations. Checks that precede the creation of the task still fail
+			the mutation, and when the response cannot be delivered (e.g. the request timed out), the task is
+			cancelled.
+			""")
+		.type(nonNullRef(TaskStatusDescriptor.THIS))
+		.build();
+	EndpointDescriptor CANCEL_TASK = EndpointDescriptor.builder()
+		.operation("cancelTask")
+		.description("""
+			Cancels the task. Returns `true` when the task was cancelled, `false` when it could not be (e.g. it has
+			already finished or the server does not know it).
+			""")
+		.type(nonNull(Boolean.class))
+		.build();
+	EndpointDescriptor DELETE_FILE = EndpointDescriptor.builder()
+		.operation("deleteFile")
+		.description("""
+			Deletes the file from the export storage. Returns `true` when the file was deleted, `false` when it did not
+			exist.
+			""")
+		.type(nonNull(Boolean.class))
+		.build();
+	EndpointDescriptor TASKS = EndpointDescriptor.builder()
+		.operation("tasks")
+		.description("""
+			Returns a page of statuses of tasks known to the server (running, waiting, and finished in the last
+			5 minutes), the most recently created first.
+			""")
+		.type(nonNullRef(TaskStatusPageDescriptor.THIS))
+		.build();
+	EndpointDescriptor TASK = EndpointDescriptor.builder()
+		.operation("task")
+		.description("""
+			Returns the status of the task, or null when the server does not know it (a finished task is kept only for
+			5 minutes).
+			""")
+		.type(nullableRef(TaskStatusDescriptor.THIS))
+		.build();
+	EndpointDescriptor FILES = EndpointDescriptor.builder()
+		.operation("files")
+		.description("""
+			Returns a page of files stored in the export storage of the server (e.g. backup archives), the most recently
+			created first.
+			""")
+		.type(nonNullRef(FileForFetchPageDescriptor.THIS))
+		.build();
+	EndpointDescriptor FILE = EndpointDescriptor.builder()
+		.operation("file")
+		.description("""
+			Returns the metadata of the file, or null when it does not exist. Its contents are downloaded from
+			`downloadUrl` (plain HTTP, outside GraphQL). The file contains complete catalog data - protect access to the
+			system API accordingly.
+			""")
+		.type(nullableRef(FileForFetchDescriptor.THIS))
+		.build();
+	EndpointDescriptor ENGINE_MUTATION_PROGRESS = EndpointDescriptor.builder()
+		.operation("engineMutationProgress")
+		.description("""
+			Returns the current status of an engine operation started by one of the `...WithProgress` mutations - an
+			alternative to the `onEngineMutationProgressChange` subscription for clients that poll. Returns null for an
+			unknown id and for an operation whose outcome was already forgotten (it is retained only for a limited
+			time).
+			""")
+		.type(nullableRef(EngineMutationProgressStatusDescriptor.THIS))
+		.build();
+	EndpointDescriptor ON_TASK_STATUS_CHANGE = EndpointDescriptor.builder()
+		.operation("onTaskStatusChange")
+		.description("""
+			Subscribes client to the status of a server task (backup, restore, ...). The first message carries the
+			current status, the following ones its changes (checked once per second); the stream ends after a message
+			with a terminal state (`FINISHED` or `FAILED` - a failure is a normal message with
+			`publicExceptionMessage`). An unknown or expired task ends the stream with an error.
+			""")
+		.type(nonNullRef(TaskStatusDescriptor.THIS))
 		.build();
 }

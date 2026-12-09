@@ -1,6 +1,6 @@
 ---
 name: roaring-bitmap-sync
-description: Replay upstream RoaringBitmap changes onto the vendored evita_roaring_bitmap module. Walks upstream/master since the recorded base, triages each commit against the vendored subset, incorporates relevant fixes, and updates the sync ledger. Invoke when checking for or applying upstream RoaringBitmap updates.
+description: "Replay upstream RoaringBitmap changes onto the vendored evita_roaring_bitmap module. Walks upstream/master since the recorded base, triages each commit against the vendored subset, incorporates relevant fixes, and updates the sync ledger. Invoke when checking for or applying upstream RoaringBitmap updates."
 allowed-tools: Read, Edit, Write, Grep, Glob, Bash(git *), Bash(grep *), Bash(rg *), Bash(batcat *), Bash(cd *), Bash(ls *), Bash(mvn *), AskUserQuestion
 ---
 
@@ -60,7 +60,7 @@ For each commit, classify by the files it touches, using the **exclusions** and 
 `UPSTREAM_SYNC.md`:
 
 - **Skip immediately** (record as N/A) if it only touches dropped subsets: `buffer/*`, `insights/*`,
-  `FrozenRoaringBitmap`, `FastRankRoaringBitmap`, `longlong/Roaring64NavigableMap`, or build/docs files
+  `FrozenRoaringBitmap`, `FastRankRoaringBitmap`, `RangeBitmap`, `longlong/Roaring64NavigableMap`, or build/docs files
   (`gradle.properties`, `build.gradle.kts`, `README.md`, `AGENTS.md`, `jmh/`, `fuzz-tests/`, `examples/`, `bsi/`).
 - **Check the ledger's "Local defect fixes" table first.** This fork reports the defects it fixes upstream, so a
   new upstream fix is often one of those rows coming back (seven of Review 4's fixes were). Compare the two fixes,
@@ -121,6 +121,10 @@ with the same renames, unless it targets a dropped type.
   containers and all of them size `shared[]`.
 - **Defensive design** (evita rule): never silently no-op an unexpected branch; throw
   `GenericEvitaInternalError` on truly-unreachable paths.
+- **An upstream fix names the methods it changed, not every method with the defect.** Before recording a fix as
+  incorporated, grep for overrides of the changed method and for siblings implementing the same contract, and run
+  the ported test's scenario against them. #909 fixed two run iterators and missed the rank iterator overriding one
+  of them and the reverse bitmap iterator (Review 5, E14 and E15).
 
 ### 6. Update the ledger and NOTICE
 

@@ -128,6 +128,15 @@ public class EntityConverter {
 
 	/**
 	 * Method converts {@link GrpcSealedEntity} to the {@link SealedEntity} that can be used on the client side.
+	 *
+	 * @param entitySchemaFetcher fetches the schema of a transferred entity
+	 * @param evitaRequest query context for the converted entity
+	 * @param parent fallback parent when the response has no parent information
+	 * @param grpcEntity entity received over gRPC
+	 * @param expectedType requested client-side entity type
+	 * @param typeConverter converts the sealed entity to the requested type
+	 * @param <T> client-side entity type
+	 * @return the converted client-side entity or entity reference
 	 */
 	@Nonnull
 	public static <T> T toEntity(
@@ -174,6 +183,7 @@ public class EntityConverter {
 							Optional.empty()
 					);
 				}
+				// The wire result is the full-precision selling price reported by the entity.
 				pricePredicate = new PriceContractSerializablePredicate(
 					evitaRequest,
 					new PriceForSaleWithAccompanyingPrices(

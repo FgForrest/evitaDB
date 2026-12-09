@@ -23,9 +23,14 @@
 
 package io.evitadb.externalApi.http;
 
+import com.linecorp.armeria.common.HttpMethod;
+import com.linecorp.armeria.common.HttpRequest;
+import com.linecorp.armeria.common.stream.ClosedStreamException;
+import com.linecorp.armeria.server.RequestTimeoutException;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.core.executor.CancellableRunnable;
 import io.evitadb.core.executor.ObservableExecutorServiceWithCancellationSupport;
+import io.evitadb.api.exception.InterruptedSessionCallException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -34,6 +39,7 @@ import org.mockito.stubbing.Answer;
 
 import javax.annotation.Nonnull;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -45,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
@@ -520,6 +527,110 @@ class CancellationSupportTest {
 				result.isCancelled(),
 				"Result should be cancelled via completionStage even with null ctx"
 			);
+		}
+	}
+
+	/**
+	 * The lookup error handlers use to classify an interrupted worker by the cancellation of its request. Uses real
+	 * request contexts, because the cause only exists once Armeria has actually cancelled the request.
+	 */
+	@Nested
+	@DisplayName("getCancellationCauseForInterrupt(ctx, failure)")
+	class CancellationCauseForInterrupt {
+
+		/**
+		 * Neither a missing context nor a missing failure is attributed to a cancellation, even when the request
+		 * was cancelled.
+		 *
+		 * @throws Exception if the context fails to publish the disconnect
+		 */
+		@Test
+		@DisplayName("returns null without a context or a failure")
+		void shouldReturnNullWhenContextOrFailureIsMissing() throws Exception {
+			final ServiceRequestContext ctx = disconnectedContext();
+
+			assertNull(CancellationSupport.getCancellationCauseForInterrupt(null, new InterruptedException()));
+			assertNull(CancellationSupport.getCancellationCauseForInterrupt(ctx, null));
+		}
+
+		/**
+		 * An interrupt of a request that was never cancelled has some other origin.
+		 */
+		@Test
+		@DisplayName("returns null for an interrupt while the request is live")
+		void shouldReturnNullWhenRequestIsLive() {
+			final ServiceRequestContext ctx =
+				ServiceRequestContext.builder(HttpRequest.of(HttpMethod.POST, "/")).build();
+
+			assertNull(CancellationSupport.getCancellationCauseForInterrupt(ctx, new InterruptedException()));
+		}
+
+		/**
+		 * A failure without an interrupt may be a genuine error that merely coincided with the cancellation.
+		 *
+		 * @throws Exception if the context fails to publish the disconnect
+		 */
+		@Test
+		@DisplayName("returns null for a failure without an interrupt after a disconnect")
+		void shouldReturnNullWhenFailureHasNoInterrupt() throws Exception {
+			final ServiceRequestContext ctx = disconnectedContext();
+
+			assertNull(
+				CancellationSupport.getCancellationCauseForInterrupt(ctx, new IllegalStateException("Resolver failure"))
+			);
+		}
+
+		/**
+		 * An interrupt of a timed-out request resolves to Armeria's timeout cause.
+		 *
+		 * @throws Exception if the context fails to publish the timeout
+		 */
+		@Test
+		@DisplayName("returns the timeout cause for an interrupt after a timeout")
+		void shouldReturnTimeoutCauseWhenTimedOutRequestIsInterrupted() throws Exception {
+			final ServiceRequestContext ctx =
+				ServiceRequestContext.builder(HttpRequest.of(HttpMethod.POST, "/")).build();
+			ctx.timeoutNow();
+			ctx.whenRequestCancelling().get(30, TimeUnit.SECONDS);
+
+			assertInstanceOf(
+				RequestTimeoutException.class,
+				CancellationSupport.getCancellationCauseForInterrupt(ctx, new InterruptedException())
+			);
+		}
+
+		/**
+		 * The interrupt is found below the wrappers the engine and the futures put around it.
+		 *
+		 * @throws Exception if the context fails to publish the disconnect
+		 */
+		@Test
+		@DisplayName("returns the disconnect cause for an interrupt nested in wrapping failures")
+		void shouldReturnDisconnectCauseWhenInterruptIsNested() throws Exception {
+			final ServiceRequestContext ctx = disconnectedContext();
+			final CompletionException failure = new CompletionException(
+				new InterruptedSessionCallException("query", new InterruptedException())
+			);
+
+			assertInstanceOf(
+				ClosedStreamException.class,
+				CancellationSupport.getCancellationCauseForInterrupt(ctx, failure)
+			);
+		}
+
+		/**
+		 * Builds a real request context cancelled the way a client disconnect cancels it.
+		 *
+		 * @return the context, with the cancellation cause already published
+		 * @throws Exception if the cancellation is not published within the wait limit
+		 */
+		@Nonnull
+		private ServiceRequestContext disconnectedContext() throws Exception {
+			final ServiceRequestContext ctx =
+				ServiceRequestContext.builder(HttpRequest.of(HttpMethod.POST, "/")).build();
+			ctx.cancel(ClosedStreamException.get());
+			ctx.whenRequestCancelling().get(30, TimeUnit.SECONDS);
+			return ctx;
 		}
 	}
 

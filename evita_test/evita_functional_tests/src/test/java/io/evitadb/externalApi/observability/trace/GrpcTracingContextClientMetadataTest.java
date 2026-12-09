@@ -31,8 +31,10 @@ import io.evitadb.api.observability.trace.DefaultTracingContext;
 import io.evitadb.api.observability.trace.TracingContext;
 import io.evitadb.api.query.head.Label;
 import io.evitadb.externalApi.configuration.HeaderOptions;
+import io.evitadb.externalApi.trace.ExternalApiTracingContextProvider;
 import io.evitadb.externalApi.utils.ExternalApiTracingContext;
 import io.grpc.Metadata;
+import io.opentelemetry.api.OpenTelemetry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -41,6 +43,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.mockito.MockedStatic;
 import org.slf4j.MDC;
 
 import javax.annotation.Nonnull;
@@ -50,17 +53,18 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.OBSERVABILITY;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 /**
  * Verifies that {@link GrpcTracingContext} publishes the caller's identity and the start of the request being served
@@ -96,15 +100,13 @@ class GrpcTracingContextClientMetadataTest {
 	 * Builds the context under test with the documented default header names.
 	 *
 	 * `new HeaderOptions()` carries those defaults; the builder starts every list empty, which is what a context
-	 * nobody has configured reads - namely nothing at all.
+	 * created without header options reads - namely no client IP, URI or label at all.
 	 *
 	 * @return a configured context
 	 */
 	@Nonnull
 	private static GrpcTracingContext newTracingContext() {
-		final GrpcTracingContext tracingContext = new GrpcTracingContext(DefaultTracingContext.INSTANCE);
-		tracingContext.configureHeaders(new HeaderOptions());
-		return tracingContext;
+		return new GrpcTracingContext(DefaultTracingContext.INSTANCE).withHeaders(new HeaderOptions());
 	}
 
 	/**
@@ -301,6 +303,187 @@ class GrpcTracingContextClientMetadataTest {
 		}
 	}
 
+	/**
+	 * Verifies the client ID exposed through the active OpenTelemetry context during a gRPC call.
+	 *
+	 * @author Jan Novotný, FG Forrest a.s. (c) 2026
+	 */
+	@Nested
+	@DisplayName("client ID tracing")
+	class ClientIdTracing {
+
+		private static final Metadata.Key<String> CUSTOM_CLIENT_ID =
+			Metadata.Key.of("X-My-Client", Metadata.ASCII_STRING_MARSHALLER);
+		private static final Metadata.Key<String> DRIVER_CLIENT_ID =
+			Metadata.Key.of("clientId", Metadata.ASCII_STRING_MARSHALLER);
+
+		private final TracingContext tracingContext = new ObservabilityTracingContext();
+		private final GrpcTracingContext receiver = new GrpcTracingContext(this.tracingContext);
+
+		/**
+		 * Verifies that a configured custom header supplies the client ID.
+		 */
+		@Test
+		@DisplayName("reads the client ID from a configured custom header")
+		void shouldReadClientIdFromConfiguredHeader() {
+			final GrpcTracingContext configured = this.receiver.withHeaders(
+				HeaderOptions.builder().clientId("X-My-Client").build()
+			);
+			final Metadata metadata = new Metadata();
+			metadata.put(CUSTOM_CLIENT_ID, "custom-client");
+
+			assertEquals("gRPC|custom-client", readClientId(configured, metadata));
+			assertEquals("gRPC|custom-client", readClientIdThroughRunnable(configured, metadata));
+		}
+
+		/**
+		 * Verifies that released drivers still supply a client ID with default header options.
+		 */
+		@Test
+		@DisplayName("reads the driver client ID with default header options")
+		void shouldReadDriverClientIdWithDefaultHeaderOptions() {
+			final GrpcTracingContext configured = this.receiver.withHeaders(new HeaderOptions());
+			final Metadata metadata = new Metadata();
+			metadata.put(DRIVER_CLIENT_ID, "driver-client");
+
+			assertEquals("gRPC|driver-client", readClientId(configured, metadata));
+		}
+
+		/**
+		 * Verifies that a context created without header options still reads the driver's client ID.
+		 */
+		@Test
+		@DisplayName("reads the driver client ID without header options")
+		void shouldReadDriverClientIdWithoutHeaderOptions() {
+			final Metadata metadata = new Metadata();
+			metadata.put(DRIVER_CLIENT_ID, "driver-client");
+
+			assertEquals("gRPC|driver-client", readClientId(this.receiver, metadata));
+		}
+
+		/**
+		 * Verifies that the first configured name present takes precedence over later names and the driver key.
+		 */
+		@Test
+		@DisplayName("prefers the first configured client ID header present over the driver key")
+		void shouldPreferFirstPresentConfiguredHeaderOverDriverKey() {
+			final GrpcTracingContext configured = this.receiver.withHeaders(
+				HeaderOptions.builder().clientId("X-Missing-Client", "X-My-Client", "X-Other-Client").build()
+			);
+			final Metadata metadata = new Metadata();
+			metadata.put(Metadata.Key.of("X-Other-Client", Metadata.ASCII_STRING_MARSHALLER), "other-client");
+			metadata.put(CUSTOM_CLIENT_ID, "custom-client");
+			metadata.put(DRIVER_CLIENT_ID, "driver-client");
+
+			assertEquals("gRPC|custom-client", readClientId(configured, metadata));
+		}
+
+		/**
+		 * Verifies that a call carrying neither a configured client ID header nor the driver key is still traced, under
+		 * the default client ID.
+		 */
+		@Test
+		@DisplayName("reports the default client ID when the call carries no client ID header")
+		void shouldReportDefaultClientIdWhenCallCarriesNoClientIdHeader() {
+			final GrpcTracingContext configured = this.receiver.withHeaders(
+				HeaderOptions.builder().clientId("X-My-Client").build()
+			);
+
+			assertEquals(
+				"gRPC|" + ExternalApiTracingContext.DEFAULT_CLIENT_ID, readClientId(configured, new Metadata())
+			);
+		}
+
+		/**
+		 * Verifies that setup rejects an invalid client ID header and names it in the validation error.
+		 */
+		@Test
+		@DisplayName("names the invalid client ID header when rejecting its configuration")
+		void shouldRejectInvalidClientIdHeaderDuringConfiguration() {
+			final IllegalArgumentException exception = assertThrows(
+				IllegalArgumentException.class,
+				() -> this.receiver.withHeaders(HeaderOptions.builder().clientId("X-Bad Client").build())
+			);
+
+			assertTrue(
+				exception.getMessage().contains("Configured header name `X-Bad Client` cannot be used by the gRPC API"),
+				exception::getMessage
+			);
+		}
+
+		/**
+		 * Verifies that setup rejects a client ID header whose binary suffix is spelled in upper case, because gRPC
+		 * lower-cases the name on the wire and would then read the header as binary.
+		 */
+		@Test
+		@DisplayName("rejects a client ID header with the binary suffix in upper case")
+		void shouldRejectClientIdHeaderWithUpperCaseBinarySuffix() {
+			final IllegalArgumentException exception = assertThrows(
+				IllegalArgumentException.class,
+				() -> this.receiver.withHeaders(HeaderOptions.builder().clientId("X-My-Client-BIN").build())
+			);
+
+			assertTrue(
+				exception.getMessage().contains(
+					"Configured header name `X-My-Client-BIN` cannot be used by the gRPC API"
+				),
+				exception::getMessage
+			);
+		}
+
+		/**
+		 * Reads the client ID through the {@link Supplier} entry point with tracing enabled.
+		 *
+		 * @param context  the gRPC tracing context to exercise
+		 * @param metadata the headers carried by the call
+		 * @return the client ID visible through the active tracing context - the default one when the call sends
+		 *         none - or null when the context carries no client ID at all
+		 */
+		@Nullable
+		private String readClientId(@Nonnull GrpcTracingContext context, @Nonnull Metadata metadata) {
+			return withTracingEnabled(
+				() -> context.executeWithinBlock("gRPC", metadata, this.tracingContext::getClientId).orElse(null)
+			);
+		}
+
+		/**
+		 * Reads the client ID through the {@link Runnable} entry point - the one gRPC services call - with tracing
+		 * enabled.
+		 *
+		 * @param context  the gRPC tracing context to exercise
+		 * @param metadata the headers carried by the call
+		 * @return the client ID visible through the active tracing context - the default one when the call sends
+		 *         none - or null when the context carries no client ID at all
+		 */
+		@Nullable
+		private String readClientIdThroughRunnable(@Nonnull GrpcTracingContext context, @Nonnull Metadata metadata) {
+			return withTracingEnabled(() -> {
+				final AtomicReference<String> clientId = new AtomicReference<>();
+				context.executeWithinBlock(
+					"gRPC", metadata, () -> clientId.set(this.tracingContext.getClientId().orElse(null))
+				);
+				return clientId.get();
+			});
+		}
+
+		/**
+		 * Enables tracing for the call without changing the global tracing configuration or exporting spans.
+		 *
+		 * @param call the call to run with tracing enabled
+		 * @return the call's result
+		 */
+		@Nullable
+		private static String withTracingEnabled(@Nonnull Supplier<String> call) {
+			final OpenTelemetry openTelemetry = OpenTelemetry.noop();
+			try (MockedStatic<OpenTelemetryTracerSetup> setup = mockStatic(OpenTelemetryTracerSetup.class)) {
+				setup.when(OpenTelemetryTracerSetup::isTracingEnabled).thenReturn(true);
+				setup.when(OpenTelemetryTracerSetup::getOpenTelemetry).thenReturn(openTelemetry);
+				setup.when(OpenTelemetryTracerSetup::getTracer).thenReturn(openTelemetry.getTracer("test"));
+				return call.get();
+			}
+		}
+	}
+
 	@Nested
 	@DisplayName("request start")
 	class RequestStart {
@@ -360,6 +543,50 @@ class GrpcTracingContextClientMetadataTest {
 	@DisplayName("header configuration")
 	class HeaderConfiguration {
 
+		/**
+		 * Verifies that each provider result reads its own forwarded URI header after both lookups have completed.
+		 */
+		@Test
+		@DisplayName("reads the forwarded URI configured for each provider lookup")
+		void shouldKeepHeaderConfigurationPerProviderLookup() {
+			final ExternalApiTracingContext<Metadata> first = ExternalApiTracingContextProvider.getContext(
+				Metadata.class, HeaderOptions.builder().forwardedUri("X-First-Uri").build()
+			);
+			final ExternalApiTracingContext<Metadata> second = ExternalApiTracingContextProvider.getContext(
+				Metadata.class, HeaderOptions.builder().forwardedUri("X-Second-Uri").build()
+			);
+			final Metadata metadata = new Metadata();
+			metadata.put(Metadata.Key.of("X-First-Uri", Metadata.ASCII_STRING_MARSHALLER), "/first");
+			metadata.put(Metadata.Key.of("X-Second-Uri", Metadata.ASCII_STRING_MARSHALLER), "/second");
+
+			assertEquals("/first", first.executeWithinBlock("gRPC", metadata, ContextSnapshot::current).clientUri());
+			assertEquals("/second", second.executeWithinBlock("gRPC", metadata, ContextSnapshot::current).clientUri());
+		}
+
+		/**
+		 * Verifies that creating a configured context leaves the context it was created from reading no client URI.
+		 */
+		@Test
+		@DisplayName("leaves the context it creates a configured one from unchanged")
+		void shouldNotChangeReceiverWhenCreatingConfiguredContext() {
+			final GrpcTracingContext receiver = new GrpcTracingContext(DefaultTracingContext.INSTANCE);
+			final Metadata metadata = new Metadata();
+			metadata.put(Metadata.Key.of("X-Uri", Metadata.ASCII_STRING_MARSHALLER), "/configured");
+
+			final GrpcTracingContext configured = receiver.withHeaders(
+				HeaderOptions.builder().forwardedUri("X-Uri").build()
+			);
+
+			// the configured context reads the header, so the receiver's null cannot come from an unreadable one
+			assertEquals(
+				"/configured", configured.executeWithinBlock("gRPC", metadata, ContextSnapshot::current).clientUri()
+			);
+			assertNull(receiver.executeWithinBlock("gRPC", metadata, ContextSnapshot::current).clientUri());
+		}
+
+		/**
+		 * Verifies that setup rejects an invalid metadata key and identifies the configured header in the error.
+		 */
 		@Test
 		@DisplayName("rejects a header name gRPC cannot represent while the context is being configured")
 		void shouldRejectAHeaderNameGrpcCannotRepresent() {
@@ -369,7 +596,7 @@ class GrpcTracingContextClientMetadataTest {
 
 			final IllegalArgumentException ex = assertThrows(
 				IllegalArgumentException.class,
-				() -> tracingContext.configureHeaders(HeaderOptions.builder().label("X-Bad Header").build())
+				() -> tracingContext.withHeaders(HeaderOptions.builder().label("X-Bad Header").build())
 			);
 
 			assertTrue(
@@ -378,21 +605,27 @@ class GrpcTracingContextClientMetadataTest {
 			);
 		}
 
+		/**
+		 * Verifies that the original context can still serve calls after a failed attempt to create a new one.
+		 */
 		@Test
 		@DisplayName("serves calls unharmed after a header configuration was rejected")
 		void shouldServeCallsAfterARejectedHeaderConfiguration() {
-			final GrpcTracingContext tracingContext = new GrpcTracingContext(DefaultTracingContext.INSTANCE);
-			final Runnable noop = () -> {
-			};
+			final GrpcTracingContext tracingContext = newTracingContext();
 
 			assertThrows(
 				IllegalArgumentException.class,
-				() -> tracingContext.configureHeaders(HeaderOptions.builder().label("X-Bad Header").build())
+				() -> tracingContext.withHeaders(HeaderOptions.builder().label("X-Bad Header").build())
 			);
 
-			// the rejected configuration is not applied even in part, so no call inherits the unusable name - which
-			// is the whole point of resolving the keys before a request can reach them
-			assertDoesNotThrow(() -> tracingContext.executeWithinBlock("gRPC", new Metadata(), noop));
+			// a rejected configuration yields no new context and leaves this one exactly as it was - every default
+			// header still read - so no call can inherit the unusable name or lose the names configured before it
+			final ContextSnapshot inside = tracingContext.executeWithinBlock(
+				"gRPC", metadata("10.0.0.7", "/some/uri", "tenant=acme"), ContextSnapshot::current
+			);
+			assertEquals("10.0.0.7", inside.clientIp());
+			assertEquals("/some/uri", inside.clientUri());
+			assertArrayEquals(new Label[]{new Label("tenant", "acme")}, inside.labels());
 		}
 	}
 

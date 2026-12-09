@@ -96,7 +96,7 @@ import io.evitadb.externalApi.grpc.services.interceptors.GlobalExceptionHandlerI
 import io.evitadb.externalApi.grpc.services.interceptors.ServerSessionInterceptor;
 import io.evitadb.externalApi.grpc.services.subscriber.ChangeCatalogCaptureSubscriber;
 import io.evitadb.externalApi.grpc.utils.GrpcOutboundGate;
-import io.evitadb.externalApi.grpc.utils.GrpcTimeoutUtil;
+import io.evitadb.externalApi.utils.RequestTimeoutUtil;
 import io.evitadb.externalApi.grpc.utils.QueryUtil;
 import io.evitadb.externalApi.grpc.utils.QueryWithParameters;
 import io.evitadb.externalApi.http.CancellationSupport;
@@ -109,6 +109,8 @@ import io.evitadb.utils.UUIDUtil;
 import io.evitadb.utils.VersionUtils.SemVer;
 import io.grpc.Context;
 import io.grpc.Metadata;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
 import lombok.RequiredArgsConstructor;
@@ -180,8 +182,15 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	/**
 	 * Executes entire lambda function within the scope of a tracing context.
 	 *
-	 * @param lambda   lambda function to be executed
-	 * @param executor executor service to be used as a carrier for a lambda function
+	 * The task is cancelled when Armeria cancels the request, which interrupts its thread if it is running. Any
+	 * exception the lambda throws - including a checked `InterruptedException` from a woven interruption check - is
+	 * classified with the request context captured here and sent to `responseObserver`, so that the interrupt of a
+	 * cancelled request is reported as a cancellation rather than as an internal error.
+	 *
+	 * @param lambda           lambda function to be executed with the session of the current call
+	 * @param executor         executor service to be used as a carrier for a lambda function
+	 * @param responseObserver observer the lambda's failure is sent to
+	 * @param context          tracing context to be used
 	 */
 	static void executeWithClientContext(
 		@Nonnull Consumer<EvitaInternalSessionContract> lambda,
@@ -206,9 +215,9 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 							() -> lambda.accept(session)
 						)
 					);
-				} catch (RuntimeException exception) {
-					// Delegate exception handling to GlobalExceptionHandlerInterceptor
-					GlobalExceptionHandlerInterceptor.sendErrorToClient(exception, responseObserver);
+				} catch (Exception exception) {
+					// Woven interruption checks can throw a checked InterruptedException.
+					GlobalExceptionHandlerInterceptor.sendErrorToClient(ctx, exception, responseObserver);
 				}
 			}
 		);
@@ -557,6 +566,21 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	}
 
 	/**
+	 * Builds the answer to a close request of a session the server terminated while suspending its catalog - the
+	 * catalog's session registry still records it among the sessions its last suspension closed forcefully. No commit
+	 * result exists for such a session, and an empty success would read as commit versions (0, 0) that no commit
+	 * produced, so the client has to see a failure.
+	 *
+	 * @return the error to send to the close response observer
+	 */
+	@Nonnull
+	private static StatusRuntimeException forcefullyClosedSessionError() {
+		return Status.UNAUTHENTICATED
+			.withDescription("The server closed this session before a commit result was available.")
+			.asRuntimeException();
+	}
+
+	/**
 	 * Sends a transaction update to the client by responding to the provided {@link StreamObserver}.
 	 * If a {@link Throwable} is provided, it sends the corresponding error to the client.
 	 * Otherwise, it sends a response containing commit version details and phase status.
@@ -759,7 +783,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 		// rather than compounding it. This is a stream, so it gets the streaming budget rather than the
 		// call's whole-request one - a go-live phase that reports no progress for longer than
 		// `api.requestTimeoutInMillis` would otherwise kill the stream mid-flight.
-		final long configuredRequestTimeoutMillis = GrpcTimeoutUtil.resolveStreamingBudgetMillis(
+		final long configuredRequestTimeoutMillis = RequestTimeoutUtil.resolveStreamingBudgetMillis(
 			serviceContext, this.streamingRequestTimeoutInMillis
 		);
 		// Armed once here, not only from inside the progress callback: the first tick is separated from
@@ -767,7 +791,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 		// at all, and none of that is covered by a re-arm that has not happened yet. Without this the
 		// whole-request budget still bounds the run-up to the first tick - which is exactly the window a
 		// go-live is least able to promise anything about.
-		GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(serviceContext, configuredRequestTimeoutMillis);
+		RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(serviceContext, configuredRequestTimeoutMillis);
 		executeWithClientContext(
 			session -> {
 				if (session == null) {
@@ -789,7 +813,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 									responseObserver.onNext(response);
 									this.lastUpdate = System.currentTimeMillis();
 								}
-								GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(
+								RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(
 									serviceContext, configuredRequestTimeoutMillis
 								);
 							}
@@ -977,8 +1001,8 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	) {
 		// resolved before the first message, so that every re-arm below restates the same budget rather
 		// than compounding it, and from the streaming budget because this is a stream - see
-		// `GrpcTimeoutUtil#resolveStreamingBudgetMillis`
-		final long configuredRequestTimeoutMillis = GrpcTimeoutUtil.resolveStreamingBudgetMillis(
+		// `RequestTimeoutUtil#resolveStreamingBudgetMillis`
+		final long configuredRequestTimeoutMillis = RequestTimeoutUtil.resolveStreamingBudgetMillis(
 			serviceContext, streamingRequestTimeoutInMillis
 		);
 		// send initial status
@@ -1000,7 +1024,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						responseBuilder.apply(toGrpcTaskStatus(backupTask.getStatus()))
 					);
 				}
-				GrpcTimeoutUtil.reArmRequestTimeoutIfEnabled(serviceContext, configuredRequestTimeoutMillis);
+				RequestTimeoutUtil.reArmRequestTimeoutIfEnabled(serviceContext, configuredRequestTimeoutMillis);
 			} catch (ExecutionException e) {
 				// task failed
 				GlobalExceptionHandlerInterceptor.sendErrorToClient(
@@ -1009,7 +1033,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 				return;
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
-				GlobalExceptionHandlerInterceptor.sendErrorToClient(e, responseObserver);
+				GlobalExceptionHandlerInterceptor.sendErrorToClient(serviceContext, e, responseObserver);
 				return;
 			}
 		}
@@ -1023,6 +1047,9 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 
 	/**
 	 * Method used to close currently used session by calling {@link EvitaSessionContract#close()}.
+	 *
+	 * A session the server terminated while suspending its catalog has no commit result, so its close is answered
+	 * with gRPC `UNAUTHENTICATED`.
 	 *
 	 * @param request          the close request; carries the commit behaviour and the client's rollback signal
 	 *                         (when `rollback` is set the transaction is discarded instead of committed)
@@ -1069,14 +1096,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 							this.evita.wasSessionForcefullyClosedForCatalog(
 								request.getCatalogName(), UUIDUtil.uuid(sessionId))
 					) {
-						// sessions has been closed from the server side, due to system action and therefore
-						// the session was not found - this is ok, we don't report an error
-						responseObserver.onNext(
-							// we cannot provide more information in the response, session was closed forcefully
-							// but if we wouldn't return this response, the client would receive an error
-							// because of completion without response
-							GrpcCloseResponse.newBuilder().build());
-						responseObserver.onCompleted();
+						responseObserver.onError(forcefullyClosedSessionError());
 					} else {
 						// no session to close, we couldn't return the catalog version, return error
 						responseObserver.onError(
@@ -1094,6 +1114,9 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 	/**
 	 * Method used to close currently used session by calling {@link EvitaSessionContract#close()} and return a stream
 	 * that is updated with progress of the commit.
+	 *
+	 * A session the server terminated while suspending its catalog has no commit result, so its close is answered
+	 * with gRPC `UNAUTHENTICATED`.
 	 *
 	 * @param request          the close request; carries the client's rollback signal (when `rollback` is set the
 	 *                         transaction is discarded instead of committed)
@@ -1145,15 +1168,7 @@ public class EvitaSessionService extends EvitaSessionServiceGrpc.EvitaSessionSer
 						.get(Metadata.Key.of(SESSION_ID_HEADER, Metadata.ASCII_STRING_MARSHALLER));
 					if (sessionId != null && this.evita.wasSessionForcefullyClosedForCatalog(
 						request.getCatalogName(), UUIDUtil.uuid(sessionId))) {
-						// sessions has been closed from the server side, due to system action and therefore
-						// the session was not found - this is ok, we don't report an error
-						responseObserver.onNext(
-							// we cannot provide more information in the response, session was closed forcefully
-							// but if we wouldn't return this response, the client would receive an error
-							// because of completion without response
-							GrpcCloseWithProgressResponse.newBuilder().build()
-						);
-						responseObserver.onCompleted();
+						responseObserver.onError(forcefullyClosedSessionError());
 					} else {
 						// no session to close, we couldn't return the catalog version, return error
 						responseObserver.onError(

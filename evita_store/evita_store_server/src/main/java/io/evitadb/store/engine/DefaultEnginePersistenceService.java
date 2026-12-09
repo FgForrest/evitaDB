@@ -84,13 +84,12 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
-import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 
 import static io.evitadb.store.offsetIndex.model.StorageRecord.read;
@@ -109,6 +108,14 @@ import static io.evitadb.store.offsetIndex.model.StorageRecord.read;
  */
 @Slf4j
 public class DefaultEnginePersistenceService implements EnginePersistenceService<LogFileRecordReference> {
+	/**
+	 * First storage protocol that guarantees the cumulative-checksum framing of the engine WAL. The framing itself
+	 * predates it, so an engine state stored below it may hold either WAL format and goes through the legacy
+	 * converter (`Migration_2026_1`), which tells the two apart. From this protocol on the normal WAL reader validates
+	 * and recovers the files itself.
+	 */
+	private static final int CHECKSUMMED_WAL_STORAGE_PROTOCOL_VERSION = 5;
+
 	/**
 	 * Storage configuration options.
 	 */
@@ -197,6 +204,12 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	/**
 	 * Creates a new instance of DefaultEnginePersistenceService.
 	 *
+	 * An engine state stored by an older storage protocol is stamped with the current one. Below
+	 * `CHECKSUMMED_WAL_STORAGE_PROTOCOL_VERSION` the legacy converter runs over the WAL first and the stamped state is
+	 * published at once, so a later start does not run the converter again. From that protocol on the stamp stays in
+	 * memory until the next bootstrap write - normally the first committed engine mutation - publishes it, so a
+	 * catalog upgrade refused during this start leaves the released engine bootstrap on disk.
+	 *
 	 * @param storageOptions     configuration options for storage
 	 * @param transactionOptions configuration options for transactions
 	 * @param scheduler          scheduler for asynchronous operations
@@ -235,24 +248,27 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		if (bootstrapFileExists) {
 			this.engineState = readEngineState();
 			this.created = false;
-			// Migrate WAL files if needed (version 4 -> 5)
-			if (this.engineState.storageProtocolVersion() < STORAGE_PROTOCOL_VERSION) {
-				final LogFileRecordReference correctedWalRef = Migration_2026_1.upgradeEngineWalFiles(
-					this.storageSettings.storageDirectory(),
-					this.engineState.walReference(),
-					this.storageSettings
-				);
-				// Update engine state with new storage protocol version and corrected WAL reference.
-				// Storage protocol version is orthogonal to the logical version counter — a migration
-				// is not a WAL-backed mutation, so the version counter must not advance here.
-				// Everything else is carried forward through the builder rather than re-listed: enumerating the
-				// fields here silently dropped whichever buckets were added after this line was written, and the
-				// catalog-to-folder bindings are one such bucket that cannot be reconstructed once lost.
-				final EngineState<LogFileRecordReference> newEngineState = EngineState.builder(this.engineState)
-					.storageProtocolVersion(STORAGE_PROTOCOL_VERSION)
-					.walFileReference(correctedWalRef != null ? correctedWalRef : this.engineState.walReference())
-					.build();
-				rewriteEngineStateInPlace(newEngineState);
+			final int storageProtocolVersion = this.engineState.storageProtocolVersion();
+			if (storageProtocolVersion < STORAGE_PROTOCOL_VERSION) {
+				// Keep the logical version and the other fields, including the catalog-to-folder bindings.
+				final EngineState.Builder<LogFileRecordReference> upgradedState = EngineState.builder(this.engineState)
+					.storageProtocolVersion(STORAGE_PROTOCOL_VERSION);
+				if (storageProtocolVersion < CHECKSUMMED_WAL_STORAGE_PROTOCOL_VERSION) {
+					final LogFileRecordReference correctedWalRef = Migration_2026_1.upgradeEngineWalFiles(
+						this.storageSettings.storageDirectory(),
+						this.engineState.walReference(),
+						this.storageSettings
+					);
+					if (correctedWalRef != null) {
+						upgradedState.walFileReference(correctedWalRef);
+					}
+					// Publish immediately so a later start does not run the legacy converter again.
+					rewriteEngineStateInPlace(upgradedState.build());
+				} else {
+					// Protocol 5 and later guarantee checksum framing. Let the normal WAL reader handle recovery.
+					// Defer the bootstrap stamp to the next engine write.
+					this.engineState = upgradedState.build();
+				}
 			}
 		} else {
 			this.engineState = createNewEngineState(this.storageSettings);
@@ -444,10 +460,11 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	/**
 	 * Rewrites the bootstrap file in place without advancing the engine version counter.
 	 *
-	 * This is used for non-mutation reconciliation paths where only storage-layer metadata changes (e.g. storage
-	 * protocol upgrade, catalog list reconciliation against on-disk contents). Such changes are **not** backed by
-	 * WAL entries, so bumping the version counter here would drift the engine state version ahead of the WAL and
-	 * permanently wedge the engine.
+	 * Its one caller is the constructor, which publishes the current protocol stamp right after the legacy WAL
+	 * converter ran on an engine state stored below `CHECKSUMMED_WAL_STORAGE_PROTOCOL_VERSION`; a newer stored
+	 * protocol keeps its stamp in memory until the next engine mutation publishes it. Only storage-layer metadata
+	 * changes here and the change is **not** backed by a WAL entry, so bumping the version counter would drift the
+	 * engine state version ahead of the WAL and permanently wedge the engine.
 	 *
 	 * @param engineState the reconciled engine state to persist; must have the
 	 *                    same version as the current in-memory state
@@ -1440,7 +1457,7 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	@Override
 	public CatalogFolderId allocateCatalogFolder(
 		@Nonnull String catalogName,
-		@Nonnull IntSupplier generationSupplier
+		@Nonnull LongSupplier generationSupplier
 	) {
 		return CatalogFolderAllocator.allocate(
 			this.storageSettings.storageDirectory(), catalogName, generationSupplier
@@ -1452,7 +1469,7 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 	public CatalogFolderId adoptCatalogFolder(
 		@Nonnull CatalogFolderId folderId,
 		@Nonnull String catalogName,
-		@Nonnull IntSupplier generationSupplier
+		@Nonnull LongSupplier generationSupplier
 	) {
 		return CatalogFolderAllocator.adopt(
 			this.storageSettings.storageDirectory(), folderId, catalogName, generationSupplier
@@ -1464,10 +1481,9 @@ public class DefaultEnginePersistenceService implements EnginePersistenceService
 		CatalogFolderAllocator.writeCatalogNameMarker(pathOf(folderId), catalogName);
 	}
 
-	@Nonnull
 	@Override
-	public Map<String, Integer> observedFolderGenerationPeaks() {
-		return CatalogFolderAllocator.observedPeaks(this.storageSettings.storageDirectory());
+	public long observedFolderGenerationPeak() {
+		return CatalogFolderAllocator.observedPeak(this.storageSettings.storageDirectory(), this.engineState);
 	}
 
 	@Override

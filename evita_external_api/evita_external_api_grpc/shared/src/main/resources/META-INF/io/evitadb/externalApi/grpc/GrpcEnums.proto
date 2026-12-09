@@ -611,15 +611,12 @@ enum GrpcCommitBehavior {
   // may decide to fsync changes from multiple transactions at once, so the transaction may wait longer than
   // necessary. This behaviour still does not guarantee that the changes will be visible immediately after
   // the commit - because they still need to be propagated to indexes in order new data can be found by queries.
-  //
-  // This behaviour is default.
   WAIT_FOR_LOG_PERSISTENCE = 1;
 
   // Changes performed in the transaction are passed to evitaDB server, checked for conflicts and if no conflict
   // is found, they are written to Write Ahead Log (WAL). Then the WAL is processed and all changes are propagated
   // to indexes. After that the transaction is marked as completed and commit is finished. This behaviour is
-  // slowest but guarantees that the changes are persisted on disk and durable and that they are visible
-  // immediately after the commit is marked as completed.
+  // slowest but guarantees that the changes are durable and visible to sessions opened after the commit completes.
   WAIT_FOR_CHANGES_VISIBLE = 2;
 
 }
@@ -1330,21 +1327,4 @@ enum GrpcStoragePartGroup {
   // Header records the data store keeps to describe itself and its collections.
   STORAGE_PART_GROUP_HEADER = 14;
 
-}
-
-// The enumeration controls how much the `queryTelemetry` requirement puts into the query profile it asks for. The
-// levels are ordered by what they cost to produce, and each is a deliberate choice rather than a set to combine: a
-// profile carries the timings, or the timings and the formula plan.
-enum GrpcQueryTelemetryContent {
-  // Phase timings and the root's metrics, and nothing beyond them.
-  //
-  // This is the default, and deliberately the zero value. The level is an implicit argument of `queryTelemetry`, so
-  // a query asking for the default carries no placeholder for it and sends no parameter at all - and a parameter
-  // that does carry the zero value selects the same default.
-  TIMINGS = 0;
-  // The formula plan alongside the timings - the structure of the boolean formula the planner built, with the cost
-  // it estimated for each part and the cost that part really incurred - delivered in the `plan` field of
-  // `GrpcQueryTelemetry` on the phases that own a formula. The plan is rendered inside the measured query, so the
-  // timings of a profile made at this level are not directly comparable with those of one made without it.
-  PLAN = 1;
 }

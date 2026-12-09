@@ -24,6 +24,7 @@
 package io.evitadb.core.session;
 
 import io.evitadb.api.exception.ConcurrentSessionAccessException;
+import io.evitadb.api.exception.InterruptedSessionCallException;
 import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.exception.TransactionException;
 import io.evitadb.api.observability.trace.RepresentsMutation;
@@ -67,7 +68,8 @@ import java.util.function.Supplier;
  *
  * - Method invocation tracking for inactivity detection
  * - Transaction context management
- * - Exception translation and logging
+ * - Exception translation and logging - an interrupted call is only translated and logged at DEBUG, its reporting
+ *   is left to the caller, which knows why the thread was interrupted
  * - Tracing and metrics recording
  *
  * This handler is an infrastructural handler that delegates all calls to the wrapped session. We'll pay some
@@ -281,15 +283,18 @@ final class EvitaSessionProxy implements InvocationHandler {
 	}
 
 	/**
-	 * Handles an {@link InvocationTargetException} by analyzing the root cause and dispatching it
-	 * to appropriate exception handling methods based on its type. If the root cause does not match
-	 * any known exception type, it is wrapped in a more generic internal error handler for logging
-	 * and propagation.
+	 * Dispatches an {@link InvocationTargetException} by the type of its cause, after
+	 * {@link #unwrapException(InvocationTargetException)} has stripped one {@link CompletionException} level. An
+	 * {@link InterruptedException} is logged at DEBUG and returned as an {@link InterruptedSessionCallException}, and
+	 * an {@link InterruptedSessionCallException} already produced by a session call nested in this one is returned
+	 * as is - either way the caller, which knows why the thread was interrupted, decides how to report it. Unknown
+	 * exception types are logged and wrapped in a {@link GenericEvitaInternalError}.
 	 *
 	 * @param ex     the {@link InvocationTargetException} encountered during method invocation
 	 * @param method the {@link Method} where the exception occurred, must not be null
 	 * @param args   the arguments passed to the method during invocation, may be null
-	 * @return the {@link RuntimeException} instance to be propagated, or null if exception was handled
+	 * @return the {@link RuntimeException} instance to be propagated, or null when the rollback of a dry-run session
+	 * is swallowed
 	 */
 	@Nullable
 	private RuntimeException handleInvocationException(
@@ -308,6 +313,20 @@ final class EvitaSessionProxy implements InvocationHandler {
 		}
 		if (cause instanceof EvitaInvalidUsageException eiu) {
 			return eiu;
+		}
+		// an interrupt is left to the caller to report; one already translated by a nested session call must be
+		// matched before its EvitaInternalError supertype, whose branch logs at ERROR
+		if (cause instanceof InterruptedSessionCallException nestedInterrupt) {
+			return nestedInterrupt;
+		}
+		if (cause instanceof InterruptedException interrupted) {
+			if (log.isDebugEnabled()) {
+				log.debug(
+					"Session call {} was interrupted, arguments: {}", method.getName(),
+					printArguments(method, args), interrupted
+				);
+			}
+			return new InterruptedSessionCallException(method.getName(), interrupted);
 		}
 		if (cause instanceof EvitaInternalError eie) {
 			return handleEvitaInternalError(eie, method, args);
@@ -722,10 +741,14 @@ final class EvitaSessionProxy implements InvocationHandler {
 	 * @param method the method to be invoked on the delegate object, must not be null
 	 * @param args   the arguments to pass to the method being invoked, must not be null
 	 * @return the result of the method invocation or null if the method returns void or there is an error
-	 * @throws TransactionException       if a transaction-related error occurs during execution
-	 * @throws EvitaInvalidUsageException if an invalid usage of the Evita API is detected
-	 * @throws EvitaInternalError         if an internal Evita-specific error occurs
-	 * @throws GenericEvitaInternalError  if an unexpected system error occurs during execution
+	 * @throws TransactionException             if a transaction-related error occurs during execution
+	 * @throws EvitaInvalidUsageException       if an invalid usage of the Evita API is detected
+	 * @throws EvitaInternalError               if an internal Evita-specific error occurs
+	 * @throws InterruptedSessionCallException  a {@link GenericEvitaInternalError} subtype, if the session method
+	 *                                          fails with an {@link InterruptedException} (directly or inside a
+	 *                                          {@link CompletionException}) or a nested session call fails with
+	 *                                          this exception
+	 * @throws GenericEvitaInternalError        if an unexpected system error occurs during execution
 	 */
 	@Nullable
 	private Object executeDelegateMethod(@Nonnull Method method, @Nullable Object[] args) {

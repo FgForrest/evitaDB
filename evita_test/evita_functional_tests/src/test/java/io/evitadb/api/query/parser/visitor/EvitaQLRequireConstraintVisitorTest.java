@@ -4912,31 +4912,42 @@ class EvitaQLRequireConstraintVisitorTest {
 	void shouldParseQueryTelemetryConstraint() {
 		final RequireConstraint constraint1 = parseRequireConstraint("queryTelemetry()");
 		assertEquals(queryTelemetry(), constraint1);
+		assertFalse(((QueryTelemetry) constraint1).isPlanRequested());
 
 		final RequireConstraint constraint2 = parseRequireConstraint("queryTelemetry (  )");
 		assertEquals(queryTelemetry(), constraint2);
 
-		// the argument-carrying form; the argument-less one above must keep parsing, which is why the grammar
-		// admits both rather than replacing one with the other
-		final RequireConstraint constraint3 = parseRequireConstraintUnsafe("queryTelemetry(PLAN)");
-		assertEquals(queryTelemetry(QueryTelemetryContent.PLAN), constraint3);
+		// the parts of the profile are child constraints, so they need no unsafe mode - there is no value to inline
+		final RequireConstraint constraint3 = parseRequireConstraint("queryTelemetry(plan())");
+		assertEquals(queryTelemetry(plan()), constraint3);
 		assertTrue(((QueryTelemetry) constraint3).isPlanRequested());
-		assertFalse(((QueryTelemetry) constraint1).isPlanRequested());
 
-		// spelling the default out is equivalent to omitting it, and prints back in the omitted form - the whole
-		// point of the constraint carrying an implicit argument rather than an absent one
-		final RequireConstraint constraint4 = parseRequireConstraintUnsafe("queryTelemetry(TIMINGS)");
-		assertEquals(queryTelemetry(), constraint4);
-		assertEquals("queryTelemetry()", constraint4.toString());
-		assertEquals(QueryTelemetryContent.TIMINGS, ((QueryTelemetry) constraint1).getContent());
+		final RequireConstraint constraint4 = parseRequireConstraint("queryTelemetry ( plan (  ) )");
+		assertEquals(queryTelemetry(plan()), constraint4);
+
+		// the string form parses back to the same constraint
+		assertEquals(constraint3, parseRequireConstraint(constraint3.toString()));
 	}
 
 	@Test
 	void shouldNotParseQueryTelemetryConstraint() {
 		assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraint("queryTelemetry"));
 		assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraintUnsafe("queryTelemetry('a','b')"));
-		// the level is a single value, not a set - asking for both is contradictory rather than cumulative
-		assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraintUnsafe("queryTelemetry(TIMINGS,PLAN)"));
+		// the released levels are gone - the plan is a child constraint now
+		assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraintUnsafe("queryTelemetry(PLAN)"));
+		assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraintUnsafe("queryTelemetry(TIMINGS)"));
+		// each part of the profile at most once
+		assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraint("queryTelemetry(plan(),plan())"));
+		// only the parts of the profile are accepted as children
+		assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraint("queryTelemetry(page(1,20))"));
+		assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraint("queryTelemetry(plan)"));
+		assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraintUnsafe("plan('a')"));
+	}
+
+	@Test
+	void shouldParseQueryTelemetryPlanConstraint() {
+		assertEquals(plan(), parseRequireConstraint("plan()"));
+		assertEquals(plan(), parseRequireConstraint("plan ( )"));
 	}
 
 	@Test

@@ -47,9 +47,16 @@ public class DefaultExternalApiTracingContext implements ExternalApiTracingConte
 		return Object.class;
 	}
 
+	/**
+	 * Returns this no-op context for any header configuration.
+	 *
+	 * @param headerOptions header options supplied by the caller
+	 * @return this no-op context
+	 */
+	@Nonnull
 	@Override
-	public void configureHeaders(@Nonnull HeaderOptions headerOptions) {
-		// do nothing
+	public DefaultExternalApiTracingContext withHeaders(@Nonnull HeaderOptions headerOptions) {
+		return this;
 	}
 
 	@Override

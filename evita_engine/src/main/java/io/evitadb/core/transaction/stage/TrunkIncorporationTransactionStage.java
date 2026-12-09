@@ -63,7 +63,7 @@ public final class TrunkIncorporationTransactionStage
 	 * fast it tries to process next one until the timeout is exceeded.
 	 *
 	 * The unit has to stay milliseconds, because this value is handed to
-	 * {@link TransactionManager#processTransactions(long, long, boolean, boolean, java.util.function.LongConsumer)}
+	 * {@link TransactionManager#processTransactions(long, long, boolean, java.util.function.LongConsumer)}
 	 * as its `timeoutMs` argument, and is ultimately compared against a `System.currentTimeMillis()` delta.
 	 */
 	private final long timeoutInMillis;
@@ -111,7 +111,6 @@ public final class TrunkIncorporationTransactionStage
 					task.catalogVersion(),
 					this.timeoutInMillis,
 					true,
-					true, // we want to wait for lock so that we can complete the commit progress record
 					Functions.noOpLongConsumer()
 				)
 				.ifPresentOrElse(

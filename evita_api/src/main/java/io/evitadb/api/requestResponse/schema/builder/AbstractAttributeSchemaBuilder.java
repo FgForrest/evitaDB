@@ -32,6 +32,7 @@ import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.AttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator;
+import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaValidator;
 import io.evitadb.api.requestResponse.schema.mutation.AttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaDefaultValueMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaDeprecationNoticeMutation;
@@ -62,10 +63,8 @@ import java.io.Serial;
 import java.io.Serializable;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Currency;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
@@ -637,16 +636,16 @@ public abstract sealed class AbstractAttributeSchemaBuilder<T extends AttributeS
 
 	/**
 	 * Method validates the consistency of an attribute schema.
-	 * It basically checks the compatibility of the data type for filter/unique/sort index purposes.
+	 * It checks the compatibility of the data type for filter, unique and sort indexes.
+	 *
+	 * @param currentSchema the attribute schema to validate
+	 * @throws InvalidSchemaMutationException when the attribute schema violates an index invariant
 	 */
 	private void validate(@Nonnull S currentSchema) {
 		final Class<?> plainType = ReflectionLookup.getSimpleType(currentSchema.getType());
 		Assert.isTrue(
 			!currentSchema.isSortableInAnyScope() ||
-				plainType.isPrimitive() ||
-				Comparable.class.isAssignableFrom(plainType) ||
-				Currency.class.isAssignableFrom(plainType) ||
-				Locale.class.isAssignableFrom(plainType) ||
+				SortableAttributeCompoundSchemaValidator.isSortComparable(plainType) ||
 				Predecessor.class.isAssignableFrom(plainType) ||
 				ReferencedEntityPredecessor.class.isAssignableFrom(plainType),
 			() -> new InvalidSchemaMutationException("Data type `" + currentSchema.getType() + "` in attribute schema `" + currentSchema.getName() + "` must implement Comparable (or must be Predecessor/ReferencedEntityPredecessor) in order to be usable for sort index!")
@@ -657,10 +656,7 @@ public abstract sealed class AbstractAttributeSchemaBuilder<T extends AttributeS
 		);
 		Assert.isTrue(
 			!(currentSchema.isFilterableInAnyScope() || currentSchema.isUniqueInAnyScope()) ||
-				plainType.isPrimitive() ||
-				Comparable.class.isAssignableFrom(plainType) ||
-				Currency.class.isAssignableFrom(plainType) ||
-				Locale.class.isAssignableFrom(plainType),
+				SortableAttributeCompoundSchemaValidator.isSortComparable(plainType),
 			() -> new InvalidSchemaMutationException("Data type `" + currentSchema.getType() + "` in attribute schema `" + currentSchema.getName() + "` must implement Comparable in order to be usable for filter / unique index!")
 		);
 		Assert.isTrue(

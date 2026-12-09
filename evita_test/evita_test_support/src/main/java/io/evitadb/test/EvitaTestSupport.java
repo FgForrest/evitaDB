@@ -360,9 +360,8 @@ public interface EvitaTestSupport extends TestConstants {
 	 *
 	 * The folder is **not** derivable from the catalog name and has not been since catalogs were bound to opaque
 	 * folder tokens. The engine allocates `<catalogName>_<generation>` folders and treats the name they
-	 * carry as cosmetic, so `storageDirectory.resolve(catalogName)` names a directory that does not exist — a
-	 * catalog created once already sits in `<catalogName>_1`, and one that outlived a rename keeps a folder named
-	 * after whatever it used to be called.
+	 * carry as cosmetic. A catalog's first folder can have any generation from the shared sequence, and a
+	 * renamed catalog keeps the folder named after its previous catalog name.
 	 *
 	 * Getting this wrong fails late and says the wrong thing: listing a directory that is not there yields no
 	 * files rather than an error, so a wait polling for a file gives up on its timeout and whatever is asserted
@@ -403,9 +402,9 @@ public interface EvitaTestSupport extends TestConstants {
 			);
 		}
 		File newest = generations[0];
-		int newestGeneration = Integer.parseInt(newest.getName().substring(prefix.length()));
+		long newestGeneration = Long.parseLong(newest.getName().substring(prefix.length()));
 		for (final File candidate : generations) {
-			final int generation = Integer.parseInt(candidate.getName().substring(prefix.length()));
+			final long generation = Long.parseLong(candidate.getName().substring(prefix.length()));
 			if (generation > newestGeneration) {
 				newest = candidate;
 				newestGeneration = generation;

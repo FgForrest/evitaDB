@@ -54,16 +54,8 @@ public class OrderInScopeTranslator implements OrderingConstraintTranslator<Orde
 			"Scope `" + scopeToUse + "` used in `inScope` order container was not requested by `scope` constraint!"
 		);
 
-		return orderByVisitor.getProcessingScope()
-			.doWithScope(
-				scopeToUse,
-				() -> {
-					for (OrderConstraint innerConstraint : inScope.getChildren()) {
-						innerConstraint.accept(orderByVisitor);
-					}
-					return Stream.empty();
-				}
-			);
+		orderByVisitor.visitChildrenInScope(scopeToUse, inScope.getChildren());
+		return Stream.empty();
 	}
 
 	/**

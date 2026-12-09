@@ -76,7 +76,7 @@ transaction:
   flushFrequencyInMillis: ${transaction.flushFrequencyInMillis:10000}
   checkpointIntervalInMillis: ${transaction.checkpointIntervalInMillis:1000}
   conflictRingBufferSize: ${transaction.conflictRingBufferSize:65536}
-  conflictPolicy: ${transaction.conflictPolicy:[ENTITY]}
+  conflictPolicy: ${transaction.conflictPolicy:ENTITY}
 
 cache:
   enabled: ${cache.enabled:false}

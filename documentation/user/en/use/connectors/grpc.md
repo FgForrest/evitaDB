@@ -33,9 +33,9 @@ a driver library with a rich API. The use of these methods on the session object
 to specify the identifier of the user-created session, which must then be passed in the query metadata for all methods
 based on the EvitaSessionContract interface.
 
-One way to simplify this process is to store the session ID in a shared memory scope (example class
-<SourceClass>evita_external_api/evita_external_api_grpc/shared/src/main/java/io/evitadb/externalApi/grpc/interceptor/ClientSessionInterceptor.java</SourceClass>)
-and set it to the metadata with every method call using a <SourceClass>evita_external_api/evita_external_api_grpc/shared/src/main/java/io/evitadb/externalApi/grpc/interceptor/ClientSessionInterceptor.java</SourceClass>.
+One way to simplify this process is to store the session ID in a shared memory scope (example class `SessionIdHolder`
+nested in <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/interceptor/ClientSessionInterceptor.java</SourceClass>)
+and set it to the metadata with every method call using a <SourceClass>evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver/interceptor/ClientSessionInterceptor.java</SourceClass>.
 In addition to `sessionId`, additional identifiers can be set in the metadata for [observability](../../operate/observe.md).
 Specifically, these are the `clientId` and `clientVersion` parameters, whose settings are used to add information about 
 the client that uses the database in a given instance (for example, it can be the name of the application using evitaDB) 

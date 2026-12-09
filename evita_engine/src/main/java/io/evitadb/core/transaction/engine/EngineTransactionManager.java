@@ -376,7 +376,9 @@ public class EngineTransactionManager implements Closeable {
 	 * @param engineMutation the mutation to be applied to the engine; must not be null
 	 * @param progressObserver an optional observer to track mutation progress; may be null
 	 * @return a {@link Progress} object representing the mutation's execution status and result
-	 * @throws TransactionTimedOutException if the engine state lock cannot be acquired in the allotted time
+	 * @throws TransactionTimedOutException if the engine state lock cannot be acquired in the allotted time, or if
+	 *                                      the thread is interrupted while waiting for it - the `InterruptedException`
+	 *                                      is then the cause and the thread's interrupt flag stays set
 	 * @throws InvalidMutationException if the specified mutation is not applicable
 	 */
 	@Nonnull
@@ -408,7 +410,9 @@ public class EngineTransactionManager implements Closeable {
 	 *                      one of the mutation's own conflict keys, or the expectation could be invalidated again
 	 *                      while the operator runs
 	 * @return a {@link Progress} object representing the mutation's execution status and result
-	 * @throws TransactionTimedOutException if the engine state lock cannot be acquired in the allotted time
+	 * @throws TransactionTimedOutException if the engine state lock cannot be acquired in the allotted time, or if
+	 *                                      the thread is interrupted while waiting for it - the `InterruptedException`
+	 *                                      is then the cause and the thread's interrupt flag stays set
 	 * @throws InvalidMutationException if the specified mutation is not applicable
 	 * @throws io.evitadb.api.exception.UnexpectedCatalogIncarnationException if a named catalog was substituted
 	 */
@@ -494,7 +498,10 @@ public class EngineTransactionManager implements Closeable {
 			throw e;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
-			throw new TransactionTimedOutException("Interrupted while waiting for an engine state lock!");
+			final TransactionTimedOutException failure =
+				new TransactionTimedOutException("Interrupted while waiting for an engine state lock!");
+			failure.initCause(e);
+			throw failure;
 		} finally {
 			if (this.engineStateLock.isHeldByCurrentThread()) {
 				this.engineStateLock.unlock();
@@ -523,6 +530,18 @@ public class EngineTransactionManager implements Closeable {
 	@Nonnull
 	public Flow.Publisher<EngineMutationProgressStatus> subscribeToEngineMutationProgress(@Nonnull UUID progressId) {
 		return this.progressRegistry.subscribe(progressId);
+	}
+
+	/**
+	 * Returns the current status of the engine mutation tracked under `progressId`. See
+	 * {@link EngineMutationProgressRegistry#getStatus(UUID)}.
+	 *
+	 * @param progressId id of the operation, as returned by {@link Progress#progressId()}
+	 * @return the status, empty for an unknown or expired id
+	 */
+	@Nonnull
+	public Optional<EngineMutationProgressStatus> getEngineMutationProgressStatus(@Nonnull UUID progressId) {
+		return this.progressRegistry.getStatus(progressId);
 	}
 
 	/**

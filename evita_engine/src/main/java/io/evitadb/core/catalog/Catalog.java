@@ -62,6 +62,7 @@ import io.evitadb.api.exception.SchemaAlteringException;
 import io.evitadb.api.exception.SchemaNotFoundException;
 import io.evitadb.api.exception.TemporalDataNotAvailableException;
 import io.evitadb.api.exception.TransactionException;
+import io.evitadb.api.exception.TransactionTimedOutException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.observability.trace.TracingContext;
 import io.evitadb.api.proxy.ProxyFactory;
@@ -92,6 +93,10 @@ import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation.CatalogSchemaWithImpactOnEntitySchemas;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.GlobalAttributeSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaTypeMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.RemoveAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.CreateEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
@@ -108,6 +113,7 @@ import io.evitadb.core.buffer.TransactionalDataStoreMemoryBuffer;
 import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.core.buffer.WarmUpDataStoreMemoryBuffer;
 import io.evitadb.core.cache.CacheSupervisor;
+import io.evitadb.core.catalog.ReflectionChainValidator.ReflectionChains;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.collection.EntityCollection.EntityCollectionHeaderWithCollection;
 import io.evitadb.core.exception.StorageImplementationNotFoundException;
@@ -197,6 +203,7 @@ import java.util.*;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -212,6 +219,7 @@ import java.util.function.IntFunction;
 import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import static io.evitadb.core.transaction.Transaction.isTransactionAvailable;
@@ -263,14 +271,15 @@ public final class Catalog
 	 * therefore does not exist yet. Three zeroes is the truthful reading of that state, not a missing measurement.
 	 */
 	private static final SessionStatistics NO_ACTIVE_SESSIONS = new SessionStatistics(0, 0, 0);
+	/** Number of deferred attempts before logging that automatic deactivation is still waiting. */
+	private static final int DEACTIVATION_ATTEMPTS_BEFORE_WARNING = 5;
+	/** Initial delay between attempts to deactivate an unpublishable catalog. */
+	private static final long INITIAL_DEACTIVATION_RETRY_DELAY_MILLIS = 200L;
 	/**
-	 * How many times {@link #attemptDeactivation(int)} issues the deactivation mutation before giving up, and how
-	 * long it waits between attempts. Sized for the one thing that refuses it - a lifecycle mutation for this same
-	 * catalog still holding the conflict key - which releases the key as it finalizes, so the window to wait out is
-	 * the tail of another mutation rather than anything open-ended.
+	 * Maximum delay between attempts to deactivate an unpublishable catalog; the attempts have no count limit,
+	 * because a conflicting mutation holds the catalog's conflict key for as long as it runs.
 	 */
-	private static final int DEACTIVATION_ATTEMPTS = 5;
-	private static final long DEACTIVATION_RETRY_DELAY_MILLIS = 200L;
+	private static final long MAX_DEACTIVATION_RETRY_DELAY_MILLIS = 3_200L;
 	/**
 	 * The bit of {@link #warmUpFlushState} the termination of a warming-up instance sets. The bits below it count the
 	 * warm-up flushes in progress.
@@ -451,6 +460,13 @@ public final class Catalog
 	 * Last persisted schema version of the catalog.
 	 */
 	private long lastPersistedSchemaVersion;
+	/**
+	 * Chains and outer reflection names in the warm-up schema most recently taken for publication. Warm-up writes
+	 * change schemas in place, so the chain checks need a separate baseline. Set at load, carried over to a new
+	 * instance of a warm-up catalog, and replaced when a flush takes its state or shutdown prepares a publication.
+	 * An ALIVE catalog compares each transaction with its starting schema.
+	 */
+	@Nonnull private volatile ReflectionChains publishedWarmUpReflectionChains = ReflectionChainValidator.EMPTY;
 	/**
 	 * Headers the latest {@link #flushCollections(long)} produced, by collection primary key, waiting for the merge of
 	 * the same round to consume them. The flush and the merge of a round run one after the other on the same thread
@@ -765,6 +781,11 @@ public final class Catalog
 				// perform initialization of reflected schemas
 				for (EntityCollection collection : initBulk.collections().values()) {
 					collection.initSchema();
+				}
+				if (catalog.state == CatalogState.WARMING_UP) {
+					catalog.publishedWarmUpReflectionChains = ReflectionChainValidator.collect(
+						catalog.entitySchemaIndex, catalog.entityCollections::containsKey
+					);
 				}
 				// after all schemas are resolved, build the expression trigger registry
 				catalog.buildInitialExpressionTriggerRegistry();
@@ -1135,6 +1156,9 @@ public final class Catalog
 		this.entitySchemaIndex = new TransactionalMap<>(newEntitySchemaIndex);
 		this.expressionTriggerRegistry = new TransactionalReference<>(expressionTriggerRegistry);
 		this.lastPersistedSchemaVersion = previousCatalogVersion.lastPersistedSchemaVersion;
+		if (catalogState == CatalogState.WARMING_UP) {
+			this.publishedWarmUpReflectionChains = previousCatalogVersion.publishedWarmUpReflectionChains;
+		}
 		// finally attach every collection to this instance of the catalog
 		for (EntityCollection entityCollection : entityCollections) {
 			entityCollection.attachToCatalog(null, this);
@@ -2859,6 +2883,71 @@ public final class Catalog
 	}
 
 	/**
+	 * Refuses schema changes in the transactional layer that add a reflection chain - a reflected reference whose
+	 * source is itself a reflected reference - to the schema the layer started from.
+	 *
+	 * A live transaction is checked before its changes reach the shared WAL, against the schema it started from. WAL
+	 * replay checks every replayed transaction that changed the schema, but the transactions of one replay round share
+	 * a single transactional memory, so there the round's cumulative schema is compared with the schema before the
+	 * round. A layer that did not touch the schema index returns at once, so a data-only commit pays one lookup.
+	 * The schema map contains immutable values, so reading its merged view leaves its diff layer available.
+	 *
+	 * @param transactionalLayer the transaction's schema changes and original schema
+	 * @throws InvalidSchemaMutationException when the changes add a reflection chain
+	 */
+	public void validateReflectionChains(@Nonnull TransactionalLayerMaintainer transactionalLayer) {
+		final MapChanges<String, EntitySchemaContract> changes =
+			transactionalLayer.getTransactionalMemoryLayerIfExists(this.entitySchemaIndex);
+		if (changes == null) {
+			return;
+		}
+		final MapChanges<String, EntityCollection> collectionChanges =
+			transactionalLayer.getTransactionalMemoryLayerIfExists(this.entityCollections);
+		final Map<String, EntityCollection> originalCollections;
+		final Predicate<String> currentCollectionExists;
+		if (collectionChanges == null) {
+			originalCollections = this.entityCollections;
+			currentCollectionExists = originalCollections::containsKey;
+		} else {
+			originalCollections = collectionChanges.getMapDelegate();
+			final Map<String, EntityCollection> modifiedCollections = collectionChanges.getModifiedKeys();
+			final Set<String> removedCollections = collectionChanges.getRemovedKeys();
+			currentCollectionExists = name -> !removedCollections.contains(name) &&
+				(modifiedCollections.containsKey(name) || originalCollections.containsKey(name));
+		}
+		ReflectionChainValidator.refuseNewChains(
+			ReflectionChainValidator.collect(
+				this.entitySchemaIndex.createCopyWithMergedTransactionalMemory(changes, transactionalLayer),
+				currentCollectionExists
+			),
+			ReflectionChainValidator.collect(changes.getMapDelegate(), originalCollections::containsKey)
+		);
+	}
+
+	/**
+	 * Checks the current warm-up schema against the baseline taken for its most recent publication.
+	 *
+	 * @throws InvalidSchemaMutationException when the schema adds a chain of reflected references
+	 */
+	public void validateWarmUpReflectionChains() {
+		ReflectionChainValidator.refuseNewChains(
+			ReflectionChainValidator.collect(this.entitySchemaIndex, this.entityCollections::containsKey),
+			this.publishedWarmUpReflectionChains
+		);
+	}
+
+	/**
+	 * Takes the current warm-up schema as the baseline for subsequent updates after checking it against the
+	 * previous baseline. Called on the thread that takes the state for publication.
+	 */
+	private void captureWarmUpReflectionChains() {
+		final ReflectionChains reflectionChains =
+			ReflectionChainValidator.collect(this.entitySchemaIndex, this.entityCollections::containsKey);
+		ReflectionChainValidator.refuseNewChains(reflectionChains, this.publishedWarmUpReflectionChains);
+		this.publishedWarmUpReflectionChains = reflectionChains;
+	}
+
+	/**
 	 * Commits a Write-Ahead Log (WAL) for and processes the transaction.
 	 *
 	 * @param sessionCatalogVersion                  The catalog version the session is operating on (SNAPSHOT isolation version).
@@ -2955,12 +3044,17 @@ public final class Catalog
 	 * has made this instance's state unpublishable - see {@link #assertPublishable()} - and refuses **before** the
 	 * destructive collect rather than after it.
 	 *
+	 * Callers must run {@link #validateWarmUpReflectionChains()} before calling this method, with no schema changes
+	 * in between. This method captures the validated schema with the changes to publish. Its chain counts can only
+	 * stay the same or shrink, so later sessions can safely compare against it while the future writes it.
+	 *
 	 * @return a future completing once every collection and the catalog header have been written. Its failure is
 	 *         terminal for this instance: an exceptional completion raises the refusal barrier through the
 	 *         future's own failure handler, before the future is observably complete, and a cancellation raises it
 	 *         through the `whenComplete` backstop beside it - the changes this call popped are unreconstructible
 	 *         either way. Nothing on disk is damaged in either case; the last published bootstrap record still
 	 *         points at a complete state (see `.claude/rules/durability-model.md`).
+	 * @throws InvalidSchemaMutationException when the captured schema adds a chain to the warm-up baseline
 	 */
 	@Nonnull
 	public ProgressingFuture<Void> flush() {
@@ -2994,6 +3088,9 @@ public final class Catalog
 			// so the catalog can no longer publish anything (see the failure handler installed on the future below,
 			// and the cancellation backstop beside it).
 			final TrappedChanges trappedChanges = this.dataStoreBuffer.popTrappedChanges();
+			// The caller checked this schema against the previous baseline on this thread. Counts can only stay
+			// the same or shrink, so the early baseline is never more permissive than the published one.
+			captureWarmUpReflectionChains();
 			flushFuture = new ProgressingFuture<>(
 				trappedChanges.getTrappedChangesCount(),
 				// first flush all entity collections
@@ -3023,8 +3120,8 @@ public final class Catalog
 				// `super.completeExceptionally` no-ops - but the mark behind it is compare-and-set guarded, so MARKING
 				// twice is impossible and the first cause is the one that survives. The failed flush is counted out
 				// only once the barrier stands: a termination that finds no flush in progress must never find the
-				// barrier still missing for one that failed. Counted out even when the mark throws - scheduling the
-				// deactivation fails on a shut-down scheduler after the barrier is already raised.
+				// barrier still missing for one that failed. The barrier logs a rejected deactivation dispatch
+				// while the engine is active. The finally also counts out an unexpected failure while marking.
 				failure -> {
 					try {
 						markUnpublishable(failure);
@@ -3107,7 +3204,7 @@ public final class Catalog
 	/**
 	 * The step {@link #flush()} ends with once every collection has been written: installs the collections whose write
 	 * replaced them and, when anything changed, publishes through
-	 * {@link #publishWarmUpState(TrappedChanges, List, IntConsumer)}.
+	 * {@link #publishWarmUpState(TrappedChanges, List, IntConsumer, boolean)}.
 	 *
 	 * Runs under {@link #warmUpPublicationLock} from its check that the termination of this instance has not begun to
 	 * the end of the header write, so a termination either begins first - and this step publishes nothing - or waits
@@ -3151,7 +3248,7 @@ public final class Catalog
 			}
 			// if any of the collections changed, we need to flush the trapped changes and store the catalog header
 			if (resolvedChangeOccurred) {
-				publishWarmUpState(catalogChanges, entityHeaders, progress::updateProgress);
+				publishWarmUpState(catalogChanges, entityHeaders, progress::updateProgress, false);
 			}
 			countOut.run();
 		} finally {
@@ -3170,14 +3267,24 @@ public final class Catalog
 	 * values of entities it no longer held. The caller pops the trapped changes rather than this method, because
 	 * {@link #flush()} sizes its future by them before a single collection is written.
 	 *
+	 * A normal flush takes its chain baseline in {@link #flush()}, after validation at session close, go-live or
+	 * mid-session DDL. It publishes here without consulting the live schema index. Shutdown holds the warm-up call
+	 * lock and takes and validates its own baseline synchronously. Its check runs before the header is stored, so a
+	 * refusal leaves only bytes no bootstrap record references, and the last published state stays the catalog's
+	 * state.
+	 *
 	 * @param catalogChanges   the catalog's own trapped changes, popped from {@link #dataStoreBuffer} by the caller
 	 * @param entityHeaders    the header of every entity collection, as its flush left it
 	 * @param progressObserver observes how many of the trapped changes have been written
+	 * @param shuttingDown     whether this publisher runs directly at shutdown, outside session validation
+	 * @throws InvalidSchemaMutationException when `shuttingDown` and the schema adds a reflection chain to the last
+	 *                                        published state
 	 */
 	private void publishWarmUpState(
 		@Nonnull TrappedChanges catalogChanges,
 		@Nonnull List<EntityCollectionHeader> entityHeaders,
-		@Nonnull IntConsumer progressObserver
+		@Nonnull IntConsumer progressObserver,
+		boolean shuttingDown
 	) {
 		this.persistenceService.flushTrappedUpdates(0L, catalogChanges, progressObserver);
 		final CatalogHeader<LogRecordReference, CollectionReference> catalogHeader =
@@ -3186,6 +3293,9 @@ public final class Catalog
 			catalogHeader != null && catalogHeader.catalogState() == CatalogState.WARMING_UP,
 			"Catalog header is expected to be present in the storage in WARMING_UP flag!"
 		);
+		if (shuttingDown) {
+			captureWarmUpReflectionChains();
+		}
 		this.persistenceService.storeHeader(
 			this.catalogId,
 			getCatalogState(),
@@ -3257,6 +3367,9 @@ public final class Catalog
 	 * mutation would exchange again ON TOP of that work rather than reverse it - so the in-memory catalog cannot be
 	 * argued back into a state worth publishing.
 	 *
+	 * The warm-up session close and go-live compare reflection chains against the warm-up baseline beside
+	 * `validate()`. They hand a refusal of either check to this method.
+	 *
 	 * The build of the expression triggers at the end of every schema change is the second caller
 	 * ({@link #drainTriggerRebuildFrame(Set)}). Some definitions are refused only there, from inside the schema change,
 	 * after the change has exchanged the schemas and before it returns - and for the same reason: warm-up has no undo
@@ -3275,8 +3388,8 @@ public final class Catalog
 	 * schema unvalidated. All of them mean the same thing here - the schema as it stands cannot be vouched for and
 	 * cannot be un-applied.
 	 *
-	 * @param cause the validation failure that refused the schema change, the exception the validation failed with, or
-	 *              the refusal of the trigger build
+	 * @param cause the validation failure that refused the schema change, the exception the validation failed with, the
+	 *              refusal of a reflection chain, or the refusal of the trigger build
 	 */
 	public void markUnpublishableDueToInvalidSchema(@Nonnull Throwable cause) {
 		if (recordUnpublishableCause(cause)) {
@@ -3319,8 +3432,8 @@ public final class Catalog
 	}
 
 	/**
-	 * Tells whether the catalog schema as it currently stands would survive
-	 * {@link CatalogSchemaContract#validate()}.
+	 * Tells whether the current warm-up schema passes {@link CatalogSchemaContract#validate()} and introduces
+	 * no new reflection chains.
 	 *
 	 * Exists for the publications that happen while a warm-up session is **still open**, which the barrier cannot
 	 * help with: the barrier is raised when a session closes and validation refuses it, or when the trigger build at
@@ -3331,7 +3444,9 @@ public final class Catalog
 	 * It is deliberately a question rather than an assertion. A schema that does not validate mid-session is not an
 	 * error - building one across several steps whose intermediate states do not validate is supported, a reflected
 	 * reference declared before the reference it reflects being the worked example. The caller therefore skips its
-	 * publication and leaves the decision to the session close, which is the point at which the state is final.
+	 * publication and leaves the decision to the session close, which is the point at which the state is final. A new
+	 * reflection chain is answered the same way: the publication is skipped here, and the session close or the
+	 * go-live refuses the chain.
 	 *
 	 * **The catch is {@link EvitaInvalidUsageException}, not {@link SchemaAlteringException}, and the difference is
 	 * load-bearing.** `validate()` does not report every refusal in the schema-altering vocabulary: walking a
@@ -3341,10 +3456,11 @@ public final class Catalog
 	 * legitimate state into a failed DDL operation. {@link io.evitadb.exception.EvitaInternalError} stays outside
 	 * the catch deliberately - an engine bug uncovered by the walk must still surface.
 	 *
-	 * @return true when the current catalog schema validates
+	 * @return true when the schema validates and adds no reflection chain to the warm-up baseline
 	 */
 	private boolean isSchemaValid() {
 		try {
+			validateWarmUpReflectionChains();
 			getSchema().validate();
 			return true;
 		} catch (EvitaInvalidUsageException ex) {
@@ -3391,8 +3507,9 @@ public final class Catalog
 
 	/**
 	 * Performs the warm-up flush that a collection-level DDL operation runs while its session is still open, unless
-	 * the catalog schema would be refused by validation as it currently stands, or an entity type the running schema
-	 * change has touched does not build its expression triggers yet ({@link #canBuildPendingExpressionTriggers()}).
+	 * the catalog schema as it currently stands would fail validation or add a reflection chain to the warm-up
+	 * baseline ({@link #isSchemaValid()}), or an entity type the running schema change has touched does not
+	 * build its expression triggers yet ({@link #canBuildPendingExpressionTriggers()}).
 	 *
 	 * Skipping is not a lost write. The changes stay in the data store buffer and are published by the session
 	 * close, which validates first - so a schema that is merely half-built at this moment still reaches the disk,
@@ -3408,7 +3525,16 @@ public final class Catalog
 		}
 		// TOBEDONE #409 - we should execute all schema operations in asynchronous manner
 		final ProgressingFuture<Void> flushFuture = this.flush();
-		flushFuture.execute(ProgressingFuture.unrejectableExecutor(this.transactionalExecutor));
+		try {
+			flushFuture.execute(ProgressingFuture.unrejectableExecutor(this.transactionalExecutor));
+		} catch (Throwable ex) {
+			// a refused dispatch - realistically an executor that is shutting down, which `unrejectableExecutor`
+			// exempts from the queue limit but not from a shutdown - never runs the flush, and the flush has already
+			// popped changes no later flush can recover. Settled here, its own failure handler raises the barrier and
+			// counts it out, as the session close does with a refused dispatch of its flush
+			flushFuture.completeExceptionally(ex);
+			throw ex;
+		}
 		flushFuture.join();
 	}
 
@@ -3445,105 +3571,174 @@ public final class Catalog
 	}
 
 	/**
-	 * Hands the catalog over for deactivation, so the engine stops serving a catalog it can no longer trust.
+	 * Hands the catalog to the engine mutation pipeline via the scheduler. The pipeline quiesces sessions and
+	 * serializes deactivation with other lifecycle operations. The request is scheduled rather than run inline
+	 * because this runs while the failing mutation is still unwinding on the writer thread, and deactivation closes
+	 * exactly the sessions that thread runs under. The publication barrier protects the catalog while a conflicting
+	 * operation finalizes.
 	 *
-	 * Routed through the engine mutation pipeline rather than done here, because deactivation has to quiesce the
-	 * catalog's sessions, swap the engine's reference for an unusable placeholder and terminate this instance - work
-	 * that must be serialized against every other catalog lifecycle operation. It is scheduled rather than executed
-	 * inline because this runs while a failing mutation is still unwinding on the writer thread, and because
-	 * deactivation closes exactly the sessions that thread is running under.
-	 *
-	 * The barrier set by {@link #recordUnpublishableCause(Throwable)} is what protects the window until this lands:
-	 * every publication route and every further mutation already refuses. A refusal by the conflict key is waited
-	 * out ({@link #attemptDeactivation(int)}); any other failure, and an exhausted retry, are logged rather than
-	 * propagated - the catalog stays refusing, which is the property that matters.
+	 * Does nothing once the engine is no longer active. A rejected dispatch is logged rather than propagated: the
+	 * catalog keeps refusing every write and every flush either way.
 	 */
 	private void scheduleDeactivation() {
-		this.scheduler.execute(() -> attemptDeactivation(1));
+		if (!this.evita.isActive()) {
+			return;
+		}
+		final String catalogName = getName();
+		try {
+			this.scheduler.execute(() -> attemptDeactivation(
+				catalogName, DEACTIVATION_ATTEMPTS_BEFORE_WARNING, INITIAL_DEACTIVATION_RETRY_DELAY_MILLIS
+			));
+		} catch (RejectedExecutionException ex) {
+			logFailedDeactivation(catalogName, ex);
+		}
 	}
 
 	/**
-	 * Issues one attempt at the deactivation mutation, re-scheduling itself while another lifecycle mutation for
-	 * this catalog still holds the conflict key.
+	 * Attempts to deactivate the barred instance through the ordinary engine mutation path.
 	 *
-	 * The conflict is transient by construction - the key is released when the mutation holding it finalizes - and
-	 * the case is not hypothetical: {@link #markUnpublishable(Throwable)} is called from the go-live operator's own
-	 * flush failure handler, which runs while that operator's mutation is still finalizing. Waiting the key out is
-	 * the difference between a catalog an operator can reactivate and one that needs the engine restarted, and it
-	 * costs nothing to wait: the barrier is already raised, so the catalog refuses every write and every flush for
-	 * the whole retry window.
-	 *
-	 * When the attempts run out, the catalog stays published and refusing. That is safe rather than merely
-	 * tolerable - nothing untrustworthy can be published from it - but it is a state only a restart clears.
-	 *
-	 * @param attempt 1-based number of this attempt
+	 * @param catalogName name at the time the request was made
+	 * @param attemptsUntilWarning deferred attempts left before the one-time warning, or zero after it
+	 * @param retryDelayMillis delay before the next attempt if deactivation must wait
 	 */
-	private void attemptDeactivation(int attempt) {
-		final String catalogName = getName();
+	private void attemptDeactivation(@Nonnull String catalogName, int attemptsUntilWarning, long retryDelayMillis) {
 		try {
-			// an engine that is already shutting down terminates this catalog anyway, and issuing a lifecycle
-			// mutation into a closing engine would only trade a clean shutdown for a logged failure
-			if (!this.evita.isActive()) {
+			final CatalogContract binding = getDeactivationBinding(catalogName);
+			if (binding == null) {
+				return;
+			}
+			if (binding != this) {
+				// the go-live placeholder holds the name and its undo may put this instance back; the deactivation
+				// is issued by name, so it is submitted only once the name resolves to this instance again
+				scheduleDeactivationRetry(catalogName, attemptsUntilWarning, retryDelayMillis);
 				return;
 			}
 			this.evita.deactivateCatalogWithProgress(catalogName)
 				.onCompletion()
 				// the mutation is accepted on this thread but applied elsewhere, so a failure past acceptance
-				// surfaces only on this stage - without it a deactivation that failed while being applied would
-				// leave the catalog refusing everything with nothing in the log to say why
+				// surfaces only on this stage
 				.whenComplete((__, failure) -> {
 					if (failure != null) {
-						handleFailedDeactivation(catalogName, failure, attempt);
+						handleFailedDeactivation(catalogName, failure, attemptsUntilWarning, retryDelayMillis);
 					}
 				});
 		} catch (RuntimeException ex) {
-			handleFailedDeactivation(catalogName, ex, attempt);
+			handleFailedDeactivation(catalogName, ex, attemptsUntilWarning, retryDelayMillis);
 		}
 	}
 
 	/**
-	 * Decides what a failed deactivation attempt earns: another attempt when a lifecycle conflict refused it and
-	 * attempts remain, a log record otherwise.
+	 * Schedules another attempt after a transient refusal, as long as the name still resolves to this instance or to
+	 * the go-live placeholder that may restore it; otherwise the request ends, with a debug record while the engine
+	 * is active. Any other failure, and a failure while queueing the retry, ends the request with an error record
+	 * while the engine is active.
 	 *
-	 * The conflict is looked for down the cause chain rather than on the exception itself, because the refusal is
-	 * raised at submission but may reach here through the returned progress instead - and a wrapped conflict that
-	 * went unrecognised would silently cost the retry rather than fail loudly.
+	 * The cause chain is walked rather than only the failure itself, so that a wrapper cannot hide a transient
+	 * refusal and end a request that only had to wait.
 	 *
-	 * @param catalogName name of the catalog that could not be deactivated
-	 * @param failure     what stopped it
-	 * @param attempt     1-based number of the attempt that failed
+	 * @param catalogName name at the time the request was made
+	 * @param failure what stopped the attempt
+	 * @param attemptsUntilWarning deferred attempts left before the one-time warning, or zero after it
+	 * @param retryDelayMillis delay before the next attempt
 	 */
-	private void handleFailedDeactivation(@Nonnull String catalogName, @Nonnull Throwable failure, int attempt) {
-		if (attempt < DEACTIVATION_ATTEMPTS && isLifecycleConflict(failure)) {
-			this.scheduler.schedule(
-				() -> attemptDeactivation(attempt + 1),
-				DEACTIVATION_RETRY_DELAY_MILLIS, TimeUnit.MILLISECONDS
-			);
+	private void handleFailedDeactivation(
+		@Nonnull String catalogName, @Nonnull Throwable failure, int attemptsUntilWarning, long retryDelayMillis
+	) {
+		if (isTransientDeactivationFailure(failure)) {
+			try {
+				if (getDeactivationBinding(catalogName) != null) {
+					scheduleDeactivationRetry(catalogName, attemptsUntilWarning, retryDelayMillis);
+				}
+			} catch (RuntimeException ex) {
+				logFailedDeactivation(catalogName, ex);
+			}
 			return;
 		}
-		// Silent during shutdown: the engine going down under the deactivation fails it by construction, the
-		// catalog is being terminated anyway, and the advice the message carries - restart to reload - is
-		// precisely what is already happening.
+		logFailedDeactivation(catalogName, failure);
+	}
+
+	/**
+	 * Queues a new attempt after a transient refusal or while go-live may still restore the catalog. The delay starts
+	 * at {@link #INITIAL_DEACTIVATION_RETRY_DELAY_MILLIS} and doubles with each deferral up to
+	 * {@link #MAX_DEACTIVATION_RETRY_DELAY_MILLIS}; the fifth deferral logs one warning, only while the engine runs.
+	 *
+	 * @param catalogName name at the time the request was made
+	 * @param attemptsUntilWarning deferred attempts left before the one-time warning, or zero after it
+	 * @param retryDelayMillis delay before the next attempt
+	 */
+	private void scheduleDeactivationRetry(
+		@Nonnull String catalogName, int attemptsUntilWarning, long retryDelayMillis
+	) {
 		if (!this.evita.isActive()) {
 			return;
 		}
-		log.error(
-			"Failed to deactivate catalog `{}` after it became unpublishable. It keeps refusing every write " +
-				"and every flush, so no untrustworthy state can be published; restart the engine to reload it.",
-			catalogName, failure
+		this.scheduler.schedule(
+			() -> attemptDeactivation(
+				catalogName, Math.max(0, attemptsUntilWarning - 1),
+				Math.min(MAX_DEACTIVATION_RETRY_DELAY_MILLIS, retryDelayMillis * 2)
+			),
+			retryDelayMillis, TimeUnit.MILLISECONDS
 		);
+		// During shutdown the scheduler can discard a retry without throwing.
+		if (attemptsUntilWarning == 1 && !this.scheduler.isShutdown() && this.evita.isActive()) {
+			log.warn(
+				"Automatic deactivation of catalog `{}` is still waiting for a conflicting engine operation.",
+				catalogName
+			);
+		}
 	}
 
 	/**
-	 * Tells whether the passed failure is the engine refusing a lifecycle mutation because another one for the same
-	 * catalog is still in flight.
+	 * Resolves the name for recovery, allowing an in-flight go-live to restore the barred instance on rollback.
 	 *
-	 * @param failure the failure to classify; must not be null
-	 * @return true when a {@link ConflictingEngineMutationException} appears anywhere in its cause chain
+	 * @param catalogName name at the time the request was made
+	 * @return this instance for submission, the go-live placeholder to wait for, or null to stop
 	 */
-	private static boolean isLifecycleConflict(@Nonnull Throwable failure) {
+	@Nullable
+	private CatalogContract getDeactivationBinding(@Nonnull String catalogName) {
+		if (!this.evita.isActive()) {
+			return null;
+		}
+		final CatalogContract binding = this.evita.getCatalogInstance(catalogName).orElse(null);
+		// Only GOING_ALIVE can restore the original Catalog on failure. Creation and activation install new
+		// instances. Drop and deactivation never restore the original, even if a failed drain or commit
+		// leaves the BEING_DELETED or BEING_DEACTIVATED placeholder in place.
+		if (binding == this || (binding != null && binding.getCatalogState() == CatalogState.GOING_ALIVE)) {
+			return binding;
+		}
+		if (this.evita.isActive()) {
+			log.debug("Stopping automatic deactivation of catalog `{}` because the engine no longer serves it.",
+				catalogName);
+		}
+		return null;
+	}
+
+	/**
+	 * Reports a terminal failure while the engine is active.
+	 *
+	 * @param catalogName name at the time the request was made
+	 * @param failure what stopped recovery
+	 */
+	private void logFailedDeactivation(@Nonnull String catalogName, @Nonnull Throwable failure) {
+		if (this.evita.isActive()) {
+			log.error(
+				"Failed to deactivate catalog `{}` after it became unpublishable. It keeps refusing every write " +
+					"and every flush, so no untrustworthy state can be published; restart the engine to reload it.",
+				catalogName, failure
+			);
+		}
+	}
+
+	/**
+	 * Recognizes conflicts and engine state lock timeouts, including interrupted lock acquisition.
+	 *
+	 * @param failure the failure to classify
+	 * @return true if the cause chain contains a transient refusal
+	 */
+	private static boolean isTransientDeactivationFailure(@Nonnull Throwable failure) {
 		for (Throwable current = failure; current != null; current = current.getCause()) {
-			if (current instanceof ConflictingEngineMutationException) {
+			if (current instanceof ConflictingEngineMutationException ||
+				current instanceof TransactionTimedOutException) {
 				return true;
 			}
 			if (current.getCause() == current) {
@@ -4145,7 +4340,8 @@ public final class Catalog
 	 * Every collection is preflighted against the state before the batch, while the real pass applies the batch in
 	 * order. Each collection therefore learns which entity types the mutations before its own create, remove, rename
 	 * or modify, so that it raises a refusal depending on another collection's state only when nothing earlier in
-	 * the batch changed that state.
+	 * the batch changed that state. Earlier global attribute changes are also tracked so a compound preflight can
+	 * recognize affected cascades and attachments.
 	 *
 	 * Before that dry run, every indexing expression the batch carries is checked against the reads its slot admits
 	 * ({@link IndexingExpressionInputValidator}). The check reads the mutation payloads only - it needs no schema and
@@ -4155,7 +4351,8 @@ public final class Catalog
 	 * and buffered the schema; in a warming-up catalog that refusal raises the unpublishable barrier.
 	 *
 	 * @param schemaMutations the batch about to be applied
-	 * @throws io.evitadb.api.exception.InvalidSchemaMutationException when any affected collection refuses its share
+	 * @throws io.evitadb.api.exception.InvalidSchemaMutationException when an accelerator or inheritance is refused
+	 * @throws io.evitadb.api.exception.SortableAttributeCompoundSchemaException when a compound element is refused
 	 */
 	private void verifyEntitySchemaMutationsApplicable(
 		@Nonnull LocalCatalogSchemaMutation[] schemaMutations
@@ -4167,13 +4364,15 @@ public final class Catalog
 		}
 		final CatalogSchema currentCatalogSchema = getInternalSchema();
 		final Set<String> entityTypesChangedEarlier = new HashSet<>(schemaMutations.length);
+		final Set<String> globalAttributesChangedEarlier = new LazyHashSet<>(schemaMutations.length);
 		for (final LocalCatalogSchemaMutation theMutation : schemaMutations) {
 			if (theMutation instanceof ModifyEntitySchemaMutation modifyEntitySchemaMutation) {
 				final EntityCollection entityCollection =
 					this.entityCollections.get(modifyEntitySchemaMutation.getName());
 				if (entityCollection != null) {
 					entityCollection.verifySchemaMutationsApplicable(
-						currentCatalogSchema, entityTypesChangedEarlier, modifyEntitySchemaMutation.getSchemaMutations()
+						currentCatalogSchema, entityTypesChangedEarlier, globalAttributesChangedEarlier,
+						modifyEntitySchemaMutation.getSchemaMutations()
 					);
 				}
 				entityTypesChangedEarlier.add(modifyEntitySchemaMutation.getName());
@@ -4184,6 +4383,14 @@ public final class Catalog
 			} else if (theMutation instanceof ModifyEntitySchemaNameMutation renameEntitySchemaMutation) {
 				entityTypesChangedEarlier.add(renameEntitySchemaMutation.getName());
 				entityTypesChangedEarlier.add(renameEntitySchemaMutation.getNewName());
+			} else if (theMutation instanceof GlobalAttributeSchemaMutation globalAttributeMutation &&
+				(theMutation instanceof ModifyAttributeSchemaTypeMutation ||
+					theMutation instanceof ModifyAttributeSchemaNameMutation ||
+					theMutation instanceof RemoveAttributeSchemaMutation)) {
+				globalAttributesChangedEarlier.add(globalAttributeMutation.getName());
+				if (globalAttributeMutation instanceof ModifyAttributeSchemaNameMutation renameAttribute) {
+					globalAttributesChangedEarlier.add(renameAttribute.getNewName());
+				}
 			}
 		}
 	}
@@ -4278,7 +4485,43 @@ public final class Catalog
 	}
 
 	/**
+	 * Refuses a collection rename or replacement before it changes anything when retargeting the reflections of the
+	 * renamed collection would give one entity schema two reflections of the same source reference, which an entity
+	 * schema cannot hold. The rule is {@link EntitySchema#assertReflectionsCanBeRetargeted(String, String)}; this
+	 * method decides which schemas it applies to - only the schemas the rename notifies.
+	 *
+	 * @param oldName         current name of the renamed collection
+	 * @param newName         name the renamed collection takes - a free name, or the name of the collection it replaces
+	 * @param transactionOpen true in a transactional catalog, where the notification runs after the renamed collection
+	 *                        has left the collection map, so the collection under `oldName` is skipped; false in a
+	 *                        warming-up catalog, where it runs after the renamed collection has taken the place of the
+	 *                        one under `newName`, so the replaced collection is skipped and the renamed one is checked
+	 * @throws InvalidSchemaMutationException if the change would give one entity schema two reflections of one source
+	 */
+	private void verifyReflectedReferencesBeforeCollectionRename(
+		@Nonnull String oldName,
+		@Nonnull String newName,
+		boolean transactionOpen
+	) {
+		if (oldName.equals(newName)) {
+			return;
+		}
+		// Transactional notification follows removal of the source. Warm-up notification follows replacement.
+		final String excludedCollection = transactionOpen ? oldName : newName;
+		for (final Entry<String, EntityCollection> entry : this.entityCollections.entrySet()) {
+			if (entry.getKey().equals(excludedCollection)) {
+				continue;
+			}
+			entry.getValue().getInternalSchema().assertReflectionsCanBeRetargeted(oldName, newName);
+		}
+	}
+
+	/**
 	 * Internal shared implementation of catalog replacement used both from rename and replace existing catalog methods.
+	 *
+	 * The change is refused before any part of it is applied when retargeting the reflections of the renamed
+	 * collection would give one entity schema two reflections of the same source reference
+	 * ({@link #verifyReflectedReferencesBeforeCollectionRename(String, String, boolean)}).
 	 *
 	 * In a warming-up catalog the collection being renamed - its name and primary key - must be on the published
 	 * catalog header, or the rename is refused before any part of it is applied. The storage step resolves the
@@ -4295,6 +4538,8 @@ public final class Catalog
 	 * @param entityCollectionNameToBeReplacedWith the source name
 	 * @param entityCollectionToBeReplacedWith the source collection
 	 * @param transactionOpen whether the change runs in a transaction
+	 * @throws InvalidSchemaMutationException if the change would give one entity schema two reflections of one source,
+	 *                                        or if a warming-up catalog has not stored the renamed collection yet
 	 */
 	private void doReplaceEntityCollectionInternal(
 		@Nullable UUID sessionId,
@@ -4304,6 +4549,9 @@ public final class Catalog
 		@Nonnull EntityCollection entityCollectionToBeReplacedWith,
 		boolean transactionOpen
 	) {
+		verifyReflectedReferencesBeforeCollectionRename(
+			entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced, transactionOpen
+		);
 		if (!transactionOpen) {
 			// the storage step below finds the data file of the renamed collection through the published catalog
 			// header, by its name and primary key; asking the same question before the schema is exchanged keeps a
@@ -4491,9 +4739,10 @@ public final class Catalog
 
 			// if any change occurred (this may happen only in warm up state)
 			if (flushBeforeTerminate && changeOccurred && everyCollectionFlushed) {
-				// the catalog's own trapped changes and the catalog header, exactly as a flush publishes them
+				// the catalog's own trapped changes and the catalog header, as a flush publishes them, after refusing a
+				// reflection chain no session close has checked - a refusal is caught below and publishes nothing
 				publishWarmUpState(
-					this.dataStoreBuffer.popTrappedChanges(), entityHeaders, Functions.noOpIntConsumer()
+					this.dataStoreBuffer.popTrappedChanges(), entityHeaders, Functions.noOpIntConsumer(), true
 				);
 			}
 			// log info

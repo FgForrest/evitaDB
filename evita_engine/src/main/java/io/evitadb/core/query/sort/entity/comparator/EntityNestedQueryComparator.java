@@ -69,7 +69,7 @@ import java.util.function.Function;
  *
  * - {@link #setSorters(QueryExecutionContext, Collection)} or {@link #setGroupSorters(QueryExecutionContext, Collection)} which initializes
  * the sorted provided by nested {@link QueryPlan}
- * - {@link #setFilteredEntities(int[], int[], Function, boolean)}  which initializes filtered referenced records and
+ * - {@link #setFilteredEntities(QueryExecutionContext, int[], int[], Function, boolean)} initializes the records and
  * prepares the positions used for classification and comparison
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
@@ -89,14 +89,14 @@ public class EntityNestedQueryComparator implements ReferenceComparator {
 	@Nullable @Getter private EntityGroupPropertyWithScopes groupOrderBy;
 	/**
 	 * TRUE when {@link #groupOrderBy} orders the groups by their primary key - every group then has a value to be
-	 * ordered by, so the group sorters rank all of them and none joins the references without a group. The ascending
-	 * primary key order has no sorter of its own: it is the default sorter closing the plan's sorters.
+	 * ordered by, so the group sorters rank all of them and none joins the references without a group. A terminal
+	 * ascending primary key order can use the default sorter closing the plan's sorters.
 	 */
 	private boolean groupOrderByPrimaryKey;
 	/**
 	 * TRUE when {@link #orderBy} orders the referenced entities by their primary key - every entity then has a value
-	 * to be ordered by, so the entity sorters rank all of them although the ascending primary key order has no sorter
-	 * of its own (see {@link #groupOrderByPrimaryKey}).
+	 * to be ordered by, including when a terminal ascending key uses the default sorter
+	 * (see {@link #groupOrderByPrimaryKey}).
 	 */
 	private boolean orderByPrimaryKey;
 	/**
@@ -140,8 +140,11 @@ public class EntityNestedQueryComparator implements ReferenceComparator {
 	private int rankedPositionCount;
 
 	/**
-	 * Sorts the passed entities by the sorters of the passed tuple.
+	 * Sorts the passed entities by the sorters of the passed tuple. When `executionContext` is a verification dry run
+	 * the sorters run in a nested dry run of the context they captured, so nothing they record reaches the live
+	 * telemetry; otherwise they run in the captured context itself.
 	 *
+	 * @param executionContext the active execution that requested this ordering
 	 * @param filteredEntities the entity primary keys to sort
 	 * @param sortersTuple     the sorters to sort by, NULL keeps the passed order and ranks none of the entities
 	 * @param appendUnsorted   TRUE to append the entities no sorter ranked - those lacking every value the sorters
@@ -150,52 +153,80 @@ public class EntityNestedQueryComparator implements ReferenceComparator {
 	 */
 	@Nonnull
 	private static SortedEntities getSortedEntities(
+		@Nonnull QueryExecutionContext executionContext,
 		@Nonnull int[] filteredEntities,
 		@Nullable SortersTuple sortersTuple,
 		boolean appendUnsorted
 	) {
 		if (sortersTuple == null) {
 			return new SortedEntities(filteredEntities, 0);
-		} else {
-			// if the input filtered entities contains duplicates, this will make distinct bitmap
-			final Formula input = ArrayUtils.isEmpty(filteredEntities) ?
-				EmptyFormula.INSTANCE : new ConstantFormula(new BaseBitmap(filteredEntities));
-			final int inputSize = input.compute().size();
-			final int[] result = new int[inputSize];
-			SortingContext sortingContext = new SortingContext(
-				sortersTuple.queryContext(),
-				input.compute(),
-				0, inputSize,
-				0, 0
-			);
-			int rankedCount = -1;
-			for (Sorter sorter : sortersTuple.sorters()) {
-				if (sorter instanceof NoSorter) {
-					// the plan closes its sorters with the default one, which only appends what the others left
-					// unranked - the entities placed so far are the ranked ones
-					if (rankedCount < 0) {
-						rankedCount = sortingContext.peak();
-					}
-					if (!appendUnsorted) {
-						break;
-					}
-				}
-				sortingContext = sorter.sortAndSlice(sortingContext, result,null);
-			}
-			if (rankedCount < 0) {
-				rankedCount = sortingContext.peak();
-			}
-
-			// append the rest of the records if not all are sorted
-			if (sortingContext.peak() < result.length) {
-				if (!appendUnsorted) {
-					return new SortedEntities(Arrays.copyOf(result, sortingContext.peak()), rankedCount);
-				}
-				NoSorter.INSTANCE.sortAndSlice(sortingContext, result, null);
-			}
-
-			return new SortedEntities(result, rankedCount);
 		}
+		final QueryExecutionContext capturedContext = sortersTuple.queryContext();
+		if (executionContext.isDryRun()) {
+			try (final QueryExecutionContext dryRun = capturedContext.createNestedDryRun(executionContext)) {
+				return sortEntities(dryRun, filteredEntities, sortersTuple.sorters(), appendUnsorted);
+			}
+		}
+		return sortEntities(capturedContext, filteredEntities, sortersTuple.sorters(), appendUnsorted);
+	}
+
+	/**
+	 * Applies the captured ordering with the context selected for this fetch.
+	 *
+	 * @param sortContext execution context used by the sorters
+	 * @param filteredEntities primary keys of the referenced entities that passed the filter
+	 * @param sorters captured order of sorters to apply
+	 * @param appendUnsorted whether to retain entities that have no sortable value
+	 * @return the ordered entity IDs and count of ranked entities
+	 */
+	@Nonnull
+	private static SortedEntities sortEntities(
+		@Nonnull QueryExecutionContext sortContext,
+		@Nonnull int[] filteredEntities,
+		@Nonnull Collection<Sorter> sorters,
+		boolean appendUnsorted
+	) {
+		// if the input filtered entities contains duplicates, this will make distinct bitmap
+		final Formula input = ArrayUtils.isEmpty(filteredEntities) ?
+			EmptyFormula.INSTANCE : new ConstantFormula(new BaseBitmap(filteredEntities));
+		final int inputSize = input.compute().size();
+		final int[] result = new int[inputSize];
+		SortingContext sortingContext = new SortingContext(
+			sortContext,
+			input.compute(),
+			0, inputSize,
+			0, 0
+		);
+		int rankedCount = -1;
+		for (Sorter sorter : sorters) {
+			if (sorter instanceof NoSorter) {
+				// only the implicit default appends unranked entities
+				if (rankedCount < 0) {
+					rankedCount = sortingContext.peak();
+				}
+				if (!appendUnsorted) {
+					break;
+				}
+			}
+			sortingContext = sorter.sortAndSlice(sortingContext, result, null);
+			// every entity is placed - before the default sorter is reached, that makes all of them ranked
+			if (sortingContext.peak() == result.length) {
+				break;
+			}
+		}
+		if (rankedCount < 0) {
+			rankedCount = sortingContext.peak();
+		}
+
+		// append the rest of the records if not all are sorted
+		if (sortingContext.peak() < result.length) {
+			if (!appendUnsorted) {
+				return new SortedEntities(Arrays.copyOf(result, sortingContext.peak()), rankedCount);
+			}
+			NoSorter.INSTANCE.sortAndSlice(sortingContext, result, null);
+		}
+
+		return new SortedEntities(result, rankedCount);
 	}
 
 	public void setOrderBy(@Nonnull EntityProperty orderBy, @Nonnull Set<Scope> scope) {
@@ -279,6 +310,8 @@ public class EntityNestedQueryComparator implements ReferenceComparator {
 	 * Initializes internal datastructures by using previously identified {@link Sorter}. This method needs to be
 	 * preceded by {@link #setSorters(QueryExecutionContext, Collection)} call.
 	 *
+	 * @param executionContext                    the execution ordering the fetched references, deciding whether
+	 *                                            the captured sorters run as verification
 	 * @param filteredEntities                    sorted, distinct primary keys of the referenced entities to order
 	 * @param filteredEntityGroups                primary keys of the groups of those entities
 	 * @param groupToReferencedEntityIdTranslator returns the referenced entities held in the passed group
@@ -288,6 +321,7 @@ public class EntityNestedQueryComparator implements ReferenceComparator {
 	 *                                            the reference rather than on the entity alone
 	 */
 	public void setFilteredEntities(
+		@Nonnull QueryExecutionContext executionContext,
 		@Nonnull int[] filteredEntities,
 		@Nonnull int[] filteredEntityGroups,
 		@Nonnull Function<Integer, int[]> groupToReferencedEntityIdTranslator,
@@ -304,21 +338,26 @@ public class EntityNestedQueryComparator implements ReferenceComparator {
 		this.sortedEntityIndexes = sortedEntityIndexes;
 		if (!ArrayUtils.isEmpty(filteredEntities)) {
 			if (this.groupSorter == null) {
-				final SortedEntities sortedEntities = getSortedEntities(filteredEntities, this.sorter, true);
+				final SortedEntities sortedEntities = getSortedEntities(
+					executionContext, filteredEntities, this.sorter, true
+				);
 				this.rankedPositionCount = getEntityRankedCount(sortedEntities);
 				ArrayUtils.sortSecondAlongFirstArray(sortedEntities.entities(), sortedEntityIndexes);
 			} else if (groupAssignmentVaries) {
 				setFilteredEntitiesByGroupedReference(
-					filteredEntities, filteredEntityGroups, groupToReferencedEntityIdTranslator, sortedEntityIndexes
+					executionContext, filteredEntities, filteredEntityGroups,
+					groupToReferencedEntityIdTranslator, sortedEntityIndexes
 				);
 			} else {
 				// a group the sorters cannot rank - one that does not exist, or lacks every value they order by - has
 				// no value to be ordered by, so its entities are left to join the ungrouped ones below; an ordering by
 				// the primary key leaves no group without a value
 				final int[] sortedGroupEntities = getSortedEntities(
-					filteredEntityGroups, this.groupSorter, this.groupOrderByPrimaryKey
+					executionContext, filteredEntityGroups, this.groupSorter, this.groupOrderByPrimaryKey
 				).entities();
-				final SortedEntities sortedEntityOrder = getSortedEntities(filteredEntities, this.sorter, true);
+				final SortedEntities sortedEntityOrder = getSortedEntities(
+					executionContext, filteredEntities, this.sorter, true
+				);
 				final int[] sortedEntities = sortedEntityOrder.entities();
 				final int entityRankedCount = getEntityRankedCount(sortedEntityOrder);
 				final IntSet filteredEntitySet = new IntHashSet(filteredEntities.length);
@@ -362,27 +401,32 @@ public class EntityNestedQueryComparator implements ReferenceComparator {
 	}
 
 	/**
-	 * Variant of {@link #setFilteredEntities(int[], int[], Function, boolean)} for the case when the group of
-	 * a referenced entity differs between the references being ordered. Each (group, referenced entity) pair gets its
-	 * own position in {@link #groupedReferencePositions}: the groups in their order, the entities of a group in the
-	 * order of the entities. Every referenced entity also gets a position in {@link #sortedEntityIndexes} after all
+	 * Variant of {@link #setFilteredEntities(QueryExecutionContext, int[], int[], Function, boolean)} when the
+	 * group of a referenced entity differs between the references being ordered. Each (group, referenced entity) pair
+	 * gets its own position in {@link #groupedReferencePositions}: the groups in their order, the entities of a group
+	 * in entity order. Every referenced entity also gets a position in {@link #sortedEntityIndexes} after all
 	 * of those, in the order of the entities - the position of a reference whose group has no value to be ordered by.
 	 *
+	 * @param executionContext                    the execution ordering the fetched references, deciding whether
+	 *                                            the captured sorters run as verification
 	 * @param filteredEntities                    sorted, distinct primary keys of the referenced entities to order
 	 * @param filteredEntityGroups                primary keys of the groups of those entities
 	 * @param groupToReferencedEntityIdTranslator returns the referenced entities held in the passed group
 	 * @param sortedEntityIndexes                 the array {@link #sortedEntityIndexes} holds, filled in place
 	 */
 	private void setFilteredEntitiesByGroupedReference(
+		@Nonnull QueryExecutionContext executionContext,
 		@Nonnull int[] filteredEntities,
 		@Nonnull int[] filteredEntityGroups,
 		@Nonnull Function<Integer, int[]> groupToReferencedEntityIdTranslator,
 		@Nonnull int[] sortedEntityIndexes
 	) {
 		final int[] sortedGroupEntities = getSortedEntities(
-			filteredEntityGroups, this.groupSorter, this.groupOrderByPrimaryKey
+			executionContext, filteredEntityGroups, this.groupSorter, this.groupOrderByPrimaryKey
 		).entities();
-		final SortedEntities sortedEntityOrder = getSortedEntities(filteredEntities, this.sorter, true);
+		final SortedEntities sortedEntityOrder = getSortedEntities(
+			executionContext, filteredEntities, this.sorter, true
+		);
 		final int[] sortedEntities = sortedEntityOrder.entities();
 		final LongIntHashMap positions = new LongIntHashMap(filteredEntities.length);
 		int position = 0;

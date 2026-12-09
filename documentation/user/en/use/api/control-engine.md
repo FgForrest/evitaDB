@@ -163,6 +163,22 @@ subscription {
 }
 ```
 
+Clients that cannot subscribe can poll the current status of the operation instead:
+
+```plain
+query {
+  engineMutationProgress(progressId: "c2d0b1e4-8f3a-4c6e-9b1d-2a7f5e3c8d90") {
+    percentCompleted
+    finished
+    failed
+    errorCode
+    publicMessage
+  }
+}
+```
+
+It returns `null` for an unknown id or an outcome that is no longer retained.
+
 </LS>
 <LS to="r">
 
@@ -175,6 +191,15 @@ subscription payload:
   "progressId": "c2d0b1e4-8f3a-4c6e-9b1d-2a7f5e3c8d90"
 }
 ```
+
+Clients that cannot use WebSockets can poll the current status of the operation instead:
+`GET /catalogs-async/progress/{progressId}` returns `percentCompleted`, `finished`, and for a failed operation
+`failed: true` with its `errorCode` and `publicMessage`. It answers `404` for an unknown id or an outcome that is no
+longer retained.
+
+When an operation reports versions, both the WebSocket message and the polling response return `catalogVersion`
+as a decimal JSON string and `catalogSchemaVersion` as a JSON integer. Both omit the version fields when the
+operation does not report them.
 
 </LS>
 

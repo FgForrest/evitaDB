@@ -145,7 +145,7 @@ final class ReferenceAttributeBoundaryTestSupport {
 			final ReferenceHistogramAccumulator.BoundaryPick result =
 				ReferenceHistogramAccumulator.pickBoundaryPkFromReferenceAttribute(
 					this.filters, this.indexes, value, List.of(this.owners),
-					this.baseline, this.scope, sorter, null, EMPTY_SCOPE_ORDER
+					this.baseline, this.scope, sorter == null ? null : sorter::sortAndSlice, null, EMPTY_SCOPE_ORDER
 				);
 			return new ReferenceAttributeBoundaryOracle.Pair(result.pk(), result.alternativePk());
 		}

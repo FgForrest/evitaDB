@@ -25,16 +25,20 @@ package io.evitadb.store.catalog;
 
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.configuration.EvitaConfiguration;
+import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.core.catalog.UnusableCatalog;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.export.file.ExportFileService;
 import io.evitadb.spi.store.catalog.header.model.CatalogHeader;
 import io.evitadb.spi.store.catalog.persistence.PersistenceService;
+import io.evitadb.spi.store.catalog.persistence.storageParts.schema.EntitySchemaStoragePart;
 import io.evitadb.spi.store.engine.CatalogFolderOperations;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
+import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.catalog.model.CatalogBootstrap;
 import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.store.model.reference.LogFileRecordReference;
+import io.evitadb.store.offsetIndex.OffsetIndexDescriptor;
 import io.evitadb.store.offsetIndex.io.BootstrapWriteOnlyFileHandle;
 import io.evitadb.store.settings.StorageSettings;
 import io.evitadb.store.shared.model.FileLocation;
@@ -52,10 +56,12 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
@@ -64,6 +70,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 import static io.evitadb.store.catalog.DefaultCatalogPersistenceService.serializeBootstrapRecord;
@@ -128,6 +135,72 @@ public final class OfflineCatalogImages {
 				Thread.currentThread().interrupt();
 			}
 		}
+	}
+
+	/**
+	 * Rewrites an entity schema offline and publishes it through the collection, catalog header and bootstrap.
+	 *
+	 * @param configuration the configuration of the stopped engine
+	 * @param catalogName the catalog to open
+	 * @param entityType the collection whose schema to rewrite
+	 * @param rewrite the change to apply to the stored schema
+	 * @return the bootstrap publishing the rewritten schema
+	 * @throws NullPointerException if the catalog does not have the requested collection or schema part
+	 */
+	@Nonnull
+	public static CatalogBootstrap rewriteEntitySchema(
+		@Nonnull EvitaConfiguration configuration,
+		@Nonnull String catalogName,
+		@Nonnull String entityType,
+		@Nonnull UnaryOperator<EntitySchema> rewrite
+	) {
+		final int catalogFileIndex = lastBootstrap(configuration, catalogName).catalogFileIndex();
+		withOfflineCatalog(
+			configuration, catalogName,
+			service -> {
+				final long catalogVersion = service.getLastCatalogVersion();
+				final CatalogOffsetIndexStoragePartPersistenceService catalogParts =
+					service.getStoragePartPersistenceService(catalogVersion);
+				final CatalogHeader<LogFileRecordReference, CollectionFileReference> header =
+					catalogParts.getCatalogHeader(catalogVersion);
+				final CollectionFileReference reference = Objects.requireNonNull(
+					header.collectionFileIndex().get(entityType), "the catalog must hold the collection"
+				);
+				final DefaultEntityCollectionPersistenceService collectionService =
+					service.getOrCreateEntityCollectionPersistenceService(
+						catalogVersion, entityType, reference.entityTypePrimaryKey()
+					);
+				final EntitySchema stored = Objects.requireNonNull(
+					collectionService.getStoragePartPersistenceService()
+						.getStoragePart(catalogVersion, 1, EntitySchemaStoragePart.class)
+				).entitySchema();
+				final EntitySchema rewrittenSchema = rewrite.apply(stored);
+				collectionService.getStoragePartPersistenceService()
+					.putStoragePart(catalogVersion, new EntitySchemaStoragePart(rewrittenSchema));
+				final OffsetIndexDescriptor descriptor = collectionService.flush(
+					catalogVersion,
+					new NoChangeHeaderInfoSupplier(collectionService.getEntityCollectionHeader())
+				);
+				catalogParts.putStoragePart(catalogVersion, collectionService.getEntityCollectionHeader());
+				final Map<String, CollectionFileReference> collectionFileIndex =
+					new HashMap<>(header.collectionFileIndex());
+				collectionFileIndex.compute(
+					entityType,
+					(key, current) -> new CollectionFileReference(
+						entityType, Objects.requireNonNull(current).entityTypePrimaryKey(), current.fileIndex(),
+						descriptor.fileLocation()
+					)
+				);
+				catalogParts.writeCatalogHeader(
+					PersistenceService.STORAGE_PROTOCOL_VERSION, catalogVersion, service.getCatalogStoragePath(),
+					header.walFileReference(), collectionFileIndex, header.catalogId(), header.catalogName(),
+					header.catalogState(), header.lastEntityCollectionPrimaryKey()
+				);
+				service.recordBootstrap(catalogVersion, catalogFileIndex, null);
+				return Boolean.TRUE;
+			}
+		);
+		return lastBootstrap(configuration, catalogName);
 	}
 
 	/**
@@ -264,7 +337,7 @@ public final class OfflineCatalogImages {
 					catalogParts.getCatalogHeader(catalogVersion);
 				published.putAll(header.collectionFileIndex());
 				Migration_2026_3.upgradeFromStorageProtocolVersion_6_to_9(
-					header, catalogParts, service::createEntityCollectionPersistenceService, postUpgradeAction
+					header, 6, catalogParts, service::createEntityCollectionPersistenceService, postUpgradeAction
 				);
 				return Boolean.TRUE;
 			}

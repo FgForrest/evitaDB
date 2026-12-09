@@ -35,6 +35,7 @@ import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureCriteria;
 import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureRequest;
 import io.evitadb.core.Evita;
+import io.evitadb.externalApi.api.system.management.TaskStatusWatcher;
 import io.evitadb.core.catalog.UnusableCatalog;
 import io.evitadb.exception.EvitaInternalError;
 import io.evitadb.externalApi.configuration.HeaderOptions;
@@ -93,6 +94,10 @@ public class GraphQLManager {
 	 * various aspects of the GraphQL API.
 	 */
 	@Nonnull private final GraphQLOptions graphQLConfig;
+	/**
+	 * Server-wide bridge pushing status changes of server tasks to subscribers.
+	 */
+	@Nonnull private final TaskStatusWatcher taskStatusWatcher;
 
 	/**
 	 * GraphQL specific endpoint router.
@@ -146,9 +151,16 @@ public class GraphQLManager {
 	 * @param evita engine serving the API
 	 * @param headers HTTP header configuration
 	 * @param graphQLConfig endpoint configuration
+	 * @param taskStatusWatcher server-wide bridge pushing status changes of server tasks
 	 */
-	public GraphQLManager(@Nonnull Evita evita, @Nonnull HeaderOptions headers, @Nonnull GraphQLOptions graphQLConfig) {
+	public GraphQLManager(
+		@Nonnull Evita evita,
+		@Nonnull HeaderOptions headers,
+		@Nonnull GraphQLOptions graphQLConfig,
+		@Nonnull TaskStatusWatcher taskStatusWatcher
+	) {
 		this.evita = evita;
+		this.taskStatusWatcher = taskStatusWatcher;
 		this.graphQLConfig = graphQLConfig;
 
 		this.graphQLRouter = new GraphQLRouter(this.objectMapper, evita, headers);
@@ -265,7 +277,9 @@ public class GraphQLManager {
 		final long instanceBuildStartTime = System.currentTimeMillis();
 
 		final long schemaBuildStartTime = System.currentTimeMillis();
-		final GraphQLSchema schema = new SystemGraphQLSchemaBuilder(this.graphQLConfig, this.evita).build();
+		final GraphQLSchema schema = new SystemGraphQLSchemaBuilder(
+			this.graphQLConfig, this.evita, this.taskStatusWatcher
+		).build();
 		final long schemaBuildDuration = System.currentTimeMillis() - schemaBuildStartTime;
 
 		this.graphQLRouter.registerSystemApi(new SystemGraphQLBuilder(schema).build(this.graphQLConfig));

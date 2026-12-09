@@ -30,6 +30,7 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
 import io.evitadb.core.query.sort.Sorter;
+import io.evitadb.core.query.sort.primaryKey.sorter.AscendingPrimaryKeySorter;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
@@ -50,9 +51,10 @@ import java.util.function.IntConsumer;
  *
  * The segment consists only of the records its {@link #embeddedSorters} place: a record they pass on because it
  * lacks the data they sort by is not part of the segment, does not count towards its limit and is handed to the next
- * sorter in the chain together with the records the segment did not select. The embedded sorters therefore carry no
- * default {@link io.evitadb.core.query.sort.NoSorter} that would place such records, unless the segment orders by
- * the ascending primary key (see `SegmentsTranslator`).
+ * sorter in the chain together with the records the segment did not select. The embedded chain contains only
+ * declared orders, without an implicit {@link io.evitadb.core.query.sort.NoSorter} fallback, so a declared ascending
+ * key is registered at its position: as {@link AscendingPrimaryKeySorter} when it orders every queried scope of a
+ * top-level query, otherwise as an explicit `NoSorter`, which an `inScope` container may restrict to its scopes.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */

@@ -32,6 +32,7 @@ import io.evitadb.api.requestResponse.schema.dto.EntitySortableAttributeCompound
 import io.evitadb.api.requestResponse.schema.dto.SortableAttributeCompoundSchema;
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.NamingConvention;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 
@@ -46,6 +47,12 @@ import java.io.Serial;
  * Mutation can be used for altering also the existing {@link SortableAttributeCompoundSchema} alone.
  * The mutation never combines with another one: a renamed name stands for two compounds in one pipeline, and a
  * second rename of the same name addresses a compound that no longer has it.
+ *
+ * The rename moves the compound to the new name and frees the old name. The renamed compound
+ * gets the variants of its new name. The rename is refused with `InvalidSchemaMutationException` if the new name
+ * or one of its variants conflicts with another compound of the entity or reference. A conflict with an attribute is
+ * not judged here, because the mutation is also replayed: the session that applies the update refuses it with the
+ * builder's error.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
@@ -63,6 +70,16 @@ public class ModifySortableAttributeCompoundSchemaNameMutation
 		this.newName = newName;
 	}
 
+	/**
+	 * Builds the compound with its new name and corresponding naming variants.
+	 *
+	 * @param entitySchema the entity owning the compound or the reference
+	 * @param referenceSchema the reference owning the compound, or `null` for an entity compound
+	 * @param existingSchema the compound being renamed
+	 * @param <T> the compound schema type
+	 * @return the compound under its new name
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the existing compound is missing
+	 */
 	@Nullable
 	@Override
 	public <T extends SortableAttributeCompoundSchemaContract> T mutate(
@@ -75,7 +92,7 @@ public class ModifySortableAttributeCompoundSchemaNameMutation
 			//noinspection unchecked
 			return (T) EntitySortableAttributeCompoundSchema._internalBuild(
 				this.newName,
-				existingSchema.getNameVariants(),
+				NamingConvention.generate(this.newName),
 				existingSchema.getDescription(),
 				existingSchema.getDeprecationNotice(),
 				existingSchema.getIndexedInScopes(),
@@ -85,7 +102,7 @@ public class ModifySortableAttributeCompoundSchemaNameMutation
 			//noinspection unchecked
 			return (T) SortableAttributeCompoundSchema._internalBuild(
 				this.newName,
-				existingSchema.getNameVariants(),
+				NamingConvention.generate(this.newName),
 				existingSchema.getDescription(),
 				existingSchema.getDeprecationNotice(),
 				existingSchema.getIndexedInScopes(),

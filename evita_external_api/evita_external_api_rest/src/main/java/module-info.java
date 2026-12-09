@@ -51,6 +51,7 @@ module evita.external.api.rest {
 	requires com.fasterxml.jackson.annotation;
 	requires io.swagger.v3.oas.models;
 	requires io.swagger.v3.core;
+	requires tools.jackson.databind;
 	requires com.linecorp.armeria;
 
 	requires evita.api;

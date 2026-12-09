@@ -333,14 +333,14 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 
 	/**
 	 * Terminates Evita session and releases all used resources. This method renders the session unusable and any further
-	 * calls to this session should end up with {@link InstanceTerminatedException}. In case there were any mutations
-	 * in read/write session and the catalog is in transactional mode, the method is finished when the changes are
-	 * propagated to indexes. The call is equivalent to calling {@link #closeWhen(CommitBehavior)} with
-	 * {@link CommitBehavior#WAIT_FOR_CHANGES_VISIBLE}. This method follows synchronous principles, which are
-	 * easier to understand and use.
+	 * calls to this session should end up with {@link InstanceTerminatedException}. The call waits according to
+	 * the session's {@linkplain #getCommitBehavior() commit behaviour} by passing it to
+	 * {@link #closeWhen(CommitBehavior)}. The default is {@link CommitBehavior#WAIT_FOR_CHANGES_VISIBLE}.
 	 *
 	 * This method is idempotent and may be called multiple times. Only first call is really processed and others are
 	 * ignored.
+	 *
+	 * @throws java.util.concurrent.CompletionException if the awaited commit phase fails
 	 */
 	@Override
 	default void close() {
@@ -1054,6 +1054,8 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * @return TRUE if collection was successfully renamed
 	 * @throws EntityTypeAlreadyPresentInCatalogSchemaException when there is already entity collection with `newName`
 	 *                                                          present
+	 * @throws InvalidSchemaMutationException when the rename would give one entity schema two reflected references of
+	 *                                        the same source reference
 	 */
 	boolean renameCollection(@Nonnull String entityType, @Nonnull String newName)
 		throws EntityTypeAlreadyPresentInCatalogSchemaException;
@@ -1069,6 +1071,8 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * @param entityTypeToBeReplaced     name of the collection that will be replaced and dropped
 	 * @param entityTypeToBeReplacedWith name of the collection that will become the successor of the original catalog
 	 * @return TRUE if collection was successfully replaced
+	 * @throws InvalidSchemaMutationException when the replacement would give one entity schema two reflected references
+	 *                                        of the same source reference
 	 */
 	boolean replaceCollection(@Nonnull String entityTypeToBeReplaced, @Nonnull String entityTypeToBeReplacedWith);
 

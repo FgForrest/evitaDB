@@ -177,7 +177,7 @@ public class QueryEntitiesDataFetcher implements DataFetcher<DataFetcherResult<E
 			this.orderConstraintResolver,
 			this.requireConstraintResolver
 		);
-		this.queryTelemetryResolver = QueryTelemetryResolver.getInstance();
+		this.queryTelemetryResolver = new QueryTelemetryResolver(entitySchema, this.requireConstraintResolver);
 	}
 
     @Nonnull

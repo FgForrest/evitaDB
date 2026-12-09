@@ -1,7 +1,7 @@
 ---
 title: Pace gRPC server-streaming producers with a readiness gate, and unblock large file transfers
 date: 2026-08-24
-updated: 2026-10-01 15:40
+updated: 2026-11-26 15:00
 status: accepted
 kind: fix
 issues: [1441]
@@ -13,7 +13,7 @@ areas:
   - evita_external_api/evita_external_api_grpc/client/src/main/java/io/evitadb/driver
 supersedes: []
 superseded-by: []
-relates: [2026-08-05-streaming-calls-must-not-be-retry-decorated, 2026-09-13-off-record-reads-must-not-restore-an-invalidated-buffer-limit, 2026-10-01-cdc-catch-up-delivers-everything-owed-or-fails]
+relates: [2026-08-05-streaming-calls-must-not-be-retry-decorated, 2026-09-13-off-record-reads-must-not-restore-an-invalidated-buffer-limit, 2026-10-01-cdc-catch-up-delivers-everything-owed-or-fails, 2026-11-26-backup-and-restore-through-rest-and-graphql]
 ---
 
 # Pace gRPC server-streaming producers with a readiness gate that parks the worker
@@ -453,6 +453,9 @@ path no matter what the server does, and can never fail.
   bearing for exactly the clients least able to compensate. What the earlier test actually hit was
   `responseTimeoutMillis(0)` suppressing the header Armeria would otherwise have derived from the
   deadline, leaving the harness's 10-minute server budget in force.
+  *(Correction, 2026-11-26: the claim that the server timeout stays in force was measured not to hold for
+  unary calls on Armeria 1.40, nor for streams on 1.43 without a header - see
+  `2026-11-26-backup-and-restore-through-rest-and-graphql`.)*
 - **The driver's management facade had no notion of timeout tiers, and now does.**
   `EvitaClientManagement` took `ClientTimeoutOptions.timeout` — the **unary, whole-call** budget, 5 s by
   default — for every call it made, including `fetchFile`. So a default-configured `EvitaClient` could

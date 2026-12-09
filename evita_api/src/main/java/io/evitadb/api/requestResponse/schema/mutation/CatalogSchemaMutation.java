@@ -78,16 +78,23 @@ public interface CatalogSchemaMutation extends SchemaMutation {
 	 * mutation's capture is produced within {@link MutationPredicateContext#doNotAdvance} to prevent
 	 * the context index from advancing for nested mutations.
 	 *
-	 * @param parentCapture  the CDC capture stream of the parent (wrapper) mutation
-	 * @param childMutations the array of child schema mutations to stream
-	 * @param predicate      the mutation predicate used for filtering and context tracking
-	 * @param content        the requested CDC content mode (header or body)
+	 * Children are not filtered here: each child assigns its own scope and applies the predicate during its
+	 * conversion, so matching children are captured even when the predicate rejects the parent. Children are
+	 * converted lazily while the result is consumed and reassign the context's scope, so `parentCapture` must
+	 * already hold the parent's capture when it is passed in.
+	 *
+	 * @param parentCapture       the already built CDC capture stream of the parent (wrapper) mutation
+	 * @param childMutations      the array of child schema mutations to stream
+	 * @param enclosingEntityType the collection scope of the children, or `null` for a catalog batch
+	 * @param predicate           the mutation predicate used for filtering and context tracking
+	 * @param content             the requested CDC content mode (header or body)
 	 * @return concatenated stream of parent and child captures in the appropriate direction
 	 */
 	@Nonnull
 	static Stream<ChangeCatalogCapture> concatWithChildMutations(
 		@Nonnull Stream<ChangeCatalogCapture> parentCapture,
 		@Nonnull SchemaMutation[] childMutations,
+		@Nullable String enclosingEntityType,
 		@Nonnull MutationPredicate predicate,
 		@Nonnull ChangeCaptureContent content
 	) {
@@ -96,9 +103,8 @@ public interface CatalogSchemaMutation extends SchemaMutation {
 			return Stream.concat(
 				parentCapture,
 				Arrays.stream(childMutations)
-					.filter(predicate)
 					.flatMap(m -> context.doNotAdvance(
-						() -> m.toChangeCatalogCapture(predicate, content)
+						() -> m.toChangeCatalogCapture(predicate, content, enclosingEntityType)
 					))
 			);
 		} else {
@@ -107,9 +113,8 @@ public interface CatalogSchemaMutation extends SchemaMutation {
 				Stream.generate(() -> null)
 					.takeWhile(x -> index.get() > 0)
 					.map(x -> childMutations[index.decrementAndGet()])
-					.filter(predicate)
 					.flatMap(x -> context.doNotAdvance(
-						() -> x.toChangeCatalogCapture(predicate, content)
+						() -> x.toChangeCatalogCapture(predicate, content, enclosingEntityType)
 					)),
 				parentCapture
 			);

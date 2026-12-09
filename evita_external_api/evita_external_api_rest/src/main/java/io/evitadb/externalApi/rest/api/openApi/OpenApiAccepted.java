@@ -31,6 +31,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.ToString;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 
 /**
  * Marks the success response of an endpoint as `202 Accepted` instead of `200 OK`: the endpoint only accepts the
@@ -47,6 +48,13 @@ public class OpenApiAccepted implements OpenApiWrappingType {
 	@Nonnull
 	@Getter
 	private final OpenApiSimpleType wrappedType;
+	/**
+	 * Description of the `Location` header pointing to the resource tracking the processing, `null` when the response
+	 * carries no such header.
+	 */
+	@Nullable
+	@Getter
+	private final String locationDescription;
 
 	/**
 	 * Marks the wrapped type as the body of a `202 Accepted` response.
@@ -56,7 +64,23 @@ public class OpenApiAccepted implements OpenApiWrappingType {
 	 */
 	@Nonnull
 	public static OpenApiAccepted accepted(@Nonnull OpenApiSimpleType wrappedType) {
-		return new OpenApiAccepted(wrappedType);
+		return new OpenApiAccepted(wrappedType, null);
+	}
+
+	/**
+	 * Wraps the type of the body of an accepted response that also carries a `Location` header pointing to the
+	 * resource tracking the processing.
+	 *
+	 * @param wrappedType         type of the body
+	 * @param locationDescription description of the `Location` header
+	 * @return the accepted response type
+	 */
+	@Nonnull
+	public static OpenApiAccepted acceptedWithLocation(
+		@Nonnull OpenApiSimpleType wrappedType,
+		@Nonnull String locationDescription
+	) {
+		return new OpenApiAccepted(wrappedType, locationDescription);
 	}
 
 	@Nonnull

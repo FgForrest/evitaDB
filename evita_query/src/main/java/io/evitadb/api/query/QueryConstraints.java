@@ -373,7 +373,7 @@ public interface QueryConstraints {
 	@Nullable
 	static ReferenceHaving referenceHaving(@Nonnull String referenceName, @Nullable FilterConstraint... constraint) {
 		requireName(referenceName, "referenceName");
-		return new ReferenceHaving(referenceName, constraint);
+		return new ReferenceHaving(referenceName, constraint == null ? FilterConstraint.EMPTY_ARRAY : constraint);
 	}
 
 	/**
@@ -1646,21 +1646,15 @@ public interface QueryConstraints {
 	 */
 
 	/**
-	 * Defines the mandatory container for specifying entity ordering in queries. Sorting in evitaDB uses pre-built sort indexes for high performance, but its multi-attribute sorting differs from typical databases: secondary attributes only apply when the primary is missing, otherwise ties are resolved by primary key. For custom multi-attribute order, define a sortable attribute compound. Supports specifying sort direction and NULL handling per attribute.
-	 *
-	 * ```evitaql
-	 * orderBy(
-	 *     ascending("code"),
-	 *     ascending("create"),
-	 *     priceDescending()
-	 * )
-	 * ```
+	 * Creates an `orderBy` constraint container with the specified ordering constraints, defining how results are
+	 * sorted in the query. If no constraints or only nulls are provided, returns null and omits ordering from the
+	 * query.
 	 *
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/basics#order-by)
 	 *
 	 * @see io.evitadb.api.query.order.OrderBy
 	 */
-	@SourceHash("7f51c3ccfb4ba2a78fb8cb12ff402eec")
+	@SourceHash("8486c2a11aff65b62947b219e83534ca")
 	@Nullable
 	static OrderBy orderBy(@Nullable OrderConstraint... constraints) {
 		if (ArrayUtils.isEmptyOrItsValuesNull(constraints)) {
@@ -2139,7 +2133,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Sorts entities by the natural order of a specified attribute (numeric, alphabetical, or temporal), using the given direction (default: ascending). For localized attributes, set the locale in `filterBy` to ensure culturally correct ordering. Note: evitaDB sorts by the first attribute, then by the second only for entities missing the first; ties are broken by primary key. For classic multi-attribute sorting, use a sortable attribute compound.
+	 * Creates a constraint to sort entities by the given attribute's natural order, using the specified direction
+	 * (ascending or descending). If `orderDirection` is null, sorting defaults to ascending. Sorting respects attribute
+	 * type and locale for localized attributes.
 	 *
 	 * ```evitaql
 	 * orderBy(
@@ -2151,7 +2147,7 @@ public interface QueryConstraints {
 	 *
 	 * @see io.evitadb.api.query.order.AttributeNatural
 	 */
-	@SourceHash("a0b33739a421e2d55adbf46e981b4877")
+	@SourceHash("2e1fef792a0c51a5bbe09f744acaae76")
 	@Nullable
 	static AttributeNatural attributeNatural(@Nonnull String attributeName, @Nullable OrderDirection orderDirection) {
 		requireName(attributeName, "attributeName");
@@ -3163,8 +3159,10 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirement
 	) {
 		requireName(outputName, "outputName");
-		return entityFetch == null ? new HierarchyFromRoot(outputName,
-				requirement) : new HierarchyFromRoot(outputName, entityFetch, requirement);
+		final HierarchyOutputRequireConstraint[] requirements = emptyHierarchyRequirementsIfNull(requirement);
+		return entityFetch == null ?
+			new HierarchyFromRoot(outputName, requirements) :
+			new HierarchyFromRoot(outputName, entityFetch, requirements);
 	}
 
 	/**
@@ -3230,9 +3228,10 @@ public interface QueryConstraints {
 		if (node == null) {
 			return null;
 		} else {
+			final HierarchyOutputRequireConstraint[] requirements = emptyHierarchyRequirementsIfNull(requirement);
 			return entityFetch == null ?
-				new HierarchyFromNode(outputName, node, requirement) :
-				new HierarchyFromNode(outputName, node, entityFetch, requirement);
+				new HierarchyFromNode(outputName, node, requirements) :
+				new HierarchyFromNode(outputName, node, entityFetch, requirements);
 		}
 	}
 
@@ -3265,7 +3264,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirement
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchyChildren(outputName, entityFetch, requirement);
+		return new HierarchyChildren(outputName, entityFetch, emptyHierarchyRequirementsIfNull(requirement));
 	}
 
 	/**
@@ -3289,7 +3288,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirement
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchyChildren(outputName, requirement);
+		return new HierarchyChildren(outputName, emptyHierarchyRequirementsIfNull(requirement));
 	}
 
 	/**
@@ -3320,7 +3319,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchySiblings(outputName, entityFetch, requirements);
+		return new HierarchySiblings(outputName, entityFetch, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3345,7 +3344,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchySiblings(outputName, requirements);
+		return new HierarchySiblings(outputName, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3361,7 +3360,7 @@ public interface QueryConstraints {
 		@Nullable EntityFetch entityFetch,
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
-		return new HierarchySiblings(null, entityFetch, requirements);
+		return new HierarchySiblings(null, entityFetch, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3374,7 +3373,7 @@ public interface QueryConstraints {
 	@SourceHash("143ac8f9eb2aa9ccdc128fd7c47484af")
 	@Nullable
 	static HierarchySiblings siblings(@Nullable HierarchyOutputRequireConstraint... requirements) {
-		return new HierarchySiblings(null, requirements);
+		return new HierarchySiblings(null, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3400,7 +3399,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchyParents(outputName, entityFetch, requirements);
+		return new HierarchyParents(outputName, entityFetch, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3428,12 +3427,15 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
+		final HierarchyOutputRequireConstraint[] outputRequirements = emptyHierarchyRequirementsIfNull(requirements);
 		if (siblings == null) {
 			return entityFetch == null ?
-				new HierarchyParents(outputName, requirements) : new HierarchyParents(outputName, entityFetch, requirements);
+				new HierarchyParents(outputName, outputRequirements) :
+				new HierarchyParents(outputName, entityFetch, outputRequirements);
 		} else {
 			return entityFetch == null ?
-				new HierarchyParents(outputName, siblings, requirements) : new HierarchyParents(outputName, entityFetch, siblings, requirements);
+				new HierarchyParents(outputName, siblings, outputRequirements) :
+				new HierarchyParents(outputName, entityFetch, siblings, outputRequirements);
 		}
 	}
 
@@ -3464,7 +3466,7 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
-		return new HierarchyParents(outputName, requirements);
+		return new HierarchyParents(outputName, emptyHierarchyRequirementsIfNull(requirements));
 	}
 
 	/**
@@ -3491,9 +3493,25 @@ public interface QueryConstraints {
 		@Nullable HierarchyOutputRequireConstraint... requirements
 	) {
 		requireName(outputName, "outputName");
+		final HierarchyOutputRequireConstraint[] outputRequirements = emptyHierarchyRequirementsIfNull(requirements);
 		return siblings == null ?
-				new HierarchyParents(outputName, requirements) :
-				new HierarchyParents(outputName, siblings, requirements);
+			new HierarchyParents(outputName, outputRequirements) :
+			new HierarchyParents(outputName, siblings, outputRequirements);
+	}
+
+	/**
+	 * Supplies an empty child array when the hierarchy requirements are omitted. The hierarchy constraint
+	 * constructors dereference their child array, so replacing a `null` one here makes the factory return the same
+	 * constraint it returns for no requirements.
+	 *
+	 * @param requirements the supplied child array
+	 * @return the supplied array if present, or an empty array
+	 */
+	@Nonnull
+	private static HierarchyOutputRequireConstraint[] emptyHierarchyRequirementsIfNull(
+		@Nullable HierarchyOutputRequireConstraint[] requirements
+	) {
+		return requirements == null ? new HierarchyOutputRequireConstraint[0] : requirements;
 	}
 
 	/**
@@ -11241,8 +11259,7 @@ public interface QueryConstraints {
 	@Nullable
 	static FacetSummaryOfReference facetSummaryOfReference(@Nonnull String referenceName,
 		@Nullable EntityFetchRequire... requirements) {
-		requireName(referenceName, "referenceName");
-		return new FacetSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
+		return facetSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
 	}
 
 	/**
@@ -11268,9 +11285,9 @@ public interface QueryConstraints {
 	static FacetSummaryOfReference facetSummaryOfReference(@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth, @Nullable EntityFetchRequire... requirements) {
 		requireName(referenceName, "referenceName");
-		return statisticsDepth == null ?
-			new FacetSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements) :
-			new FacetSummaryOfReference(referenceName, statisticsDepth, requirements);
+		return new FacetSummaryOfReference(
+			referenceName, statisticsDepth, requirements == null ? new EntityFetchRequire[0] : requirements
+		);
 	}
 
 	/**
@@ -13210,8 +13227,7 @@ public interface QueryConstraints {
 	@Nullable
 	static ReferenceSummaryOfReference referenceSummaryOfReference(@Nonnull String referenceName,
 		@Nullable EntityFetchRequire... requirements) {
-		requireName(referenceName, "referenceName");
-		return new ReferenceSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
+		return referenceSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements);
 	}
 
 	/**
@@ -13237,9 +13253,9 @@ public interface QueryConstraints {
 	static ReferenceSummaryOfReference referenceSummaryOfReference(@Nonnull String referenceName,
 		@Nullable FacetStatisticsDepth statisticsDepth, @Nullable EntityFetchRequire... requirements) {
 		requireName(referenceName, "referenceName");
-		return statisticsDepth == null ?
-			new ReferenceSummaryOfReference(referenceName, FacetStatisticsDepth.COUNTS, requirements) :
-			new ReferenceSummaryOfReference(referenceName, statisticsDepth, requirements);
+		return new ReferenceSummaryOfReference(
+			referenceName, statisticsDepth, requirements == null ? new EntityFetchRequire[0] : requirements
+		);
 	}
 
 	/**
@@ -14304,34 +14320,56 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Enables detailed query execution profiling, capturing a hierarchical breakdown of all processing phases, their timings, and arguments. Telemetry is included only when explicitly requested, as it adds overhead; use it for debugging or profiling, not in production hot paths. The response includes a tree of operations, their durations, and phase-specific details to help diagnose performance bottlenecks.
+	 * Includes the `queryTelemetry` require constraint in a query, instructing the engine to gather and expose detailed execution metrics for all query phases. This enables profiling and diagnosis of slow queries, but adds overhead and should be used only when needed.
 	 *
-	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/debug#query-telemetry)
+	 * ```evitaql
+	 * queryTelemetry()
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#query-telemetry)
 	 *
 	 * @see io.evitadb.api.query.require.QueryTelemetry
 	 */
-	@SourceHash("ab12bc4a4c1081e5637274c937072740")
+	@SourceHash("2bc719cb1666c6041744d490b6f7512a")
 	@Nonnull
 	static QueryTelemetry queryTelemetry() {
 		return new QueryTelemetry();
 	}
 
 	/**
-	 * Enables detailed query execution profiling, returning a hierarchical breakdown of all phases (planning, filtering, etc.) with timing, arguments, and sub-steps in the extra-results. Use for debugging or profiling; incurs overhead and is never implicit. Pass `PLAN` to also include the internal formula tree and planner decisions. Not recommended for production hot paths.
+	 * Creates a `queryTelemetry` constraint that instructs the engine to collect detailed query execution metrics, optionally including additional telemetry parts via child constraints (e.g., `plan()`). Use this only for debugging or profiling, as it incurs overhead.
 	 *
 	 * ```evitaql
-	 * queryTelemetry()
-	 * queryTelemetry(PLAN)
+	 * queryTelemetry(plan())
 	 * ```
 	 *
-	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/debug#query-telemetry)
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#query-telemetry)
 	 *
 	 * @see io.evitadb.api.query.require.QueryTelemetry
 	 */
-	@SourceHash("234e4a08ed8de25067a80055336175e5")
+	@SourceHash("95252900d78c9be2485eb6e459b4fc10")
 	@Nonnull
-	static QueryTelemetry queryTelemetry(@Nullable QueryTelemetryContent content) {
-		return new QueryTelemetry(content);
+	static QueryTelemetry queryTelemetry(@Nullable QueryTelemetryRequireConstraint... requirements) {
+		return new QueryTelemetry(requirements);
+	}
+
+	/**
+	 * Creates a `plan` constraint that, when used as a direct child of `queryTelemetry`, requests the query's formula plan—detailing the planner's decision structure, estimated and actual costs, and all considered alternatives—at the cost of extra profiling overhead. Use to analyze *why* the query executed as it did; note that enabling this changes the reported timings and should be run separately from performance measurements.
+	 *
+	 * ```evitaql
+	 * queryTelemetry(
+	 *    plan()
+	 * )
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#the-formula-plan)
+	 *
+	 * @see io.evitadb.api.query.require.QueryTelemetryPlan
+	 */
+	@SourceHash("1d387ec88402e253321edba6366fd5cf")
+	@Nonnull
+	static QueryTelemetryPlan plan() {
+		return new QueryTelemetryPlan();
 	}
 
 	/**

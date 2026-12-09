@@ -137,13 +137,16 @@ import static io.evitadb.utils.MemoryMeasuringConstants.*;
 public class EvitaDataTypes {
 	/**
 	 * Primary key value evitaDB **reserves** and never assigns to a real entity: valid entity primary keys are
-	 * always positive. Because no entity can ever carry it, this value is available as an unambiguous "no entity
+	 * always non-zero. Because no entity can ever carry it as its own key, this value is available as a "no entity
 	 * here" sentinel — for a missing group, an absent predecessor, or any other slot that must distinguish "no
 	 * primary key" from a real one without widening the type or allocating a box.
 	 *
-	 * The reservation is enforced where entities enter the engine: an upsert carrying this primary key is rejected,
-	 * so no index can ever come to hold it. Code relying on the sentinel must therefore reference THIS constant
-	 * rather than a literal `0`, so the reservation and its users stay connected.
+	 * The reservation is enforced where entities enter the engine: an upsert with this entity primary key is rejected.
+	 * Code relying on the sentinel must reference this constant so the reservation and its users stay connected.
+	 *
+	 * A reference target is reserved for new writes only: a session upsert inserting a reference to this key is
+	 * rejected, but reference rows stored before that rejection existed may still target it and stay loadable and
+	 * editable. Ordering entities by the primary key of their referenced entity treats such a row as no reference.
 	 *
 	 * Note this is distinct from {@link ChainableType#HEAD_PK}, which is `-1` and marks the head of a predecessor
 	 * chain — a statement about position within a chain, not about the absence of an entity.
@@ -863,8 +866,8 @@ public class EvitaDataTypes {
 	/**
 	 * Checks whether the specified type is directly supported by evitaDB, including array types.
 	 * For array types, extracts the component type and checks if it is supported. For non-array
-	 * types, delegates to {@link #isSupportedType(Class)}. This method is commonly used to
-	 * validate attribute value types that may be single-valued or multi-valued (arrays).
+	 * types, delegates to {@link #isSupportedType(Class)}. Attribute declarations are checked by
+	 * {@link #isSupportedAttributeType(Class)} instead, which also refuses {@link Expression}.
 	 *
 	 * This method does NOT check for `@SupportedEnum` or `@SupportedClass` annotations. Use
 	 * {@link #isSupportedTypeOrItsArrayOrEnum(Class)} to include enum support.
@@ -881,6 +884,20 @@ public class EvitaDataTypes {
 			typeToCheck = (Class<? extends Serializable>) type;
 		}
 		return EvitaDataTypes.isSupportedType(typeToCheck);
+	}
+
+	/**
+	 * Checks whether a type or its array component can be declared in an attribute schema. The check is
+	 * {@link #isSupportedTypeOrItsArray(Class)} without {@link Expression}: an expression is a value of the query
+	 * language, which is why {@link #isSupportedType(Class)} accepts it, but it is not an attribute type. Like
+	 * `isSupportedTypeOrItsArray`, it does not accept `@SupportedEnum` enums.
+	 *
+	 * @param type the proposed attribute type
+	 * @return whether the type can be declared as an attribute
+	 */
+	public static boolean isSupportedAttributeType(@Nonnull Class<?> type) {
+		final Class<?> itemType = type.isArray() ? type.getComponentType() : type;
+		return itemType != Expression.class && isSupportedType(itemType);
 	}
 
 	/**
