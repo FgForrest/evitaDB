@@ -1,11 +1,11 @@
 ---
 title: Price sorting takes prices from the admitting `or` arm where executed filters prove it
 date: 2026-12-08
-updated: 2026-12-09 18:01
+updated: 2026-12-09 23:00
 status: accepted
 kind: fix
 issues: [2228, 2224]
-prs: [2244]
+prs: [2244, 2252]
 areas:
   - evita_engine/src/main/java/io/evitadb/core/query/sort/price
   - evita_engine/src/main/java/io/evitadb/core/query/filter/FilterByVisitor.java
@@ -190,9 +190,10 @@ all fallback invocations with their original window, counters, callback and scop
   the overlap and segment winners. Removing the reference validity, variant and bundle rules changed the three
   corresponding discount orders. The four restored sources passed the targeted rerun.
 - The price and histogram gate recorded 3,304 tests, zero failures or errors and two skips.
-- The full reactor recorded 41,566 tests, zero assertion failures, 33 errors and 70 skips. All 33 errors came
-  from reflection-chain validation during schema setup in `SortableAttributeCompoundNameClashTest`.
-  The isolated run of that class reproduced the same 33 errors. Both price ordering classes passed in the full run.
+- The full reactor recorded 41,566 tests, zero assertion failures, 33 errors and 70 skips. The errors came from
+  the `SortableAttributeCompoundNameClashTest` fixture, which the reflection-chain validation added on `dev`
+  rejected during schema setup. The class also failed on `dev` itself. PR #2251 fixes the fixture.
+  An isolated run reproduced the same 33 errors. Both price ordering classes passed in the full run.
 
 ## Consequences & open follow-ups
 

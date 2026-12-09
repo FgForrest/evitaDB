@@ -34,7 +34,7 @@ filename date that disagrees with `date:`.
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
 | 2026-12-09 | [Share source-controlled contributor instructions and checks across coding agents](2026-12-09-share-agent-harness.md) | infrastructure | accepted | PR #2250 |
-| 2026-12-08 | [Price sorting takes prices from the admitting `or` arm where executed filters prove it](2026-12-08-price-sorting-by-admitting-filter-arm.md) | fix | accepted | #2228, #2224, PR #2244 |
+| 2026-12-08 | [Price sorting takes prices from the admitting `or` arm where executed filters prove it](2026-12-08-price-sorting-by-admitting-filter-arm.md) | fix | accepted | #2228, #2224, PR #2244, PR #2252 |
 | 2026-12-08 | [A scope change and reference edits in one upsert reconcile the reflected ends inside that upsert, gated on the move](2026-12-08-reflected-reference-scope-change-reconciled-in-one-upsert.md) | fix | accepted | #2223, PR #2243 |
 | 2026-12-06 | [A prefetched price filter is offered only when the entity body can evaluate the constraint's own criteria](2026-12-06-prefetched-price-filters-evaluate-their-own-criteria.md) | fix | accepted | #2196, #2213, #2216, PR #2197 |
 | 2026-12-04 | [Entities report prices at full precision and both query routes select at indexed precision](2026-12-04-price-selection-at-indexed-precision.md) | fix | accepted | #2187, #2195, PR #2179 |
