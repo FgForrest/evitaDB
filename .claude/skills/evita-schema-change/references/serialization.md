@@ -58,13 +58,13 @@ The `SerialVersionBasedSerializer` uses the target class's `serialVersionUID` (e
 
      ```java
      kryo.register(
-     	SchemaType.class,
-     	new SerialVersionBasedSerializer<>(
-     		new SchemaTypeSerializer(), SchemaType.class  // current version
-     	)
-     		.addBackwardCompatibleSerializer(EXISTING_HASH_1, new SchemaTypeSerializer_OLD_1())
-     		.addBackwardCompatibleSerializer(RELEASE_UID, new SchemaTypeSerializer_YYYY_M()),  // NEW
-     	index++
+        SchemaType.class,
+        new SerialVersionBasedSerializer<>(
+            new SchemaTypeSerializer(), SchemaType.class  // current version
+        )
+            .addBackwardCompatibleSerializer(EXISTING_HASH_1, new SchemaTypeSerializer_OLD_1())
+            .addBackwardCompatibleSerializer(RELEASE_UID, new SchemaTypeSerializer_YYYY_M()),  // NEW
+        index++
      );
      ```
 
