@@ -139,10 +139,10 @@ that silently drops one scope's rows looks exactly like a complete answer.
   (`counterpartScopes`), not only the requested ones, and declines otherwise. Skipping a widened scope without a type
   index is safe only because of that check - without it, owners reachable only through such a scope went missing.
 - Default fill (#1583): `ReflectedReferenceSchema#withReferencedSchemaAfterSchemaChange` fills only scopes newly
-  indexed by the binding; `EntityCollection#initSchema` (load) keeps the plain `withReferencedSchema` on purpose. A
-  mutation never fills a scope the previous schema was already indexed in with no component
-  (`ReferenceSchema#mayDefaultComponentsInScope`) - otherwise an unrelated change would silently "heal" a stored empty
-  scope over indexes that were never built. Asking for the component there explicitly is the repair. The same holds
+  indexed by the binding. `EntityCollection#initSchema` uses `ReflectedReferenceBinder#bind` in stored mode to keep
+  the plain `withReferencedSchema` behaviour. A mutation leaves previously indexed scopes with no components
+  empty (`ReferenceSchema#mayDefaultComponentsInScope`). Otherwise an unrelated change would silently "heal" such
+  a scope over indexes that were never built. Asking for the component there explicitly is the repair. The same holds
   for switching a reflected reference back to inherited scopes (`withIndexed(null)`): the inherited scopes are resolved
   from the reflected reference first, so the eligibility rule sees them.
 - Because load re-binds without filling, a fill made by the cascade from the reflected-to reference

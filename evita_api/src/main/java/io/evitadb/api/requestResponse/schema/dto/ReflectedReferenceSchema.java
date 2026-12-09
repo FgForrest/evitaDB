@@ -908,6 +908,33 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 		return this.reflectedReference != null;
 	}
 
+	/**
+	 * Tests whether this reflection already holds the supplied source by value. For a legacy chain, the
+	 * source reflection's declaration, effective metadata and own binding must all agree.
+	 *
+	 * @param source the current source reference
+	 * @return true when this reflection is already bound to that source by value
+	 */
+	public boolean isBoundTo(@Nonnull ReferenceSchemaContract source) {
+		if (this.reflectedReference == source) {
+			return true;
+		}
+		if (this.reflectedReference instanceof ReflectedReferenceSchema previous &&
+			source instanceof ReflectedReferenceSchema current) {
+			return previous.hasSameBinding(current);
+		}
+		return source.equals(this.reflectedReference);
+	}
+
+	/**
+	 * Compares a reflected source's declaration and effective schema, then its binding farther down the chain.
+	 */
+	private boolean hasSameBinding(@Nonnull ReflectedReferenceSchema source) {
+		return equals(source) && super.equals(source) &&
+			(source.reflectedReference == null ?
+				this.reflectedReference == null : isBoundTo(source.reflectedReference));
+	}
+
 	@Nullable
 	@Override
 	public String getDescription() {
@@ -1308,25 +1335,41 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 		return super.getSortableAttributeCompoundsForAttribute(attributeName);
 	}
 
+	/**
+	 * Relabels the reflected source's collection, leaving the effective metadata and binding for the catalog pass.
+	 *
+	 * @param newReferencedEntityType the source collection's new name
+	 * @return the reflection using the new collection name
+	 */
 	@Nonnull
 	@Override
 	public ReferenceSchemaContract withUpdatedReferencedEntityType(@Nonnull String newReferencedEntityType) {
 		return new ReflectedReferenceSchema(
-			this.getName(),
-			this.getNameVariants(),
-			this.descriptionInherited ? null : this.getDescription(),
-			this.deprecatedInherited ? null : this.getDeprecationNotice(),
-			this.cardinalityInherited ? null : this.getCardinality(),
+			this.name,
+			this.nameVariants,
+			this.description,
+			this.deprecationNotice,
+			this.cardinality,
 			newReferencedEntityType,
+			this.entityTypeNameVariants,
+			this.referencedGroupType,
+			this.groupTypeNameVariants,
+			this.referencedGroupTypeManaged,
 			this.reflectedReferenceName,
-			this.indexedInherited ? null : this.indexedInScopes,
-			this.indexedComponentsInherited ? null : this.indexedComponentsInScopes,
-			this.facetedInherited ? null : this.facetedInScopes,
-			this.facetedInherited ? null : this.facetedPartiallyInScopes,
+			this.indexedInScopes,
+			this.indexedComponentsInScopes,
+			this.facetedInScopes,
+			this.facetedPartiallyInScopes,
 			this.bucketedInScopes,
 			this.bucketedPartiallyInScopes,
-			collectAttributeSchemas(),
-			collectAttributeCompoundSchemas(),
+			super.getAttributes(),
+			super.getSortableAttributeCompounds(),
+			this.descriptionInherited,
+			this.deprecatedInherited,
+			this.cardinalityInherited,
+			this.indexedInherited,
+			this.indexedComponentsInherited,
+			this.facetedInherited,
 			this.attributesInheritanceBehavior,
 			this.attributeInheritanceFilter,
 			this.reflectedReference
@@ -2302,10 +2345,10 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 	}
 
 	/**
-	 * Creates a copy of this instance with different settings for:
+	 * Resolves the values inherited from the source reference. The source supplies all group metadata.
 	 *
 	 * @param originalReference the schema this schema reflects
-	 * @return copy of the schema with applied changes
+	 * @return the copy bound to the source reference
 	 */
 	@Nonnull
 	public ReflectedReferenceSchema withReferencedSchema(@Nonnull ReferenceSchemaContract originalReference) {
@@ -2350,6 +2393,12 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 			)
 		);
 
+		final boolean managedGroup = originalReference.isReferencedGroupTypeManaged();
+		final Map<NamingConvention, String> groupNameVariants = managedGroup ?
+			Map.of() :
+			originalReference.getGroupTypeNameVariants(groupType -> {
+				throw new GenericEvitaInternalError("Unmanaged group names must come from the reference schema.");
+			});
 		return new ReflectedReferenceSchema(
 			this.name,
 			this.nameVariants,
@@ -2358,9 +2407,9 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 			this.cardinalityInherited ? originalReference.getCardinality() : this.cardinality,
 			this.referencedEntityType,
 			this.entityTypeNameVariants,
-			this.referencedGroupType,
-			this.groupTypeNameVariants,
-			this.referencedGroupTypeManaged,
+			originalReference.getReferencedGroupType(),
+			groupNameVariants,
+			managedGroup,
 			this.reflectedReferenceName,
 			indexedScopes,
 			indexedComponents,

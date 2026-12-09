@@ -31,7 +31,7 @@ import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.core.buffer.TrappedChanges;
-import io.evitadb.core.collection.EntityCollection;
+import io.evitadb.core.catalog.ReflectedReferenceBinder;
 import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.ReferencedEntityPredecessor;
 import io.evitadb.dataType.Scope;
@@ -100,9 +100,8 @@ import java.util.TreeMap;
  * row at every load.
  *
  * The partitions are classified against the schema the loaded catalog will have: the migration binds reflected
- * references to the references they reflect ({@link EntityCollection#bindReflectedReferences}) before it hands the
- * schema over, because a reflected reference may inherit its indexing from the reference it reflects, and the stored
- * schema alone does not say what it inherits.
+ * references in stored mode through {@link ReflectedReferenceBinder#bind} before it hands the schema over, because
+ * a reflected reference may inherit its indexing from the reference it reflects.
  *
  * Before classifying an index, the migration drops obsolete {@link ReferencedEntityPredecessor} chains, including
  * inherited chains of reflected references. Plain reference ordering now uses the owner's reference values, and

@@ -46,6 +46,7 @@ import java.util.List;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.collection;
 import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
+import static io.evitadb.api.functional.indexing.ReflectedReferenceGroupRenameTest.assertGroupedBinding;
 import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
 import static io.evitadb.test.TestTags.HISTOGRAM;
 import static io.evitadb.test.TestTags.INDEXING;
@@ -227,12 +228,15 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 			try (Evita evita = new Evita(configuration)) {
 				evita.defineCatalog(TEST_CATALOG);
 				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.defineEntitySchema(CATEGORY_GROUP).updateVia(session);
 					session.defineEntitySchema(PRODUCT)
 						.withReferenceToEntity(CATEGORY, CATEGORY, Cardinality.ZERO_OR_MORE,
-							reference -> reference.indexedForFiltering())
+							reference -> reference.withGroupTypeRelatedToEntity(CATEGORY_GROUP).indexedForFiltering()
+								.withDescription("Categorization").withAttribute("priority", Integer.class))
 						.updateVia(session);
 					session.defineEntitySchema(CATEGORY)
-						.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, CATEGORY)
+						.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, CATEGORY,
+							reference -> reference.withAttributesInherited())
 						.updateVia(session);
 				});
 				if (state == CatalogState.ALIVE) {
@@ -241,6 +245,7 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "State before rename");
 				evita.updateCatalog(TEST_CATALOG, session -> {
 					assertTrue(session.renameCollection(PRODUCT, LABEL), "Renaming the source must succeed");
+					assertGroupedBinding(session, LABEL, CATEGORY, CATEGORY, PRODUCTS);
 				});
 				sourceBeforeRestart = getReflectionSource(evita);
 				assertDoesNotThrow(
@@ -286,12 +291,15 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 			try (Evita evita = new Evita(configuration)) {
 				evita.defineCatalog(TEST_CATALOG);
 				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.defineEntitySchema(CATEGORY_GROUP).updateVia(session);
 					session.defineEntitySchema(CATEGORY)
 						.withReferenceToEntity(PARENT, CATEGORY, Cardinality.ZERO_OR_MORE,
-							reference -> reference.indexedForFiltering())
+							reference -> reference.withGroupTypeRelatedToEntity(CATEGORY_GROUP).indexedForFiltering()
+								.withDescription("Hierarchy").withAttribute("priority", Integer.class))
 						.updateVia(session);
 					session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
-						.withReflectedReferenceToEntity(CHILDREN, CATEGORY, PARENT)
+						.withReflectedReferenceToEntity(CHILDREN, CATEGORY, PARENT,
+							reference -> reference.withAttributesInherited())
 						.updateVia(session);
 				});
 				if (state == CatalogState.ALIVE) {
@@ -304,6 +312,7 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 				);
 				evita.updateCatalog(TEST_CATALOG, session -> {
 					assertTrue(session.renameCollection(CATEGORY, LABEL), "Renaming the category must succeed");
+					assertGroupedBinding(session, LABEL, PARENT, LABEL, CHILDREN);
 				});
 				targetsBeforeRestart = getSelfReflectionTargets(evita, LABEL);
 				versionBeforeClose = evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
@@ -620,6 +629,7 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 	@Nonnull
 	private static String getReflectionSource(@Nonnull Evita evita) {
 		return evita.queryCatalog(TEST_CATALOG, session -> {
+			assertGroupedBinding(session, LABEL, CATEGORY, CATEGORY, PRODUCTS);
 			return assertInstanceOf(
 				ReflectedReferenceSchemaContract.class,
 				session.getEntitySchemaOrThrowException(CATEGORY).getReferenceOrThrowException(PRODUCTS)
@@ -637,6 +647,9 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 	@Nonnull
 	private static List<String> getSelfReflectionTargets(@Nonnull Evita evita, @Nonnull String entityType) {
 		return evita.queryCatalog(TEST_CATALOG, session -> {
+			if (LABEL.equals(entityType)) {
+				assertGroupedBinding(session, entityType, PARENT, entityType, CHILDREN);
+			}
 			final EntitySchemaContract schema = session.getEntitySchemaOrThrowException(entityType);
 			final ReflectedReferenceSchemaContract reflection = assertInstanceOf(
 				ReflectedReferenceSchemaContract.class, schema.getReferenceOrThrowException(CHILDREN)

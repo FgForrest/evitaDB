@@ -80,6 +80,7 @@ import io.evitadb.api.requestResponse.mutation.Mutation;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.api.requestResponse.progress.ProgressingFuture;
+import io.evitadb.api.requestResponse.schema.AttributeNamespaceValidator;
 import io.evitadb.api.requestResponse.schema.CatalogEvolutionMode;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaDecorator;
@@ -90,6 +91,7 @@ import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
+import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation.CatalogSchemaWithImpactOnEntitySchemas;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
@@ -114,6 +116,7 @@ import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.core.buffer.WarmUpDataStoreMemoryBuffer;
 import io.evitadb.core.cache.CacheSupervisor;
 import io.evitadb.core.catalog.ReflectionChainValidator.ReflectionChains;
+import io.evitadb.core.catalog.ReflectedReferenceBinder.BindingMode;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.collection.EntityCollection.EntityCollectionHeaderWithCollection;
 import io.evitadb.core.exception.StorageImplementationNotFoundException;
@@ -4485,6 +4488,73 @@ public final class Catalog
 	}
 
 	/**
+	 * Computes reflection bindings over the surviving collections, checks all candidates and then installs them.
+	 * The pending schema, when supplied, is visible through the lookup during the whole computation.
+	 *
+	 * @param pendingSchema the candidate for the collection being updated, or null after a collection relabel
+	 * @param addressedReflections reflection names addressed by the change, keyed by owner entity type
+	 * @param referenceOrigins previous names for renamed references in the pending schema, with null for new names
+	 * @param validateNamespace whether to check for new effective attribute and compound name clashes
+	 * @param bindingMode determines whether newly indexed scopes receive default components
+	 * @param checkPendingSchema additional checks on the finished pending schema before any schema is installed
+	 */
+	public void rebindReflectedReferences(
+		@Nullable EntitySchema pendingSchema,
+		@Nonnull Map<String, Set<String>> addressedReflections,
+		@Nonnull Map<String, String> referenceOrigins,
+		boolean validateNamespace,
+		@Nonnull BindingMode bindingMode,
+		@Nullable Consumer<EntitySchema> checkPendingSchema
+	) {
+		final String pendingType = pendingSchema == null ? null : pendingSchema.getName();
+		final Function<String, Optional<? extends EntitySchemaContract>> schemaLookup = entityType ->
+			entityType.equals(pendingType) ?
+				of(pendingSchema) :
+				ofNullable(this.entityCollections.get(entityType)).map(EntityCollection::getInternalSchema);
+		final List<ReflectedReferenceRebind> rebindings = new ArrayList<>();
+		EntitySchema finishedPendingSchema = pendingSchema;
+		for (final Entry<String, EntityCollection> entry : this.entityCollections.entrySet()) {
+			final EntityCollection collection = entry.getValue();
+			final EntitySchema originalSchema = collection.getInternalSchema();
+			final boolean pending = entry.getKey().equals(pendingType);
+			final EntitySchema proposedSchema = pending ? pendingSchema : originalSchema;
+			final EntitySchema boundSchema = ReflectedReferenceBinder.bind(
+				proposedSchema, schemaLookup, bindingMode, addressedReflections
+			);
+			if (pending) {
+				finishedPendingSchema = boundSchema;
+			}
+			if (boundSchema != originalSchema) {
+				rebindings.add(new ReflectedReferenceRebind(collection, originalSchema, proposedSchema, boundSchema));
+			}
+		}
+
+		if (validateNamespace) {
+			for (final ReflectedReferenceRebind rebind : rebindings) {
+				final Map<String, String> origins = rebind.proposedSchema() == pendingSchema ?
+					referenceOrigins : Map.of();
+				for (final ReferenceSchemaContract reference : rebind.boundSchema().getReferences().values()) {
+					final String name = reference.getName();
+					if (reference instanceof ReflectedReferenceSchema rebound &&
+						reference != rebind.proposedSchema().getReferences().get(name)) {
+						final String originalName = origins.getOrDefault(name, name);
+						AttributeNamespaceValidator.checkEffective(
+							originalName == null ? null : rebind.originalSchema().getReferences().get(originalName),
+							rebound
+						);
+					}
+				}
+			}
+		}
+		if (finishedPendingSchema != null && checkPendingSchema != null) {
+			checkPendingSchema.accept(finishedPendingSchema);
+		}
+		for (final ReflectedReferenceRebind rebind : rebindings) {
+			rebind.collection().exchangeAndStoreSchema(rebind.originalSchema(), rebind.boundSchema());
+		}
+	}
+
+	/**
 	 * Refuses a collection rename or replacement before it changes anything when retargeting the reflections of the
 	 * renamed collection would give one entity schema two reflections of the same source reference, which an entity
 	 * schema cannot hold. The rule is {@link EntitySchema#assertReflectionsCanBeRetargeted(String, String)}, applied to
@@ -4518,8 +4588,8 @@ public final class Catalog
 	 * ({@link #verifyReflectedReferencesBeforeCollectionRename(String, String)}).
 	 *
 	 * Both catalog states install the renamed collection under its destination name before notifying the surviving
-	 * collections, so the renamed collection retargets its own references too. The source schema and triggers are
-	 * removed after notification. In warm-up, the inline flush then sees the purged schema index.
+	 * collections, so the renamed collection retargets its own references too. The catalog binds the reflections
+	 * after every relabel, then purges the source schema and triggers before the warm-up inline flush.
 	 *
 	 * In a warming-up catalog the collection being renamed - its name and primary key - must be on the published
 	 * catalog header, or the rename is refused before any part of it is applied. The storage step resolves the
@@ -4597,32 +4667,22 @@ public final class Catalog
 					catalogVersion, this.getCatalogState(), newPersistenceService
 				)
 			);
-			// update managed reference entity types and groups that target renamed entity
-			for (EntityCollection otherCollection : this.entityCollections.values()) {
-				boolean schemaUpdated = otherCollection.notifyEntityTypeRenamed(
-					entityCollectionNameToBeReplacedWith, entityCollectionToBeReplacedWith
-				);
-				if (schemaUpdated) {
-					updateIndexIfNecessary(
-						// TOBEDONE #409 - we should execute all schema operations in asynchronous manner
-						otherCollection.flush()
-					);
-				}
-			}
-			removeRenamedSourceSchema(entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced);
-			// store catalog with a new file pointer
-			flushMidSessionIfSchemaValid();
 		} else {
-			// installed before the loop, as in warm-up: the loop then retargets the renamed collection's own references
-			// and never notifies the collection it replaces, whose retargeted schema would return to the schema index
 			this.entityCollections.put(entityCollectionNameToBeReplaced, entityCollectionToBeReplacedWith);
-			// update managed reference entity types and groups that target renamed entity
-			for (EntityCollection otherCollection : this.entityCollections.values()) {
-				otherCollection.notifyEntityTypeRenamed(
-					entityCollectionNameToBeReplacedWith, entityCollectionToBeReplacedWith
-				);
+		}
+		final Map<String, Set<String>> relabeledReflections = new HashMap<>();
+		for (final EntityCollection collection : this.entityCollections.values()) {
+			final Set<String> relabeled = collection.notifyEntityTypeRenamed(
+				entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced
+			);
+			if (!relabeled.isEmpty()) {
+				relabeledReflections.put(collection.getEntityType(), relabeled);
 			}
-			removeRenamedSourceSchema(entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced);
+		}
+		rebindReflectedReferences(null, relabeledReflections, Map.of(), false, BindingMode.LIVE_CHANGE, null);
+		removeRenamedSourceSchema(entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced);
+		if (!transactionOpen) {
+			flushMidSessionIfSchemaValid();
 		}
 	}
 
@@ -4808,6 +4868,22 @@ public final class Catalog
 		} finally {
 			this.warmUpPublicationLock.unlock();
 		}
+	}
+
+	/**
+	 * Holds the inputs and result of binding one collection until the catalog has validated all proposed changes.
+	 *
+	 * @param collection the collection that will adopt the binding
+	 * @param originalSchema the schema installed in the collection
+	 * @param proposedSchema the schema before binding, including any pending edits
+	 * @param boundSchema the schema returned by the binder
+	 */
+	private record ReflectedReferenceRebind(
+		@Nonnull EntityCollection collection,
+		@Nonnull EntitySchema originalSchema,
+		@Nonnull EntitySchema proposedSchema,
+		@Nonnull EntitySchema boundSchema
+	) {
 	}
 
 	/**
