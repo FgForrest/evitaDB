@@ -1,7 +1,8 @@
 ---
 name: warmup-reindex-benchmark
+disable-model-invocation: true
 description: Measure how long a full catalog reindex-and-publish takes — re-upsert every entity of a real production catalog into a fresh catalog in WARM_UP mode through the gRPC driver, then transition it to ALIVE via goLive. Reports load wall-clock, per-collection and per-upsert latency distributions, and the goLive transition separately. Invoke when asked how long publishing a dataset takes, when verifying a full reindex still completes after write-path or driver changes, when comparing ingestion throughput between two builds, or when profiling the server-side write path under a realistic bulk load.
-allowed-tools: Read, Edit, Write, Grep, Glob, Bash(mvn *), Bash(java *), Bash(git *), Bash(rg *), Bash(awk *), Bash(sed *), Bash(ps *), Bash(uptime *), Bash(free *), Bash(kill *), Bash(pkill *), Bash(cd *), Bash(ls *), Bash(du *), Bash(df *), Bash(unzip *), Bash(python3 *), Bash(cp *), Bash(mkdir *), Bash(chmod *), Bash(grep *), Bash(tail *), Bash(head *), AskUserQuestion
+allowed-tools: Read, Edit, Write, Grep, Glob, Bash(mvn *), Bash(java *), Bash(git *), Bash(rg *), Bash(awk *), Bash(sed *), Bash(ps *), Bash(uptime *), Bash(free *), Bash(kill *), Bash(cd *), Bash(ls *), Bash(du *), Bash(df *), Bash(unzip *), Bash(python3 *), Bash(cp *), Bash(mkdir *), Bash(chmod *), Bash(grep *), Bash(tail *), Bash(head *), AskUserQuestion
 ---
 
 # WARM_UP reindex + goLive benchmark
@@ -32,7 +33,10 @@ transport-free control; the difference between the two modes is what gRPC costs.
 
 ## Bundled scripts
 
-All three take `ROOT=<checkout>` (default `/www/oss/evita/release_2026-2`).
+All three default to the checkout containing the skill. Set `ROOT` to select a different build and
+`JAVA_BIN` to override the JVM from `JAVA_HOME` or `PATH`. The combined launcher uses a new scratch
+run directory by default and shuts down the JVM it launched. Set `BENCH_DIR` to keep runs together
+and use a distinct `RUN` label for each measurement.
 
 - **`run-warmup-reindex.sh`** — the entry point. Starts the server, waits for readiness, runs the load,
   tears down, prints the report. One command, one number.

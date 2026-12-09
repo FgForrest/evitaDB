@@ -52,7 +52,7 @@ For each item in the checklist from [LAYERS.md](LAYERS.md):
 
 ### Step 5: Save the plan
 
-Write to `docs/plans/YYYY-MM-DD-{constraint-name}.md` with this structure:
+Write to `specifications/YYYY-MM-DD-{constraint-name}.md` with this structure:
 
 ```markdown
 # [Constraint Name] Implementation Plan

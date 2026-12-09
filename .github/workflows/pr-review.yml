@@ -179,12 +179,12 @@ jobs:
             in-memory database for e-commerce written in Java.
 
             First, read the file `.claude/agents/pr-reviewer.md` in the repository
-            root. That file contains your complete review persona, instructions,
-            and checklist. Follow every instruction in that file precisely.
+            root for the CI adapter. Read the shared procedure and checklist in
+            `documentation/developer/pr-review.md` and apply it to the PR.
 
             The PR branch is already checked out in the current working directory.
-            The repository also contains a `CLAUDE.md` file with the project's
-            coding standards — use it as your reference for style compliance.
+            The repository also contains `AGENTS.md` with the project's shared
+            instructions. Read the rules it links for the paths you review.
 
             Start from `gh pr diff ${{ github.event.pull_request.number }} --name-only`
             and read the changed files one at a time with
@@ -236,8 +236,8 @@ jobs:
             and `gh api repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments`.
             Build threaded views via `in_reply_to_id`. Do NOT re-raise concerns
             that a prior round already raised and that the author addressed,
-            rebutted, or fixed. See Step 2 of `.claude/agents/pr-reviewer.md` for
-            the full procedure.
+            rebutted, or fixed. See Step 2 of `documentation/developer/pr-review.md`
+            for the full procedure.
 
           # git blame answers "is this deliberate?", which the reviewer persona is told to ask
           # before flagging unusual code; without it that question costs a denied tool call.

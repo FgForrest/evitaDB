@@ -1233,3 +1233,7 @@ max_line_length = off
 # exceeds 120 columns on those two lines; the limit is simply not expressible here.
 [.claude/skills/**/SKILL.md]
 max_line_length = off
+
+# Reference examples moved from SKILL.md retain their original presentation.
+[.claude/skills/**/references/**]
+max_line_length = off

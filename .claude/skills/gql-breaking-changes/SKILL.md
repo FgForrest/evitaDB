@@ -1,7 +1,7 @@
 ---
 name: gql-breaking-changes
 description: Analyze GraphQL breaking changes between the public evitaDB demo server schema and the current local branch's schema. Builds the project, boots the local server, runs graphql-inspector via `tools/diff-graphql-schemas.sh`, and writes a prose summary of breaking changes and their client-facing implications. If the user provides a path to a downstream project that generates a GraphQL client from evitaDB's schema, the summary is tailored to that project specifically (TypeScript-heavy by default). Read-only: never modifies project code.
-allowed-tools: Read, Grep, Glob, AskUserQuestion, Bash(mvn *), Bash(bash *), Bash(./tools/diff-graphql-schemas.sh *), Bash(tools/diff-graphql-schemas.sh *), Bash(./evita_server/run-server.sh *), Bash(evita_server/run-server.sh *), Bash(curl *), Bash(pkill *), Bash(kill *), Bash(lsof *), Bash(cat *), Bash(wc *), Bash(ls *), Bash(test *), Bash(sleep *), Bash(jps *), Bash(pgrep *)
+allowed-tools: Read, Grep, Glob, AskUserQuestion, Bash(mvn *), Bash(bash *), Bash(./tools/diff-graphql-schemas.sh *), Bash(tools/diff-graphql-schemas.sh *), Bash(./evita_server/run-server.sh *), Bash(evita_server/run-server.sh *), Bash(curl *), Bash(kill *), Bash(lsof *), Bash(cat *), Bash(wc *), Bash(ls *), Bash(test *), Bash(sleep *), Bash(jps *), Bash(tail *), Bash(grep *), Bash(mktemp *)
 ---
 
 # GQL Breaking Changes Analysis
@@ -38,8 +38,7 @@ GraphQL schema.
 
 ## Inputs (ask up front if not given)
 
-Before starting the workflow, use `AskUserQuestion` to collect anything
-the user did not supply explicitly:
+Use these inputs if supplied. Apply the defaults for optional inputs:
 
 1. **Client project path (optional)** — absolute path to a downstream
    project that generates a GraphQL client from the evitaDB schema. If
@@ -83,15 +82,17 @@ fresh.
 
 ### Step 2: Start the local server in the background
 
-The server script expects to be executed from the `evita_server/`
-directory (paths inside the script are relative).
+Start the server from the checkout being compared. Ensure its configured port and storage are available.
+If you are using an existing server, confirm that it serves the intended checkout and skip server cleanup.
+Otherwise start the launcher in a shell you control. The launcher replaces its process with the JVM.
 
 ```shell
-cd evita_server && bash ./run-server.sh
+run_dir=$(mktemp -d)
+(cd evita_server && exec bash ./run-server.sh) > "$run_dir/server.log" 2>&1 &
+server_pid=$!
 ```
 
-Run this with `run_in_background: true` via the `Bash` tool. Capture the
-background shell id — you will need it in Step 6 to stop the server.
+Keep the PID and log in the same shell for readiness and cleanup. An agent's background-job ID is separate from the OS PID.
 
 ### Step 3: Wait until the server is ready
 
@@ -102,7 +103,14 @@ the self-signed TLS certificate is expected and tolerated.
 ```shell
 # Poll for up to ~120s. The server takes noticeable time to warm up,
 # especially the first run after a clean build.
-for i in $(seq 1 60); do
+for ((i = 0; i < 60; i++)); do
+    if [[ -n "${server_pid:-}" ]]; then
+        if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
+        if ! grep -qi 'API .graphQL. listening' "$run_dir/server.log"; then
+            sleep 2
+            continue
+        fi
+    fi
     if curl --silent --show-error --fail-with-body --insecure \
             --header 'Accept: application/graphql' \
             --output /dev/null \
@@ -222,10 +230,16 @@ Always stop the background server before returning to the user, even if
 an earlier step failed.
 
 ```shell
-# Preferred: kill the shell you started the server in (by background id)
-# Fallback: kill the java process holding the debug agent on *:8005,
-# which is unique to this script.
-pkill -f 'evita-server.jar' || true
+if [[ -n "${server_pid:-}" ]]; then
+    kill "$server_pid" 2>/dev/null || true
+    for ((i = 0; i < 10; i++)); do
+        if ! kill -0 "$server_pid" 2>/dev/null; then
+            wait "$server_pid" 2>/dev/null || true
+            break
+        fi
+        sleep 1
+    done
+fi
 ```
 
 Confirm the port is free afterward (`lsof -i :5555` returns nothing) and
@@ -234,7 +248,7 @@ PID to the user — do not escalate to `kill -9` without their say-so.
 
 ## Output
 
-The only artifact this skill writes to disk is the diff file produced by
+The artifact for the user is the diff file produced by
 `diff-graphql-schemas.sh` itself (`graphql-schema-diff.txt`). The human
 summary goes into the chat. Do not create additional files unless the
 user asks.
