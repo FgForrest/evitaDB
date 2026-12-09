@@ -57,7 +57,7 @@ public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTransl
 
 	/**
 	 * Builds the range filter with the price lists, currency and validity of the constraint's conjunction.
-	 * The planner can add a prefetched alternative when the decorators carry this request's selling-price context.
+	 * The planner can add a prefetched alternative when the decorators carry a matching selling-price context.
 	 *
 	 * @param priceBetween    the price range constraint
 	 * @param filterByVisitor visitor resolving the conjunction and available indexes
@@ -125,9 +125,9 @@ public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTransl
 			// tag with PriceBetweenFormula so UserFilterRelaxer can peel it from the price-histogram
 			// baseline; placed inside SelectionFormula so prefetch trees still expose it via getDelegate()
 			final Formula taggedFilteringFormula = new PriceBetweenFormula(filteringFormula);
-			if (isSellingPricePrefetchPossible(filterByVisitor)) {
+			if (isSellingPricePrefetchPossible(filterByVisitor, priceLists, currency, theMoment)) {
 				return withPrefetchAlternative(
-					filterByVisitor, taggedFilteringFormula, priceLists, currency, theMoment,
+					filterByVisitor, taggedFilteringFormula,
 					new PriceContractPredicate(
 						priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces
 					),

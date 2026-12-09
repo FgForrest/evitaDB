@@ -37,6 +37,7 @@
 
 	<properties>
 		<sonar.skip>true</sonar.skip>
+		<rest-assured.version>7.0.0</rest-assured.version>
 	</properties>
 
 	<dependencies>
@@ -152,7 +153,12 @@
 		<dependency>
 			<groupId>io.rest-assured</groupId>
 			<artifactId>rest-assured</artifactId>
-			<version>6.2.0</version>
+			<version>${rest-assured.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>io.rest-assured</groupId>
+			<artifactId>json-path-gpath</artifactId>
+			<version>${rest-assured.version}</version>
 		</dependency>
 		<dependency>
 			<groupId>com.squareup.okhttp3</groupId>

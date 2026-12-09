@@ -1007,6 +1007,9 @@ public final class Evita implements EvitaContract {
 				ArrayUtils.insertRecordIntoArrayOnIndex(SessionFlags.READ_WRITE, flags, flags.length)
 		);
 		final CreatedSession createdSession = this.createSessionInternal(traits);
+		// read once, while the session is certainly open: a catalog instance never changes its state, and the session
+		// stays bound to its instance even when the updater takes the catalog live
+		final boolean warmingUp = createdSession.session().getCatalogState() == CatalogState.WARMING_UP;
 		try {
 			final T resultValue = createdSession.session().execute(updater);
 			// join the transaction future and return the result
@@ -1019,8 +1022,17 @@ public final class Evita implements EvitaContract {
 				                     return resultValue;
 			                     });
 		} catch (RuntimeException ex) {
-			createdSession.commitProgress().completeExceptionally(ex);
-			throw ex;
+			final CommitProgress progress = createdSession.session().closeNowAfterFailure(commitBehaviour, ex);
+			if (!warmingUp) {
+				throw ex;
+			}
+			// in warm-up the failure is delivered only once the close has flushed the updater's earlier changes - see
+			// EvitaInternalSessionContract#closeNowAfterFailure - and it is the updater's own failure whatever the
+			// close's outcome, so the stage cannot report a success even when a drain's close completed the progress
+			return progress.on(commitBehaviour)
+			               .handle((__, closeFailure) -> {
+				               throw new CompletionException(ex);
+			               });
 		} finally {
 			createdSession.session().closeNow(commitBehaviour);
 		}
@@ -1055,8 +1067,8 @@ public final class Evita implements EvitaContract {
 			theSession.execute(updater);
 			return createdSession.commitProgress();
 		} catch (Throwable ex) {
-			createdSession.commitProgress().completeExceptionally(ex);
-			return createdSession.commitProgress();
+			// in warm-up the returned progress fails only once the close has flushed the updater's earlier changes
+			return createdSession.session().closeNowAfterFailure(commitBehaviour, ex);
 		} finally {
 			createdSession.session().closeNow(commitBehaviour);
 		}

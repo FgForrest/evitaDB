@@ -83,8 +83,7 @@ public final class DataAreaPredicate extends AreaPredicate {
 				dataPredicate.and(classifierTypePredicate);
 		}
 		if (!ArrayUtils.isEmpty(dataSite.containerName())) {
-			final MutationPredicate classifierNamePredicate = dataSite.containerName().length == 1 ?
-				new SingleContainerNamePredicate(this.context, dataSite.containerName()[0]) :
+			final MutationPredicate classifierNamePredicate =
 				new ContainerNamePredicate(this.context, dataSite.containerName());
 			dataPredicate = dataPredicate == null ? classifierNamePredicate : dataPredicate.and(classifierNamePredicate);
 		}

@@ -76,7 +76,10 @@ import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import io.netty.channel.EventLoopGroup;
 import io.netty.handler.ssl.ClientAuth;
 import io.netty.handler.ssl.util.InsecureTrustManagerFactory;
+import io.prometheus.metrics.model.registry.MultiCollector;
 import io.prometheus.metrics.model.registry.PrometheusRegistry;
+import io.prometheus.metrics.model.registry.PrometheusScrapeRequest;
+import io.prometheus.metrics.model.snapshots.MetricSnapshots;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 
@@ -100,6 +103,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -123,6 +127,7 @@ public class ExternalApiServer implements AutoCloseable {
 	@Getter private final ApiOptions apiOptions;
 	private final Map<String, ExternalApiProvider<?>> registeredApiProviders;
 	private final ProbesMaintainer probesMaintainer = new ProbesMaintainer();
+	private final PrometheusRegistry prometheusRegistry = createPrometheusRegistry();
 	/**
 	 * Engine reference retained so that {@link #start()} can drive the second phase of the boot
 	 * sequence by calling {@link Evita#scheduleInitialCatalogLoading()} once
@@ -137,13 +142,40 @@ public class ExternalApiServer implements AutoCloseable {
 	 */
 	@Getter private final TaskStatusWatcher taskStatusWatcher;
 	/**
-	 * Server-owned bridge into the global scrape registry. Closing alone leaves its collectors registered;
-	 * after Armeria stops, its meters must also be removed so later servers do not duplicate the same labels.
+	 * Registers this server's Armeria meters in its scrape registry.
 	 */
 	@Nullable
 	private PrometheusMeterRegistry meterRegistry;
 	private CertificateService certificateService;
 	private CompletableFuture<Void> stopFuture;
+
+	/**
+	 * Creates a registry for one HTTP server and includes the process-wide collectors at scrape time.
+	 * Micrometer registers the same Armeria metric families for each server in an embedded JVM.
+	 *
+	 * @return the new registry used to register server meters and serve Prometheus scrapes
+	 */
+	@Nonnull
+	private static PrometheusRegistry createPrometheusRegistry() {
+		final PrometheusRegistry registry = new PrometheusRegistry();
+		registry.register(new MultiCollector() {
+			@Override
+			public MetricSnapshots collect() {
+				return PrometheusRegistry.defaultRegistry.scrape();
+			}
+
+			@Override
+			public MetricSnapshots collect(PrometheusScrapeRequest request) {
+				return PrometheusRegistry.defaultRegistry.scrape(request);
+			}
+
+			@Override
+			public MetricSnapshots collect(Predicate<String> includedNames, @Nullable PrometheusScrapeRequest request) {
+				return PrometheusRegistry.defaultRegistry.scrape(includedNames, request);
+			}
+		});
+		return registry;
+	}
 
 	/**
 	 * Finds all implementations of {@link ExternalApiProviderRegistrar} using {@link ServiceLoader} from the classpath.
@@ -325,7 +357,7 @@ public class ExternalApiServer implements AutoCloseable {
 			.filter(Objects::nonNull)
 			.collect(
 				Collectors.toMap(
-					it -> it.getCode().toLowerCase(),
+					it -> it.getCode().toLowerCase(Locale.ROOT),
 					Function.identity(),
 					(externalApiProvider, externalApiProvider2) -> {
 						throw new GenericEvitaInternalError(
@@ -460,8 +492,7 @@ public class ExternalApiServer implements AutoCloseable {
 			this.server = serverBuilder.build();
 			this.registeredApiProviders.values().forEach(ExternalApiProvider::afterAllInitialized);
 		} catch (Throwable ex) {
-			// the meter registry joins the JVM-wide scrape registry as soon as it is created, and a server that fails
-			// to construct is never stopped - its meters would stay and collide with the next server's in this JVM
+			// A server that fails to construct never goes through the normal shutdown path.
 			try {
 				this.taskStatusWatcher.close();
 				releaseMeterRegistry();
@@ -473,12 +504,25 @@ public class ExternalApiServer implements AutoCloseable {
 	}
 
 	/**
+	 * Returns the registry backing this server's Prometheus endpoint.
+	 *
+	 * @return this server's registry with access to the process-wide collectors
+	 */
+	@Nonnull
+	public PrometheusRegistry getPrometheusRegistry() {
+		return this.prometheusRegistry;
+	}
+
+	/**
 	 * Returns {@link ExternalApiProvider} by its {@link ExternalApiProvider#getCode()}.
+	 *
+	 * The code is matched case-insensitively with root-locale rules, the same way the providers are registered, so
+	 * the lookup never depends on the JVM default locale.
 	 */
 	@Nullable
 	public <T extends ExternalApiProvider<?>> T getExternalApiProviderByCode(@Nonnull String code) {
 		//noinspection unchecked
-		return (T) this.registeredApiProviders.get(code.toLowerCase());
+		return (T) this.registeredApiProviders.get(code.toLowerCase(Locale.ROOT));
 	}
 
 	/**
@@ -560,8 +604,7 @@ public class ExternalApiServer implements AutoCloseable {
 	/**
 	 * Stops this running HTTP server and its registered APIs.
 	 *
-	 * Once Armeria has stopped, the server's meters are also removed from the JVM-wide Prometheus scrape registry,
-	 * so a server started later in the same JVM does not expose the same series twice.
+	 * Once Armeria has stopped, its meters are removed from the server's Prometheus scrape registry.
 	 *
 	 * @return future completed when the server has stopped; repeated calls return the same future
 	 */
@@ -590,9 +633,7 @@ public class ExternalApiServer implements AutoCloseable {
 	}
 
 	/**
-	 * Removes this server's meters from the JVM-wide scrape registry. Closing the registry alone leaves its
-	 * collectors registered, so the meters are cleared as well; a later server in the same JVM would otherwise
-	 * expose the same series twice and its scrape would fail.
+	 * Closes the Micrometer registry and unregisters its collectors from this server's scrape registry.
 	 */
 	private void releaseMeterRegistry() {
 		if (this.meterRegistry != null) {
@@ -641,13 +682,11 @@ public class ExternalApiServer implements AutoCloseable {
 				.build();
 		}
 
-		// Create a shared meter registry backed by the default PrometheusRegistry
-		// (the same registry scraped by PrometheusScrapeHandler)
 		this.meterRegistry = new PrometheusMeterRegistry(
-			PrometheusConfig.DEFAULT, PrometheusRegistry.defaultRegistry, Clock.SYSTEM
+			PrometheusConfig.DEFAULT, this.prometheusRegistry, Clock.SYSTEM
 		);
 
-		// Bind EventLoop metrics to the shared registry
+		// Bind EventLoop metrics to this server's registry.
 		MoreMeterBinders
 			.eventLoopMetrics(workerGroup, new MeterIdPrefix("armeria.netty.worker"))
 			.bindTo(this.meterRegistry);

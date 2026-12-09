@@ -1107,7 +1107,7 @@ class EvitaRequestTest {
 		}
 
 		/**
-		 * Verifies no price valid in by default.
+		 * Verifies that absent request validity matches absent local validity.
 		 */
 		@Test
 		@DisplayName(
@@ -1118,11 +1118,13 @@ class EvitaRequestTest {
 				query(collection("product"))
 			);
 
+			assertTrue(request.matchesRequiredPriceValidity(null));
+			assertFalse(request.matchesRequiredPriceValidity(OffsetDateTime.parse("2026-03-01T00:00:00Z")));
 			assertNull(request.getRequiresPriceValidIn());
 		}
 
 		/**
-		 * Verifies price valid in from filter.
+		 * Verifies that the request resolves and matches the normalized validity moment.
 		 */
 		@Test
 		@DisplayName("returns price valid in from filter")
@@ -1140,13 +1142,34 @@ class EvitaRequestTest {
 				)
 			);
 
-			assertEquals(
-				OffsetDateTime.of(
-					2026, 5, 20, 12, 19, 26,
-					123_000_000, ZoneOffset.UTC
-				),
-				request.getRequiresPriceValidIn()
+			final OffsetDateTime expected = OffsetDateTime.of(
+				2026, 5, 20, 12, 19, 26, 123_000_000, ZoneOffset.UTC
 			);
+			assertTrue(request.matchesRequiredPriceValidity(expected));
+			assertFalse(request.matchesRequiredPriceValidity(expected.plusDays(1)));
+			assertFalse(request.matchesRequiredPriceValidity(null));
+			assertEquals(expected, request.getRequiresPriceValidIn());
+		}
+
+		/**
+		 * Verifies that a validity comparison rejects conflicting moments and strict reads still throw.
+		 */
+		@Test
+		@DisplayName("Detects conflicting validity moments without throwing during comparison")
+		void shouldKeepValidityValidationWhenMomentsConflict() {
+			final OffsetDateTime first = OffsetDateTime.parse("2026-03-01T00:00:00Z");
+			final OffsetDateTime second = first.plusDays(1);
+			final EvitaRequest request = createRequest(query(
+				collection("product"), filterBy(or(priceValidIn(first), priceValidIn(second)))
+			));
+
+			assertFalse(request.matchesRequiredPriceValidity(first));
+			assertFalse(request.matchesRequiredPriceValidity(null));
+			assertEquals(
+				"Query can not contain more than one price validity constraints!",
+				assertThrows(EvitaInvalidUsageException.class, request::getRequiresPriceValidIn).getMessage()
+			);
+			assertFalse(request.matchesRequiredPriceValidity(second));
 		}
 
 		/**

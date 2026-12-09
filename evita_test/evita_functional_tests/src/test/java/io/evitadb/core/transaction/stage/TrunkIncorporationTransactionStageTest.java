@@ -84,7 +84,7 @@ class TrunkIncorporationTransactionStageTest {
 		when(tm.getLastFinalizedCatalogVersion()).thenReturn(10L);
 		// processTransactions returns empty — our target version (20) is past the finalized one, but
 		// the mutation stream yielded nothing (a racing task drained it)
-		when(tm.processTransactions(anyLong(), anyLong(), anyBoolean(), anyBoolean(), any()))
+		when(tm.processTransactions(anyLong(), anyLong(), anyBoolean(), any()))
 			.thenReturn(Optional.empty());
 		final ObservableExecutorService synchronousExecutor = mock(ObservableExecutorService.class);
 		doAnswer(inv -> {
@@ -136,7 +136,7 @@ class TrunkIncorporationTransactionStageTest {
 		final TransactionManager tm = mock(TransactionManager.class);
 		when(tm.getCatalogName()).thenReturn(CATALOG_NAME);
 		when(tm.getLastFinalizedCatalogVersion()).thenReturn(10L);
-		when(tm.processTransactions(anyLong(), anyLong(), anyBoolean(), anyBoolean(), any()))
+		when(tm.processTransactions(anyLong(), anyLong(), anyBoolean(), any()))
 			.thenReturn(Optional.empty());
 		final ObservableExecutorService synchronousExecutor = mock(ObservableExecutorService.class);
 		doAnswer(inv -> {
@@ -169,12 +169,12 @@ class TrunkIncorporationTransactionStageTest {
 
 		final InOrder inOrder = inOrder(tm);
 		inOrder.verify(tm).recordPipelineProgress();
-		inOrder.verify(tm).processTransactions(anyLong(), anyLong(), anyBoolean(), anyBoolean(), any());
+		inOrder.verify(tm).processTransactions(anyLong(), anyLong(), anyBoolean(), any());
 	}
 
 	/**
 	 * The configured `flushFrequencyInMillis` budget has to reach
-	 * {@link TransactionManager#processTransactions(long, long, boolean, boolean, java.util.function.LongConsumer)}
+	 * {@link TransactionManager#processTransactions(long, long, boolean, java.util.function.LongConsumer)}
 	 * in **milliseconds**, because that is the unit its `timeoutMs` argument is compared in (against a
 	 * `System.currentTimeMillis()` delta).
 	 *
@@ -188,7 +188,7 @@ class TrunkIncorporationTransactionStageTest {
 		final TransactionManager tm = mock(TransactionManager.class);
 		when(tm.getCatalogName()).thenReturn(CATALOG_NAME);
 		when(tm.getLastFinalizedCatalogVersion()).thenReturn(10L);
-		when(tm.processTransactions(anyLong(), anyLong(), anyBoolean(), anyBoolean(), any()))
+		when(tm.processTransactions(anyLong(), anyLong(), anyBoolean(), any()))
 			.thenReturn(Optional.empty());
 		final ObservableExecutorService synchronousExecutor = mock(ObservableExecutorService.class);
 		doAnswer(inv -> {
@@ -216,7 +216,7 @@ class TrunkIncorporationTransactionStageTest {
 
 		final ArgumentCaptor<Long> timeoutCaptor = ArgumentCaptor.forClass(Long.class);
 		verify(tm).processTransactions(
-			anyLong(), timeoutCaptor.capture(), anyBoolean(), anyBoolean(), any()
+			anyLong(), timeoutCaptor.capture(), anyBoolean(), any()
 		);
 		assertEquals(
 			flushFrequencyInMillis, timeoutCaptor.getValue(),

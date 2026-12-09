@@ -34,10 +34,7 @@ import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleComputationResult;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
-import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
-import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder;
-import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder.LookUp;
 import io.evitadb.core.query.response.ServerEntityDecorator;
 import io.evitadb.core.query.sort.EntityComparator;
 import io.evitadb.core.query.sort.NoSorter;
@@ -45,6 +42,7 @@ import io.evitadb.core.query.sort.OrderByVisitor;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.generic.PrefetchedRecordsSorter;
 import io.evitadb.core.query.sort.price.FilteredPricesSorter;
+import io.evitadb.core.query.sort.price.PriceSortingSources;
 import io.evitadb.core.query.sort.translator.OrderingConstraintTranslator;
 import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.utils.Assert;
@@ -54,7 +52,6 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serial;
 import java.io.Serializable;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
@@ -68,7 +65,7 @@ import java.util.stream.Stream;
 public class PriceNaturalTranslator implements OrderingConstraintTranslator<PriceNatural> {
 
 	/**
-	 * Creates the prefetch and the index sorters that order by the indexed selling amount.
+	 * Creates the prefetch and index sorters that order by indexed amounts from the query's selling-price sources.
 	 *
 	 * @param priceNatural the requested price ordering
 	 * @param orderByVisitor the query's price mode, filter tree and ordered scopes
@@ -86,10 +83,10 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 		}
 
 		// are filtered prices used in the filtering?
-		final Collection<FilteredPriceRecordAccessor> filteredPriceRecordAccessors = FormulaFinder.find(
-			orderByVisitor.getFilteringFormula(), FilteredPriceRecordAccessor.class, LookUp.SHALLOW
+		final PriceSortingSources priceSources = new PriceSortingSources(
+			orderByVisitor.getFilteringFormula(), orderByVisitor.getFilterByVisitor().hasNegatedPriceConstraint()
 		);
-		if (filteredPriceRecordAccessors.isEmpty()) {
+		if (priceSources.isEmpty()) {
 			// without a price filter there is no price for sale to sort by on either route - the prefetched entities
 			// carry no price context either, so no prefetch comparator is registered and no price is prefetched;
 			// outside a segment every entity of the ordered scopes keeps its ascending primary key order, a segment
@@ -105,12 +102,12 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 		final Sorter thisSorter = new FilteredPricesSorter(
 			priceNatural.getOrderDirection(),
 			orderByVisitor.getQueryPriceMode(),
-			filteredPriceRecordAccessors
+			priceSources
 		);
 
 		final EntityComparator entityComparator = new PriceForSaleEntityComparator(
 			orderByVisitor.getQueryPriceMode(), priceNatural.getOrderDirection(),
-			orderByVisitor.getPrefetchedPriceRecordCheck(filteredPriceRecordAccessors)
+			orderByVisitor.getPrefetchedPriceRecordCheck(priceSources)
 		);
 
 		// an `inScope` ordering sorts only the entities of its scope on either route, the others are passed on

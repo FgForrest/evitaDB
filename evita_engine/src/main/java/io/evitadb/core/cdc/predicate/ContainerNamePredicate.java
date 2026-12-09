@@ -38,8 +38,14 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Predicate filters out only mutations that are related to local mutations that target classifier with particular name
- * in provided set.
+ * Predicate that passes mutations of containers whose name is exactly one of the configured names - never a substring
+ * match. {@link DataAreaPredicate} and {@link SchemaAreaPredicate} use it for every non-empty container name list
+ * of a site, whether it holds one name or several:
+ *
+ * - a {@link NamedLocalMutation} or a {@link NamedSchemaMutation} passes when its own container name is in the set,
+ *   so a schema wrapper is judged by its own name and its children are tested separately
+ * - an {@link EntityMutation} passes when at least one of its local mutations is a named one whose name is in the set
+ * - every other mutation is rejected
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */

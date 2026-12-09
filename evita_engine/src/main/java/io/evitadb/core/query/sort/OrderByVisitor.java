@@ -42,7 +42,6 @@ import io.evitadb.core.query.LocaleProvider;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.common.translator.SelfTraversingTranslator;
-import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter.MergeMode;
@@ -50,6 +49,7 @@ import io.evitadb.core.query.sort.attribute.translator.AttributeNaturalTranslato
 import io.evitadb.core.query.sort.attribute.translator.AttributeSetExactTranslator;
 import io.evitadb.core.query.sort.attribute.translator.AttributeSetInFilterTranslator;
 import io.evitadb.core.query.sort.price.FilteredPricesSorter;
+import io.evitadb.core.query.sort.price.PriceSortingSources;
 import io.evitadb.core.query.sort.price.translator.PriceDiscountTranslator;
 import io.evitadb.core.query.sort.price.translator.PriceNaturalTranslator;
 import io.evitadb.core.query.sort.primaryKey.sorter.AscendingPrimaryKeySorter;
@@ -162,6 +162,11 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 */
 	private boolean withinSegment;
 	/**
+	 * Whether an explicit `inScope` encloses the order being visited. This belongs to the traversal,
+	 * so it remains active while a segment collects its sorters in an isolated processing scope.
+	 */
+	private boolean withinExplicitScope;
+	/**
 	 * Whether another order follows the constraint being visited, in its own container or after an enclosing one.
 	 * Only {@link #visitChildren(OrderConstraint[])} sets it, for each child it dispatches, and restores the previous
 	 * value afterwards. The chains of a segment and of a reference ordering inherit the value of their enclosing
@@ -172,20 +177,20 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	/**
 	 * Shares the prefetch membership check across all price orderings based on this filter tree.
 	 *
-	 * @param accessors selling-price record sources of the price order
+	 * @param priceSources selling-price record sources of the price order
 	 * @return the shared membership check, or `null` when no price filter can be bypassed by a disjunction or
 	 *         negation, or when no prefetch price filter exists
 	 */
 	@Nullable
 	public Predicate<EntityContract> getPrefetchedPriceRecordCheck(
-		@Nonnull Collection<FilteredPriceRecordAccessor> accessors
+		@Nonnull PriceSortingSources priceSources
 	) {
 		if (this.filterByVisitor == null || !this.filterByVisitor.isPrefetchedPriceFilterInBooleanBranch()) {
 			return null;
 		}
 		if (!this.prefetchedPriceRecordCheckResolved) {
 			this.prefetchedPriceRecordCheck =
-				FilteredPricesSorter.getPrefetchedPriceRecordCheck(this.queryContext, accessors);
+				FilteredPricesSorter.getPrefetchedPriceRecordCheck(this.queryContext, priceSources);
 			this.prefetchedPriceRecordCheckResolved = true;
 		}
 		return this.prefetchedPriceRecordCheck;
@@ -575,6 +580,16 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	}
 
 	/**
+	 * Reports whether an explicit scope must restrict fetched-reference targets.
+	 * The comparator can supply target keys from outside the scopes the nested plan searches.
+	 *
+	 * @return true within an explicit scope in a fetched-reference ordering plan
+	 */
+	public boolean isScopedFetchedReferenceOrdering() {
+		return this.withinExplicitScope && this.queryContext.isFetchedReferenceOrdering();
+	}
+
+	/**
 	 * Returns the primary keys of the records of the ordered scopes when an `inScope` container narrows them below the
 	 * scopes of the query, and `null` when the ordering applies to every queried scope. An entity-level ordering whose
 	 * sorter cannot tell the scopes apart (primary key and price orders) wraps it in a {@link ScopedSorter} with these
@@ -628,16 +643,15 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	}
 
 	/**
-	 * Restricts the passed sorter to the entities of the ordered scopes when an `inScope` container narrows them below
-	 * the scopes of the query (see {@link #getRecordsOfNarrowedScopes()}) - the entities of the other scopes are then
-	 * passed on to the next sorter. Otherwise the sorter is returned unchanged.
+	 * Restricts the sorter to the ordered scopes when they narrow the query or are explicit in a fetched-reference
+	 * ordering. Entities in other scopes pass on to the next sorter.
 	 *
 	 * @param sorter the sorter that cannot tell the scopes of the entities apart
-	 * @return the sorter restricted to the ordered scopes, or the passed sorter when the ordering is not narrowed
+	 * @return the sorter restricted to the ordered scopes when a scope gate applies, otherwise the passed sorter
 	 */
 	@Nonnull
 	public Sorter restrictToOrderedScopes(@Nonnull Sorter sorter) {
-		final Bitmap recordsOfNarrowedScopes = getRecordsOfNarrowedScopes();
+		final Bitmap recordsOfNarrowedScopes = getRecordsOfNarrowedScopes(isScopedFetchedReferenceOrdering());
 		return recordsOfNarrowedScopes == null ? sorter : new ScopedSorter(recordsOfNarrowedScopes, sorter);
 	}
 
@@ -760,6 +774,26 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 			}
 		} finally {
 			this.followedByAnotherOrder = followedByOuterOrder;
+		}
+	}
+
+	/**
+	 * Visits an explicit scope container's orders under its scope and raises {@link #withinExplicitScope} for them.
+	 * Both the enclosing scope and the previous flag value are restored afterwards, even when a child fails.
+	 *
+	 * @param scopeToUse the scope named by the container
+	 * @param children the orders declared inside the container
+	 */
+	public void visitChildrenInScope(@Nonnull Scope scopeToUse, @Nonnull OrderConstraint[] children) {
+		final Deque<Set<Scope>> requestedScopes = getProcessingScope().requiredScopes();
+		final boolean previouslyWithinExplicitScope = this.withinExplicitScope;
+		requestedScopes.push(EnumSet.of(scopeToUse));
+		this.withinExplicitScope = true;
+		try {
+			visitChildren(children);
+		} finally {
+			this.withinExplicitScope = previouslyWithinExplicitScope;
+			requestedScopes.pop();
 		}
 	}
 
@@ -903,24 +937,6 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 		@Nonnull
 		public Set<Scope> getScopes() {
 			return Objects.requireNonNull(this.requiredScopes.peek());
-		}
-
-		/**
-		 * Executes the given supplier within the context of the specified scope. This method ensures that
-		 * the specified scope is applied for the duration of the supplier's execution and then restores
-		 * the previous scope afterwards.
-		 *
-		 * @param scopeToUse the scope to be applied during the execution of the supplier
-		 * @param lambda the supplier function to be executed within the specified scope
-		 * @return the result produced by the supplier
-		 */
-		public <S> S doWithScope(@Nonnull Scope scopeToUse, @Nonnull Supplier<S> lambda) {
-			try {
-				this.requiredScopes.push(EnumSet.of(scopeToUse));
-				return lambda.get();
-			} finally {
-				this.requiredScopes.pop();
-			}
 		}
 
 	}

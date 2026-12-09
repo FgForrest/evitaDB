@@ -37,7 +37,6 @@ import io.evitadb.core.query.algebra.utils.FormulaFactory;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
-import io.evitadb.core.query.filter.translator.price.alternative.SellingPriceAvailableBitmapFilter;
 import io.evitadb.core.query.sort.price.translator.PriceDiscountTranslator;
 import io.evitadb.function.TriFunction;
 
@@ -60,8 +59,8 @@ public class PriceValidInTranslator extends AbstractPriceRelatedConstraintTransl
 
 	/**
 	 * Builds the validity filter with the price lists and currency resolved in the constraint's conjunction.
-	 * Collection queries can use the prefetched alternative when the planner can load this request's
-	 * selling-price context. Catalog-wide queries evaluate the filter on prefetched entities.
+	 * Collection queries can use the prefetched alternative when the local criteria match the selling-price context.
+	 * Catalog-wide queries evaluate the filter on prefetched entities.
 	 *
 	 * @param priceValidIn    the validity constraint
 	 * @param filterByVisitor visitor resolving the conjunction and available indexes
@@ -98,9 +97,9 @@ public class PriceValidInTranslator extends AbstractPriceRelatedConstraintTransl
 					priceLists, currency, theMoment, filterByVisitor.getQueryPriceMode(), null,
 					collectHistogram
 				);
-				if (isSellingPricePrefetchPossible(filterByVisitor)) {
+				if (isSellingPricePrefetchPossible(filterByVisitor, priceLists, currency, theMoment)) {
 					return withPrefetchAlternative(
-						filterByVisitor, filteringFormula, priceLists, currency, theMoment,
+						filterByVisitor, filteringFormula,
 						PricePredicate.ALL_CONTRACT_FILTER, collectHistogram
 					);
 				} else {

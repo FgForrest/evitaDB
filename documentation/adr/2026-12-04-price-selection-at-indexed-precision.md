@@ -1,7 +1,7 @@
 ---
 title: Entities report prices at full precision and both query routes select at indexed precision
 date: 2026-12-04
-updated: 2026-12-05 19:34
+updated: 2026-12-09 15:07
 status: accepted
 kind: fix
 issues: [2187, 2195]
@@ -15,7 +15,7 @@ areas:
   - evita_engine/src/main/java/io/evitadb/core/query/algebra/price
 supersedes: []
 superseded-by: []
-relates: []
+relates: [2026-12-08-price-sorting-by-admitting-filter-arm]
 ---
 
 # Entities report prices at full precision and both query routes select at indexed precision
@@ -163,6 +163,8 @@ within its context at the same precision.
 
 ## Consequences & open follow-ups
 
+- Prefetch ordering now follows the index route. The admitting-filter-arm tests previously expected prefetch to
+  distinguish amounts that tie at indexed precision and to use a discount reference present only on the entity body.
 - In a sub-precision tie, a product may be filtered or sorted by another price than the entity reports.
   This applies on both engine routes.
 - Legacy overlapping validity windows can still produce different representatives for a validity query.

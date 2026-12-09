@@ -1273,13 +1273,36 @@ public class EvitaRequest {
 	}
 
 	/**
-	 * Returns price valid in datetime if requirement
-	 * {@link io.evitadb.api.query.filter.PriceValidIn} is present
-	 * in the query. Accessor method caches the found result so that
-	 * consecutive calls of this method are pretty fast.
+	 * Returns the cached validity moment, resolving it from {@link PriceValidIn} if needed.
+	 *
+	 * @return the request-wide moment, or null when the request specifies none
+	 * @throws EvitaInvalidUsageException when the filters specify different validity moments
 	 */
 	@Nullable
 	public OffsetDateTime getRequiresPriceValidIn() {
+		Assert.isTrue(
+			tryResolveRequiredPriceValidIn(),
+			"Query can not contain more than one price validity constraints!"
+		);
+		return this.priceValidInTime;
+	}
+
+	/**
+	 * Checks whether a local validity criterion can use the request-wide validity context.
+	 *
+	 * @param moment local validity moment, or null when validity is unrestricted locally
+	 * @return whether the request resolves unambiguously to the same moment, including absent validity
+	 */
+	public boolean matchesRequiredPriceValidity(@Nullable OffsetDateTime moment) {
+		return tryResolveRequiredPriceValidIn() && Objects.equals(moment, this.priceValidInTime);
+	}
+
+	/**
+	 * Resolves and caches validity when all validity constraints agree.
+	 *
+	 * @return whether validity was already resolved or the filters agree on one moment or specify none
+	 */
+	private boolean tryResolveRequiredPriceValidIn() {
 		if (this.priceValidInTimeSet == null) {
 			final List<PriceValidIn> priceValidInConstraints = QueryUtils.findFilters(this.query, PriceValidIn.class);
 			OffsetDateTime foundValidIn = null;
@@ -1289,17 +1312,14 @@ public class EvitaRequest {
 				if (!foundAny) {
 					foundValidIn = moment;
 					foundAny = true;
-				} else {
-					Assert.isTrue(
-						Objects.equals(foundValidIn, moment),
-						"Query can not contain more than one price validity constraints!"
-					);
+				} else if (!Objects.equals(foundValidIn, moment)) {
+					return false;
 				}
 			}
 			this.priceValidInTime = foundValidIn;
 			this.priceValidInTimeSet = true;
 		}
-		return this.priceValidInTime;
+		return true;
 	}
 
 	/**

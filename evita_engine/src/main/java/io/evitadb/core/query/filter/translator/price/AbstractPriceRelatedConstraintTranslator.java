@@ -66,7 +66,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Currency;
 import java.util.List;
-import java.util.Objects;
 
 import static io.evitadb.core.query.algebra.price.predicate.PricePredicate.ALL_CONTRACT_FILTER;
 
@@ -79,17 +78,28 @@ import static io.evitadb.core.query.algebra.price.predicate.PricePredicate.ALL_C
 abstract class AbstractPriceRelatedConstraintTranslator<T extends FilterConstraint> implements FilteringConstraintTranslator<T> {
 
 	/**
-	 * Checks whether the planner can prefetch entities with this request's selling-price context. The body
-	 * alternative requires the currency and nonempty price-list priority used by
-	 * {@link PriceContractSerializablePredicate} and a decorator that carries the current request's predicate.
+	 * Checks whether the prefetched selling price represents this conjunction. The body alternative requires
+	 * a decorator carrying the current request's {@link PriceContractSerializablePredicate} and local
+	 * criteria that match the selling-price context.
 	 *
 	 * @param filterByVisitor the visitor translating the price filter
-	 * @return whether the planner can offer the prefetched selling-price filter
+	 * @param priceLists      ordered local price lists, or null when the conjunction specifies none
+	 * @param currency        local currency, or null when the conjunction specifies none
+	 * @param validIn         local validity moment, or null when the conjunction specifies none
+	 * @return whether the planner can offer a prefetched selling-price filter for the local criteria
 	 */
-	protected static boolean isSellingPricePrefetchPossible(@Nonnull FilterByVisitor filterByVisitor) {
-		return filterByVisitor.isPrefetchPossible() &&
+	protected static boolean isSellingPricePrefetchPossible(
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nullable String[] priceLists,
+		@Nullable Currency currency,
+		@Nullable OffsetDateTime validIn
+	) {
+		final EvitaRequest request = filterByVisitor.getEvitaRequest();
+		return filterByVisitor.isPrefetchPossible() && priceLists != null && currency != null &&
 			prefetchedDecoratorsCarryRequestPricePredicate(filterByVisitor) &&
-			filterByVisitor.getEvitaRequest().isSellingPriceContextAvailable();
+			request.isSellingPriceContextAvailable() && currency.equals(request.getRequiresCurrency()) &&
+			Arrays.equals(priceLists, request.getRequiresPriceLists()) &&
+			request.matchesRequiredPriceValidity(validIn);
 	}
 
 	/**
@@ -120,13 +130,13 @@ abstract class AbstractPriceRelatedConstraintTranslator<T extends FilterConstrai
 	}
 
 	/**
-	 * Checks whether prefetching guarantees a decorator with this request's price predicate. In a read-only
-	 * session, a heap entity cache hit can preserve a predicate created for an earlier request.
+	 * Checks whether price translators can rely on prefetched decorators carrying the current request's
+	 * price predicate. In a read-only session, a heap entity cache hit can preserve an earlier predicate.
 	 *
 	 * @param filterByVisitor the visitor translating the price filter
 	 * @return whether prefetching guarantees a decorator with this request's price predicate
 	 */
-	private static boolean prefetchedDecoratorsCarryRequestPricePredicate(@Nonnull FilterByVisitor filterByVisitor) {
+	static boolean prefetchedDecoratorsCarryRequestPricePredicate(@Nonnull FilterByVisitor filterByVisitor) {
 		final QueryPlanningContext context = filterByVisitor.getQueryContext();
 		final EvitaSession session = context.getEvitaSession();
 		return !(context.getCacheSupervisor() instanceof HeapMemoryCacheSupervisor &&
@@ -134,15 +144,11 @@ abstract class AbstractPriceRelatedConstraintTranslator<T extends FilterConstrai
 	}
 
 	/**
-	 * Attaches the prefetch price filter. Its entity prices describe the request-wide price context, which may
-	 * differ from the index delegate's conjunction when a constraint is split across Boolean branches.
-	 * Keep the delegate's histogram side output for such branches.
+	 * Attaches the indexed prefetch price filter after the caller has verified that the local criteria match
+	 * the decorator's selling-price context. The alternative can also supply per-inner-record histogram prices.
 	 *
 	 * @param visitor active filter translator
 	 * @param delegate index filter for the current conjunction
-	 * @param priceLists price-list priorities of the delegate, or `null` for every list
-	 * @param currency currency of the delegate, or `null` for every currency
-	 * @param validIn validity moment of the delegate, or `null` to ignore validity
 	 * @param filter predicate applied by the alternative
 	 * @param collectHistogram whether this conjunction supplies per-inner-record histogram observations
 	 * @return formula with the existing prefetch and index routes
@@ -151,21 +157,15 @@ abstract class AbstractPriceRelatedConstraintTranslator<T extends FilterConstrai
 	protected static Formula withPrefetchAlternative(
 		@Nonnull FilterByVisitor visitor,
 		@Nonnull Formula delegate,
-		@Nullable String[] priceLists,
-		@Nullable Currency currency,
-		@Nullable OffsetDateTime validIn,
 		@Nonnull PriceContractPredicate filter,
 		boolean collectHistogram
 	) {
 		visitor.registerPrefetchedPriceFilter();
-		final EvitaRequest request = visitor.getEvitaRequest();
-		final boolean sameContext = collectHistogram && priceLists != null && currency != null
-			&& Arrays.equals(priceLists, request.getRequiresPriceLists())
-			&& currency.equals(request.getRequiresCurrency())
-			&& Objects.equals(validIn, request.getRequiresPriceValidIn());
 		return new SelectionFormula(
 			delegate,
-			new SellingPriceAvailableBitmapFilter(request.getFetchesAdditionalPriceLists(), filter, sameContext)
+			new SellingPriceAvailableBitmapFilter(
+				visitor.getEvitaRequest().getFetchesAdditionalPriceLists(), filter, collectHistogram
+			)
 		);
 	}
 

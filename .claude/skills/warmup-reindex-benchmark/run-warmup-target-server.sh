@@ -22,7 +22,7 @@
 # JDWP is off by default (run-server.sh has it on); a debug transport is not something to leave in a
 # measurement run. Set JDWP=true if you need it.
 #
-#   ROOT             evitaDB checkout to take the jar from   (default /www/oss/evita/release_2026-2)
+#   ROOT             evitaDB checkout to take the jar from   (default: this checkout)
 #   TARGET_DATA_DIR  storage dir for the catalog being built (default /var/tmp/evita-warmup-bench/target-data)
 #   XMX / XMS        writer heap                             (default 23g / 23g)
 #   GRPC_PORT        gRPC port to listen on                  (default 5555)
@@ -36,7 +36,7 @@
 
 set -euo pipefail
 
-ROOT="${ROOT:-/www/oss/evita/release_2026-2}"
+ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 SERVER_JAR="${ROOT}/evita_server/target/evita-server.jar"
 
 TARGET_DATA_DIR="${TARGET_DATA_DIR:-/var/tmp/evita-warmup-bench/target-data}"
@@ -48,7 +48,7 @@ PROFILE="${PROFILE:-none}"
 AP_LIB="${AP_LIB:-}"
 JDWP="${JDWP:-false}"
 RESET_DATA="${RESET_DATA:-false}"
-JAVA_BIN="${JAVA_BIN:-/usr/lib/jvm/java-21-openjdk-amd64/bin/java}"
+JAVA_BIN="${JAVA_BIN:-${JAVA_HOME:+${JAVA_HOME}/bin/}java}"
 LOG_DIR="${LOG_DIR:-/var/tmp/evita-warmup-bench/server/$(date +%Y%m%d-%H%M%S)}"
 
 if [[ ! -f "${SERVER_JAR}" ]]; then
@@ -57,7 +57,7 @@ if [[ ! -f "${SERVER_JAR}" ]]; then
 	echo "(or point ROOT at the checkout you meant)" >&2
 	exit 1
 fi
-if [[ ! -x "${JAVA_BIN}" ]]; then
+if ! command -v "${JAVA_BIN}" >/dev/null; then
 	echo "ERROR: JAVA_BIN ${JAVA_BIN} is not executable - override JAVA_BIN." >&2
 	exit 1
 fi
@@ -153,9 +153,9 @@ APP_ARGS=(
 
 {
 	echo "=== WARM_UP reindex TARGET server (write side - attach the profiler HERE) ==="
-	echo "when          : $(date -Is)"
+	echo "when          : $(date +%Y-%m-%dT%H:%M:%S%z)"
 	echo "server jar    : ${SERVER_JAR}"
-	echo "jar built     : $(date -Is -r "${SERVER_JAR}")"
+	echo "jar built     : $(date -r "${SERVER_JAR}" +%Y-%m-%dT%H:%M:%S%z)"
 	echo "git           : $(git -C "${ROOT}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 	echo "java          : $("${JAVA_BIN}" -version 2>&1 | head -1)"
 	echo "writer heap   : -Xmx${XMX} -Xms${XMS}"
@@ -170,4 +170,5 @@ APP_ARGS=(
 	echo "=============================================================================="
 } | tee "${LOG_DIR}/server.log"
 
-exec "${JAVA_BIN}" "${JVM_ARGS[@]}" -jar "${SERVER_JAR}" "${APP_ARGS[@]}" 2>&1 | tee -a "${LOG_DIR}/server.log"
+exec "${JAVA_BIN}" "${JVM_ARGS[@]}" -jar "${SERVER_JAR}" "${APP_ARGS[@]}" \
+	> >(tee -a "${LOG_DIR}/server.log") 2>&1

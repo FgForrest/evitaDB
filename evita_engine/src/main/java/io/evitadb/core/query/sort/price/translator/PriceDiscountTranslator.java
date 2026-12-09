@@ -48,6 +48,7 @@ import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
 import io.evitadb.core.query.algebra.price.FilteredPriceRecordsLookupResult;
+import io.evitadb.core.query.algebra.price.filteredPriceRecords.FilteredPriceRecords;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.algebra.price.termination.LowestPriceTerminationFormula;
 import io.evitadb.core.query.algebra.price.termination.PriceFilteringEnvelopeContainer;
@@ -70,9 +71,12 @@ import io.evitadb.core.query.sort.price.FilteredPriceRecordsCollector;
 import io.evitadb.core.query.sort.price.FilteredPricesSorter;
 import io.evitadb.core.query.sort.price.FilteredPricesSorter.NonSortedRecordsProvider;
 import io.evitadb.core.query.sort.price.FilteredPricesSorter.PriceRecordsLookupResultAware;
+import io.evitadb.core.query.sort.price.PriceSortingSources;
 import io.evitadb.core.query.sort.translator.OrderingConstraintTranslator;
 import io.evitadb.dataType.array.CompositeObjectArray;
+import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
+import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.index.price.model.priceRecord.CumulatedVirtualPriceRecord;
 import io.evitadb.index.price.model.priceRecord.PriceRecord;
 import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
@@ -85,6 +89,8 @@ import javax.annotation.Nullable;
 import java.io.Serial;
 import java.io.Serializable;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Currency;
@@ -155,24 +161,25 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 	 *
 	 * @param orderDirection the direction of ordering, must not be null
 	 * @param queryPriceMode the mode to query price, must not be null
-	 * @param referencePriceFormula formulas supplying the indexed reference records
+	 * @param referencePriceFormulas reference lookups in shallow filter-context order
 	 * @return a comparator for comparing {@link PriceRecordContract} objects based on price, never null
 	 */
 	@Nonnull
 	private static Comparator<PriceRecordContract> createPriceComparator(
 		@Nonnull OrderDirection orderDirection,
 		@Nonnull QueryPriceMode queryPriceMode,
-		@Nonnull List<Formula> referencePriceFormula
+		@Nonnull Formula[] referencePriceFormulas
 	) {
 		final IntComparator priceComparator = orderDirection == OrderDirection.ASC ?
 			Integer::compare : (o1, o2) -> Integer.compare(o2, o1);
 		final ToIntFunction<PriceRecordContract> priceExtractor = queryPriceMode == QueryPriceMode.WITH_TAX ?
 			PriceRecordContract::priceWithTax : PriceRecordContract::priceWithoutTax;
-		return new DiscountIndexComparator(priceComparator, priceExtractor, referencePriceFormula);
+		return new DiscountIndexComparator(priceComparator, priceExtractor, referencePriceFormulas);
 	}
 
 	/**
-	 * Creates the prefetch and the index sorters that order by the indexed discount.
+	 * Creates the prefetch and the index sorters that order by the indexed discount. The index sorter takes
+	 * its reference price from the source that supplied the selling record when arm admission applies.
 	 *
 	 * @param priceDiscount direction and reference lists of the discount ordering
 	 * @param orderByVisitor the query's price mode, filter tree and ordered scopes
@@ -193,10 +200,11 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		final QueryPriceMode queryPriceMode = orderByVisitor.getQueryPriceMode();
 
 		// are filtered prices used in the filtering?
-		final Collection<PriceFilteringEnvelopeContainer> sellingPriceFilteringEnvelopeContainers = FormulaFinder.find(
-			orderByVisitor.getFilteringFormula(), PriceFilteringEnvelopeContainer.class, LookUp.SHALLOW
+		final PriceSortingSources priceSources = new PriceSortingSources(
+			orderByVisitor.getFilteringFormula(), orderByVisitor.getFilterByVisitor().hasNegatedPriceConstraint()
 		);
-		if (sellingPriceFilteringEnvelopeContainers.isEmpty()) {
+		final PriceFilteringEnvelopeContainer firstEnvelope = priceSources.getFirstEnvelope();
+		if (firstEnvelope == null) {
 			// without a price filter there is no price for sale and so no discount to sort by on either route - the
 			// prefetched entities carry no price context either, so no prefetch comparator is registered and no price
 			// is prefetched; outside a segment every entity of the ordered scopes keeps its ascending primary key
@@ -208,27 +216,27 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		// if prefetch happens we need to prefetch prices so that the entity comparator can work
 		orderByVisitor.addRequirementToPrefetch(PriceContent.respectingFilter());
 
-		// collect all the selling price record accessors
-		final Collection<FilteredPriceRecordAccessor> sellingPriceRecordAccessors = FormulaFinder.find(
-			orderByVisitor.getFilteringFormula(), FilteredPriceRecordAccessor.class, LookUp.SHALLOW
-		);
-		// create filtered prices sorter
+		final Formula[] referencePriceFormulas = new Formula[priceSources.getEnvelopeCount()];
+		if (referencePriceFormulas.length == 1) {
+			referencePriceFormulas[0] =
+				createReferencePriceFormula(orderByVisitor, firstEnvelope, priceLists, queryPriceMode);
+		} else {
+			int index = 0;
+			for (final PriceFilteringEnvelopeContainer envelope : priceSources.getEnvelopes()) {
+				referencePriceFormulas[index++] =
+					createReferencePriceFormula(orderByVisitor, envelope, priceLists, queryPriceMode);
+			}
+		}
 		final Sorter indexSorter = new FilteredPricesSorter(
-			// with specific kind of comparator
-			createPriceComparator(
-				priceDiscount.getOrder(),
-				queryPriceMode,
-				sellingPriceFilteringEnvelopeContainers.stream()
-					.map(it -> createReferencePriceFormula(orderByVisitor, it, priceLists, queryPriceMode))
-					.toList()
-			),
-			sellingPriceRecordAccessors
+			createPriceComparator(priceDiscount.getOrder(), queryPriceMode, referencePriceFormulas),
+			priceSources
 		);
 
-		final Bitmap orderedScopeRecords = orderByVisitor.getRecordsOfNarrowedScopes();
+		final Bitmap orderedScopeRecords =
+			orderByVisitor.getRecordsOfNarrowedScopes(orderByVisitor.isScopedFetchedReferenceOrdering());
 		final EntityComparator entityComparator = new EntityPriceDiscountEntityComparator(
 			queryPriceMode, priceDiscount.getOrder(), priceLists,
-			orderByVisitor.getPrefetchedPriceRecordCheck(sellingPriceRecordAccessors),
+			orderByVisitor.getPrefetchedPriceRecordCheck(priceSources),
 			orderByVisitor.isWithinSegment() || orderedScopeRecords != null
 		);
 
@@ -319,9 +327,12 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		 * Resets the memoized amounts and checks whether a segment or scope must classify a singleton.
 		 *
 		 * @param selectedRecordIds candidate records of the current sort
+		 * @param context execution invoking the comparator
 		 */
 		@Override
-		public void prepareForSelection(@Nonnull Bitmap selectedRecordIds) {
+		public void prepareForSelection(
+			@Nonnull Bitmap selectedRecordIds, @Nonnull QueryExecutionContext context
+		) {
 			if (!this.memoizedDiscounts.isEmpty()) {
 				this.memoizedDiscounts.clear();
 			}
@@ -504,7 +515,7 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		/**
 		 * The formulas for calculating the reference price for entities.
 		 */
-		@Nonnull private final List<Formula> referencePriceFormulas;
+		@Nonnull private final Formula[] referencePriceFormulas;
 		/**
 		 * The function to extract the price from the price record (sometimes the price with tax is used, sometimes
 		 * the price without tax is used).
@@ -518,11 +529,6 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		 * Memoized discounts for the price records.
 		 */
 		private final IntIntMap memoizedDiscounts = new IntIntHashMap(128);
-		/**
-		 * Contains result of the matching algorithm that pairs {@link PriceRecord} of selling prices to entity primary
-		 * keys visible in formula result.
-		 */
-		private PriceRecordContract[] sellingPriceRecords;
 		/**
 		 * Contains result of the matching algorithm that pairs {@link PriceRecord} of reference prices to entity
 		 * primary keys visible in formula result.
@@ -538,61 +544,130 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		 *
 		 * @param priceComparator compares two discounts in the requested direction
 		 * @param priceExtractor reads the with-tax or without-tax amount from an indexed price record
-		 * @param referencePriceFormulas formulas supplying the indexed reference records
+		 * @param referencePriceFormulas reference lookups in selling-context order
 		 */
 		public DiscountIndexComparator(
 			@Nonnull IntComparator priceComparator,
 			@Nonnull ToIntFunction<PriceRecordContract> priceExtractor,
-			@Nonnull List<Formula> referencePriceFormulas
+			@Nonnull Formula[] referencePriceFormulas
 		) {
 			this.priceComparator = priceComparator;
 			this.priceExtractor = priceExtractor;
 			this.referencePriceFormulas = referencePriceFormulas;
 		}
 
+		/**
+		 * Resolves reference records in the context that supplied each selected selling record.
+		 *
+		 * @param queryContext the execution context for reference price collection
+		 * @param filteredEntityPrimaryKeys the keys passed to the selling-price collector
+		 * @param priceRecordsLookupResult the selling records, one per entity, in entity-key order
+		 * @param sourceByEntity the position of the reference context that supplied each entity's selling record, or
+		 *                       null to search the reference contexts in filter order
+		 */
 		@Override
 		public void setPriceRecordsLookupResult(
 			@Nonnull QueryExecutionContext queryContext,
 			@Nonnull PersistentRoaringBitmap filteredEntityPrimaryKeys,
-			@Nonnull FilteredPriceRecordsLookupResult priceRecordsLookupResult
+			@Nonnull FilteredPriceRecordsLookupResult priceRecordsLookupResult,
+			@Nullable IntIntMap sourceByEntity
 		) {
-			// initialize the selling price records
-			this.sellingPriceRecords = priceRecordsLookupResult.getPriceRecords();
+			final PriceRecordContract[] sellingPrices = priceRecordsLookupResult.getPriceRecords();
+			if (sourceByEntity == null) {
+				final Collection<FilteredPriceRecordAccessor> accessors;
+				if (this.referencePriceFormulas.length == 1) {
+					accessors = referenceAccessors(this.referencePriceFormulas[0], sellingPrices);
+				} else {
+					accessors = new ArrayList<>();
+					for (final Formula formula : this.referencePriceFormulas) {
+						accessors.addAll(referenceAccessors(formula, sellingPrices));
+					}
+				}
+				final FilteredPriceRecordsLookupResult reference =
+					new FilteredPriceRecordsCollector(filteredEntityPrimaryKeys, accessors, queryContext).getResult();
+				this.referencePriceRecords = reference.getPriceRecords();
+				this.nonSortedEntities = reference.getNotFoundEntities();
+			} else {
+				collectReferencesBySource(sellingPrices, sourceByEntity, queryContext);
+			}
+		}
 
-			// now calculate the reference prices to be used for calculating the discount
-			final Collection<FilteredPriceRecordAccessor> filteredPriceRecordAccessors = this.referencePriceFormulas
-				.stream()
-				.map(
-					it -> Objects.requireNonNull(
-						FormulaCloner.clone(
-							it,
-							formula -> {
-								if (formula instanceof SumPriceTerminationFormula sptf) {
-									return sptf.withIndividualPricePredicate(
-										new InnerRecordInSellingPricesMatchingPredicate(this.sellingPriceRecords, this.priceExtractor)
-									);
-								} else if (formula instanceof LowestPriceTerminationFormula fvptf) {
-									return fvptf.withIndividualPricePredicate(
-										new InnerRecordInSellingPricesMatchingPredicate(this.sellingPriceRecords, this.priceExtractor)
-									);
-								} else {
-									return formula;
-								}
-							}
-						)
-					)
-				)
-				.flatMap(it -> FormulaFinder.find(it, FilteredPriceRecordAccessor.class, LookUp.SHALLOW).stream())
-				.toList();
+		/**
+		 * Groups the selected selling keys by the reference context of their selling record before resolving
+		 * references for those keys.
+		 *
+		 * @param sellingPrices the selected records in entity-key order
+		 * @param sourceByEntity the position of the reference context that supplied each entity's selling record
+		 * @param queryContext the execution context for reference price collection
+		 */
+		private void collectReferencesBySource(
+			@Nonnull PriceRecordContract[] sellingPrices,
+			@Nonnull IntIntMap sourceByEntity,
+			@Nonnull QueryExecutionContext queryContext
+		) {
+			final PersistentRoaringBitmap[] keysBySource =
+				new PersistentRoaringBitmap[this.referencePriceFormulas.length];
+			for (final PriceRecordContract sellingPrice : sellingPrices) {
+				final int entityPk = sellingPrice.entityPrimaryKey();
+				final int sourceIndex = sourceByEntity.get(entityPk);
+				if (keysBySource[sourceIndex] == null) {
+					keysBySource[sourceIndex] = new PersistentRoaringBitmap();
+				}
+				keysBySource[sourceIndex].add(entityPk);
+			}
 
-			final FilteredPriceRecordsLookupResult referencePriceLookupResult = new FilteredPriceRecordsCollector(
-				filteredEntityPrimaryKeys, filteredPriceRecordAccessors, queryContext
-			).getResult();
+			final CompositeObjectArray<PriceRecordContract> records =
+				new CompositeObjectArray<>(PriceRecordContract.class, false);
+			final PersistentRoaringBitmap missing = new PersistentRoaringBitmap();
+			for (int i = 0; i < keysBySource.length; i++) {
+				final PersistentRoaringBitmap keys = keysBySource[i];
+				if (keys != null) {
+					final FilteredPriceRecordsLookupResult reference = new FilteredPriceRecordsCollector(
+						keys, referenceAccessors(this.referencePriceFormulas[i], sellingPrices), queryContext
+					).getResult();
+					records.addAll(reference.getPriceRecords());
+					final Bitmap notFound = reference.getNotFoundEntities();
+					if (notFound != null) {
+						missing.or(RoaringBitmapBackedBitmap.getRoaringBitmap(notFound));
+					}
+				}
+			}
+			this.referencePriceRecords = records.toArray();
+			Arrays.sort(this.referencePriceRecords, FilteredPriceRecords.ENTITY_PK_COMPARATOR);
+			this.nonSortedEntities = missing.isEmpty() ? null : new BaseBitmap(missing);
+		}
 
-			// initialize the reference prices
-			this.referencePriceRecords = referencePriceLookupResult.getPriceRecords();
-			// and note that some entities do not have reference prices and thus cannot be sorted
-			this.nonSortedEntities = referencePriceLookupResult.getNotFoundEntities();
+		/**
+		 * Prepares the reference lookup. Reference termination matches inner records against the selected
+		 * selling record of each entity.
+		 *
+		 * @param formula reference formula built for a selling context
+		 * @param sellingPrices selected records in entity-key order for inner-record matching
+		 * @return reference accessors in first-match order within this context
+		 */
+		@Nonnull
+		private Collection<FilteredPriceRecordAccessor> referenceAccessors(
+			@Nonnull Formula formula,
+			@Nonnull PriceRecordContract[] sellingPrices
+		) {
+			final Formula referenceWithMatchingInnerRecords = Objects.requireNonNull(FormulaCloner.clone(
+				formula,
+				child -> {
+					if (child instanceof SumPriceTerminationFormula sum) {
+						return sum.withIndividualPricePredicate(
+							new InnerRecordInSellingPricesMatchingPredicate(sellingPrices, this.priceExtractor)
+						);
+					} else if (child instanceof LowestPriceTerminationFormula lowest) {
+						return lowest.withIndividualPricePredicate(
+							new InnerRecordInSellingPricesMatchingPredicate(sellingPrices, this.priceExtractor)
+						);
+					}
+					return child;
+				}
+			));
+			return FormulaFinder.find(
+				referenceWithMatchingInnerRecords, FilteredPriceRecordAccessor.class, LookUp.SHALLOW
+			);
 		}
 
 		@Override
@@ -617,31 +692,28 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 		}
 
 		/**
-		 * Calculates the discount for the provided price record.
+		 * Calculates the discount of the entity the passed record belongs to. The sorter passes one selling record per
+		 * entity, so the record's own amount is the selling price, while the reference record is looked up by the
+		 * entity's primary key. The result is memoized per entity.
 		 *
-		 * @param priceRecord the price record for which the discount is calculated; must not be null
-		 * @return the indexed discount, or the missing discount marker when no selling or reference record exists
+		 * @param priceRecord the selling record of the entity
+		 * @return the indexed discount, or the missing discount marker when no reference record exists
 		 */
 		private int getDiscountFor(@Nonnull PriceRecordContract priceRecord) {
 			final int discount = this.memoizedDiscounts.get(priceRecord.entityPrimaryKey());
 			if (discount != 0) {
 				return discount == ZERO_DISCOUNT ? 0 : discount;
 			} else {
-				final int sellingPriceIndex = ArrayUtils.binarySearch(
-					this.sellingPriceRecords,
-					priceRecord,
-					(p1, p2) -> Integer.compare(p1.entityPrimaryKey(), p2.entityPrimaryKey())
-				);
 				final int referencePriceIndex = ArrayUtils.binarySearch(
 					this.referencePriceRecords,
 					priceRecord,
 					(p1, p2) -> Integer.compare(p1.entityPrimaryKey(), p2.entityPrimaryKey())
 				);
-				if (sellingPriceIndex < 0 || referencePriceIndex < 0) {
+				if (referencePriceIndex < 0) {
 					this.memoizedDiscounts.put(priceRecord.entityPrimaryKey(), DISCOUNT_CANNOT_BE_CALCULATED);
 					return DISCOUNT_CANNOT_BE_CALCULATED;
 				} else {
-					final int sellingPrice = this.priceExtractor.applyAsInt(this.sellingPriceRecords[sellingPriceIndex]);
+					final int sellingPrice = this.priceExtractor.applyAsInt(priceRecord);
 					final int referencePrice = this.priceExtractor.applyAsInt(this.referencePriceRecords[referencePriceIndex]);
 					final int theDiscount = calculateDiscount(sellingPrice, referencePrice);
 					this.memoizedDiscounts.put(priceRecord.entityPrimaryKey(), theDiscount == 0 ? ZERO_DISCOUNT : theDiscount);

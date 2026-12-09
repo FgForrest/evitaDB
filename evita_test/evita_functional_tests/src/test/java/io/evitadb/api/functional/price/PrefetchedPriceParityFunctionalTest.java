@@ -478,7 +478,8 @@ class PrefetchedPriceParityFunctionalTest {
 			filterBy(entityPrimaryKeyInSet(61, 62, 63), priceContext),
 			require(entityFetch(priceContentRespectingFilter()), priceHistogram(3), queryTelemetry())
 		);
-		final EvitaResponse<SealedEntity> prefetched = execute(evita, request);
+		// Prefer body prefetch while allowing price filters with a different context to use their indexes.
+		final EvitaResponse<SealedEntity> prefetched = execute(evita, request, debug(DebugMode.PREFER_PREFETCHING));
 		final EvitaResponse<SealedEntity> indexed = execute(evita, request, debug(DebugMode.PREFER_INDEX_SCAN));
 		final List<Integer> expectedKeys = negated ? List.of(61, 63) : List.of(61, 62, 63);
 		assertPriceResults(prefetched, indexed, expectedKeys);
@@ -507,7 +508,7 @@ class PrefetchedPriceParityFunctionalTest {
 			),
 			require(entityFetch(priceContentRespectingFilter()), priceHistogram(3), queryTelemetry())
 		);
-		final EvitaResponse<SealedEntity> prefetched = execute(evita, request);
+		final EvitaResponse<SealedEntity> prefetched = execute(evita, request, debug(DebugMode.PREFER_PREFETCHING));
 		final EvitaResponse<SealedEntity> indexed = execute(evita, request, debug(DebugMode.PREFER_INDEX_SCAN));
 		assertPriceResults(prefetched, indexed, List.of(63, 71));
 		assertHistogram(prefetched, indexed, new BigDecimal("12.10"), new BigDecimal("36.30"), 5);

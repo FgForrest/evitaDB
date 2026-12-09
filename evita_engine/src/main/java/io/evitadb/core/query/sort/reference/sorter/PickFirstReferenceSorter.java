@@ -195,7 +195,7 @@ public final class PickFirstReferenceSorter implements Sorter {
 		if (queryContext.getPrefetchedEntities() != null || selection.isEmpty()) {
 			return sortingContext;
 		}
-		final ReferencePartition[] indexes = this.indexResolver.resolve(selection).indexes();
+		final ReferencePartition[] indexes = this.indexResolver.resolve(selection, queryContext).indexes();
 		final Claims claims = claim(queryContext, selection, indexes);
 		if (claims.runCount == 0 && claims.virtualGroupCount == 0) {
 			return sortingContext;
