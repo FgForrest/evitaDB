@@ -85,7 +85,6 @@ import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaDecorator;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
-import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
@@ -114,6 +113,7 @@ import io.evitadb.core.buffer.TransactionalDataStoreMemoryBuffer;
 import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.core.buffer.WarmUpDataStoreMemoryBuffer;
 import io.evitadb.core.cache.CacheSupervisor;
+import io.evitadb.core.catalog.ReflectionChainValidator.ReflectionChains;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.collection.EntityCollection.EntityCollectionHeaderWithCollection;
 import io.evitadb.core.exception.StorageImplementationNotFoundException;
@@ -142,7 +142,6 @@ import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
 import io.evitadb.core.transaction.memory.TransactionalObjectVersion;
 import io.evitadb.dataType.PaginatedList;
 import io.evitadb.dataType.Scope;
-import io.evitadb.dataType.map.LazyHashMap;
 import io.evitadb.dataType.set.LazyHashSet;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
@@ -467,7 +466,7 @@ public final class Catalog
 	 * instance of a warm-up catalog, and replaced when a flush takes its state or shutdown prepares a publication.
 	 * An ALIVE catalog compares each transaction with its starting schema.
 	 */
-	@Nonnull private volatile Map<ReflectedReferenceChain, Set<String>> publishedWarmUpReflectionChains = Map.of();
+	@Nonnull private volatile ReflectionChains publishedWarmUpReflectionChains = ReflectionChainValidator.EMPTY;
 	/**
 	 * Headers the latest {@link #flushCollections(long)} produced, by collection primary key, waiting for the merge of
 	 * the same round to consume them. The flush and the merge of a round run one after the other on the same thread
@@ -784,8 +783,9 @@ public final class Catalog
 					collection.initSchema();
 				}
 				if (catalog.state == CatalogState.WARMING_UP) {
-					catalog.publishedWarmUpReflectionChains =
-						reflectionChainsIn(catalog.entitySchemaIndex, catalog.entityCollections::containsKey);
+					catalog.publishedWarmUpReflectionChains = ReflectionChainValidator.collect(
+						catalog.entitySchemaIndex, catalog.entityCollections::containsKey
+					);
 				}
 				// after all schemas are resolved, build the expression trigger registry
 				catalog.buildInitialExpressionTriggerRegistry();
@@ -2915,12 +2915,12 @@ public final class Catalog
 			currentCollectionExists = name -> !removedCollections.contains(name) &&
 				(modifiedCollections.containsKey(name) || originalCollections.containsKey(name));
 		}
-		refuseNewReflectionChains(
-			reflectionChainsIn(
+		ReflectionChainValidator.refuseNewChains(
+			ReflectionChainValidator.collect(
 				this.entitySchemaIndex.createCopyWithMergedTransactionalMemory(changes, transactionalLayer),
 				currentCollectionExists
 			),
-			reflectionChainsIn(changes.getMapDelegate(), originalCollections::containsKey)
+			ReflectionChainValidator.collect(changes.getMapDelegate(), originalCollections::containsKey)
 		);
 	}
 
@@ -2930,10 +2930,21 @@ public final class Catalog
 	 * @throws InvalidSchemaMutationException when the schema adds a chain of reflected references
 	 */
 	public void validateWarmUpReflectionChains() {
-		refuseNewReflectionChains(
-			reflectionChainsIn(this.entitySchemaIndex, this.entityCollections::containsKey),
+		ReflectionChainValidator.refuseNewChains(
+			ReflectionChainValidator.collect(this.entitySchemaIndex, this.entityCollections::containsKey),
 			this.publishedWarmUpReflectionChains
 		);
+	}
+
+	/**
+	 * Takes the current warm-up schema as the baseline for subsequent updates after checking it against the
+	 * previous baseline. Called on the thread that takes the state for publication.
+	 */
+	private void captureWarmUpReflectionChains() {
+		final ReflectionChains reflectionChains =
+			ReflectionChainValidator.collect(this.entitySchemaIndex, this.entityCollections::containsKey);
+		ReflectionChainValidator.refuseNewChains(reflectionChains, this.publishedWarmUpReflectionChains);
+		this.publishedWarmUpReflectionChains = reflectionChains;
 	}
 
 	/**
@@ -3079,10 +3090,7 @@ public final class Catalog
 			final TrappedChanges trappedChanges = this.dataStoreBuffer.popTrappedChanges();
 			// The caller checked this schema against the previous baseline on this thread. Counts can only stay
 			// the same or shrink, so the early baseline is never more permissive than the published one.
-			final Map<ReflectedReferenceChain, Set<String>> reflectionChains =
-				reflectionChainsIn(this.entitySchemaIndex, this.entityCollections::containsKey);
-			refuseNewReflectionChains(reflectionChains, this.publishedWarmUpReflectionChains);
-			this.publishedWarmUpReflectionChains = reflectionChains;
+			captureWarmUpReflectionChains();
 			flushFuture = new ProgressingFuture<>(
 				trappedChanges.getTrappedChangesCount(),
 				// first flush all entity collections
@@ -3286,10 +3294,7 @@ public final class Catalog
 			"Catalog header is expected to be present in the storage in WARMING_UP flag!"
 		);
 		if (shuttingDown) {
-			final Map<ReflectedReferenceChain, Set<String>> reflectionChains =
-				reflectionChainsIn(this.entitySchemaIndex, this.entityCollections::containsKey);
-			refuseNewReflectionChains(reflectionChains, this.publishedWarmUpReflectionChains);
-			this.publishedWarmUpReflectionChains = reflectionChains;
+			captureWarmUpReflectionChains();
 		}
 		this.persistenceService.storeHeader(
 			this.catalogId,
@@ -3461,143 +3466,6 @@ public final class Catalog
 		} catch (EvitaInvalidUsageException ex) {
 			return false;
 		}
-	}
-
-	/**
-	 * Groups outer reflection names by the links they follow. Reading declarations sees source replacements
-	 * even when a cached binding still points at the previous source. Collection membership filters stale
-	 * schema-index entries during rename and replacement, so a chain is reported only when the collections of its
-	 * outer reflection, its source and its original all exist.
-	 *
-	 * @param schemas the graph of reference declarations at one point in the update
-	 * @param collectionExists checks collection membership at the same point in the update
-	 * @return the outer reflection names for each chain, as an immutable map
-	 */
-	@Nonnull
-	private static Map<ReflectedReferenceChain, Set<String>> reflectionChainsIn(
-		@Nonnull Map<String, EntitySchemaContract> schemas,
-		@Nonnull Predicate<String> collectionExists
-	) {
-		final Map<ReflectedReferenceChain, Set<String>> chains = new LazyHashMap<>(2);
-		for (final EntitySchemaContract owner : schemas.values()) {
-			if (!collectionExists.test(owner.getName())) {
-				continue;
-			}
-			for (final ReferenceSchemaContract reference : owner.getReferences().values()) {
-				if (reference instanceof ReflectedReferenceSchemaContract reflection) {
-					final ReflectedReferenceChain chain =
-						reflectionChainOf(owner.getName(), reflection, schemas, collectionExists);
-					if (chain != null) {
-						chains.computeIfAbsent(chain, key -> CollectionUtils.createHashSet(1))
-							.add(reflection.getName());
-					}
-				}
-			}
-		}
-		return chains.isEmpty() ? Map.of() : Map.copyOf(chains);
-	}
-
-	/**
-	 * Returns the chain a reflection follows when its source is itself a reflected reference.
-	 *
-	 * @param ownerEntityType the collection holding the reflection
-	 * @param reflection the reflection that may be the outer link of a chain
-	 * @param schemas the graph of reference declarations at one point in the update
-	 * @param collectionExists checks collection membership at the same point in the update
-	 * @return the chain, or `null` when the source is not a reflected reference or a collection on the way is absent
-	 */
-	@Nullable
-	private static ReflectedReferenceChain reflectionChainOf(
-		@Nonnull String ownerEntityType,
-		@Nonnull ReflectedReferenceSchemaContract reflection,
-		@Nonnull Map<String, EntitySchemaContract> schemas,
-		@Nonnull Predicate<String> collectionExists
-	) {
-		final String sourceEntityType = reflection.getReferencedEntityType();
-		final EntitySchemaContract sourceOwner = schemas.get(sourceEntityType);
-		if (sourceOwner == null || !collectionExists.test(sourceEntityType)) {
-			return null;
-		}
-		final ReferenceSchemaContract source = sourceOwner.getReferences().get(reflection.getReflectedReferenceName());
-		if (!(source instanceof ReflectedReferenceSchemaContract reflectedSource) ||
-			!collectionExists.test(reflectedSource.getReferencedEntityType())) {
-			return null;
-		}
-		return new ReflectedReferenceChain(
-			ownerEntityType,
-			new QualifiedReferenceName(sourceEntityType, reflectedSource.getName()),
-			new QualifiedReferenceName(
-				reflectedSource.getReferencedEntityType(), reflectedSource.getReflectedReferenceName()
-			)
-		);
-	}
-
-	/**
-	 * Refuses growth in the number of outer reflections following the same chain. Existing outer names may change
-	 * while their count stays the same. When several chains grow, the refusal names the first by the outer
-	 * reflection's qualified name, so the message does not depend on the iteration order of the chain map.
-	 *
-	 * @param current the chains in the proposed schema and the outer names for each chain
-	 * @param previous the chains and outer names in the schema the update builds on
-	 * @throws InvalidSchemaMutationException when a chain has more outer reflections than in `previous`
-	 */
-	private static void refuseNewReflectionChains(
-		@Nonnull Map<ReflectedReferenceChain, Set<String>> current,
-		@Nonnull Map<ReflectedReferenceChain, Set<String>> previous
-	) {
-		// the chain map iterates in no stable order, so when several chains grow the refusal names the first by name
-		QualifiedReferenceName refusedOuter = null;
-		ReflectedReferenceChain refusedChain = null;
-		for (final Entry<ReflectedReferenceChain, Set<String>> entry : current.entrySet()) {
-			final ReflectedReferenceChain chain = entry.getKey();
-			final Set<String> outerNames = entry.getValue();
-			final Set<String> previousNames = previous.getOrDefault(chain, Set.of());
-			if (outerNames.size() > previousNames.size()) {
-				final QualifiedReferenceName outer = new QualifiedReferenceName(
-					chain.outerEntityType(),
-					outerNames.stream()
-						.filter(name -> !previousNames.contains(name))
-						.min(String::compareTo)
-						.orElseThrow()
-				);
-				if (refusedChain == null || precedes(outer, chain, refusedOuter, refusedChain)) {
-					refusedOuter = outer;
-					refusedChain = chain;
-				}
-			}
-		}
-		if (refusedChain != null) {
-			throw new InvalidSchemaMutationException(
-				"Reflected reference `" + refusedOuter + "` cannot reflect `" + refusedChain.source() +
-					"`, which itself reflects `" + refusedChain.original() + "`."
-			);
-		}
-	}
-
-	/**
-	 * Tells whether a new chain comes before another in the order a refusal picks the chain it names: by the outer
-	 * reflection, which the message names first, then by the source and the original it follows.
-	 *
-	 * @param outer the outer reflection of the chain
-	 * @param chain the chain
-	 * @param otherOuter the outer reflection of the other chain
-	 * @param otherChain the other chain
-	 * @return true when the chain comes first
-	 */
-	private static boolean precedes(
-		@Nonnull QualifiedReferenceName outer,
-		@Nonnull ReflectedReferenceChain chain,
-		@Nonnull QualifiedReferenceName otherOuter,
-		@Nonnull ReflectedReferenceChain otherChain
-	) {
-		int order = outer.compareTo(otherOuter);
-		if (order == 0) {
-			order = chain.source().compareTo(otherChain.source());
-		}
-		if (order == 0) {
-			order = chain.original().compareTo(otherChain.original());
-		}
-		return order < 0;
 	}
 
 	/**
@@ -5053,43 +4921,6 @@ public final class Catalog
 			throw new GenericEvitaInternalError("Catalog indexes are not expected to allocate primary keys!");
 		}
 
-	}
-
-	/**
-	 * Identifies consecutive reflection links independently of their outer reflection's own name.
-	 *
-	 * @param outerEntityType the collection holding the outer reflection
-	 * @param source the immediate source of the outer reflection
-	 * @param original the source reflected by the immediate source
-	 */
-	private record ReflectedReferenceChain(
-		@Nonnull String outerEntityType,
-		@Nonnull QualifiedReferenceName source,
-		@Nonnull QualifiedReferenceName original
-	) {}
-
-	/**
-	 * A reference and its owner. Either name can contain a dot, so the two components are kept separately.
-	 *
-	 * @param entityType the collection holding the reference
-	 * @param referenceName the name of the reference in that collection
-	 */
-	private record QualifiedReferenceName(@Nonnull String entityType, @Nonnull String referenceName)
-		implements Comparable<QualifiedReferenceName> {
-
-		/** Orders by the owning collection first, then by the reference name. */
-		@Override
-		public int compareTo(@Nonnull QualifiedReferenceName other) {
-			final int order = this.entityType.compareTo(other.entityType);
-			return order == 0 ? this.referenceName.compareTo(other.referenceName) : order;
-		}
-
-		/** Formats the qualified name for schema errors. */
-		@Nonnull
-		@Override
-		public String toString() {
-			return this.entityType + "." + this.referenceName;
-		}
 	}
 
 	/**
