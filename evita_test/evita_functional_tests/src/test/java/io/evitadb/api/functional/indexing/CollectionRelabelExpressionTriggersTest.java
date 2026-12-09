@@ -1,0 +1,593 @@
+/*
+ *
+ *                         _ _        ____  ____
+ *               _____   _(_) |_ __ _|  _ \| __ )
+ *              / _ \ \ / / | __/ _` | | | |  _ \
+ *             |  __/\ V /| | || (_| | |_| | |_) |
+ *              \___| \_/ |_|\__\__,_|____/|____/
+ *
+ *   Copyright (c) 2026
+ *
+ *   Licensed under the Business Source License, Version 1.1 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *   https://github.com/FgForrest/evitaDB/blob/master/LICENSE
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ */
+
+package io.evitadb.api.functional.indexing;
+
+import io.evitadb.api.CatalogState;
+import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.configuration.EvitaConfiguration;
+import io.evitadb.api.query.expression.ExpressionFactory;
+import io.evitadb.api.requestResponse.data.EntityReferenceContract;
+import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
+import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
+import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation;
+import io.evitadb.core.Evita;
+import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.catalog.CatalogExpressionTriggerRegistry;
+import io.evitadb.core.expression.trigger.DependencyType;
+import io.evitadb.core.expression.trigger.ExpressionIndexTrigger;
+import io.evitadb.dataType.Scope;
+import io.evitadb.index.ReferencedTypeEntityIndex;
+import io.evitadb.index.attribute.FilterIndex;
+import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
+import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.utils.UUIDUtil;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import javax.annotation.Nonnull;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
+
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.collection;
+import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
+import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
+import static io.evitadb.api.query.QueryConstraints.facetHaving;
+import static io.evitadb.api.query.QueryConstraints.filterBy;
+import static io.evitadb.api.query.QueryConstraints.userFilter;
+import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
+import static io.evitadb.store.catalog.OfflineCatalogImages.withOfflineCatalog;
+import static io.evitadb.test.TestTags.FACET;
+import static io.evitadb.test.TestTags.HISTOGRAM;
+import static io.evitadb.test.TestTags.INDEXING;
+import static io.evitadb.test.TestTags.SCHEMA;
+import static io.evitadb.test.TestTags.WAL;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Checks the expression triggers of the surviving collection after a rename or a replacement.
+ */
+@DisplayName("Collection relabeling with expression triggers")
+@Tag(INDEXING)
+@Tag(SCHEMA)
+class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
+	/** The collection undergoing the rename or replacement. */
+	static final String SOURCE = "source";
+	/** The name the surviving collection takes. */
+	static final String DESTINATION = "destination";
+	/** The target collection of the conditional facet. */
+	static final String CATEGORY = "category";
+	/** The facet reference of the source collection. */
+	static final String LABELS = "labels";
+	/** The category attribute read by the facet. */
+	static final String TITLE = "title";
+	/** The managed self-reference. */
+	private static final String PARENT = "parent";
+	/** The attribute and the histogram that reads it. */
+	private static final String WEIGHT = "weight";
+	/** The ordinary reference belonging to the discarded destination. */
+	private static final String LINK_TO_SOURCE = "linkToSource";
+
+	/**
+	 * Exercises a managed self-reference whose histogram reads the target's weight.
+	 */
+	@Nested
+	@Tag(HISTOGRAM)
+	@DisplayName("Renaming the owner of a self-reference histogram")
+	class SelfReference {
+		/**
+		 * Verifies the retargeted schema and moves the owner between histogram buckets after a clean restart.
+		 *
+		 * @param state the catalog state when the collection is renamed
+		 */
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Retargets the self-reference and moves the histogram after restart")
+		void shouldRetargetSelfReferenceAndMoveHistogramAfterRestart(@Nonnull CatalogState state) {
+			runAndRestart(state, CollectionRelabelExpressionTriggersTest::createSelfReferenceOwner, evita -> {
+				assertTrue(
+					isInWeightBucket(getCatalog(evita), SOURCE, 10), "The original histogram must bucket owner 2"
+				);
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					assertTrue(session.renameCollection(SOURCE, DESTINATION), "Renaming the owner must succeed");
+				});
+			}, CollectionRelabelExpressionTriggersTest::assertRetargetedSelfReference, evita -> {
+				assertRetargetedSelfReference(evita);
+				assertTrue(isInWeightBucket(getCatalog(evita), DESTINATION, 10), "Owner 2 must start in bucket 10");
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.getEntity(DESTINATION, 1, entityFetchAllContent()).orElseThrow().openForWrite()
+						.setAttribute(WEIGHT, 20).upsertVia(session);
+				});
+				final Catalog catalog = getCatalog(evita);
+				assertAll(
+					() -> assertFalse(isInWeightBucket(catalog, DESTINATION, 10), "Owner 2 must leave bucket 10"),
+					() -> assertTrue(isInWeightBucket(catalog, DESTINATION, 20), "Owner 2 must move to bucket 20")
+				);
+			});
+		}
+
+		/**
+		 * Submits both mutations through one schema call and checks that their result survives a clean restart.
+		 *
+		 * @param state the catalog state when the batch is submitted
+		 */
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Accepts a rename and self-reference removal in one schema batch")
+		void shouldAcceptRenameAndSelfReferenceRemovalInOneBatch(@Nonnull CatalogState state) {
+			runAndRestart(state, CollectionRelabelExpressionTriggersTest::createSelfReferenceOwner,
+				evita -> evita.updateCatalog(TEST_CATALOG, session -> {
+					session.updateCatalogSchema(renameAndRemoveSelfReference());
+				}),
+				CollectionRelabelExpressionTriggersTest::assertSelfReferenceRemoved,
+				CollectionRelabelExpressionTriggersTest::assertSelfReferenceRemoved
+			);
+		}
+
+		/**
+		 * Replays the live batch with the intermediate rename still visible to trigger rebuilding.
+		 */
+		@Test
+		@Tag(WAL)
+		@DisplayName("Replays a rename followed by self-reference removal in one WAL transaction")
+		void shouldReplayRenameAndSelfReferenceRemovalInOneTransaction() {
+			replayFromWal(
+				CollectionRelabelExpressionTriggersTest::createSelfReferenceOwner,
+				CollectionRelabelExpressionTriggersTest::assertSelfReferenceRemoved,
+				renameAndRemoveSelfReference()
+			);
+		}
+
+		/**
+		 * Replays a plain rename, whose retargeted self-reference stays in the schema to be checked.
+		 */
+		@Test
+		@Tag(WAL)
+		@DisplayName("Retargets the self-reference when replaying the rename from WAL")
+		void shouldRetargetSelfReferenceWhenReplayingRename() {
+			replayFromWal(
+				CollectionRelabelExpressionTriggersTest::createSelfReferenceOwner,
+				CollectionRelabelExpressionTriggersTest::assertRetargetedSelfReference,
+				new ModifyEntitySchemaNameMutation(SOURCE, DESTINATION, false)
+			);
+		}
+	}
+
+	/**
+	 * Exercises replacement when the discarded collection references the surviving collection.
+	 */
+	@Nested
+	@Tag(FACET)
+	@DisplayName("Replacing an occupied name with the owner of a conditional facet")
+	class OccupiedName {
+		/**
+		 * Checks the incoming conditional facet in a new session and after clean restart.
+		 *
+		 * @param state the catalog state when the collection is replaced
+		 */
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+		@DisplayName("Preserves conditional facets in a new session and after restart")
+		void shouldPreserveConditionalFacetAfterReplacingOccupiedName(@Nonnull CatalogState state) {
+			runAndRestart(state, CollectionRelabelExpressionTriggersTest::createReplacementFixture, evita -> {
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					assertTrue(
+						session.replaceCollection(DESTINATION, SOURCE), "Replacing the occupied name must succeed"
+					);
+				});
+			}, evita -> assertReplacementFacet(evita, 2), evita -> assertReplacementFacet(evita, 3));
+		}
+
+		/**
+		 * Checks the same replacement when the schema transaction is applied by startup replay.
+		 */
+		@Test
+		@Tag(WAL)
+		@DisplayName("Preserves conditional facets when replaying the replacement from WAL")
+		void shouldPreserveConditionalFacetWhenReplayingReplacement() {
+			replayFromWal(
+				CollectionRelabelExpressionTriggersTest::createReplacementFixture,
+				evita -> assertReplacementFacet(evita, 2),
+				new ModifyEntitySchemaNameMutation(SOURCE, DESTINATION, true)
+			);
+		}
+	}
+
+	/**
+	 * Creates a conditional facet and categories accepted and rejected by its expression.
+	 *
+	 * @param session the warm-up session
+	 */
+	static void createFacetedOwner(@Nonnull EvitaSessionContract session) {
+		session.defineEntitySchema(CATEGORY)
+			.withoutGeneratedPrimaryKey()
+			.withAttribute(TITLE, String.class, attribute -> attribute.filterable().nullable())
+			.updateVia(session);
+		session.defineEntitySchema(SOURCE)
+			.withoutGeneratedPrimaryKey()
+			.withReferenceToEntity(
+				LABELS, CATEGORY, Cardinality.ZERO_OR_MORE,
+				reference -> reference.indexedForFiltering().faceted().facetedPartially(
+					ExpressionFactory.parse("($reference.referencedEntity.attributes['title'] ?? '') == 'SHOWN'")
+				)
+			)
+			.updateVia(session);
+		session.createNewEntity(CATEGORY, 1).setAttribute(TITLE, "SHOWN").upsertVia(session);
+		session.createNewEntity(CATEGORY, 2).setAttribute(TITLE, "HIDDEN").upsertVia(session);
+		session.createNewEntity(SOURCE, 1).setReference(LABELS, 1).upsertVia(session);
+	}
+
+	/**
+	 * Queries the entity IDs selected by a category facet on the surviving collection.
+	 *
+	 * @param evita the running engine
+	 * @param category the primary key of the category
+	 * @return the selected owners
+	 */
+	@Nonnull
+	static List<Integer> findFacetOwners(@Nonnull Evita evita, int category) {
+		return evita.queryCatalog(TEST_CATALOG, session -> {
+			return session.queryList(
+				query(
+					collection(DESTINATION), filterBy(userFilter(facetHaving(LABELS, entityPrimaryKeyInSet(category))))
+				),
+				EntityReferenceContract.class
+			).stream().map(EntityReferenceContract::getPrimaryKey).toList();
+		});
+	}
+
+	/**
+	 * Checks that only the surviving facet owner is indexed and registered for the category.
+	 *
+	 * @param evita the running engine
+	 */
+	static void assertFacetTriggers(@Nonnull Evita evita) {
+		final Catalog catalog = getCatalog(evita);
+		final CatalogExpressionTriggerRegistry registry = catalog.getExpressionTriggerRegistry();
+		assertAll(
+			() -> assertEquals(Set.of(CATEGORY, DESTINATION), catalog.getEntitySchemaIndex().keySet()),
+			() -> assertEquals(
+				Set.of(LABELS), catalog.getEntitySchemaIndex().get(DESTINATION).getReferences().keySet(),
+				"The schema index must contain the surviving collection's references"
+			),
+			() -> assertNull(registry.getLocalTrigger(SOURCE, LABELS, Scope.LIVE), "The old local trigger remains"),
+			() -> assertNull(
+				registry.getLocalTrigger(DESTINATION, LINK_TO_SOURCE, Scope.LIVE), "The discarded reference remains"
+			),
+			() -> assertNotNull(
+				registry.getLocalTrigger(DESTINATION, LABELS, Scope.LIVE), "The local trigger is missing"
+			),
+			() -> assertEquals(
+				List.of(DESTINATION), triggerOwners(registry, CATEGORY), "The category must trigger the surviving owner"
+			),
+			() -> assertTrue(triggerOwners(registry, SOURCE).isEmpty(), "The source must have no dependent triggers"),
+			() -> assertTrue(
+				triggerOwners(registry, DESTINATION).isEmpty(), "The discarded reference must leave no trigger"
+			)
+		);
+	}
+
+	/**
+	 * Adds an occupied destination with a managed reference to the source.
+	 *
+	 * @param session the warm-up session
+	 */
+	private static void createReplacementFixture(@Nonnull EvitaSessionContract session) {
+		createFacetedOwner(session);
+		session.defineEntitySchema(DESTINATION)
+			.withoutGeneratedPrimaryKey()
+			.withReferenceToEntity(
+				LINK_TO_SOURCE, SOURCE, Cardinality.ZERO_OR_MORE, reference -> reference.indexedForFiltering()
+			)
+			.updateVia(session);
+		session.createNewEntity(DESTINATION, 99).setReference(LINK_TO_SOURCE, 1).upsertVia(session);
+	}
+
+	/**
+	 * Writes a reference the facet expression rejects, then checks the schema, triggers and facet membership.
+	 *
+	 * @param evita the running engine
+	 * @param owner the primary key of the new owner
+	 */
+	private static void assertReplacementFacet(@Nonnull Evita evita, int owner) {
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.createNewEntity(DESTINATION, owner).setReference(LABELS, 2).upsertVia(session);
+		});
+		assertAll(
+			() -> assertEquals(List.of(1), findFacetOwners(evita, 1), "The accepted category must still facet owner 1"),
+			() -> {
+				final List<Integer> owners = findFacetOwners(evita, 2);
+				assertFalse(
+					owners.contains(owner), () -> "The rejected category faceted owner " + owner + ": " + owners
+				);
+			},
+			() -> assertFacetTriggers(evita)
+		);
+	}
+
+	/**
+	 * Creates a reference histogram whose target is in the same collection as its owner.
+	 *
+	 * @param session the warm-up session
+	 */
+	private static void createSelfReferenceOwner(@Nonnull EvitaSessionContract session) {
+		session.defineEntitySchema(SOURCE)
+			.withoutGeneratedPrimaryKey()
+			.withAttribute(WEIGHT, Integer.class, attribute -> attribute.filterable().nullable())
+			.updateVia(session);
+		session.getEntitySchemaOrThrowException(SOURCE).openForWrite()
+			.withReferenceToEntity(
+				PARENT, SOURCE, Cardinality.ZERO_OR_MORE,
+				reference -> reference.indexedForFilteringAndPartitioning()
+					.bucketed(WEIGHT, ExpressionFactory.parse("$reference.referencedEntity.attributes['weight']"))
+			)
+			.updateVia(session);
+		session.createNewEntity(SOURCE, 1).setAttribute(WEIGHT, 10).upsertVia(session);
+		session.createNewEntity(SOURCE, 2).setReference(PARENT, 1).upsertVia(session);
+	}
+
+	/**
+	 * Looks for the owner in a bucket of the reference histogram.
+	 *
+	 * @param catalog the running catalog
+	 * @param ownerType the collection holding the histogram
+	 * @param weight the histogram bucket
+	 * @return whether the bucket contains owner 2
+	 */
+	private static boolean isInWeightBucket(@Nonnull Catalog catalog, @Nonnull String ownerType, int weight) {
+		final ReferencedTypeEntityIndex index = (ReferencedTypeEntityIndex) IndexingTestSupport
+			.getReferencedEntityTypeIndex(
+				catalog.getCollectionForEntity(ownerType).orElseThrow(), Scope.LIVE, PARENT
+			);
+		assertNotNull(index, "The reference index must exist");
+		final FilterIndex buckets = index.getHistogramFilterIndex(WEIGHT, null);
+		assertNotNull(buckets, "The weight histogram must exist");
+		return buckets.getRecordsEqualTo(weight).contains(2);
+	}
+
+	/**
+	 * Checks the stored self-reference in a new session and the routing of both kinds of trigger.
+	 *
+	 * @param evita the running engine
+	 */
+	private static void assertRetargetedSelfReference(@Nonnull Evita evita) {
+		final Catalog catalog = getCatalog(evita);
+		final CatalogExpressionTriggerRegistry registry = catalog.getExpressionTriggerRegistry();
+		final String target = evita.queryCatalog(TEST_CATALOG, session -> {
+			return session.getEntitySchemaOrThrowException(DESTINATION).getReferenceOrThrowException(PARENT)
+				.getReferencedEntityType();
+		});
+		assertAll(
+			() -> assertEquals(DESTINATION, target, "The self-reference must target the renamed collection"),
+			() -> assertEquals(Set.of(DESTINATION), catalog.getEntitySchemaIndex().keySet()),
+			() -> assertTrue(registry.getLocalHistogramTriggers(SOURCE, PARENT, Scope.LIVE).isEmpty()),
+			() -> assertTrue(triggerOwners(registry, SOURCE).isEmpty(), "The old target must have no triggers"),
+			() -> assertEquals(
+				1, registry.getLocalHistogramTriggers(DESTINATION, PARENT, Scope.LIVE).size(),
+				"The renamed collection must own the histogram trigger"
+			),
+			() -> assertEquals(List.of(DESTINATION), triggerOwners(registry, DESTINATION))
+		);
+	}
+
+	/**
+	 * Describes the changes in the schema batch, in the order each mutation reaches the WAL.
+	 *
+	 * @return the rename and reference removal
+	 */
+	@Nonnull
+	private static LocalCatalogSchemaMutation[] renameAndRemoveSelfReference() {
+		return new LocalCatalogSchemaMutation[]{
+			new ModifyEntitySchemaNameMutation(SOURCE, DESTINATION, false),
+			new ModifyEntitySchemaMutation(DESTINATION, new RemoveReferenceSchemaMutation(PARENT))
+		};
+	}
+
+	/**
+	 * Verifies that the batch left only the renamed collection and removed its self-reference and histogram triggers.
+	 *
+	 * @param evita the running engine
+	 */
+	private static void assertSelfReferenceRemoved(@Nonnull Evita evita) {
+		final Catalog catalog = getCatalog(evita);
+		final CatalogExpressionTriggerRegistry registry = catalog.getExpressionTriggerRegistry();
+		evita.queryCatalog(TEST_CATALOG, session -> {
+			assertTrue(
+				session.getEntitySchemaOrThrowException(DESTINATION).getReference(PARENT).isEmpty(),
+				"The reference removal must be applied to the renamed collection"
+			);
+			return null;
+		});
+		assertAll(
+			() -> assertEquals(Set.of(DESTINATION), catalog.getEntitySchemaIndex().keySet()),
+			() -> assertTrue(registry.getLocalHistogramTriggers(SOURCE, PARENT, Scope.LIVE).isEmpty()),
+			() -> assertTrue(registry.getLocalHistogramTriggers(DESTINATION, PARENT, Scope.LIVE).isEmpty()),
+			() -> assertTrue(triggerOwners(registry, SOURCE).isEmpty(), "The old target must have no triggers"),
+			() -> assertTrue(triggerOwners(registry, DESTINATION).isEmpty(), "The new target must have no triggers")
+		);
+	}
+
+	/**
+	 * Lists owners of expression triggers that read attributes of the specified target.
+	 *
+	 * @param registry the catalog's expression trigger registry
+	 * @param target the referenced entity type
+	 * @return the registered owner types
+	 */
+	@Nonnull
+	private static List<String> triggerOwners(
+		@Nonnull CatalogExpressionTriggerRegistry registry, @Nonnull String target
+	) {
+		return registry.getTriggersFor(target, DependencyType.REFERENCED_ENTITY_ATTRIBUTE)
+			.stream().map(ExpressionIndexTrigger::getOwnerEntityType).sorted().toList();
+	}
+
+	/**
+	 * Gets the catalog for index and registry assertions.
+	 *
+	 * @param evita the running engine
+	 * @return the loaded catalog
+	 */
+	@Nonnull
+	private static Catalog getCatalog(@Nonnull Evita evita) {
+		return (Catalog) evita.getCatalogInstance(TEST_CATALOG).orElseThrow();
+	}
+
+	/**
+	 * Applies schema changes using a running engine and checks both the in-memory and checkpointed state.
+	 *
+	 * @param state the state of the catalog for the changes
+	 * @param fixture the schema and data to seed before the changes
+	 * @param change the schema changes to apply
+	 * @param beforeRestart assertion on the running engine
+	 * @param afterRestart assertion on the restarted engine
+	 */
+	private void runAndRestart(
+		@Nonnull CatalogState state,
+		@Nonnull Consumer<EvitaSessionContract> fixture,
+		@Nonnull Consumer<Evita> change,
+		@Nonnull Consumer<Evita> beforeRestart,
+		@Nonnull Consumer<Evita> afterRestart
+	) {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		try {
+			final long versionBeforeClose;
+			try (Evita evita = new Evita(configuration)) {
+				evita.defineCatalog(TEST_CATALOG);
+				evita.updateCatalog(TEST_CATALOG, fixture);
+				if (state == CatalogState.ALIVE) {
+					evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+				}
+				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				change.accept(evita);
+				beforeRestart.accept(evita);
+				versionBeforeClose = getCatalog(evita).getVersion();
+			}
+			if (state == CatalogState.ALIVE) {
+				final long publishedVersion = lastBootstrap(configuration, TEST_CATALOG).catalogVersion();
+				assertTrue(
+					publishedVersion >= versionBeforeClose,
+					() -> "The checkpoint after close must reach version " + versionBeforeClose +
+						", but published version was " + publishedVersion
+				);
+			}
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "Catalog after restart");
+				afterRestart.accept(evita);
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Appends the schema mutations beyond the published checkpoint and starts an engine that must replay them.
+	 * The append is done offline so incorporation during the original engine's shutdown cannot publish the change.
+	 *
+	 * @param fixture the schema and data to publish before appending
+	 * @param afterReplay assertions on the recovered catalog
+	 * @param mutations the mutations to commit together in the WAL
+	 */
+	private void replayFromWal(
+		@Nonnull Consumer<EvitaSessionContract> fixture,
+		@Nonnull Consumer<Evita> afterReplay,
+		@Nonnull LocalCatalogSchemaMutation... mutations
+	) {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		try {
+			final CatalogSchemaContract catalogSchema;
+			final EntitySchemaContract sourceSchema;
+			try (Evita evita = new Evita(configuration)) {
+				evita.defineCatalog(TEST_CATALOG);
+				evita.updateCatalog(TEST_CATALOG, fixture);
+				evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+				// Initialize the live WAL with a data transaction.
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.createNewEntity(SOURCE, 10).upsertVia(session);
+				});
+				try (EvitaSessionContract session = evita.createReadOnlySession(TEST_CATALOG)) {
+					catalogSchema = session.getCatalogSchema();
+					sourceSchema = session.getEntitySchemaOrThrowException(SOURCE);
+				}
+			}
+			final long appendedVersion = withOfflineCatalog(configuration, TEST_CATALOG, service -> {
+				final long version = service.getLastCatalogVersion();
+				assertEquals(
+					version, service.getLastCatalogVersionInMutationStream(), "The fixture must be checkpointed"
+				);
+				final UUID transactionId = UUIDUtil.randomUUID();
+				try (IsolatedWalPersistenceService log = service.createIsolatedWalPersistenceService(
+					transactionId, catalogSchema, name -> SOURCE.equals(name) ? sourceSchema : null
+				)) {
+					for (final LocalCatalogSchemaMutation mutation : mutations) {
+						log.write(version, mutation);
+					}
+					service.appendWalAndDiscardDeferringSync(
+						version,
+						new TransactionMutation(
+							transactionId, version + 1, log.getMutationCount(), log.getMutationSizeInBytes(),
+							OffsetDateTime.now()
+						),
+						log.getWalReference()
+					);
+				}
+				service.syncWal();
+				return version + 1;
+			});
+			assertTrue(
+				lastBootstrap(configuration, TEST_CATALOG).catalogVersion() < appendedVersion,
+				"The schema transaction must be beyond the published checkpoint"
+			);
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				assertEquals(
+					CatalogState.ALIVE, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "Catalog after replay"
+				);
+				afterReplay.accept(evita);
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+}

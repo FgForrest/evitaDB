@@ -4487,29 +4487,23 @@ public final class Catalog
 	/**
 	 * Refuses a collection rename or replacement before it changes anything when retargeting the reflections of the
 	 * renamed collection would give one entity schema two reflections of the same source reference, which an entity
-	 * schema cannot hold. The rule is {@link EntitySchema#assertReflectionsCanBeRetargeted(String, String)}; this
-	 * method decides which schemas it applies to - only the schemas the rename notifies.
+	 * schema cannot hold. The rule is {@link EntitySchema#assertReflectionsCanBeRetargeted(String, String)}, applied to
+	 * exactly the schemas the rename notifies: in both catalog states, every collection except the one currently under
+	 * `newName`, which the renamed collection replaces - the renamed collection itself included.
 	 *
 	 * @param oldName         current name of the renamed collection
 	 * @param newName         name the renamed collection takes - a free name, or the name of the collection it replaces
-	 * @param transactionOpen true in a transactional catalog, where the notification runs after the renamed collection
-	 *                        has left the collection map, so the collection under `oldName` is skipped; false in a
-	 *                        warming-up catalog, where it runs after the renamed collection has taken the place of the
-	 *                        one under `newName`, so the replaced collection is skipped and the renamed one is checked
 	 * @throws InvalidSchemaMutationException if the change would give one entity schema two reflections of one source
 	 */
 	private void verifyReflectedReferencesBeforeCollectionRename(
 		@Nonnull String oldName,
-		@Nonnull String newName,
-		boolean transactionOpen
+		@Nonnull String newName
 	) {
 		if (oldName.equals(newName)) {
 			return;
 		}
-		// Transactional notification follows removal of the source. Warm-up notification follows replacement.
-		final String excludedCollection = transactionOpen ? oldName : newName;
 		for (final Entry<String, EntityCollection> entry : this.entityCollections.entrySet()) {
-			if (entry.getKey().equals(excludedCollection)) {
+			if (entry.getKey().equals(newName)) {
 				continue;
 			}
 			entry.getValue().getInternalSchema().assertReflectionsCanBeRetargeted(oldName, newName);
@@ -4517,11 +4511,15 @@ public final class Catalog
 	}
 
 	/**
-	 * Internal shared implementation of catalog replacement used both from rename and replace existing catalog methods.
+	 * Shared implementation of collection rename and replacement.
 	 *
 	 * The change is refused before any part of it is applied when retargeting the reflections of the renamed
 	 * collection would give one entity schema two reflections of the same source reference
-	 * ({@link #verifyReflectedReferencesBeforeCollectionRename(String, String, boolean)}).
+	 * ({@link #verifyReflectedReferencesBeforeCollectionRename(String, String)}).
+	 *
+	 * Both catalog states install the renamed collection under its destination name before notifying the surviving
+	 * collections, so the renamed collection retargets its own references too. The source schema and triggers are
+	 * removed after notification. In warm-up, the inline flush then sees the purged schema index.
 	 *
 	 * In a warming-up catalog the collection being renamed - its name and primary key - must be on the published
 	 * catalog header, or the rename is refused before any part of it is applied. The storage step resolves the
@@ -4532,6 +4530,13 @@ public final class Catalog
 	 * collection re-created under a published name is not either, because the header entry under that name belongs to
 	 * the collection it replaced.
 	 *
+	 * @param sessionId the session applying the mutation, or null when no session applies it, as in WAL replay
+	 * @param modifyEntitySchemaName the mutation that installs the destination name on the source schema
+	 * @param entityCollectionNameToBeReplaced the destination name - a free name, or the name of the collection the
+	 *                                         renamed one replaces
+	 * @param entityCollectionNameToBeReplacedWith the source name - the current name of the renamed collection
+	 * @param entityCollectionToBeReplacedWith the renamed collection
+	 * @param transactionOpen whether the change runs in a transaction - false in a warming-up catalog
 	 * @throws InvalidSchemaMutationException if the change would give one entity schema two reflections of one source,
 	 *                                        or if a warming-up catalog has not stored the renamed collection yet
 	 */
@@ -4543,8 +4548,9 @@ public final class Catalog
 		@Nonnull EntityCollection entityCollectionToBeReplacedWith,
 		boolean transactionOpen
 	) {
+		// The notification loop sees the source under its new name and skips the collection it replaces.
 		verifyReflectedReferencesBeforeCollectionRename(
-			entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced, transactionOpen
+			entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced
 		);
 		if (!transactionOpen) {
 			// the storage step below finds the data file of the renamed collection through the published catalog
@@ -4603,16 +4609,34 @@ public final class Catalog
 					);
 				}
 			}
+			removeRenamedSourceSchema(entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced);
 			// store catalog with a new file pointer
 			flushMidSessionIfSchemaValid();
 		} else {
+			// installed before the loop, as in warm-up: the loop then retargets the renamed collection's own references
+			// and never notifies the collection it replaces, whose retargeted schema would return to the schema index
+			this.entityCollections.put(entityCollectionNameToBeReplaced, entityCollectionToBeReplacedWith);
 			// update managed reference entity types and groups that target renamed entity
 			for (EntityCollection otherCollection : this.entityCollections.values()) {
 				otherCollection.notifyEntityTypeRenamed(
 					entityCollectionNameToBeReplacedWith, entityCollectionToBeReplacedWith
 				);
 			}
-			this.entityCollections.put(entityCollectionNameToBeReplaced, entityCollectionToBeReplacedWith);
+			removeRenamedSourceSchema(entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced);
+		}
+	}
+
+	/**
+	 * Removes the source name of a collection rename or replacement from the schema index, together with the
+	 * expression triggers it owns ({@link #entitySchemaRemoved(String)}). When the source and destination names are
+	 * the same, the name belongs to the surviving collection and nothing is removed.
+	 *
+	 * @param sourceName      the name of the renamed collection before the change
+	 * @param destinationName the name the renamed collection takes
+	 */
+	private void removeRenamedSourceSchema(@Nonnull String sourceName, @Nonnull String destinationName) {
+		if (!sourceName.equals(destinationName)) {
+			entitySchemaRemoved(sourceName);
 		}
 	}
 
