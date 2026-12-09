@@ -50,7 +50,13 @@ This agent runs in two contexts with different tool availability:
 
 Adapt your workflow to whichever tools are available.
 
+### Step 2: Review history
+
+Read Step 2 of the shared review workflow before drafting findings.
+
 ### Step 6: Post Review
+
+These instructions override Step 6 of the shared review workflow for the Claude runner.
 
 **In GitHub Actions** (MCP inline comment tool available):
 

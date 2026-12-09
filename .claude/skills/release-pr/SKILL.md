@@ -1,7 +1,7 @@
 ---
 name: release-pr
 disable-model-invocation: true
-description: Prepare or update a release PR from dev to master with auto-generated release notes
+description: "Prepare or update a release PR from dev to master with auto-generated release notes"
 allowed-tools: Read, Edit, Grep, WebFetch, AskUserQuestion, Agent, Bash(git *), Bash(grep *), Bash(mvn *), Bash(./tools/verify-pgp-keys.sh *), Bash(./tools/list-issues.sh *), Bash(./tools/list-commits.sh *), Bash(gh pr list --repo FgForrest/evitaDB *), Bash(gh pr create --repo FgForrest/evitaDB *), Bash(gh pr edit *), Bash(gh api --method POST /repos/FgForrest/evitaDB/pulls/*)
 ---
 

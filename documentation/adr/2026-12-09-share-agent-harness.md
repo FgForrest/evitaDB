@@ -1,11 +1,14 @@
 ---
 title: Share source-controlled contributor instructions and checks across coding agents
 date: 2026-12-09
+updated: 2026-12-09 12:18
 status: proposed
 kind: infrastructure
 issues: []
-prs: []
+prs: [2250]
 areas: [AGENTS.md, CLAUDE.md, .agents, .claude, .codex, tools]
+supersedes: []
+superseded-by: []
 relates: [2026-08-02-editorconfig-formatting-parity]
 ---
 
@@ -24,7 +27,7 @@ Claude's `file_path` silently passes a Codex patch even when it introduces a for
 
 - **Shared instructions, regular-file skill entries, and a common checker** (chosen). One procedure per
   skill and one formatting policy across clients and CI. The clients retain their native discovery and
-  event formats. Each skill exposes a short trigger description in both clients.
+  event formats. Each shared skill uses the same trigger description in both clients.
 - **Duplicated native rule and skill trees.** Each client could read everything directly. This would create
   multiple editable versions of the storage, compatibility and release procedures. A drift in those rules
   could change which data or external writes a client treats as safe.
@@ -40,20 +43,29 @@ available to Codex regardless of Git's symlink setting. Task procedures remain a
 including the release-notes path passed to the pinned headless runner.
 
 Use a common changed-line checker driven by `.editorconfig` and thin adapters for local edit events. GitHub
-PR CI provides the same check for changes made through a shell, editor, or client with hooks disabled.
+PR CI checks the changed lines regardless of how contributors edit them. A local Codex hook runs after the
+operator approves its exact definition for that checkout. Headless runs without prior hook trust rely on CI.
 The earlier formatting decision still governs SMART_TABS, IDEA-specific settings, and checking added lines
 without asking every contributor to reformat the pre-existing source.
 
 ## Verification
 
 The fixture suite covers the 120-column boundary with Unicode and tab stops, paths containing spaces,
-SMART_TABS, excluded trees, untracked files, renames, the PR base, and the two event payloads.
+SMART_TABS, excluded trees, untracked files, renames, the PR base, and both clients' event payloads.
+A loopback provider replay exercised direct and code-mode `apply_patch` in Codex 0.175.0. Both emitted
+`tool_input.command` as a patch string and reported the 130-column fixture when the hook was enabled.
 
 ## Consequences & open follow-ups
 
-When adding a skill, maintain its descriptions and invocation constraints in both clients. A skill can
+When adding a skill, maintain identical descriptions and invocation constraints in both clients.
+The harness tests check the shared metadata. A skill can
 use Bash or the profiler on a platform that supports it even though discovery and the Python formatting
 check require neither a symlink-capable checkout nor a particular coding agent.
+
+## Related work
+
+- [EditorConfig formatting parity](2026-08-02-editorconfig-formatting-parity.md) defines the diff-scoped policy
+  carried forward by the shared checker.
 
 ## Timeline
 

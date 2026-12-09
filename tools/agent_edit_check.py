@@ -11,16 +11,33 @@ import sys
 from check_editorconfig import ROOT, check, relative_path
 
 
-PATCH_PATH = re.compile(r'^\*\*\* (?:Add File|Update File|Move to): (.+)$', re.MULTILINE)
+PATCH_PATH = re.compile(r'^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$')
 
 
 def edited_paths(event):
+    if not isinstance(event, dict) or not isinstance(event.get('tool_input'), dict):
+        raise ValueError('expected a JSON object with a tool_input object')
     tool_input = event['tool_input']
-    cwd = Path(tool_input.get('workdir') or event.get('cwd') or Path.cwd())
+    cwd = tool_input.get('workdir') or event.get('cwd')
+    if cwd is not None and not isinstance(cwd, str):
+        raise ValueError('expected a string for the working directory')
+    cwd = Path(cwd) if cwd else Path.cwd()
     if 'file_path' in tool_input:
-        paths = [tool_input['file_path']]
+        path = tool_input['file_path']
+        if not isinstance(path, str) or not path:
+            raise ValueError('expected a non-empty tool_input.file_path string')
+        paths = [path]
     else:
-        paths = PATCH_PATH.findall(tool_input['command'])
+        command = tool_input.get('command')
+        if not isinstance(command, str) or not command:
+            raise ValueError('expected a non-empty tool_input.command string')
+        patch = command.strip().splitlines()
+        if not patch or patch[0] != '*** Begin Patch' or patch[-1] != '*** End Patch':
+            raise ValueError('tool_input.command is missing apply_patch delimiters')
+        edits = [match for line in patch[1:-1] if (match := PATCH_PATH.match(line))]
+        if not edits:
+            raise ValueError('tool_input.command has no recognized apply_patch edit')
+        paths = [match[2] for match in edits if match[1] != 'Delete File']
     return {path for candidate in paths if (path := relative_path(candidate, cwd)) is not None}
 
 
@@ -47,7 +64,8 @@ def main():
         style_failed = check(paths)
         proto_failed = lint_protos(paths)
         return 2 if style_failed or proto_failed else 0
-    except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as error:
+    except Exception as error:
+        # Both hook runners surface exit 2 as feedback. Internal errors must reach the agent too.
         print(f'Agent edit check could not run: {error}', file=sys.stderr)
         return 2
 

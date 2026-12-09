@@ -16,7 +16,7 @@
 #   RUN            run label, names the log directories       (default <git-short-sha>)
 #   CATALOG        source catalog name                        (default catalog)
 #   PRISTINE_DIR   parent of the <CATALOG>/ snapshot folder   (default /var/tmp/evita-warmup-bench/pristine)
-#   BENCH_DIR      root for all run artifacts                 (default: a new directory under TMPDIR or /tmp)
+#   BENCH_DIR      root for run artifacts (default: a fresh directory under /var/tmp/evita-warmup-bench)
 #   SERVER_XMX     writer heap                                (default 23g)
 #   READER_XMX     reader heap                                (default 14g)
 #   READER_XMS     reader initial heap                        (default 8g)
@@ -37,7 +37,12 @@ ROOT="${ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 READER_ROOT="${READER_ROOT:-${ROOT}}"
 CATALOG="${CATALOG:-catalog}"
 PRISTINE_DIR="${PRISTINE_DIR:-/var/tmp/evita-warmup-bench/pristine}"
-BENCH_DIR="${BENCH_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/evita-warmup.XXXXXXXX")}" || exit 1
+# Keep the measured catalog on the same storage as earlier runs even when /tmp is tmpfs.
+if [[ -z "${BENCH_DIR:-}" ]]; then
+	bench_root=/var/tmp/evita-warmup-bench
+	mkdir -p "${bench_root}" || exit 1
+	BENCH_DIR="$(mktemp -d "${bench_root}/run.XXXXXXXX")" || exit 1
+fi
 SERVER_XMX="${SERVER_XMX:-23g}"
 READER_XMX="${READER_XMX:-14g}"
 READER_XMS="${READER_XMS:-8g}"

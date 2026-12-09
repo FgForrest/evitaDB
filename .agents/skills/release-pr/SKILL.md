@@ -1,6 +1,6 @@
 ---
 name: release-pr
-description: Prepare or update the evitaDB release pull request and its release notes.
+description: "Prepare or update a release PR from dev to master with auto-generated release notes"
 ---
 
 Use this workflow only when the user explicitly requests it.

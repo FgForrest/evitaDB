@@ -1,7 +1,7 @@
 ---
 name: wal-replay-profiling
 disable-model-invocation: true
-description: Measure evitaDB write-path (commit/transaction) performance by replaying a real production catalog's Write-Ahead Log against an embedded instance via the WalReplayBenchmark JMH harness, with async-profiler (alloc/cpu) or JMH `-prof gc`. Invoke when profiling commit latency, allocation, or GC behavior on the write path, when a production WAL export needs re-measuring, or when a profiling run produced a suspicious/empty/inconsistent result (zero-byte collapsed dump, contended-box numbers, cross-round contradiction).
+description: "Measure evitaDB write-path (commit/transaction) performance by replaying a real production catalog's Write-Ahead Log against an embedded instance via the WalReplayBenchmark JMH harness, with async-profiler (alloc/cpu) or JMH `-prof gc`. Invoke when profiling commit latency, allocation, or GC behavior on the write path, when a production WAL export needs re-measuring, or when a profiling run produced a suspicious/empty/inconsistent result (zero-byte collapsed dump, contended-box numbers, cross-round contradiction)."
 allowed-tools: Read, Edit, Write, Grep, Glob, Bash(mvn *), Bash(java *), Bash(git *), Bash(rg *), Bash(awk *), Bash(ps *), Bash(uptime *), Bash(free *), Bash(kill *), Bash(cd *), Bash(ls *), Bash(du *), Bash(tar *), Bash(diff *), Bash(cp *), Bash(mkdir *), AskUserQuestion
 ---
 
@@ -18,6 +18,11 @@ export, not just the original one.
 The bundled launchers default to the checkout containing the skill. Set `ROOT` to measure a different
 build and `JAVA_BIN` to select the JVM explicitly. Otherwise they use `JAVA_HOME` or `java` on `PATH`.
 Set `AP_LOADER_JAR` when the profiler jar lives outside the default Maven repository.
+
+Set `PRISTINE_DIR`, `WAL_SOURCE_DIRS` and `WORK_DIR` when the fixtures or scratch storage live outside
+`ROOT`. The single-run and profiler launchers default to `backups/extracted/pristine`,
+`backups/extracted/walsource_full` and `backups/work` under `ROOT`. A/B runs use the same pristine default
+and default to `backups/walsrc-<label>` and `backups/work-<label>` for the per-side WAL copy and scratch data.
 
 - **`run-wal-replay.sh`** — `dry` (plain `main()`, fast iteration) or `jmh` (real `-prof gc`
   measurement) mode.
