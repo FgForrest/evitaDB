@@ -1,8 +1,8 @@
 ---
 title: Share source-controlled contributor instructions and checks across coding agents
 date: 2026-12-09
-updated: 2026-12-09 12:53
-status: proposed
+updated: 2026-12-09 12:58
+status: accepted
 kind: infrastructure
 issues: []
 prs: [2250]
@@ -71,4 +71,4 @@ check require neither a symlink-capable checkout nor a particular coding agent.
 
 ## Timeline
 
-- **2026-12-09** — Implemented the shared contributor entry point and client adapters for PR review.
+- **2026-12-09** — Implemented the shared contributor entry point and client adapters. Accepted for merge in PR #2250.
