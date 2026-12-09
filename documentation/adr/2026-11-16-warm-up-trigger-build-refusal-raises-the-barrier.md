@@ -9,7 +9,8 @@ prs: [1970]
 areas: [evita_engine/src/main/java/io/evitadb/core/catalog, evita_api/src/main/java/io/evitadb/api, evita_engine/src/main/java/io/evitadb/core/expression/trigger/IndexingExpressionInputValidator.java]
 supersedes: []
 superseded-by: []
-relates: [2026-09-08-warm-up-invalid-schema-refuses-to-publish, 2026-11-03-schema-builder-no-op-mutation-pruning]
+relates: [2026-09-08-warm-up-invalid-schema-refuses-to-publish, 2026-11-03-schema-builder-no-op-mutation-pruning,
+  2026-12-10-reflected-references-bound-by-one-binder]
 ---
 
 # A warm-up schema change refused when its expression triggers are built raises the unpublishable barrier

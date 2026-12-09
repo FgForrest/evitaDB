@@ -1127,7 +1127,7 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Applies the full entity mutation before validating and exchanging its schema.
+	 * Applies the full entity mutation and computes its reflection bindings before exchanging any affected schema.
 	 * Rebuilds hierarchy roots when the finished schema enables hierarchy on a non-hierarchical collection.
 	 *
 	 * An update applied by a session is also refused, with the builder's error, when it makes an attribute and a
@@ -1141,7 +1141,8 @@ public final class EntityCollection implements
 	 * @return the resulting entity schema
 	 * @throws SchemaAlteringException when the schema update is refused
 	 * @throws AttributeAlreadyPresentInEntitySchemaException when an update applied by a session gives an attribute
-	 *                                                        and a sortable attribute compound the same name
+	 *                                                        and a sortable attribute compound the same name in
+	 *                                                        an affected schema
 	 */
 	@Nonnull
 	@Override
@@ -1150,61 +1151,83 @@ public final class EntityCollection implements
 		@Nonnull CatalogSchemaContract catalogSchema,
 		@Nonnull LocalEntitySchemaMutation... schemaMutation
 	) throws SchemaAlteringException {
-		// internal schema is expected to be produced on the server side
 		final EntitySchema originalSchema = getInternalSchema();
-		try {
-			EntitySchema updatedSchema = originalSchema;
-			final Set<String> updatedReferenceSchemas = CollectionUtils.createHashSet(originalSchema.getReferences().size());
-			final boolean validateNamespace = sessionId != null;
-			// renames are followed on replay too, so that the replay rebinds a renamed reflected reference exactly as
-			// the session that validated it did - only the namespace checks are reserved for a session; a name renamed
-			// away or removed maps to `null`, which `getOrDefault` returns as stored, so a reference created under that
-			// name later in the batch is checked as new rather than against the reference it replaced
-			final Map<String, String> referenceOrigins = CollectionUtils.createHashMap(0);
-			for (final EntitySchemaMutation mutation : schemaMutation) {
-				final EntitySchema before = updatedSchema;
-				updatedSchema = (EntitySchema) mutation.mutate(catalogSchema, before);
+		EntitySchema updatedSchema = originalSchema;
+		final Set<String> addressedReferences = CollectionUtils.createHashSet(originalSchema.getReferences().size());
+		final boolean validateNamespace = sessionId != null;
+		// renames are followed on replay too, so that the replay rebinds a renamed reflected reference exactly as
+		// the session that validated it did - only the namespace checks are reserved for a session; a name renamed
+		// away or removed maps to `null`, which `getOrDefault` returns as stored, so a reference created under that
+		// name later in the batch is checked as new rather than against the reference it replaced
+		final Map<String, String> referenceOrigins = CollectionUtils.createHashMap(0);
+		for (final EntitySchemaMutation mutation : schemaMutation) {
+			final EntitySchema before = updatedSchema;
+			updatedSchema = (EntitySchema) mutation.mutate(catalogSchema, before);
+			if (validateNamespace) {
+				AttributeNamespaceValidator.checkDeclarations(before, updatedSchema);
+			}
+			if (mutation instanceof ReferenceSchemaMutation referenceMutation) {
+				final String referenceName = referenceMutation.getName();
+				addressedReferences.add(referenceName);
 				if (validateNamespace) {
-					AttributeNamespaceValidator.checkDeclarations(before, updatedSchema);
+					AttributeNamespaceValidator.checkDeclarations(
+						before.getReferences().get(referenceName), updatedSchema.getReferences().get(referenceName)
+					);
 				}
-				if (mutation instanceof ReferenceSchemaMutation referenceMutation) {
-					final String referenceName = referenceMutation.getName();
-					updatedReferenceSchemas.add(referenceName);
-					if (validateNamespace) {
-						AttributeNamespaceValidator.checkDeclarations(
-							before.getReferences().get(referenceName), updatedSchema.getReferences().get(referenceName)
-						);
-					}
-					if (mutation instanceof ModifyReferenceSchemaNameMutation rename &&
-						!referenceName.equals(rename.getNewName())) {
-						referenceOrigins.put(
-							rename.getNewName(), referenceOrigins.getOrDefault(referenceName, referenceName)
-						);
-						referenceOrigins.put(referenceName, null);
-					} else if (mutation instanceof RemoveReferenceSchemaMutation) {
-						referenceOrigins.put(referenceName, null);
-					}
+				if (mutation instanceof ModifyReferenceSchemaNameMutation rename &&
+					!referenceName.equals(rename.getNewName())) {
+					referenceOrigins.put(
+						rename.getNewName(), referenceOrigins.getOrDefault(referenceName, referenceName)
+					);
+					referenceOrigins.put(referenceName, null);
+				} else if (mutation instanceof RemoveReferenceSchemaMutation) {
+					referenceOrigins.put(referenceName, null);
 				}
 			}
+		}
 
-			Assert.isPremiseValid(updatedSchema != null, "Entity collection cannot be dropped by updating schema!");
-			Assert.isPremiseValid(updatedSchema instanceof EntitySchema, "Mutation is expected to produce EntitySchema instance!");
+		Assert.isPremiseValid(updatedSchema != null, "Entity collection cannot be dropped by updating schema!");
+		SortableAttributeCompoundSchemaValidator.checkChangedCompounds(originalSchema, updatedSchema, schemaMutation);
+		verifyReferenceCompoundRenames(catalogSchema, updatedSchema, schemaMutation);
 
-			// checked before refreshing reflected references, which can exchange the schemas of other collections, so
-			// that a refused update has not changed any other collection's schema yet
-			SortableAttributeCompoundSchemaValidator.checkChangedCompounds(
-				originalSchema, updatedSchema, schemaMutation
+		if (!originalSchema.getName().equals(updatedSchema.getName())) {
+			// A collection rename binds after the catalog has relabeled all of the surviving collections.
+			checkAndInstallSchemaUpdate(originalSchema, updatedSchema, schemaMutation);
+		} else {
+			// A rename rebuilds a reflection's declarations, so its destination also needs a binding.
+			for (final String name : referenceOrigins.keySet()) {
+				if (updatedSchema.getReferences().get(name) instanceof ReflectedReferenceSchema) {
+					addressedReferences.add(name);
+				}
+			}
+			this.catalog.rebindReflectedReferences(
+				updatedSchema, Map.of(updatedSchema.getName(), addressedReferences), referenceOrigins,
+				validateNamespace,
+				boundSchema -> checkAndInstallSchemaUpdate(originalSchema, boundSchema, schemaMutation)
 			);
-			verifyReferenceCompoundRenames(catalogSchema, updatedSchema, schemaMutation);
-			updatedSchema = refreshReflectedSchemas(
-				originalSchema, updatedSchema, updatedReferenceSchemas, referenceOrigins, validateNamespace
-			);
+		}
+		return getSchema();
+	}
 
-			verifyNoAcceleratorAddedToNonEmptyCollection(originalSchema, updatedSchema);
-			warnAboutReferenceIndexesMissingStoredEntities(originalSchema, updatedSchema);
-			warnAboutSchemaRenamesOverStoredEntities(originalSchema, schemaMutation);
+	/**
+	 * Checks the finished schema and then installs the collection's own update. Refusals during validation leave its
+	 * schema, indexes and storage buffer alone. A successful exchange stores the internal schema, including any
+	 * reflection bindings computed for this collection.
+	 *
+	 * @param originalSchema the schema at the start of the update
+	 * @param updatedSchema the finished schema
+	 * @param mutations the child mutations applied in order
+	 */
+	private void checkAndInstallSchemaUpdate(
+		@Nonnull EntitySchema originalSchema,
+		@Nonnull EntitySchema updatedSchema,
+		@Nonnull LocalEntitySchemaMutation[] mutations
+	) {
+		verifyNoAcceleratorAddedToNonEmptyCollection(originalSchema, updatedSchema);
+		warnAboutReferenceIndexesMissingStoredEntities(originalSchema, updatedSchema);
+		warnAboutSchemaRenamesOverStoredEntities(originalSchema, mutations);
 
-			/* TOBEDONE #409 JNO - this should be diverted to separate class and handle all necessary DDL operations */
+		try {
 			if (!originalSchema.isWithHierarchy() && updatedSchema.isWithHierarchy()) {
 				getGlobalIndexIfExists().ifPresent(globalIndex -> {
 					final GlobalEntityIndex writableIndex = this.dataStoreBuffer.getOrCreateIndexForModification(
@@ -1222,12 +1245,10 @@ public final class EntityCollection implements
 			this.schema.set(decorator);
 			throw ex;
 		} finally {
-			// finally, store the updated catalog schema to disk
+			// Store the internal schema after the exchange attempt, retaining the original on exchange failure.
 			final EntitySchema updatedInternalSchema = getInternalSchema();
 			this.dataStoreBuffer.update(this.catalog.getVersion(), new EntitySchemaStoragePart(updatedInternalSchema));
 		}
-
-		return getSchema();
 	}
 
 	@Override
@@ -2034,9 +2055,9 @@ public final class EntityCollection implements
 	 *
 	 * It hangs off {@link #exchangeSchema} rather than off {@link #updateSchema} because that is where every schema
 	 * change converges: a **reflected** reference inherits its index type from another collection's reference and is
-	 * resolved by `notifyAboutExternalReferenceUpdate` → `exchangeSchema`, a path that never passes through
-	 * `updateSchema` (see the note in `verifyNoAcceleratorAddedToNonEmptyCollection`). Hooked one level up, that
-	 * reference would keep a lookup nothing maintains.
+	 * resolved by {@link Catalog#rebindReflectedReferences}. A binding installed by
+	 * {@link #exchangeAndStoreSchema} bypasses this collection's `updateSchema`, so the exchange itself must
+	 * discard the lookup when the reflected reference loses its indexing.
 	 *
 	 * @param updatedSchema the schema this collection has just been exchanged to
 	 */
@@ -3028,9 +3049,8 @@ public final class EntityCollection implements
 		// reference attribute before it can reach a schema at all. That restriction is documented as liftable once the
 		// index learns to host reference attribute values, and on the day it is lifted this loop becomes the live
 		// guard - so it has to be correct for reflected references already. They are the awkward shape here: a
-		// reflected reference is resolved by `notifyAboutExternalReferenceUpdate` -> `exchangeSchema`, a path that
-		// never passes through `updateSchema` and so never reaches this check. Whatever it declares therefore has to
-		// be vetted here, while its target is still missing, rather than deferred to the resolution that follows
+		// binding installed by the catalog through `exchangeAndStoreSchema` bypasses this collection's own update.
+		// Check its declarations here even if its source is still missing.
 		for (final ReferenceSchemaContract updatedReference : updatedSchema.getReferences().values()) {
 			final ReferenceSchemaContract originalReference = originalSchema.getReferences()
 				.get(updatedReference.getName());
@@ -3465,170 +3485,6 @@ public final class EntityCollection implements
 			}
 		}
 		return destinations;
-	}
-
-	/**
-	 * Rebinds the reflected references the update touched to the current state of the references they reflect, and
-	 * lets the collections whose reflected references reflect a changed reference rebind them. A reflected reference
-	 * renamed in the update is rebound under its new name too, because a rename alone copies only its own
-	 * declarations. A rebind that introduces an attribute and compound name clash is refused when
-	 * `validateNamespace` is set.
-	 *
-	 * @param originalSchema          the original schema to be refreshed
-	 * @param updatedSchema           the updated schema containing new references
-	 * @param updatedReferenceSchemas the names the update's reference mutations addressed
-	 * @param referenceOrigins        the name before the update of each reference renamed in it, keyed by its
-	 *                                current name, with `null` for a name renamed away or removed
-	 * @param validateNamespace       whether to refuse name clashes - set only for an update applied by a session
-	 * @return the updated entity schema
-	 * @throws GenericEvitaInternalError if a reference is expected to exist but is not found
-	 */
-	@Nonnull
-	private EntitySchema refreshReflectedSchemas(
-		@Nonnull EntitySchema originalSchema,
-		@Nonnull EntitySchema updatedSchema,
-		@Nonnull Set<String> updatedReferenceSchemas,
-		@Nonnull Map<String, String> referenceOrigins,
-		boolean validateNamespace
-	) {
-		final Function<String, ReferenceSchemaContract> referenceBeforeUpdate = validateNamespace ?
-			name -> {
-				final String originalName = referenceOrigins.getOrDefault(name, name);
-				return originalName == null ? null : originalSchema.getReferences().get(originalName);
-			} : null;
-		final Collection<String> referencesToRefresh;
-		if (referenceOrigins.isEmpty()) {
-			referencesToRefresh = updatedReferenceSchemas;
-		} else {
-			// Keep the existing refresh order and add only reflected destinations the batch did not otherwise touch.
-			final List<String> names = new ArrayList<>(updatedReferenceSchemas);
-			for (final String name : referenceOrigins.keySet()) {
-				if (!updatedReferenceSchemas.contains(name) &&
-					updatedSchema.getReferences().get(name) instanceof ReflectedReferenceSchema) {
-					names.add(name);
-				}
-			}
-			referencesToRefresh = names;
-		}
-		for (final String referenceName : referencesToRefresh) {
-			final Optional<ReferenceSchemaContract> updatedReference = updatedSchema.getReference(referenceName);
-			final Optional<ReferenceSchemaContract> referenceInStakeRef = updatedReference
-				.or(() -> originalSchema.getReference(referenceName));
-			if (referenceInStakeRef.isEmpty()) {
-				// the schema was not present before - we may skip it
-				continue;
-			}
-			final ReferenceSchemaContract referenceInStake = referenceInStakeRef.get();
-			if (referenceInStake instanceof ReflectedReferenceSchema reflectedReferenceSchema && updatedReference.isPresent()) {
-				final Optional<EntitySchemaContract> referencedEntitySchema = reflectedReferenceSchema.getReferencedEntityType().equals(updatedSchema.getName()) ?
-					of(updatedSchema) :
-					this.catalog.getCollectionForEntity(reflectedReferenceSchema.getReferencedEntityType()).map(EntityCollectionContract::getSchema);
-				final ReferenceSchemaContract originalReference = referencedEntitySchema
-					.flatMap(it -> it.getReference(reflectedReferenceSchema.getReflectedReferenceName()))
-					.orElse(null);
-				if (originalReference != null) {
-					// a schema-change path: the reflected reference itself was just mutated - and a self-referencing one
-					// created in the same batch as the reference it reflects is bound here for the first time, because
-					// the create mutation looked its original up in the catalog schema, which does not hold it yet
-					final ReflectedReferenceSchema rebound =
-						reflectedReferenceSchema.withReferencedSchemaAfterSchemaChange(originalReference);
-					if (referenceBeforeUpdate != null) {
-						AttributeNamespaceValidator.checkEffective(referenceBeforeUpdate.apply(referenceName), rebound);
-					}
-					updatedSchema = updatedSchema.withReplacedReferenceSchema(rebound);
-				}
-			} else if (referenceInStake.isReferencedEntityTypeManaged() && updatedReference.isPresent()) {
-				if (referenceInStake.getReferencedEntityType().equals(updatedSchema.getName())) {
-					// a self-referencing reference re-binds the reflected references in the schema this change is
-					// about to exchange - notifying this very collection would re-bind them in the schema it holds
-					// now, and the exchange of this change would silently replace that result
-					updatedSchema = withReflectedReferencesReboundTo(
-						updatedSchema, updatedSchema, updatedReference.get(), referenceBeforeUpdate
-					);
-				} else {
-					// notify the target entity schema about the reference change in our schema; each target checks and
-					// exchanges its rebind at once, so a later target may refuse after an earlier one has exchanged -
-					// in a transaction the refusal rolls that exchange back with it, and a refused warm-up batch keeps
-					// it until reload (`2026-12-01-compound-elements-checked-on-finished-schema`)
-					EntitySchema finalUpdatedSchema = updatedSchema;
-					this.catalog.getCollectionForEntity(referenceInStake.getReferencedEntityType())
-						.ifPresent(it -> ((EntityCollection) it).notifyAboutExternalReferenceUpdate(
-							finalUpdatedSchema, updatedReference.get(), validateNamespace
-						));
-				}
-			}
-		}
-		return updatedSchema;
-	}
-
-	/**
-	 * Notifies about an external reference update. Method will iterate over reference schemas and finds all
-	 * {@link ReflectedReferenceSchemaContract} that relate to the updated reference schema and replaces them with
-	 * updated instance pointing to the current version of the original reference schema it reflects.
-	 *
-	 * If any of such reference is found entire entity schema is updated.
-	 *
-	 * @param updatedReferenceEntitySchema the updated reference entity schema, must not be null
-	 * @param updatedReferenceSchema       the updated reference schema, must not be null
-	 * @param validateNamespace            whether to refuse a rebind that introduces an attribute and compound name
-	 *                                     clash - set only for an update applied by a session
-	 */
-	private void notifyAboutExternalReferenceUpdate(
-		@Nonnull EntitySchema updatedReferenceEntitySchema,
-		@Nonnull ReferenceSchemaContract updatedReferenceSchema,
-		boolean validateNamespace
-	) {
-		final EntitySchema originalSchema = getInternalSchema();
-		final EntitySchema updatedSchema = withReflectedReferencesReboundTo(
-			originalSchema, updatedReferenceEntitySchema, updatedReferenceSchema,
-			validateNamespace ? originalSchema.getReferences()::get : null
-		);
-		if (updatedSchema != originalSchema) {
-			// the binding may have filled default components into a scope the reference it reflects has just gained,
-			// and catalog load re-binds with the plain `withReferencedSchema`, which deliberately fills nothing - so
-			// unless the schema is stored here, the filled components would exist in memory only and a restart would
-			// load the scope without them, over indexes that were built with them
-			exchangeAndStoreSchema(originalSchema, updatedSchema);
-		}
-	}
-
-	/**
-	 * Re-binds every {@link ReflectedReferenceSchema} of `schema` that reflects `updatedReferenceSchema` of
-	 * `updatedReferenceEntitySchema` to that updated reference. It is a schema-change path: the reference they reflect
-	 * was just mutated, possibly gaining a scope, so the binding fills default components into newly indexed scopes
-	 * (see {@link ReflectedReferenceSchema#withReferencedSchemaAfterSchemaChange}).
-	 *
-	 * @param schema                       the schema whose reflected references are re-bound
-	 * @param updatedReferenceEntitySchema the schema owning the updated reference
-	 * @param updatedReferenceSchema       the updated reference the reflected references reflect
-	 * @param referenceBeforeUpdate        maps a reflected reference's current name to its state before the update,
-	 *                                     or `null` to skip the name clash check, as replay does
-	 * @return `schema` itself when no reflected reference reflects the updated one, otherwise a copy with them re-bound
-	 */
-	@Nonnull
-	private static EntitySchema withReflectedReferencesReboundTo(
-		@Nonnull EntitySchema schema,
-		@Nonnull EntitySchema updatedReferenceEntitySchema,
-		@Nonnull ReferenceSchemaContract updatedReferenceSchema,
-		@Nullable Function<String, ReferenceSchemaContract> referenceBeforeUpdate
-	) {
-		final List<ReflectedReferenceSchema> reboundReferenceSchemas = new LinkedList<>();
-		for (ReferenceSchemaContract referenceSchema : schema.getReferences().values()) {
-			if (referenceSchema instanceof ReflectedReferenceSchema reflectedReferenceSchema &&
-				reflectedReferenceSchema.getReferencedEntityType().equals(updatedReferenceEntitySchema.getName()) &&
-				reflectedReferenceSchema.getReflectedReferenceName().equals(updatedReferenceSchema.getName())
-			) {
-				final ReflectedReferenceSchema rebound =
-					reflectedReferenceSchema.withReferencedSchemaAfterSchemaChange(updatedReferenceSchema);
-				if (referenceBeforeUpdate != null) {
-					AttributeNamespaceValidator.checkEffective(referenceBeforeUpdate.apply(rebound.getName()), rebound);
-				}
-				reboundReferenceSchemas.add(rebound);
-			}
-		}
-		return reboundReferenceSchemas.isEmpty() ?
-			schema :
-			schema.withReplacedReferenceSchema(reboundReferenceSchemas.toArray(new ReflectedReferenceSchema[0]));
 	}
 
 	/**

@@ -33,6 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-10 | [Bind reflected references through one catalog step](2026-12-10-reflected-references-bound-by-one-binder.md) | fix | accepted | #2253, #2109, #2112 |
 | 2026-12-09 | [Share source-controlled contributor instructions and checks across coding agents](2026-12-09-share-agent-harness.md) | infrastructure | accepted | PR #2250 |
 | 2026-12-08 | [Index-route price sorting takes prices from the admitting `or` arm, only where computed filter results prove it](2026-12-08-price-sorting-by-admitting-filter-arm.md) | fix | accepted | #2228, PR #2244 |
 | 2026-12-08 | [A scope change and reference edits in one upsert reconcile the reflected ends inside that upsert, gated on the move](2026-12-08-reflected-reference-scope-change-reconciled-in-one-upsert.md) | fix | accepted | #2223, PR #2243 |

@@ -400,14 +400,14 @@ class ReducedIndexMembershipCompletenessTest implements EvitaTestSupport {
 		);
 	}
 
+	/** Checks that a catalog rebinding discards the reflected lookup when the source loses its indexed scope. */
 	@Test
 	@DisplayName("a reflected reference de-indexed by the OTHER collection's schema change loses its lookup")
 	void reflectedReferenceDeIndexedFromTheSourceCollectionDiscardsItsLookup() {
 		// The placement of the discard is what this test exists for. A reflected reference inherits its indexing
 		// from the reference it reflects, which lives in ANOTHER collection - and when that one changes, this
-		// collection adopts the new schema through `notifyAboutExternalReferenceUpdate` -> `exchangeSchema`,
-		// never through its own `updateSchema`. A discard hooked on `updateSchema` would therefore never fire for
-		// a reflected reference, and the lookup would be trusted again the moment the source indexes it back.
+		// catalog installs this collection's binding through `exchangeAndStoreSchema`. The discard belongs to the
+		// exchange so the lookup is gone when the source indexes the scope again.
 		prepareReflected();
 		assertNotNull(
 			membershipOf(REF_REFLECTED_CATEGORIES, Scope.LIVE),

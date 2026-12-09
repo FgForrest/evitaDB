@@ -399,10 +399,9 @@ public final class SchemaCapabilityUsageRegistry {
 	 * exceptional - a schema mutation may declare the reflection before the reference it mirrors exists - so the
 	 * enumeration skips such a reference instead of guessing at it.
 	 *
-	 * Nothing is lost by waiting: every path that attaches one goes through `EntityCollection#exchangeSchema`
-	 * (`initSchema` on catalog load, `notifyAboutExternalReferenceUpdate` when the mirrored reference changes), and
-	 * that is the same hook which realigns this registry. A reflection whose target never appears stays unseeded,
-	 * which is the honest outcome: it has no reduced index either.
+	 * Bindings installed by `EntityCollection#initSchema` on load or `Catalog#rebindReflectedReferences` during a
+	 * live change go through `EntityCollection#exchangeSchema`, which realigns this registry. A reflection whose
+	 * source never appears stays unseeded because it has no reduced index.
 	 *
 	 * @param referenceSchema the reference whose elements are candidates for seeding
 	 * @param scope           the scope being seeded

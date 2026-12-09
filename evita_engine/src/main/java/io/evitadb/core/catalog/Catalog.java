@@ -2658,12 +2658,9 @@ public final class Catalog
 	 * Updates schema in the map index on schema change, and rebuilds the expression trigger registry
 	 * for the changed entity type.
 	 *
-	 * The registry rebuild uses the fully-resolved schema (including reflected reference inheritance)
-	 * because this method is called after `refreshReflectedSchemas()` has resolved inheritance via
-	 * the call chain: `updateSchema()` -> `refreshReflectedSchemas()` -> `exchangeSchema()` ->
-	 * `entitySchemaUpdated()`. No additional cascade mechanism is needed for `ReflectedReferenceSchema`
-	 * because the existing `EntityCollection.notifyAboutExternalReferenceUpdate()` already cascades
-	 * schema changes to all collections with reflected references, each firing `entitySchemaUpdated()`.
+	 * After a schema update or collection relabel, the exchange of each rebound schema calls this method.
+	 * {@link #rebindReflectedReferences} resolves inherited settings before those exchanges, so the registry
+	 * rebuild uses the resolved schema of every affected collection.
 	 *
 	 * When called from within a batched `updateSchema(...)` call (a frame is present on
 	 * {@link #PENDING_TRIGGER_REBUILDS}), the rebuild is deferred until after all mutations in the
@@ -4488,23 +4485,24 @@ public final class Catalog
 	}
 
 	/**
-	 * Computes reflection bindings over the surviving collections, checks all candidates and then installs them.
-	 * The pending schema, when supplied, is visible through the lookup during the whole computation.
+	 * Computes live reflection bindings over the surviving collections and checks their effective namespaces when
+	 * requested. The pending schema, when supplied, is visible through the lookup during the whole computation.
+	 * After the namespace checks pass, the caller checks and installs the finished pending schema. This method
+	 * then installs and stores the bindings of the other collections.
 	 *
 	 * @param pendingSchema the candidate for the collection being updated, or null after a collection relabel
 	 * @param addressedReflections reflection names addressed by the change, keyed by owner entity type
 	 * @param referenceOrigins previous names for renamed references in the pending schema, with null for new names
 	 * @param validateNamespace whether to check for new effective attribute and compound name clashes
-	 * @param bindingMode determines whether newly indexed scopes receive default components
-	 * @param checkPendingSchema additional checks on the finished pending schema before any schema is installed
+	 * @param checkAndInstallPendingSchema checks the finished pending schema before installing it, or null after
+	 *                                     a collection relabel
 	 */
 	public void rebindReflectedReferences(
 		@Nullable EntitySchema pendingSchema,
 		@Nonnull Map<String, Set<String>> addressedReflections,
 		@Nonnull Map<String, String> referenceOrigins,
 		boolean validateNamespace,
-		@Nonnull BindingMode bindingMode,
-		@Nullable Consumer<EntitySchema> checkPendingSchema
+		@Nullable Consumer<EntitySchema> checkAndInstallPendingSchema
 	) {
 		final String pendingType = pendingSchema == null ? null : pendingSchema.getName();
 		final Function<String, Optional<? extends EntitySchemaContract>> schemaLookup = entityType ->
@@ -4512,19 +4510,19 @@ public final class Catalog
 				of(pendingSchema) :
 				ofNullable(this.entityCollections.get(entityType)).map(EntityCollection::getInternalSchema);
 		final List<ReflectedReferenceRebind> rebindings = new ArrayList<>();
-		EntitySchema finishedPendingSchema = pendingSchema;
+		EntitySchema finishedPendingSchema = null;
 		for (final Entry<String, EntityCollection> entry : this.entityCollections.entrySet()) {
 			final EntityCollection collection = entry.getValue();
 			final EntitySchema originalSchema = collection.getInternalSchema();
 			final boolean pending = entry.getKey().equals(pendingType);
 			final EntitySchema proposedSchema = pending ? pendingSchema : originalSchema;
 			final EntitySchema boundSchema = ReflectedReferenceBinder.bind(
-				proposedSchema, schemaLookup, bindingMode, addressedReflections
+				proposedSchema, schemaLookup, BindingMode.LIVE_CHANGE, addressedReflections
 			);
 			if (pending) {
 				finishedPendingSchema = boundSchema;
 			}
-			if (boundSchema != originalSchema) {
+			if (boundSchema != proposedSchema) {
 				rebindings.add(new ReflectedReferenceRebind(collection, originalSchema, proposedSchema, boundSchema));
 			}
 		}
@@ -4546,11 +4544,13 @@ public final class Catalog
 				}
 			}
 		}
-		if (finishedPendingSchema != null && checkPendingSchema != null) {
-			checkPendingSchema.accept(finishedPendingSchema);
+		if (checkAndInstallPendingSchema != null) {
+			checkAndInstallPendingSchema.accept(Objects.requireNonNull(finishedPendingSchema));
 		}
 		for (final ReflectedReferenceRebind rebind : rebindings) {
-			rebind.collection().exchangeAndStoreSchema(rebind.originalSchema(), rebind.boundSchema());
+			if (rebind.proposedSchema() != pendingSchema) {
+				rebind.collection().exchangeAndStoreSchema(rebind.originalSchema(), rebind.boundSchema());
+			}
 		}
 	}
 
@@ -4679,7 +4679,7 @@ public final class Catalog
 				relabeledReflections.put(collection.getEntityType(), relabeled);
 			}
 		}
-		rebindReflectedReferences(null, relabeledReflections, Map.of(), false, BindingMode.LIVE_CHANGE, null);
+		rebindReflectedReferences(null, relabeledReflections, Map.of(), false, null);
 		removeRenamedSourceSchema(entityCollectionNameToBeReplacedWith, entityCollectionNameToBeReplaced);
 		if (!transactionOpen) {
 			flushMidSessionIfSchemaValid();

@@ -23,10 +23,14 @@
 
 package io.evitadb.api.functional.reference;
 
+import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
+import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
@@ -41,8 +45,10 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.SetReferenceSche
 import io.evitadb.core.Evita;
 import io.evitadb.core.exception.ReferenceComponentNotIndexedException;
 import io.evitadb.dataType.Scope;
+import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.UUIDUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -50,9 +56,11 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -63,10 +71,14 @@ import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.referenceHaving;
 import static io.evitadb.api.query.QueryConstraints.scope;
+import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
+import static io.evitadb.store.catalog.OfflineCatalogImages.withOfflineCatalog;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.SCHEMA;
+import static io.evitadb.test.TestTags.WAL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pins that a reflected reference which declares its indexed components explicitly but inherits its indexed scopes
@@ -199,41 +211,110 @@ class ReflectedReferenceDefaultComponentsFunctionalTest implements EvitaTestSupp
 		);
 	}
 
+	/** Checks that a live source scope change persists the default components of its consumer. */
 	@Test
 	@DisplayName("should default the scope gained when the reference it reflects is indexed there later")
 	void shouldDefaultTheScopeGainedWhenTheReflectedReferenceIsIndexedThereLater() {
 		assertArchivedOwnerFound(
 			session -> {
-				defineCollections(session, Scope.LIVE);
-				session.getEntitySchemaOrThrowException(CATEGORY)
-					.openForWrite()
-					.withReflectedReferenceToEntity(
-						REF_PRODUCTS, PRODUCT, REF_CATEGORIES, whichIs -> whichIs.withAttributesInherited()
-					)
-					.updateVia(session);
-				session.updateEntitySchema(
-					new ModifyEntitySchemaMutation(
-						CATEGORY,
-						new SetReferenceSchemaIndexedMutation(REF_PRODUCTS, null, liveOnlyEntityComponent())
-					)
-				);
-				assertEquals(
-					"LIVE=[REFERENCED_ENTITY]",
-					describe(
-						session.getEntitySchemaOrThrowException(CATEGORY).getReferenceOrThrowException(REF_PRODUCTS)
-					),
-					"The premise is a reflected reference indexed in LIVE alone before its original gains ARCHIVED"
-				);
-				// the original gains ARCHIVED, and the reflected reference inherits the scope from it
-				session.getEntitySchemaOrThrowException(PRODUCT)
-					.openForWrite()
-					.withReferenceToEntity(
-						REF_CATEGORIES, CATEGORY, Cardinality.ZERO_OR_MORE,
-						whichIs -> whichIs.indexedForFilteringInScope(Scope.LIVE, Scope.ARCHIVED)
-					)
-					.updateVia(session);
+				defineLiveReflectionWithExplicitComponents(session);
+				session.updateEntitySchema(addArchivedScope(session));
 			}
 		);
+	}
+
+	/** Checks that startup replay fills the new scope and stores it for the next plain binding. */
+	@Test
+	@Tag(WAL)
+	@DisplayName("Defaults the newly inherited scope when startup replays the source change")
+	void shouldStoreNewlyInheritedScopeComponentsOnWalReplay() {
+		this.evita.updateCatalog(
+			TEST_CATALOG, ReflectedReferenceDefaultComponentsFunctionalTest::defineLiveReflectionWithExplicitComponents
+		);
+		this.evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.createNewEntity(CATEGORY, LIVE_CATEGORY_PK).upsertVia(session);
+		});
+		final CatalogSchemaContract catalogSchema = this.evita.queryCatalog(
+			TEST_CATALOG, EvitaSessionContract::getCatalogSchema
+		);
+		final ModifyEntitySchemaMutation change = this.evita.queryCatalog(
+			TEST_CATALOG, ReflectedReferenceDefaultComponentsFunctionalTest::addArchivedScope
+		);
+		this.evita.close();
+
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(this.paths).build();
+		final long appendedVersion = withOfflineCatalog(configuration, TEST_CATALOG, service -> {
+			final long version = service.getLastCatalogVersion();
+			assertEquals(version, service.getLastCatalogVersionInMutationStream());
+			final UUID transactionId = UUIDUtil.randomUUID();
+			try (IsolatedWalPersistenceService log = service.createIsolatedWalPersistenceService(
+				transactionId, catalogSchema, entityType -> catalogSchema.getEntitySchema(entityType).orElse(null)
+			)) {
+				log.write(version, change);
+				service.appendWalAndDiscardDeferringSync(
+					version,
+					new TransactionMutation(
+						transactionId, version + 1, log.getMutationCount(), log.getMutationSizeInBytes(),
+						OffsetDateTime.now()
+					),
+					log.getWalReference()
+				);
+			}
+			service.syncWal();
+			return version + 1;
+		});
+		assertTrue(lastBootstrap(configuration, TEST_CATALOG).catalogVersion() < appendedVersion);
+		this.evita = new Evita(configuration);
+		this.evita.waitUntilFullyInitialized();
+		assertStoredDefaultComponents();
+		this.evita.close();
+		assertTrue(lastBootstrap(configuration, TEST_CATALOG).catalogVersion() >= appendedVersion);
+		this.evita = new Evita(configuration);
+		this.evita.waitUntilFullyInitialized();
+		assertStoredDefaultComponents();
+	}
+
+	/** Defines a cross-collection reflection that inherits scopes and declares only the live component. */
+	private static void defineLiveReflectionWithExplicitComponents(@Nonnull EvitaSessionContract session) {
+		defineCollections(session, Scope.LIVE);
+		session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+			.withReflectedReferenceToEntity(
+				REF_PRODUCTS, PRODUCT, REF_CATEGORIES, whichIs -> whichIs.withAttributesInherited()
+			)
+			.updateVia(session);
+		session.updateEntitySchema(
+			new ModifyEntitySchemaMutation(
+				CATEGORY, new SetReferenceSchemaIndexedMutation(REF_PRODUCTS, null, liveOnlyEntityComponent())
+			)
+		);
+		assertEquals("LIVE=[REFERENCED_ENTITY]", describeProducts(session));
+	}
+
+	/** Builds the mutation that gives the source's reflection its second indexed scope. */
+	@Nonnull
+	private static ModifyEntitySchemaMutation addArchivedScope(@Nonnull EvitaSessionContract session) {
+		return session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
+			.withReferenceToEntity(
+				REF_CATEGORIES, CATEGORY, Cardinality.ZERO_OR_MORE,
+				whichIs -> whichIs.indexedForFilteringInScope(Scope.LIVE, Scope.ARCHIVED)
+			)
+			.toMutation().orElseThrow();
+	}
+
+	/** Checks the catalog state and the components visible in a new session after startup. */
+	private void assertStoredDefaultComponents() {
+		assertEquals(CatalogState.ALIVE, this.evita.getCatalogState(TEST_CATALOG).orElseThrow());
+		assertEquals(
+			BOTH_SCOPES_WITH_ENTITY_COMPONENT,
+			this.evita.queryCatalog(TEST_CATALOG, ReflectedReferenceDefaultComponentsFunctionalTest::describeProducts)
+		);
+	}
+
+	/** Describes the components of the category's cross-collection reflection. */
+	@Nonnull
+	private static String describeProducts(@Nonnull EvitaSessionContract session) {
+		return describe(session.getEntitySchemaOrThrowException(CATEGORY).getReferenceOrThrowException(REF_PRODUCTS));
 	}
 
 	/**
