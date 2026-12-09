@@ -200,22 +200,10 @@ public final class PendingCommitProgressRegistry {
 	public void failChangesVisible(
 		long catalogVersion, @Nonnull CommitProgressRecord record, @Nonnull Throwable failure
 	) {
-		if (claimChangesVisibleFailure(catalogVersion, record)) {
+		final PendingEntry entry = this.pending.get(catalogVersion);
+		if (entry == null || entry.record() != record || entry.claim().compareAndSet(null, Completion.FAILURE)) {
 			record.completeExceptionally(failure);
 		}
-	}
-
-	/**
-	 * Reserves failure of a commit's visibility before the caller delivers it through the progress record.
-	 * The winner must complete the record exceptionally after arranging any required recovery.
-	 *
-	 * @param catalogVersion the version assigned to the task
-	 * @param record the task's commit progress
-	 * @return whether the caller should deliver the failure, including when the registry has no matching record
-	 */
-	public boolean claimChangesVisibleFailure(long catalogVersion, @Nonnull CommitProgressRecord record) {
-		final PendingEntry entry = this.pending.get(catalogVersion);
-		return entry == null || entry.record() != record || entry.claim().compareAndSet(null, Completion.FAILURE);
 	}
 
 	/**

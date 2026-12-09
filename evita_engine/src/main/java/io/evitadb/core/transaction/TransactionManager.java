@@ -758,15 +758,8 @@ public class TransactionManager implements Closeable {
 	 */
 	public void retryTransactionProcessing(@Nonnull TransactionTask task, @Nonnull Throwable ex) {
 		if (task instanceof TrunkIncorporationTransactionTask) {
-			scheduleWalDrain();
+			this.walDrainingTask.trySchedule();
 		}
-	}
-
-	/**
-	 * Requests recovery of durable WAL work while this catalog's drainer is active.
-	 */
-	public void scheduleWalDrain() {
-		this.walDrainingTask.trySchedule();
 	}
 
 	/**
@@ -1547,9 +1540,8 @@ public class TransactionManager implements Closeable {
 		@Nonnull LongConsumer progressCallback,
 		@Nonnull LongObjectFunction<Catalog, Stream<CatalogBoundMutation>> openMutationStream
 	) {
-		// Gate every round before it reads a single mutation. Failed trunk tasks, refused WAL handoffs and retained
-		// snapshots wake the drainer independently of the path that suspended the catalog, so refusing new commits
-		// alone would not stop replay. Returning empty rather than a retryable failure lets the drainer pause.
+		// Failed trunk tasks and retained snapshots can wake the drainer after suspension. Check suspension before
+		// reading any mutations. Returning empty lets the drainer pause.
 		if (this.suspension.get() != null) {
 			return Optional.empty();
 		}

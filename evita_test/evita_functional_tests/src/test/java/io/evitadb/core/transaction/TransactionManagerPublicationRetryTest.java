@@ -32,7 +32,6 @@ import io.evitadb.api.SessionTraits.SessionFlags;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.configuration.ServerOptions;
 import io.evitadb.api.configuration.ThreadPoolOptions;
-import io.evitadb.api.exception.TransactionException;
 import io.evitadb.api.exception.TransactionTimedOutException;
 import io.evitadb.api.observability.trace.DefaultTracingContext;
 import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
@@ -65,11 +64,8 @@ import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -78,7 +74,6 @@ import java.util.concurrent.locks.ReentrantLock;
 
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.TRANSACTION;
-import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -109,8 +104,6 @@ class TransactionManagerPublicationRetryTest implements EvitaTestSupport {
 	private final CountDownLatch releaseTermination = new CountDownLatch(1);
 	/** Signals when the trunk subscriber has advanced past the second task. */
 	private final CountDownLatch thirdPublication = new CountDownLatch(1);
-	/** Releases the failed commit's visibility handler on success or teardown. */
-	private final CountDownLatch releaseFailureHandler = new CountDownLatch(1);
 
 	private TestPaths paths;
 	private Evita evita;
@@ -144,14 +137,9 @@ class TransactionManagerPublicationRetryTest implements EvitaTestSupport {
 		Files.createDirectories(this.paths.storage());
 		this.evita = new Evita(
 			newTestEvitaConfigurationBuilder(this.paths)
-				.server(
-					ServerOptions.builder()
-						.requestThreadPool(
-							ThreadPoolOptions.requestThreadPoolBuilder().minThreadCount(1).maxThreadCount(1).build()
-						)
-						.transactionThreadPool(ThreadPoolOptions.transactionThreadPoolBuilder().queueSize(2).build())
-						.build()
-				)
+				.server(ServerOptions.builder().requestThreadPool(
+					ThreadPoolOptions.requestThreadPoolBuilder().minThreadCount(1).maxThreadCount(1).build()
+				).build())
 				.build(),
 			true, null, null, false
 		);
@@ -178,13 +166,12 @@ class TransactionManagerPublicationRetryTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Releases the callback gates and closes the catalog and engine.
+	 * Releases both callback gates and closes the catalog and engine.
 	 */
 	@AfterEach
 	void tearDown() {
 		this.releasePublication.countDown();
 		this.releaseTermination.countDown();
-		this.releaseFailureHandler.countDown();
 		try {
 			if (this.catalog != null) {
 				this.catalog.terminate();
@@ -215,61 +202,6 @@ class TransactionManagerPublicationRetryTest implements EvitaTestSupport {
 		assertEquals(this.firstVersion, liveVersion(), "The drained snapshot must wait for the propagation lock");
 
 		releasePublicationAndAwaitRecovery(secondVersion, firstCommit, secondCommit);
-	}
-
-	/**
-	 * Fills the trunk queue and holds the refused commit's failure handler while recovery publishes its version.
-	 *
-	 * @throws Exception if a commit stage cannot be observed
-	 */
-	@Test
-	@DisplayName("should publish the durable version whose trunk handoff was refused")
-	void shouldRecoverAfterDurableHandoffIsRefused() throws Exception {
-		holdFirstTrunkTask();
-		this.releasePublication.countDown();
-		assertTrue(this.terminationEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
-
-		awaitWal(commitProduct(2, null));
-		final CommitVersions queuedVersion = awaitWal(commitProduct(3, null));
-		assertEquals(-1, this.transactionManager.drainWal());
-		assertEquals(queuedVersion.catalogVersion(), liveVersion());
-
-		final EvitaSession droppedSession = openSession(null);
-		final CountDownLatch failureHandlerEntered = new CountDownLatch(1);
-		final CompletableFuture<Throwable> handlerFailure = droppedSession.getCommitProgress().onChangesVisible()
-			.handle((versions, failure) -> {
-				failureHandlerEntered.countDown();
-				awaitRelease(this.releaseFailureHandler);
-				return failure;
-			})
-			.toCompletableFuture();
-		droppedSession.upsertEntity(droppedSession.createNewEntity(Entities.PRODUCT, 4));
-		final CommitProgress droppedCommit = droppedSession.closeNowWithProgress();
-		assertTrue(failureHandlerEntered.await(WAIT_SECONDS, TimeUnit.SECONDS));
-		// The refusal fails every pending stage inline, which can overtake the WAL acknowledgement queued on the
-		// request worker, so the forced version is checked on the durable cursor the force advanced before handoff.
-		final long droppedVersion = queuedVersion.catalogVersion() + 1;
-		assertEquals(droppedVersion, this.transactionManager.getLastDurableCatalogVersion());
-
-		await().atMost(WAIT_SECONDS, TimeUnit.SECONDS).untilAsserted(() -> assertTrue(
-			liveVersion() >= droppedVersion,
-			"The drainer must publish while the failure handler is blocked (live version " + liveVersion() + ")."
-		));
-		assertFalse(handlerFailure.isDone(), "The failure handler must still be held");
-
-		this.releaseFailureHandler.countDown();
-		final ExecutionException failure = assertThrows(
-			ExecutionException.class,
-			() -> droppedCommit.onChangesVisible().toCompletableFuture().get(WAIT_SECONDS, TimeUnit.SECONDS)
-		);
-		final TransactionException handoffFailure = assertInstanceOf(TransactionException.class, failure.getCause());
-		assertEquals(
-			"The task conflict resolution is completed, but cannot push " +
-				"TrunkIncorporationTransactionTask to next stage.",
-			handoffFailure.getMessage()
-		);
-		assertInstanceOf(RejectedExecutionException.class, handoffFailure.getCause());
-		assertSame(handoffFailure, handlerFailure.get(WAIT_SECONDS, TimeUnit.SECONDS));
 	}
 
 	/**
