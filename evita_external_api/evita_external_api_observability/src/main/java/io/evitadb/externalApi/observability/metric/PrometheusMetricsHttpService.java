@@ -31,6 +31,7 @@ import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.core.Evita;
 import io.evitadb.externalApi.http.CancellationSupport;
 import io.prometheus.metrics.exporter.common.PrometheusScrapeHandler;
+import io.prometheus.metrics.model.registry.PrometheusRegistry;
 
 import javax.annotation.Nonnull;
 import java.io.ByteArrayOutputStream;
@@ -47,8 +48,18 @@ public class PrometheusMetricsHttpService implements HttpService {
 	private final PrometheusScrapeHandler prometheusScrapeHandler;
 
 	public PrometheusMetricsHttpService(@Nonnull Evita evita) {
+		this(evita, PrometheusRegistry.defaultRegistry);
+	}
+
+	/**
+	 * Creates a service that exposes metrics from the supplied registry.
+	 *
+	 * @param evita the engine providing the request executor
+	 * @param prometheusRegistry the registry backing the scrape endpoint
+	 */
+	public PrometheusMetricsHttpService(@Nonnull Evita evita, @Nonnull PrometheusRegistry prometheusRegistry) {
 		this.evita = evita;
-		this.prometheusScrapeHandler = new PrometheusScrapeHandler();
+		this.prometheusScrapeHandler = new PrometheusScrapeHandler(prometheusRegistry);
 	}
 
 	@Nonnull

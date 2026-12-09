@@ -318,8 +318,8 @@ public class HierarchyIndex
 	}
 
 	/**
-	 * Initializes root nodes from an existing bitmap during the bootstrap phase.
-	 * This method must be called only once, before any nodes are added to the index.
+	 * Registers `rootNodes` as roots of an index that holds no node. Its only caller, {@link #rebuildRootNodes},
+	 * clears stale placements first, so the index is either one that has no node yet or one that was just cleared.
 	 *
 	 * The index is marked dirty even when `rootNodes` is empty and no store is therefore allocated, so a later
 	 * flush still owes an (empty) storage part — which is why {@link #createStoragePart} carries a branch for an
@@ -328,12 +328,11 @@ public class HierarchyIndex
 	 * @param rootNodes bitmap of entity primary keys to register as root hierarchy nodes
 	 * @throws GenericEvitaInternalError if the index already contains items
 	 */
-	@Override
-	public void initRootNodes(@Nonnull Bitmap rootNodes) {
+	private void seedRootNodes(@Nonnull Bitmap rootNodes) {
 		final HierarchyNodeStore existing = this.nodeStore;
 		Assert.isPremiseValid(
 			existing == null || existing.itemIndex().isEmpty(),
-			"This method should be called only for bootstrap!"
+			"Roots can be seeded only into a hierarchy index that holds no node!"
 		);
 
 		this.dirty.setToTrue();
@@ -351,8 +350,34 @@ public class HierarchyIndex
 		if (!isTransactionAvailable()) {
 			// the constructor seeds the memo with an empty bitmap, and the roots registered above have just made it
 			// wrong - outside a transaction the memo is what every all-nodes read is served from
+			recordWarmUpSavepointTouch();
 			resetMemoizedValues();
 		}
+	}
+
+	/**
+	 * Clears stale placements before seeding roots. Clearing the existing transactional structures in place
+	 * keeps both operations in the current writer and allows a live rollback to discard both.
+	 *
+	 * The index is marked dirty even when `rootNodes` is empty, so the next flush still writes a storage part - an
+	 * empty one that replaces whatever tree was persisted before.
+	 *
+	 * @param rootNodes the current entity primary keys to register as roots
+	 */
+	@Override
+	public void rebuildRootNodes(@Nonnull Bitmap rootNodes) {
+		final HierarchyNodeStore store = this.nodeStore;
+		if (store != null && !store.itemIndex().isEmpty()) {
+			store.roots().clear();
+			store.levelIndex().clear();
+			store.itemIndex().clear();
+			store.orphans().clear();
+			if (!isTransactionAvailable()) {
+				recordWarmUpSavepointTouch();
+				resetMemoizedValues();
+			}
+		}
+		seedRootNodes(rootNodes);
 	}
 
 	/**

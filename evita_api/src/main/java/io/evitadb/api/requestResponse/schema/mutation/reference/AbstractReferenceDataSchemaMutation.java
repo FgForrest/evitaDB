@@ -29,6 +29,7 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContex
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.mutation.NamedSchemaMutation;
 import lombok.EqualsAndHashCode;
@@ -93,7 +94,8 @@ abstract class AbstractReferenceDataSchemaMutation implements NamedSchemaMutatio
 	 *
 	 * If the reference already exists and equals `referenceToCompare`, returns the unchanged entity
 	 * schema (the mutation was already applied). If the reference exists but differs, throws
-	 * {@link InvalidSchemaMutationException}.
+	 * {@link InvalidSchemaMutationException}. A new reflected reference must reflect a source that
+	 * no other reference in the current entity schema reflects.
 	 *
 	 * @param entitySchema      current entity schema to modify
 	 * @param referenceName     name of the reference being created
@@ -102,8 +104,7 @@ abstract class AbstractReferenceDataSchemaMutation implements NamedSchemaMutatio
 	 *                           (same as `referenceToInsert` for regular references; raw unresolved
 	 *                           version for reflected references)
 	 * @return updated entity schema with the new reference, or unchanged schema if already present
-	 * @throws InvalidSchemaMutationException if reference with the same name but different definition
-	 *                                        already exists
+	 * @throws InvalidSchemaMutationException if the name has a different definition or the source is already reflected
 	 */
 	@Nonnull
 	protected static EntitySchemaContract insertNewReference(
@@ -114,6 +115,21 @@ abstract class AbstractReferenceDataSchemaMutation implements NamedSchemaMutatio
 	) {
 		final Optional<ReferenceSchemaContract> existingReferenceSchema = entitySchema.getReference(referenceName);
 		if (existingReferenceSchema.isEmpty()) {
+			if (referenceToInsert instanceof ReflectedReferenceSchemaContract reflectedReference) {
+				final String sourceEntityType = reflectedReference.getReferencedEntityType();
+				final String sourceReferenceName = reflectedReference.getReflectedReferenceName();
+				for (final ReferenceSchemaContract reference : entitySchema.getReferences().values()) {
+					if (reference instanceof ReflectedReferenceSchemaContract existingReflection &&
+						sourceEntityType.equals(existingReflection.getReferencedEntityType()) &&
+						sourceReferenceName.equals(existingReflection.getReflectedReferenceName())) {
+						throw new InvalidSchemaMutationException(
+							"Reflected reference `" + referenceName + "` cannot be created because `" +
+								existingReflection.getName() + "` already reflects `" +
+								sourceEntityType + "." + sourceReferenceName + "`."
+						);
+					}
+				}
+			}
 			return EntitySchema._internalBuild(
 				entitySchema.version() + 1,
 				entitySchema.getName(),

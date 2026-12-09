@@ -24,6 +24,7 @@
 package io.evitadb.core.session;
 
 import io.evitadb.api.CatalogContract;
+import io.evitadb.api.CommitProgress;
 import io.evitadb.api.CommitProgressRecord;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.traffic.TrafficRecordingReader;
@@ -205,6 +206,28 @@ public interface EvitaInternalSessionContract extends EvitaSessionContract, Traf
 	 */
 	@Nonnull
 	CommitProgressRecord getCommitProgress();
+
+	/**
+	 * Closes this session after the logic it ran for `Evita#updateCatalogAsync` has thrown `failure`, and ends the
+	 * session's commit progress with that failure.
+	 *
+	 * In transactional mode the progress fails at once and the close rolls the transaction back. In warm-up mode the
+	 * close still validates and flushes what the logic wrote before it failed, and the progress fails with `failure`
+	 * only once that flush has completed - unless a close already under way, such as the one a session drain deferred
+	 * until the failed call unwound, completed it first. Failing the progress runs the session's termination, which
+	 * frees the catalog for its next session, so no next session can write while this session's flush may still
+	 * publish. When the warm-up close itself fails, the progress still fails with `failure`, and the close's own
+	 * failure is logged rather than attached to it, because `failure` belongs to the caller.
+	 *
+	 * @param commitBehavior the commit stage at which the session counts as closed
+	 * @param failure        what the logic threw; never `null`
+	 * @return the commit progress of this session, which fails with `failure` unless a close that started earlier
+	 * completed it first
+	 * @throws RuntimeException carrying the refusal to dispatch the warm-up close's flush - realistically an executor
+	 *                          that is shutting down - by which time the progress has already failed
+	 */
+	@Nonnull
+	CommitProgress closeNowAfterFailure(@Nonnull CommitBehavior commitBehavior, @Nonnull Throwable failure);
 
 	/**
 	 * Returns a list of {@link WriteAheadLogVersionDescriptor} instances for the given catalog versions. A version

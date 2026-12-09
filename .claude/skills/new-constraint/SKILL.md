@@ -1,6 +1,6 @@
 ---
 name: new-constraint
-description: Plans and executes implementation of a new evitaDB query constraint (filter, order, or require). Produces a task checklist covering all layers — query model, EvitaQL grammar, engine translator, Kryo serializer, external APIs, tests, and documentation — with exact file paths. Use when adding new filter/order/require constraints or variants of existing ones.
+description: "Plans and executes implementation of a new evitaDB query constraint (filter, order, or require). Produces a task checklist covering all layers — query model, EvitaQL grammar, engine translator, Kryo serializer, external APIs, tests, and documentation — with exact file paths. Use when adding new filter/order/require constraints or variants of existing ones."
 allowed-tools: Read, Glob, Grep, Bash(rg *), Bash(find *), Bash(ls *), Bash(wc *), Write, Agent
 ---
 
@@ -52,7 +52,7 @@ For each item in the checklist from [LAYERS.md](LAYERS.md):
 
 ### Step 5: Save the plan
 
-Write to `docs/plans/YYYY-MM-DD-{constraint-name}.md` with this structure:
+Write to `specifications/YYYY-MM-DD-{constraint-name}.md` with this structure:
 
 ```markdown
 # [Constraint Name] Implementation Plan
