@@ -1,7 +1,7 @@
 ---
 title: Index-route price sorting takes prices from the admitting `or` arm, only where computed filter results prove it
 date: 2026-12-08
-updated: 2026-12-08 14:58
+updated: 2026-12-09 15:07
 status: accepted
 kind: fix
 issues: [2228]
@@ -11,7 +11,7 @@ areas:
   - evita_engine/src/main/java/io/evitadb/core/query/filter/FilterByVisitor.java
 supersedes: []
 superseded-by: []
-relates: [2026-08-24-price-histogram-per-accessor-granularity]
+relates: [2026-08-24-price-histogram-per-accessor-granularity, 2026-12-04-price-selection-at-indexed-precision]
 ---
 
 # Index-route price sorting takes prices from the admitting `or` arm, only where computed filter results prove it
@@ -66,6 +66,10 @@ the index sorter (via the prefetch selection's local index delegate), and comput
   - Branched prefetch discount sorting lost access to reference prices that are not indexed.
   - Branched prefetch sorting reduced amounts to index precision instead of the full decimals.
   - Sorting evaluated price-index delegates and inner arms that filtering had short-circuited.
+
+  The reference-price and precision observations describe the prefetch comparators before the indexed-precision
+  decision, which aligned prefetch ordering with the index route.
+
 - **Rejected because:** each regression came from work the fix did not need. The prefetch route already sorted
   the issue's cases correctly with its own comparators. Shapes whose provenance cannot be proven cannot be made
   correct by tracing more of them. Revisit only if arm provenance is carried through the planner's Boolean

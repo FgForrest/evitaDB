@@ -451,6 +451,9 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 		);
 	}
 
+	/**
+	 * @return keys of entities with a variant representative that satisfies the filter
+	 */
 	@Nonnull
 	@Override
 	protected Bitmap computeInternal() {
@@ -524,7 +527,7 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 							"Price for entity with PK " + entityId + " unexpectedly not found!"
 						);
 
-						// locate the lowest price of entity id that passes the filter
+						// Test the range against any representative and emit the lowest overall.
 						boolean anyPriceMatchesTheFilter = false;
 						PriceRecordContract lowestPrice = null;
 						final ObjectContainer<PriceRecordContract> values = entityInnerRecordPrice.values();
@@ -611,15 +614,11 @@ public class LowestPriceTerminationFormula extends AbstractCacheableFormula impl
 	 * the reference price with the inner record of the selected record, so a different pick changes the order of the
 	 * result.
 	 *
-	 * The rule itself is {@link PricesContract#isBetterByPriceIdThenInnerRecordId(int, int, int, int)}, which the
-	 * entity side applies to candidates tied on the amount of the query price mode. A record without inner record
-	 * reports inner record id `0`, the value that method expects for a missing inner record. The entity side also
-	 * represents an inner record by the same price this formula receives from its lookups: the cheapest without tax, a
-	 * tie going to the lower price id (see `EntityPrices`), or, for a query naming a validity moment, the one valid at
-	 * it. The one exception is an entity holding a stored ambiguous pair - two prices of an inner record valid at that
-	 * moment, which the ambiguity check leaves in place as long as neither is touched - where the two sides may
-	 * represent the inner record by different prices. The two also compare different numbers for amounts with more
-	 * decimal places than the schema indexes, which this formula sees rounded.
+	 * The prefetch selection uses {@link PricesContract#isBetterByPriceIdThenInnerRecordId(int, int, int, int)}
+	 * when candidates tie at indexed precision in the query price mode. A record without an inner record uses id
+	 * `0`, which the tie-break treats as missing. Both engine routes represent each inner record by its lowest indexed
+	 * net price, breaking ties by price id (see `EntityPrices`). When a validity moment is specified, they use the
+	 * valid quote. Legacy stored quotes with overlapping validity can yield different representatives.
 	 *
 	 * @param candidate the record examined now
 	 * @param incumbent the record selected so far, selling for the same amount as `candidate`

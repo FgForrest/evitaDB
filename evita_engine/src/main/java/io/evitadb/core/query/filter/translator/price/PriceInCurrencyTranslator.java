@@ -81,11 +81,12 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 			verifyEntityPricesAreIndexed(filterByVisitor);
 
 			final Currency currency = priceInCurrency.getCurrency();
+			final boolean collectHistogram = filterByVisitor.isHistogramSideOutputApplicable();
 			if (filterByVisitor.isEntityTypeKnown()) {
 				final Formula filteringFormula = PriceListCompositionTerminationVisitor.translate(
 					createFormula(filterByVisitor, currency),
 					null, currency, null, filterByVisitor.getQueryPriceMode(), null,
-					filterByVisitor.isHistogramSideOutputApplicable()
+					collectHistogram
 				);
 				final EvitaRequest request = filterByVisitor.getEvitaRequest();
 				if (isCurrencyPrefetchPossible(filterByVisitor, request)) {

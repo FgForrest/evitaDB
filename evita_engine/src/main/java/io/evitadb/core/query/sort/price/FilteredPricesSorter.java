@@ -28,10 +28,14 @@ import com.carrotsearch.hppc.IntIntMap;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.order.PriceNatural;
 import io.evitadb.api.query.require.QueryPriceMode;
+import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.core.query.QueryExecutionContext;
+import io.evitadb.core.query.QueryPlanningContext;
+import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
 import io.evitadb.core.query.algebra.price.FilteredPriceRecordsLookupResult;
 import io.evitadb.core.query.algebra.price.termination.SumPriceTerminationFormula;
+import io.evitadb.core.query.response.ServerEntityDecorator;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
@@ -44,10 +48,13 @@ import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.List;
 import java.util.function.IntConsumer;
+import java.util.function.Predicate;
 
 /**
  * This sorter implementation executes sorting by price according to passed {@link PriceNatural} and {@link QueryPriceMode}.
@@ -120,6 +127,64 @@ public class FilteredPricesSorter implements Sorter {
 		this.priceRecordComparator = priceRecordComparator;
 		this.priceSources = priceSources;
 		Assert.isTrue(!priceSources.isEmpty(), "Price translate formulas must not be empty!");
+	}
+
+	/**
+	 * Builds the shared price-record check for a query with price filters under OR or NOT.
+	 *
+	 * @param context context translating the sorted entities to query keys
+	 * @param priceSources sources used by the index sorter
+	 * @return the prefetch record check, or `null` when there is no prefetch price filter
+	 */
+	@Nullable
+	public static Predicate<EntityContract> getPrefetchedPriceRecordCheck(
+		@Nonnull QueryPlanningContext context,
+		@Nonnull PriceSortingSources priceSources
+	) {
+		final Collection<FilteredPriceRecordAccessor> sellingPriceAccessors = priceSources.getAccessors();
+		final List<SelectionFormula> priceFilters = new ArrayList<>(sellingPriceAccessors.size());
+		for (final FilteredPriceRecordAccessor accessor : sellingPriceAccessors) {
+			if (accessor instanceof SelectionFormula selection && selection.hasPrefetchedPriceRecordAccessor()) {
+				priceFilters.add(selection);
+			}
+		}
+		return priceFilters.isEmpty() ? null : new Predicate<>() {
+			/**
+			 * Union of the keys matched by the prefetch price filters, resolved on first use.
+			 */
+			@Nullable private Bitmap matchingRecords;
+
+			/**
+			 * @param entity the entity being sorted
+			 * @return whether any of the prefetch price filters matched the entity
+			 */
+			@Override
+			public boolean test(@Nonnull EntityContract entity) {
+				if (this.matchingRecords == null) {
+					if (priceFilters.size() == 1) {
+						this.matchingRecords = priceFilters.getFirst().getPrefetchedPriceFilterBitmap();
+					} else {
+						final BaseBitmap union = new BaseBitmap();
+						for (final SelectionFormula filter : priceFilters) {
+							union.addAll(filter.getPrefetchedPriceFilterBitmap());
+						}
+						this.matchingRecords = union;
+					}
+				}
+				return this.matchingRecords.contains(context.translateEntity(entity));
+			}
+		};
+	}
+
+	/**
+	 * Reads the selling record that the prefetch price filter stored on the entity.
+	 *
+	 * @param entity entity being sorted
+	 * @return the selling record already emitted by the prefetch filter, or `null` when there is none
+	 */
+	@Nullable
+	public static PriceRecordContract getPrefetchedSellingPriceRecord(@Nonnull EntityContract entity) {
+		return entity instanceof ServerEntityDecorator decorator ? decorator.getPrefetchedSellingPriceRecord() : null;
 	}
 
 	/**

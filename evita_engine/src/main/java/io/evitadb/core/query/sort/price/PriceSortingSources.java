@@ -105,6 +105,16 @@ public final class PriceSortingSources {
 	}
 
 	/**
+	 * Exposes the shallow accessors for inspecting prefetch price-filter membership.
+	 *
+	 * @return the shallow accessors in filter-tree order
+	 */
+	@Nonnull
+	Collection<FilteredPriceRecordAccessor> getAccessors() {
+		return this.accessors;
+	}
+
+	/**
 	 * Counts the distinct shallow reference contexts the discount translator builds reference formulas for.
 	 *
 	 * @return the number of distinct shallow reference contexts in filter order

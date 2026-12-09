@@ -35,6 +35,8 @@ import io.evitadb.core.exception.PriceNotIndexedException;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
+import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
+import io.evitadb.core.query.algebra.price.predicate.PriceContractPredicate;
 import io.evitadb.core.query.algebra.price.innerRecordHandling.PriceHandlingContainerFormula;
 import io.evitadb.core.query.algebra.price.priceIndex.PriceIdContainerFormula;
 import io.evitadb.core.query.algebra.price.priceIndex.PriceIndexProvidingFormula;
@@ -139,6 +141,32 @@ abstract class AbstractPriceRelatedConstraintTranslator<T extends FilterConstrai
 		final EvitaSession session = context.getEvitaSession();
 		return !(context.getCacheSupervisor() instanceof HeapMemoryCacheSupervisor &&
 			session != null && session.isReadOnly());
+	}
+
+	/**
+	 * Attaches the indexed prefetch price filter after the caller has verified that the local criteria match
+	 * the decorator's selling-price context. The alternative can also supply per-inner-record histogram prices.
+	 *
+	 * @param visitor active filter translator
+	 * @param delegate index filter for the current conjunction
+	 * @param filter predicate applied by the alternative
+	 * @param collectHistogram whether this conjunction supplies per-inner-record histogram observations
+	 * @return formula with the existing prefetch and index routes
+	 */
+	@Nonnull
+	protected static Formula withPrefetchAlternative(
+		@Nonnull FilterByVisitor visitor,
+		@Nonnull Formula delegate,
+		@Nonnull PriceContractPredicate filter,
+		boolean collectHistogram
+	) {
+		visitor.registerPrefetchedPriceFilter();
+		return new SelectionFormula(
+			delegate,
+			new SellingPriceAvailableBitmapFilter(
+				visitor.getEvitaRequest().getFetchesAdditionalPriceLists(), filter, collectHistogram
+			)
+		);
 	}
 
 	/**

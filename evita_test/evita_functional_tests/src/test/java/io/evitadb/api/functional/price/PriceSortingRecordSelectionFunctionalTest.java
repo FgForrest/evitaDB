@@ -736,37 +736,44 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Checks that prefetched discount ordering can use an accompanying price present only in the entity body.
+	 * Checks that both routes ignore a discount reference present only on the entity body, in either filter-arm
+	 * order and in segmented ordering.
 	 */
-	@DisplayName("Reads a discount reference that exists only on the prefetched entity")
+	@DisplayName("Ignores a discount reference present only on the entity body on both routes")
 	@Test
-	void usesNonIndexedDiscountReferenceFromPrefetchedEntity() {
+	void shouldIgnoreDiscountReferenceWhenItExistsOnlyOnEntityBody() {
+		final FilterBy originalArms = disjointContexts(false);
+		final FilterBy reversedArms = disjointContexts(true);
 		final OrderBy order = orderBy(priceDiscount(DESC, OFF_INDEX));
+		final OrderBy segmentedOrder = orderBy(segments(
+			segment(order, limit(3)), segment(orderBy(entityPrimaryKeyNatural(DESC)))
+		));
 		assertAll(
-			() -> assertOrder(CONTEXT_PRODUCT, disjointContexts(false), order, null, PREFER_PREFETCHING, 1, 2, 3, 4),
-			() -> assertOrder(CONTEXT_PRODUCT, disjointContexts(true), order, null, PREFER_PREFETCHING, 1, 2, 3, 4),
-			() -> assertOrder(
-				CONTEXT_PRODUCT, disjointContexts(false), orderBy(segments(
-					segment(order, limit(3)), segment(orderBy(entityPrimaryKeyNatural(DESC)))
-				)), null, PREFER_PREFETCHING, 1, 2, 3, 4
-			)
+			() -> assertOrder(CONTEXT_PRODUCT, originalArms, order, null, PREFER_PREFETCHING, 2, 3, 1, 4),
+			() -> assertOrder(CONTEXT_PRODUCT, originalArms, order, null, PREFER_INDEX_SCAN, 2, 3, 1, 4),
+			() -> assertOrder(CONTEXT_PRODUCT, reversedArms, order, null, PREFER_PREFETCHING, 2, 3, 1, 4),
+			() -> assertOrder(CONTEXT_PRODUCT, reversedArms, order, null, PREFER_INDEX_SCAN, 2, 3, 1, 4),
+			() -> assertOrder(CONTEXT_PRODUCT, originalArms, segmentedOrder, null, PREFER_PREFETCHING, 2, 3, 4, 1),
+			() -> assertOrder(CONTEXT_PRODUCT, originalArms, segmentedOrder, null, PREFER_INDEX_SCAN, 2, 3, 4, 1)
 		);
 	}
 
 	/**
-	 * Checks that prefetched natural and discount ordering distinguish prices that tie at index precision.
+	 * Checks that natural and discount ordering break ties at indexed precision by primary key on both routes.
 	 */
-	@DisplayName("Distinguishes decimal amounts that tie at index precision")
+	@DisplayName("Orders amounts that tie at indexed precision by primary key on both routes")
 	@Test
-	void preservesDecimalPricePrecisionInPrefetchedOrdering() {
+	void shouldOrderByPrimaryKeyWhenPricesTieAtIndexedPrecision() {
 		final FilterBy filter = filterBy(
 			entityPrimaryKeyInSet(1, 2, 3), or(prioritizedContext(1, 2), datedContext(3))
 		);
+		final OrderBy naturalOrder = orderBy(priceNatural(ASC));
+		final OrderBy discountOrder = orderBy(priceDiscount(DESC, REF, FALLBACK));
 		assertAll(
-			() -> assertOrder(DECIMAL_PRODUCT, filter, orderBy(priceNatural(ASC)), null, PREFER_PREFETCHING, 2, 1, 3),
-			() -> assertOrder(
-				DECIMAL_PRODUCT, filter, orderBy(priceDiscount(DESC, REF, FALLBACK)), null, PREFER_PREFETCHING, 2, 1, 3
-			)
+			() -> assertOrder(DECIMAL_PRODUCT, filter, naturalOrder, null, PREFER_PREFETCHING, 1, 2, 3),
+			() -> assertOrder(DECIMAL_PRODUCT, filter, naturalOrder, null, PREFER_INDEX_SCAN, 1, 2, 3),
+			() -> assertOrder(DECIMAL_PRODUCT, filter, discountOrder, null, PREFER_PREFETCHING, 1, 2, 3),
+			() -> assertOrder(DECIMAL_PRODUCT, filter, discountOrder, null, PREFER_INDEX_SCAN, 1, 2, 3)
 		);
 	}
 
