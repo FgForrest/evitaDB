@@ -25,6 +25,7 @@ package io.evitadb.api.functional.schema;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.TransactionContract.CommitBehavior;
+import io.evitadb.api.exception.AttributeAlreadyPresentInEntitySchemaException;
 import io.evitadb.api.exception.AttributeNotFoundException;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.exception.RollbackException;
@@ -53,11 +54,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -65,6 +68,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import static io.evitadb.api.functional.schema.AttributeRenameTest.captureWarnings;
+import static io.evitadb.api.functional.schema.SortableAttributeCompoundNameClashTest.compoundClash;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.attributeNatural;
 import static io.evitadb.api.query.QueryConstraints.collection;
@@ -89,6 +93,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
+@Isolated("Captures process-wide compound rename warnings")
 @DisplayName("Renaming a sortable attribute compound")
 @Tag(CONTRACT)
 @Tag(SCHEMA)
@@ -341,12 +346,15 @@ class SortableAttributeCompoundRenameTest implements EvitaTestSupport {
 		 * or onto a naming variant of an entity attribute, is refused and leaves both compounds unchanged.
 		 *
 		 * @param newName the raw name or naming variant of a compound or attribute
+		 * @param conflictingAttribute the existing attribute name when this is a cross-kind clash
 		 * @throws AssertionError when the rename is accepted or the stored compounds change
 		 */
 		@DisplayName("in an entity")
 		@ParameterizedTest
-		@ValueSource(strings = {COMPOUND_DISPLAY_ORDER, "DisplayOrder", "Code"})
-		void shouldRefuseRenameWhenNameCollidesInEntity(@Nonnull String newName) {
+		@CsvSource({COMPOUND_DISPLAY_ORDER + ",", "DisplayOrder,", "Code,code"})
+		void shouldRefuseRenameWhenNameCollidesInEntity(
+			@Nonnull String newName, @Nullable String conflictingAttribute
+		) {
 			SortableAttributeCompoundRenameTest.this.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
@@ -359,14 +367,13 @@ class SortableAttributeCompoundRenameTest implements EvitaTestSupport {
 				}
 			);
 
-			final InvalidSchemaMutationException exception = assertThrows(
-				InvalidSchemaMutationException.class,
+			assertRenameConflict(
+				newName, conflictingAttribute,
 				() -> updateProduct(
 					new ModifySortableAttributeCompoundSchemaNameMutation(COMPOUND_CODE_ORDER, newName)
 				)
 			);
 
-			assertTrue(exception.getMessage().contains("`" + newName + "`"), exception::getMessage);
 			final EntitySchemaContract schema = productSchema();
 			assertEquals(Set.of(COMPOUND_CODE_ORDER, COMPOUND_DISPLAY_ORDER), compoundNamesOf(schema));
 			assertEquals(
@@ -381,12 +388,15 @@ class SortableAttributeCompoundRenameTest implements EvitaTestSupport {
 		 * unchanged.
 		 *
 		 * @param newName the raw name or naming variant of a compound or attribute
+		 * @param conflictingAttribute the existing attribute name when this is a cross-kind clash
 		 * @throws AssertionError when the rename is accepted or the stored compounds change
 		 */
 		@DisplayName("in a reference")
 		@ParameterizedTest
-		@ValueSource(strings = {COMPOUND_NOTE_PRIORITY, "NoteThenPriority", "Priority"})
-		void shouldRefuseRenameWhenNameCollidesInReference(@Nonnull String newName) {
+		@CsvSource({COMPOUND_NOTE_PRIORITY + ",", "NoteThenPriority,", "Priority,priority"})
+		void shouldRefuseRenameWhenNameCollidesInReference(
+			@Nonnull String newName, @Nullable String conflictingAttribute
+		) {
 			SortableAttributeCompoundRenameTest.this.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
@@ -403,8 +413,8 @@ class SortableAttributeCompoundRenameTest implements EvitaTestSupport {
 				}
 			);
 
-			final InvalidSchemaMutationException exception = assertThrows(
-				InvalidSchemaMutationException.class,
+			assertRenameConflict(
+				newName, conflictingAttribute,
 				() -> updateProduct(
 					new ModifyReferenceSortableAttributeCompoundSchemaMutation(
 						REFERENCE_CATEGORIES,
@@ -415,7 +425,6 @@ class SortableAttributeCompoundRenameTest implements EvitaTestSupport {
 				)
 			);
 
-			assertTrue(exception.getMessage().contains("`" + newName + "`"), exception::getMessage);
 			final ReferenceSchemaContract reference = productSchema()
 				.getReferenceOrThrowException(REFERENCE_CATEGORIES);
 			assertEquals(Set.of(COMPOUND_PRIORITY_NOTE, COMPOUND_NOTE_PRIORITY), compoundNamesOf(reference));
@@ -431,12 +440,15 @@ class SortableAttributeCompoundRenameTest implements EvitaTestSupport {
 		 * inherits from the source reference, and that the declared compounds stay unchanged.
 		 *
 		 * @param newName the raw name or naming variant of a compound or attribute
+		 * @param conflictingAttribute the existing attribute name when this is a cross-kind clash
 		 * @throws AssertionError when the rename is accepted or the stored compounds change
 		 */
 		@DisplayName("in local and inherited names of a reflected reference")
 		@ParameterizedTest
-		@ValueSource(strings = {COMPOUND_RANK_MEMO, "RankThenMemo", "Memo", "PriorityNote", "Note"})
-		void shouldRefuseRenameWhenNameCollidesInReflectedReference(@Nonnull String newName) {
+		@CsvSource({COMPOUND_RANK_MEMO + ",", "RankThenMemo,", "Memo,memo", "PriorityNote,", "Note,note"})
+		void shouldRefuseRenameWhenNameCollidesInReflectedReference(
+			@Nonnull String newName, @Nullable String conflictingAttribute
+		) {
 			SortableAttributeCompoundRenameTest.this.evita.updateCatalog(
 				TEST_CATALOG,
 				session -> {
@@ -452,8 +464,8 @@ class SortableAttributeCompoundRenameTest implements EvitaTestSupport {
 				}
 			);
 
-			final InvalidSchemaMutationException exception = assertThrows(
-				InvalidSchemaMutationException.class,
+			assertRenameConflict(
+				newName, conflictingAttribute,
 				() -> SortableAttributeCompoundRenameTest.this.evita.updateCatalog(
 					TEST_CATALOG,
 					session -> {
@@ -472,7 +484,6 @@ class SortableAttributeCompoundRenameTest implements EvitaTestSupport {
 				)
 			);
 
-			assertTrue(exception.getMessage().contains("`" + newName + "`"), exception::getMessage);
 			final ReflectedReferenceSchema reference = (ReflectedReferenceSchema) schemaOf(Entities.CATEGORY)
 				.getReferenceOrThrowException(REFERENCE_PRODUCTS);
 			assertEquals(
@@ -502,6 +513,30 @@ class SortableAttributeCompoundRenameTest implements EvitaTestSupport {
 			assertEquals(
 				Set.of("PriorityNote"), compoundNamesOf(schema.getReferenceOrThrowException(REFERENCE_CATEGORIES))
 			);
+		}
+
+		/**
+		 * Asserts the established same-kind refusal or the builder's exact message for a cross-kind clash.
+		 *
+		 * @param newName the proposed compound name
+		 * @param conflictingAttribute the attribute that already holds the name, if any
+		 * @param rename the raw rename operation
+		 */
+		private void assertRenameConflict(
+			@Nonnull String newName, @Nullable String conflictingAttribute, @Nonnull Executable rename
+		) {
+			if (conflictingAttribute == null) {
+				final InvalidSchemaMutationException exception =
+					assertThrows(InvalidSchemaMutationException.class, rename);
+				assertTrue(exception.getMessage().contains("`" + newName + "`"), exception::getMessage);
+			} else {
+				final AttributeAlreadyPresentInEntitySchemaException exception = assertThrows(
+					AttributeAlreadyPresentInEntitySchemaException.class, rename
+				);
+				assertEquals(
+					compoundClash(newName, conflictingAttribute), exception.getPublicMessage()
+				);
+			}
 		}
 
 	}

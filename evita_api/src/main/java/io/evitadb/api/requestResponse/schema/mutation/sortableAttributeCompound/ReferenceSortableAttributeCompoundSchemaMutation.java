@@ -156,8 +156,8 @@ public interface ReferenceSortableAttributeCompoundSchemaMutation extends Sortab
 	 * Otherwise, the non-changed, original reference schema is returned.
 	 *
 	 * The existing compound is taken out by its own name, so a rename moves the compound to the new name rather than
-	 * adding it next to the original. A rename is refused when the new name conflicts with another compound or an
-	 * attribute, including the inherited ones when the reflected reference is bound.
+	 * adding it next to the original. A rename is refused when the new name conflicts with another compound.
+	 * For a bound reflection this includes inherited compounds.
 	 *
 	 * @param referenceSchema the reference schema containing the compound, never `null`
 	 * @param existingSchema  the current version of the compound schema, never `null`
@@ -180,13 +180,12 @@ public interface ReferenceSortableAttributeCompoundSchemaMutation extends Sortab
 				if (referenceSchema instanceof ReflectedReferenceSchema reflected &&
 					!reflected.isReflectedReferenceAvailable()) {
 					SortableAttributeCompoundSchemaMutation.verifyCompoundRename(
-						reflected, reflected.getDeclaredAttributes(), reflected.getDeclaredSortableAttributeCompounds(),
+						reflected, reflected.getDeclaredSortableAttributeCompounds(),
 						existingName, updatedSchema
 					);
 				} else {
 					SortableAttributeCompoundSchemaMutation.verifyCompoundRename(
-						referenceSchema, referenceSchema.getAttributes(),
-						referenceSchema.getSortableAttributeCompounds(), existingName, updatedSchema
+						referenceSchema, referenceSchema.getSortableAttributeCompounds(), existingName, updatedSchema
 					);
 				}
 			}

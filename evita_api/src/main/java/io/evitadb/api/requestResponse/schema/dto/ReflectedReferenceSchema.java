@@ -1509,7 +1509,8 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 	/**
 	 * Checks an inherited compound rename against this reflected reference's own declarations. The source
 	 * mutation checks the source namespace. The inheritance filter determines whether the reflection will
-	 * expose the renamed compound.
+	 * expose the renamed compound. It compares compounds only: a clash with an attribute is judged on the finished
+	 * schema when a session applies the update.
 	 *
 	 * @param source the current source reference
 	 * @param compound the renamed source compound, already under its new name
@@ -1522,19 +1523,15 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 		if (!createCompoundInheritancePredicate(source).test(compound.getName())) {
 			return;
 		}
-		final Map<String, AttributeSchemaContract> attributes = getDeclaredAttributes();
 		final Map<String, SortableAttributeCompoundSchemaContract> compounds = getDeclaredSortableAttributeCompounds();
 		final String destination = compound.getName();
 		final String message = "Cannot use sortable attribute compound rename destination `" + destination +
 			"` on reflected reference `" + this.name + "`";
-		if (attributes.containsKey(destination) || compounds.containsKey(destination)) {
+		if (compounds.containsKey(destination)) {
 			throw new InvalidSchemaMutationException(message + " because the name is already in use.");
 		}
 		InternalSchemaBuilderHelper.checkNamesAreUniqueInAllNamingConventions(
-			Stream.concat(
-				attributes.values().stream(),
-				compounds.values().stream()
-			),
+			compounds.values().stream(),
 			compound,
 			(it, variant) -> new InvalidSchemaMutationException(
 				message + " because `" + it.getName() + "` has the same name `" + variant.getValue() +
