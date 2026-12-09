@@ -94,9 +94,12 @@ import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.orderBy;
 import static io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract.AttributeInheritanceBehavior
 	.INHERIT_ALL_EXCEPT;
+import static io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract.AttributeInheritanceBehavior
+	.INHERIT_ONLY_SPECIFIED;
 import static io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement
 	.attributeElement;
 import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
+import static io.evitadb.store.catalog.OfflineCatalogImages.rewriteEntitySchema;
 import static io.evitadb.store.catalog.OfflineCatalogImages.withOfflineCatalog;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.ORDER;
@@ -225,9 +228,6 @@ class SortableAttributeCompoundNameClashTest implements EvitaTestSupport {
 					reference -> reference.withSortableAttributeCompound(
 						LOCAL_COMPOUND, attributeElement(RANK), attributeElement(TIE_BREAKER)
 					)
-				)
-				.withReflectedReferenceToEntity(
-					INDIRECT_CATEGORIES, Entities.CATEGORY, PRODUCTS, reference -> reference.withDescriptionInherited()
 				)
 				.updateVia(session);
 			session.getEntitySchemaOrThrowException(Entities.CATEGORY).openForWrite()
@@ -606,29 +606,58 @@ class SortableAttributeCompoundNameClashTest implements EvitaTestSupport {
 			);
 		}
 
-		/** The explicitly edited reflection reads the immediate consumer that refresh has already exchanged. */
+		/** An edited legacy reflection reads the immediate consumer that refresh has already exchanged. */
 		@Test
-		@UseDataSet(DATA_SET)
-		@DisplayName("Reads the refreshed source when an explicitly edited reflection is rebound")
-		void shouldReadExchangedSourceWhenRebindingEditedReflection(@Nonnull Evita evita) {
-			final SessionTraits traits = new SessionTraits(TEST_CATALOG, READ_WRITE, DRY_RUN);
-			try (final EvitaSessionContract session = evita.createSession(traits)) {
-				// The refresh visits the edited names in hash-set order, which puts categories before
-				// indirectCategories; the assertions below rely on that order.
-				final String description = "Updated reference description";
-				session.updateCatalogSchema(new ModifyEntitySchemaMutation(
-					Entities.PRODUCT,
-					new ModifyReferenceSchemaDescriptionMutation(CATEGORIES, description),
-					new ModifyReferenceSchemaDeprecationNoticeMutation(INDIRECT_CATEGORIES, "Updated deprecation")
-				));
-				final ReferenceSchemaContract immediate = session.getEntitySchemaOrThrowException(Entities.CATEGORY)
-					.getReferenceOrThrowException(PRODUCTS);
-				assertEquals(description, immediate.getDescription());
-				final ReferenceSchemaContract explicitlyEdited = session
-					.getEntitySchemaOrThrowException(Entities.PRODUCT)
-					.getReferenceOrThrowException(INDIRECT_CATEGORIES);
-				assertEquals("Updated deprecation", explicitlyEdited.getDeprecationNotice());
-				assertEquals(description, explicitlyEdited.getDescription());
+		@DisplayName("Reads the refreshed source when an edited legacy reflection is rebound")
+		void shouldReadExchangedSourceWhenRebindingEditedReflection() {
+			final TestPaths paths = createTestPaths("EditedLegacyReflection");
+			final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+			try {
+				try (final Evita evita = new Evita(configuration)) {
+					defineSchema(evita);
+					evita.updateCatalog(TEST_CATALOG, session -> {
+						session.getEntitySchemaOrThrowException(Entities.PRODUCT).openForWrite()
+							.withReferenceToEntity(
+								INDIRECT_CATEGORIES, Entities.CATEGORY, Cardinality.ZERO_OR_MORE,
+								reference -> reference.indexedForFiltering()
+							)
+							.updateVia(session);
+						session.goLiveAndClose();
+					});
+				}
+				// Replace the placeholder offline to publish a legacy chain that schema updates now refuse to create.
+				rewriteEntitySchema(configuration, TEST_CATALOG, Entities.PRODUCT, schema ->
+					schema.withReplacedReferenceSchema(new CreateReflectedReferenceSchemaMutation(
+						INDIRECT_CATEGORIES, null, null, null, Entities.CATEGORY, PRODUCTS, null,
+						INHERIT_ONLY_SPECIFIED, null
+					).mutate(schema, null))
+				);
+				try (final Evita evita = new Evita(configuration)) {
+					evita.waitUntilFullyInitialized();
+					final SessionTraits traits = new SessionTraits(TEST_CATALOG, READ_WRITE, DRY_RUN);
+					try (final EvitaSessionContract session = evita.createSession(traits)) {
+						// Refresh visits categories before indirectCategories in the edited-name set.
+						final String description = "Updated reference description";
+						session.updateCatalogSchema(new ModifyEntitySchemaMutation(
+							Entities.PRODUCT,
+							new ModifyReferenceSchemaDescriptionMutation(CATEGORIES, description),
+							new ModifyReferenceSchemaDeprecationNoticeMutation(
+								INDIRECT_CATEGORIES, "Updated deprecation"
+							)
+						));
+						final ReferenceSchemaContract immediate = session
+							.getEntitySchemaOrThrowException(Entities.CATEGORY)
+							.getReferenceOrThrowException(PRODUCTS);
+						assertEquals(description, immediate.getDescription());
+						final ReferenceSchemaContract explicitlyEdited = session
+							.getEntitySchemaOrThrowException(Entities.PRODUCT)
+							.getReferenceOrThrowException(INDIRECT_CATEGORIES);
+						assertEquals("Updated deprecation", explicitlyEdited.getDeprecationNotice());
+						assertEquals(description, explicitlyEdited.getDescription());
+					}
+				}
+			} finally {
+				cleanupTestPaths(paths);
 			}
 		}
 
@@ -698,13 +727,7 @@ class SortableAttributeCompoundNameClashTest implements EvitaTestSupport {
 			final CatalogSchemaContract catalogSchema;
 			try (Evita evita = new Evita(configuration)) {
 				defineSchema(evita);
-				evita.updateCatalog(TEST_CATALOG, session -> {
-					// The historical reflection is the end of the chain in this fixture.
-					session.updateCatalogSchema(new ModifyEntitySchemaMutation(
-						Entities.PRODUCT, new RemoveReferenceSchemaMutation(INDIRECT_CATEGORIES)
-					));
-					session.goLiveAndClose();
-				});
+				evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
 				evita.updateCatalog(TEST_CATALOG, session -> {
 					session.createNewEntity(Entities.CATEGORY, 1).upsertVia(session);
 				});
