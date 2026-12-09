@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "^apply_patch$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/tools/agent_edit_check.py\"",
+            "commandWindows": "bash -lc 'bash \"$(git rev-parse --show-toplevel)/tools/run-agent-edit-check.sh\"'",
+            "timeout": 40
+          }
+        ]
+      }
+    ]
+  }
+}
