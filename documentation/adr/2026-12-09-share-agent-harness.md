@@ -1,7 +1,7 @@
 ---
 title: Share source-controlled contributor instructions and checks across coding agents
 date: 2026-12-09
-updated: 2026-12-09 12:18
+updated: 2026-12-09 12:53
 status: proposed
 kind: infrastructure
 issues: []
@@ -52,8 +52,10 @@ without asking every contributor to reformat the pre-existing source.
 
 The fixture suite covers the 120-column boundary with Unicode and tab stops, paths containing spaces,
 SMART_TABS, excluded trees, untracked files, renames, the PR base, and both clients' event payloads.
-A loopback provider replay exercised direct and code-mode `apply_patch` in Codex 0.175.0. Both emitted
-`tool_input.command` as a patch string and reported the 130-column fixture when the hook was enabled.
+A loopback provider replay exercised direct, code-mode, and shell-invoked `apply_patch` in Codex 0.175.0.
+All three emitted `tool_input.command` as a bare patch and reported the 130-column fixture with the hook
+active. The shell invocation from a subdirectory used that directory as `cwd` and reported the correct path.
+Schema comparison fixtures cover SIGTERM and SIGINT during server readiness and during the comparison.
 
 ## Consequences & open follow-ups
 

@@ -42,32 +42,33 @@ fi
 run_dir="$(mktemp -d "${TMPDIR:-/tmp}/evita-schema-diff.XXXXXXXX")"
 log="$run_dir/server.log"
 
-stop_server() {
-	local elapsed
-	if kill -TERM "$server_pid" 2>/dev/null; then
-		for ((elapsed = 0; elapsed < 10; elapsed++)); do
-			if ! kill -0 "$server_pid" 2>/dev/null; then break; fi
-			sleep 1
-		done
-	fi
-	if kill -0 "$server_pid" 2>/dev/null; then
-		echo "Schema server PID $server_pid did not stop. See $log." >&2
-		return 1
-	fi
-	wait "$server_pid" 2>/dev/null || true
-}
-
-(cd "$root/evita_server" && exec bash ./run-server.sh) > "$log" 2>&1 &
-server_pid=$!
+server_pid=
+comparison_pid=
 finish() {
-	local status=$?
-	if ! stop_server && (( status == 0 )); then status=1; fi
+	local status=$? deadline=$((SECONDS + 10)) pid
+	for pid in "$comparison_pid" "$server_pid"; do
+		[[ -n "$pid" ]] || continue
+		kill -TERM "$pid" 2>/dev/null || true
+	done
+	for pid in "$comparison_pid" "$server_pid"; do
+		[[ -n "$pid" ]] || continue
+		while kill -0 "$pid" 2>/dev/null && (( SECONDS < deadline )); do sleep 1; done
+		if kill -0 "$pid" 2>/dev/null; then
+			echo "Schema comparison child PID $pid did not stop. See $log." >&2
+			if (( status == 0 )); then status=1; fi
+		else
+			wait "$pid" 2>/dev/null || true
+		fi
+	done
 	exit "$status"
 }
 trap finish EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+(cd "$root/evita_server" && exec bash ./run-server.sh) > "$log" 2>&1 &
+server_pid=$!
 echo "Schema server log: $log"
 SECONDS=0
 while (( SECONDS < 120 )) && kill -0 "$server_pid" 2>/dev/null; do
@@ -75,8 +76,11 @@ while (( SECONDS < 120 )) && kill -0 "$server_pid" 2>/dev/null; do
 	if grep -q "API \`$api\` listening" "$log" &&
 		curl --silent --fail --insecure --max-time 2 --header "Accept: $mime" --output /dev/null "$url"; then
 		bash "$root/tools/diff-$kind-schemas.sh" "${options[@]}" &
-		wait "$!"
-		exit 0
+		comparison_pid=$!
+		comparison_status=0
+		wait "$comparison_pid" || comparison_status=$?
+		comparison_pid=
+		exit "$comparison_status"
 	fi
 	sleep 2
 done

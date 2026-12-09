@@ -82,7 +82,10 @@ fresh.
 ### Step 2: Run the comparison
 
 Run this from the checkout being compared. Ensure its configured server ports and storage are available.
-The command owns server startup, readiness and shutdown in one invocation. Run it as a single tool call.
+Keep server startup, comparison and shutdown in this one command. Readiness can take up to 120 seconds,
+and downloading the Docker image and comparing schemas take additional time. Run it as a managed
+background job and wait for its result when available. For a foreground Claude Code Bash call, set
+`timeout: 600000` (10 minutes).
 
 ```shell
 bash tools/compare-local-schemas.sh graphql

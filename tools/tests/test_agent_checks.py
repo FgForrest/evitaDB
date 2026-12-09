@@ -5,9 +5,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -111,6 +113,20 @@ class ChangeChecksTest(unittest.TestCase):
             self.assertEqual(agent_edit_check.main(), 2)
             self.assertIn(f'{path}:1: line is 130 columns', error.getvalue())
 
+    def test_shell_intercepted_patch_uses_the_command_working_directory(self):
+        # Codex removed the shell heredoc and sent the command cwd separately from the workspace cwd.
+        name = 'ReviewHookProbe.java'
+        content = '//' + 'x' * 128
+        file = self.write(f'module/{name}', (content + '\n').encode())
+        event = {
+            'cwd': str(file.parent), 'workspace_cwd': str(self.root), 'hook_event_name': 'PostToolUse',
+            'tool_name': 'apply_patch', 'parent_tool_use_id': 'call_probe',
+            'tool_input': {'command': f'*** Begin Patch\n*** Add File: {name}\n+{content}\n*** End Patch'},
+        }
+        with patch('sys.stdin', io.StringIO(json.dumps(event))), patch('sys.stderr', io.StringIO()) as error:
+            self.assertEqual(agent_edit_check.main(), 2)
+            self.assertIn(f'module/{name}:1: line is 130 columns', error.getvalue())
+
     def test_delete_only_patch_has_no_lines_to_check(self):
         command = '*** Begin Patch\r\n*** Delete File: Gone.java\r\n*** End Patch\r\n'
         self.assertEqual(agent_edit_check.edited_paths({'cwd': str(self.root), 'tool_input': {'command': command}}),
@@ -167,42 +183,74 @@ class SkillMetadataTest(unittest.TestCase):
 
 @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'schema comparison uses POSIX process signals')
 class SchemaComparisonTest(unittest.TestCase):
+    def prepare_fixture(self, root, kind, readiness='ready', exit_code=0, compare_wait=False):
+        launcher = root / 'tools/compare-local-schemas.sh'
+        launcher.parent.mkdir()
+        shutil.copyfile(TOOLS / launcher.name, launcher)
+        jar = root / 'evita_server/target/evita-server.jar'
+        jar.parent.mkdir(parents=True)
+        jar.touch()
+        (root / 'evita_server/run-server.sh').write_text(
+            'if [[ "$SCHEMA_READY" == failed ]]; then exit 5; fi\n'
+            'trap \'touch "$SCHEMA_FIXTURE/stopped"; exit 0\' TERM\n'
+            'touch "$SCHEMA_FIXTURE/server-started"\n'
+            'if [[ "$SCHEMA_READY" == ready ]]; then echo "API \\`$SCHEMA_API\\` listening"; fi\n'
+            'while true; do sleep 0.1; done\n', encoding='utf-8')
+        (root / f'tools/diff-{kind}-schemas.sh').write_text(
+            'trap \'touch "$SCHEMA_FIXTURE/comparison-stopped"; exit 0\' TERM\n'
+            'printf "%s\\n" "$@" > "$SCHEMA_FIXTURE/compared"\n'
+            'while [[ "$SCHEMA_COMPARE" == wait ]]; do sleep 0.1; done\n'
+            'exit "$SCHEMA_STATUS"\n', encoding='utf-8')
+        for program in ('curl', 'docker'):
+            stub = root / program
+            stub.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
+            stub.chmod(0o755)
+        env = {**os.environ, 'PATH': str(root) + os.pathsep + os.environ['PATH'], 'TMPDIR': str(root),
+               'SCHEMA_API': 'graphQL' if kind == 'graphql' else 'rest', 'SCHEMA_FIXTURE': str(root),
+               'SCHEMA_READY': readiness, 'SCHEMA_STATUS': str(exit_code),
+               'SCHEMA_COMPARE': 'wait' if compare_wait else 'exit'}
+        return ['bash', str(launcher), kind, '--output', 'my diff.txt'], env
+
     def test_server_lifetime_covers_success_and_both_failure_paths(self):
         cases = [('graphql', 'ready', 0), ('openapi', 'ready', 7), ('graphql', 'failed', 1)]
         for kind, readiness, status in cases:
             with self.subTest(kind=kind, readiness=readiness, status=status), tempfile.TemporaryDirectory() as name:
                 root = Path(name)
-                launcher = root / 'tools/compare-local-schemas.sh'
-                launcher.parent.mkdir()
-                shutil.copyfile(TOOLS / launcher.name, launcher)
-                jar = root / 'evita_server/target/evita-server.jar'
-                jar.parent.mkdir(parents=True)
-                jar.touch()
-                (root / 'evita_server/run-server.sh').write_text(
-                    'if [[ "$SCHEMA_READY" == failed ]]; then exit 5; fi\n'
-                    'trap \'touch "$SCHEMA_FIXTURE/stopped"; exit 0\' TERM\n'
-                    'echo "API \\`$SCHEMA_API\\` listening"\n'
-                    'while true; do sleep 0.1; done\n', encoding='utf-8')
-                (root / f'tools/diff-{kind}-schemas.sh').write_text(
-                    'printf "%s\\n" "$@" > "$SCHEMA_FIXTURE/compared"\nexit "$SCHEMA_STATUS"\n', encoding='utf-8')
-                for program in ('curl', 'docker'):
-                    stub = root / program
-                    stub.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
-                    stub.chmod(0o755)
-                result = subprocess.run(['bash', str(launcher), kind, '--output', 'my diff.txt'], cwd=root,
-                                        capture_output=True, text=True, timeout=15, env={
-                                            **os.environ,
-                                            'PATH': name + os.pathsep + os.environ['PATH'], 'TMPDIR': name,
-                                            'SCHEMA_API': 'graphQL' if kind == 'graphql' else 'rest',
-                                            'SCHEMA_FIXTURE': name, 'SCHEMA_READY': readiness,
-                                            'SCHEMA_STATUS': str(status),
-                                        })
+                command, env = self.prepare_fixture(root, kind, readiness, status)
+                result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=15, env=env)
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                 comparison = root / 'compared'
                 self.assertEqual(comparison.exists(), readiness == 'ready')
                 if comparison.exists():
                     self.assertEqual(comparison.read_text().splitlines()[-2:], ['--output', 'my diff.txt'])
                     self.assertTrue((root / 'stopped').is_file(), result.stdout + result.stderr)
+
+    def test_signals_stop_the_server_during_readiness_and_comparison(self):
+        for interrupt in (signal.SIGTERM, signal.SIGINT):
+            for comparing in (False, True):
+                with self.subTest(interrupt=interrupt, comparing=comparing), tempfile.TemporaryDirectory() as name:
+                    root = Path(name)
+                    readiness = 'ready' if comparing else 'wait'
+                    command, env = self.prepare_fixture(root, 'graphql', readiness, compare_wait=comparing)
+                    marker = root / ('compared' if comparing else 'server-started')
+                    with subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE,
+                                          stderr=subprocess.STDOUT, text=True, start_new_session=True) as process:
+                        try:
+                            deadline = time.monotonic() + 8
+                            while not marker.is_file() and process.poll() is None and time.monotonic() < deadline:
+                                time.sleep(0.05)
+                            self.assertTrue(marker.is_file(), f'fixture did not reach {marker.name}')
+                            process.send_signal(interrupt)
+                            output, _ = process.communicate(timeout=10)
+                            self.assertEqual(process.returncode, 128 + interrupt, output)
+                            self.assertTrue((root / 'stopped').is_file(), output)
+                            self.assertEqual((root / 'comparison-stopped').is_file(), comparing, output)
+                        finally:
+                            # Keep fixture children from surviving a failed assertion.
+                            try:
+                                os.killpg(process.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
 
 
 if __name__ == '__main__':
