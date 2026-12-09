@@ -27,6 +27,7 @@ import io.evitadb.api.CommitProgressRecord;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.executor.ObservableExecutorService;
+import io.evitadb.core.transaction.PendingCommitProgressRegistry;
 import io.evitadb.core.transaction.TransactionManager;
 import io.evitadb.core.transaction.stage.ConflictResolutionAndWalAppendingTransactionStage.ConflictResolutionAndWalAppendingTransactionTask;
 import io.evitadb.spi.store.catalog.shared.model.LogRecordReference;
@@ -38,8 +39,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -54,6 +57,8 @@ import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -381,6 +386,57 @@ class ConflictResolutionAndWalAppendingTransactionStageTest {
 		} finally {
 			syncExecutor.shutdownNow();
 		}
+	}
+
+	/**
+	 * A durable transaction with no trunk subscriber must be recovered by the drainer.
+	 */
+	@Test
+	@DisplayName("should wake the WAL drainer when no trunk subscriber takes the durable task")
+	void shouldWakeWalDrainerWhenNoTrunkSubscriberTakesTask() {
+		final TransactionManager tm = buildTransactionManagerMock(new AtomicLong(), new AtomicLong());
+		final ConflictResolutionAndWalAppendingTransactionStage stage =
+			new ConflictResolutionAndWalAppendingTransactionStage(Runnable::run, 100, tm, (task, ex) -> {});
+		final ConflictResolutionAndWalAppendingTransactionTask task = newTask();
+
+		feed(stage, task);
+
+		verify(tm).updateLastDurableCatalogVersion(1L);
+		verify(tm).scheduleWalDrain();
+		assertEquals(1L, task.commitProgress().onWalAppended().toCompletableFuture().resultNow().catalogVersion());
+		assertFalse(task.commitProgress().onChangesVisible().toCompletableFuture().isDone());
+	}
+
+	/**
+	 * An error while releasing the first durable entry must wake recovery and hand the remaining entry to a new sync task.
+	 */
+	@Test
+	@DisplayName("should wake recovery and dispatch remaining durable entries when release throws an error")
+	void shouldWakeRecoveryAndDispatchRemainingEntriesWhenReleaseThrowsError() {
+		final TransactionManager tm = buildTransactionManagerMock(new AtomicLong(), new AtomicLong());
+		when(tm.getPendingCommitProgressRegistry()).thenReturn(new PendingCommitProgressRegistry());
+		final ObservableExecutorService requestExecutor = tm.getRequestExecutor();
+		final Deque<Runnable> syncTasks = new ArrayDeque<>();
+		final ConflictResolutionAndWalAppendingTransactionStage stage =
+			new ConflictResolutionAndWalAppendingTransactionStage(syncTasks::addLast, 100, tm, (task, ex) -> {});
+		final ConflictResolutionAndWalAppendingTransactionTask first = newTask();
+		final ConflictResolutionAndWalAppendingTransactionTask second = newTask();
+		feed(stage, first);
+		feed(stage, second);
+
+		final Error failure = new AssertionError("simulated failure while releasing the WAL acknowledgement");
+		doThrow(failure).doReturn(requestExecutor).when(tm).getRequestExecutor();
+
+		assertSame(failure, assertThrows(AssertionError.class, syncTasks.removeFirst()::run));
+		verify(tm).updateLastDurableCatalogVersion(2L);
+		verify(tm).scheduleWalDrain();
+		assertSame(failure, first.commitProgress().onChangesVisible().toCompletableFuture().exceptionNow());
+		assertFalse(second.commitProgress().onWalAppended().toCompletableFuture().isDone());
+
+		syncTasks.removeFirst().run();
+
+		assertEquals(2L, second.commitProgress().onWalAppended().toCompletableFuture().resultNow().catalogVersion());
+		assertTrue(syncTasks.isEmpty());
 	}
 
 	/**
