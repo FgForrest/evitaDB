@@ -73,7 +73,12 @@ import io.evitadb.core.query.sort.price.FilteredPricesSorter.NonSortedRecordsPro
 import io.evitadb.core.query.sort.price.FilteredPricesSorter.PriceRecordsLookupResultAware;
 import io.evitadb.core.query.sort.price.PriceSortingSources;
 import io.evitadb.core.query.sort.translator.OrderingConstraintTranslator;
+import io.evitadb.dataType.DateTimeRange;
+import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.array.CompositeObjectArray;
+import io.evitadb.index.AbstractReducedEntityIndex;
+import io.evitadb.index.EntityIndex;
+import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
@@ -83,6 +88,7 @@ import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
+import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -178,8 +184,8 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 	}
 
 	/**
-	 * Creates the prefetch and the index sorters that order by the indexed discount. The index sorter takes
-	 * its reference price from the source that supplied the selling record when arm admission applies.
+	 * Creates sorters that order by the indexed discount. When arm admission is proven, the selling record's
+	 * source determines the reference context. The mixed-arm prefetch sorter reads the reference from the body.
 	 *
 	 * @param priceDiscount direction and reference lists of the discount ordering
 	 * @param orderByVisitor the query's price mode, filter tree and ordered scopes
@@ -227,14 +233,14 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 					createReferencePriceFormula(orderByVisitor, envelope, priceLists, queryPriceMode);
 			}
 		}
-		final Sorter indexSorter = new FilteredPricesSorter(
+		final FilteredPricesSorter indexSorter = new FilteredPricesSorter(
 			createPriceComparator(priceDiscount.getOrder(), queryPriceMode, referencePriceFormulas),
 			priceSources
 		);
 
 		final Bitmap orderedScopeRecords =
 			orderByVisitor.getRecordsOfNarrowedScopes(orderByVisitor.isScopedFetchedReferenceOrdering());
-		final EntityComparator entityComparator = new EntityPriceDiscountEntityComparator(
+		final EntityPriceDiscountEntityComparator entityComparator = new EntityPriceDiscountEntityComparator(
 			queryPriceMode, priceDiscount.getOrder(), priceLists,
 			orderByVisitor.getPrefetchedPriceRecordCheck(priceSources),
 			orderByVisitor.isWithinSegment() || orderedScopeRecords != null
@@ -249,12 +255,307 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 				sortingContext : indexSorter.sortAndSlice(sortingContext, result, skippedRecordsConsumer);
 		};
 		final Sorter prefetchSorter = new PrefetchedRecordsSorter(entityComparator);
+		if (orderByVisitor.isEntityTypeKnown() && priceSources.supportsPrefetchArmOrdering()) {
+			final PriceFilteringEnvelopeContainer[] envelopes =
+				priceSources.getEnvelopes().toArray(PriceFilteringEnvelopeContainer[]::new);
+			// Capture the same indexes the reference formulas use, including any reduced indexes.
+			final EntityIndex[] referenceIndexes = orderByVisitor.getFilterByVisitor().getEntityIndexStream()
+				.filter(index -> index instanceof GlobalEntityIndex || index instanceof AbstractReducedEntityIndex)
+				.toArray(EntityIndex[]::new);
+			final OrderDirection direction = priceDiscount.getOrder();
+			final Sorter dispatcher = indexSorter.withPrefetchArmOrdering(
+				prefetchSorter, recordSorter,
+				(context, sellingPrices, sourceByEntity) -> preparePrefetchedDiscounts(
+					context, sellingPrices, sourceByEntity, envelopes, referenceIndexes,
+					entityComparator.referencePriority, direction
+				)
+			);
+			return Stream.of(
+				orderedScopeRecords == null ? dispatcher : new ScopedSorter(orderedScopeRecords, dispatcher)
+			);
+		}
 		return orderedScopeRecords == null ?
 			Stream.of(prefetchSorter, recordSorter) :
 			Stream.of(
 				new ScopedSorter(orderedScopeRecords, prefetchSorter),
 				new ScopedSorter(orderedScopeRecords, recordSorter)
 			);
+	}
+
+	/**
+	 * Classifies each compacted winner using its own prefetched prices and admitting envelope. The whole
+	 * invocation falls back before slicing if a body, provenance, reference coverage or representative is unproven.
+	 *
+	 * @param context execution context with the prefetched bodies
+	 * @param sellingPrices compacted selling records in ascending entity-key order
+	 * @param sourceByEntity winning envelope position for every priced key
+	 * @param envelopes selling contexts in source-position order
+	 * @param referenceIndexes indexes used by the legacy reference formulas
+	 * @param referencePriority rank of each requested reference list
+	 * @param direction direction of the discount ordering
+	 * @return the prepared comparator, or null to use the old chain
+	 */
+	@Nullable
+	private static Comparator<PriceRecordContract> preparePrefetchedDiscounts(
+		@Nonnull QueryExecutionContext context,
+		@Nonnull PriceRecordContract[] sellingPrices,
+		@Nonnull IntIntMap sourceByEntity,
+		@Nonnull PriceFilteringEnvelopeContainer[] envelopes,
+		@Nonnull EntityIndex[] referenceIndexes,
+		@Nonnull Map<String, Integer> referencePriority,
+		@Nonnull OrderDirection direction
+	) {
+		final PrefetchedDiscountComparator comparator = new PrefetchedDiscountComparator(direction);
+		final QueryPriceMode mode = context.getQueryPriceMode();
+		final String entityType = context.getQueryContext().getEntityType();
+		final ReferencePriceSelector selector = new ReferencePriceSelector(referencePriority);
+		for (final PriceRecordContract selling : sellingPrices) {
+			final int key = selling.entityPrimaryKey();
+			// Zero is a valid source position, so an absent key must be distinguishable from it.
+			final int position = sourceByEntity.getOrDefault(key, -1);
+			if (position < 0 || position >= envelopes.length ||
+				!(context.translateToEntity(key) instanceof ServerEntityDecorator entity) ||
+				!entity.getType().equals(entityType) || !entity.pricesAvailable() ||
+				!hasReferenceIndexCoverage(entity, referenceIndexes)) {
+				return null;
+			}
+			final PriceInnerRecordHandling handling = entity.getPriceInnerRecordHandling();
+			final PriceFilteringEnvelopeContainer envelope = envelopes[position];
+			final Currency currency = envelope.getCurrency();
+			final CumulatedVirtualPriceRecord bundle =
+				selling instanceof CumulatedVirtualPriceRecord cumulated ? cumulated : null;
+			if (currency == null || handling == PriceInnerRecordHandling.UNKNOWN ||
+				(handling == PriceInnerRecordHandling.SUM) != (bundle != null) ||
+				(bundle != null && bundle.innerRecordPrices().isEmpty())) {
+				return null;
+			}
+			final long discount = selector.discount(
+				entity, selling, bundle, handling, currency, envelope.getValidIn(), mode
+			);
+			if (discount == ReferencePriceSelector.AMBIGUOUS_REFERENCE) {
+				return null;
+			}
+			if (discount == ReferencePriceSelector.MISSING_REFERENCE) {
+				comparator.missing.add(key);
+			} else {
+				comparator.discounts.put(key, (int) discount);
+			}
+		}
+		return comparator;
+	}
+
+	/**
+	 * Proves that the body and reference indexes describe the same indexed prices. A member of a reduced
+	 * index carries the same indexed quotes as in the global index for its scope in this snapshot.
+	 *
+	 * @param entity prefetched entity whose references are needed
+	 * @param referenceIndexes indexes used by the reference formulas
+	 * @return whether the entity belongs to a price-indexed scope and to one of those indexes
+	 */
+	private static boolean hasReferenceIndexCoverage(
+		@Nonnull ServerEntityDecorator entity, @Nonnull EntityIndex[] referenceIndexes
+	) {
+		final Scope scope = entity.getScope();
+		if (entity.getSchema().isPriceIndexedInScope(scope)) {
+			final int primaryKey = entity.getPrimaryKeyOrThrowException();
+			for (final EntityIndex index : referenceIndexes) {
+				if (index.getIndexKey().scope() == scope && index.isPrimaryKeyKnown(primaryKey)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** Invocation-local indexed discounts. Missing references are classified even for a singleton. */
+	@RequiredArgsConstructor
+	private static final class PrefetchedDiscountComparator
+		implements Comparator<PriceRecordContract>, NonSortedRecordsProvider {
+		@Nonnull private final OrderDirection direction;
+		private final IntIntMap discounts = new IntIntHashMap(128);
+		private final BaseBitmap missing = new BaseBitmap();
+
+		/**
+		 * @param first first compacted selling record
+		 * @param second second compacted selling record
+		 * @return discount comparison in the requested direction, with missing discounts last
+		 */
+		@Override
+		public int compare(@Nonnull PriceRecordContract first, @Nonnull PriceRecordContract second) {
+			final int firstKey = first.entityPrimaryKey();
+			final int secondKey = second.entityPrimaryKey();
+			final boolean firstMissing = this.missing.contains(firstKey);
+			final boolean secondMissing = this.missing.contains(secondKey);
+			if (firstMissing || secondMissing) {
+				return Boolean.compare(firstMissing, secondMissing);
+			}
+			final int firstDiscount = this.discounts.get(firstKey);
+			final int secondDiscount = this.discounts.get(secondKey);
+			return this.direction == OrderDirection.ASC ?
+				Integer.compare(firstDiscount, secondDiscount) : Integer.compare(secondDiscount, firstDiscount);
+		}
+
+		/**
+		 * @return priced keys without an eligible reference, or null when every priced key has one
+		 */
+		@Nullable
+		@Override
+		public Bitmap getNonSortedRecords() {
+			return this.missing.isEmpty() ? null : this.missing;
+		}
+	}
+
+	/**
+	 * Scans stored quotes once per selling record. It mirrors the `PricesContract` indexed candidate rules
+	 * for list priority, currency, inclusive validity and normalized inner records without reselecting the
+	 * selling price. The same scratch groups are reused across entities, bounded by the largest winning bundle.
+	 */
+	@RequiredArgsConstructor
+	private static final class ReferencePriceSelector {
+		/** Markers outside the range of an indexed discount. */
+		private static final long MISSING_REFERENCE = Long.MIN_VALUE;
+		private static final long AMBIGUOUS_REFERENCE = Long.MIN_VALUE + 1;
+
+		@Nonnull private final Map<String, Integer> referencePriority;
+		private final ReferenceGroup singleGroup = new ReferenceGroup();
+		private final IntIntMap groupByInnerRecord = new IntIntHashMap();
+		private final List<ReferenceGroup> componentGroups = new ArrayList<>();
+
+		/**
+		 * Uses the winning selling record as the only selling anchor. For a bundle, any component without a
+		 * reference retains its indexed selling amount, and at least one component must have a reference.
+		 *
+		 * @param entity prefetched entity carrying all stored prices on its delegate
+		 * @param selling compacted selling record
+		 * @param bundle the bundle's winning components, or null for a single price
+		 * @param handling inner-record handling of the entity
+		 * @param currency currency of the admitting selling context
+		 * @param moment validity of that context, or null to ignore validity
+		 * @param mode the query price mode
+		 * @return the discount, missing reference marker or ambiguous reference marker
+		 */
+		private long discount(
+			@Nonnull ServerEntityDecorator entity,
+			@Nonnull PriceRecordContract selling,
+			@Nullable CumulatedVirtualPriceRecord bundle,
+			@Nonnull PriceInnerRecordHandling handling,
+			@Nonnull Currency currency,
+			@Nullable OffsetDateTime moment,
+			@Nonnull QueryPriceMode mode
+		) {
+			final int indexedPlaces = entity.getSchema().getIndexedPricePlaces();
+			int groupCount = 0;
+			if (bundle == null) {
+				this.singleGroup.reset(0);
+			} else {
+				this.groupByInnerRecord.clear();
+				for (final IntObjectCursor<PriceRecordContract> component : bundle.innerRecordPrices()) {
+					if (groupCount == this.componentGroups.size()) {
+						this.componentGroups.add(new ReferenceGroup());
+					}
+					this.groupByInnerRecord.put(component.key, groupCount);
+					this.componentGroups.get(groupCount++).reset(PricePredicate.toIndexedPrice(component.value, mode));
+				}
+			}
+			for (final PriceContract quote : entity.getDelegate().getPrices()) {
+				if (!quote.exists() || !quote.indexed() || !currency.equals(quote.currency())) {
+					continue;
+				}
+				final Integer rank = this.referencePriority.get(quote.priceList());
+				final DateTimeRange validity = quote.validity();
+				if (rank == null || (moment != null && validity != null && !validity.isValidFor(moment))) {
+					continue;
+				}
+				final int innerId = normalizedInnerRecordId(quote);
+				if (bundle != null) {
+					final int groupIndex = this.groupByInnerRecord.getOrDefault(innerId, -1);
+					if (groupIndex >= 0) {
+						this.componentGroups.get(groupIndex).consider(quote, rank, indexedPlaces);
+					}
+				} else if (handling == PriceInnerRecordHandling.NONE || innerId == selling.innerRecordId()) {
+					this.singleGroup.consider(quote, rank, indexedPlaces);
+				}
+			}
+
+			// Judge ambiguity only after establishing the winning list for each relevant group. The legacy dated
+			// lookup can select a different duplicate based on encounter or array order, so decline the whole sort.
+			int referenceAmount = 0;
+			boolean hasReference = false;
+			for (int i = 0; i < Math.max(1, groupCount); i++) {
+				final ReferenceGroup group = bundle == null ? this.singleGroup : this.componentGroups.get(i);
+				if (group.quote == null) {
+					referenceAmount += group.sellingAmount;
+				} else if (moment != null && group.count > 1) {
+					return AMBIGUOUS_REFERENCE;
+				} else {
+					referenceAmount += PricePredicate.toIndexedPrice(group.quote, indexedPlaces, mode);
+					hasReference = true;
+				}
+			}
+			return hasReference ?
+				calculateDiscount(PricePredicate.toIndexedPrice(selling, mode), referenceAmount) : MISSING_REFERENCE;
+		}
+
+		/**
+		 * @param quote stored price whose inner record group is needed
+		 * @return the inner record ID, with absent IDs using the index's key zero
+		 */
+		private static int normalizedInnerRecordId(@Nonnull PriceContract quote) {
+			final Integer innerId = quote.innerRecordId();
+			return innerId == null ? 0 : innerId;
+		}
+	}
+
+	/** The earliest eligible reference list and its representative for one inner record or a plain entity. */
+	private static final class ReferenceGroup {
+		@Nullable private PriceContract quote;
+		private int sellingAmount;
+		private int rank;
+		private int count;
+		private int indexedNet;
+
+		/**
+		 * Clears the group for another entity and stores the indexed fill amount for an unmatched component.
+		 *
+		 * @param sellingAmount indexed selling amount of the component, or zero for a non-bundle group
+		 */
+		private void reset(int sellingAmount) {
+			this.quote = null;
+			this.sellingAmount = sellingAmount;
+			this.rank = Integer.MAX_VALUE;
+			this.count = 0;
+		}
+
+		/**
+		 * Updates the winning list and tracks whether it has multiple eligible quotes. Within that list
+		 * the indexed net amount and the shared price-ID tie-break mirror the undated holder selection.
+		 *
+		 * @param candidate eligible stored quote
+		 * @param candidateRank rank of the quote's reference list
+		 * @param indexedPlaces schema's indexed precision
+		 */
+		private void consider(@Nonnull PriceContract candidate, int candidateRank, int indexedPlaces) {
+			if (candidateRank > this.rank) {
+				return;
+			}
+			final int net = PricePredicate.toIndexedPrice(candidate, indexedPlaces, QueryPriceMode.WITHOUT_TAX);
+			final PriceContract current = this.quote;
+			if (current == null || candidateRank < this.rank) {
+				this.rank = candidateRank;
+				this.count = 1;
+			} else {
+				this.count = 2;
+				if (net > this.indexedNet || (net == this.indexedNet &&
+					!PricesContract.isBetterByPriceIdThenInnerRecordId(
+						candidate.priceId(), ReferencePriceSelector.normalizedInnerRecordId(candidate),
+						current.priceId(), ReferencePriceSelector.normalizedInnerRecordId(current)
+					))) {
+					return;
+				}
+			}
+			this.quote = candidate;
+			this.indexedNet = net;
+		}
 	}
 
 	/**

@@ -30,7 +30,9 @@ import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.query.require.Page;
 import io.evitadb.api.requestResponse.EvitaResponse;
+import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.test.EvitaTestSupport;
@@ -47,6 +49,7 @@ import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Currency;
+import java.util.OptionalLong;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.and;
@@ -75,11 +78,16 @@ import static io.evitadb.api.query.order.OrderDirection.ASC;
 import static io.evitadb.api.query.order.OrderDirection.DESC;
 import static io.evitadb.api.query.require.DebugMode.PREFER_INDEX_SCAN;
 import static io.evitadb.api.query.require.DebugMode.PREFER_PREFETCHING;
+import static io.evitadb.api.requestResponse.data.PriceInnerRecordHandling.LOWEST_PRICE;
+import static io.evitadb.api.requestResponse.data.PriceInnerRecordHandling.SUM;
+import static io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric.PREFETCHED;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.ORDER;
 import static io.evitadb.test.TestTags.PRICE;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
  * Checks that price ordering and pagination agree between index and prefetch executions.
@@ -96,6 +104,7 @@ class PrefetchedPriceSortingFunctionalTest implements EvitaTestSupport {
 	private static final String PRODUCT = "Product";
 	private static final String BASIC = "basic";
 	private static final String OTHER = "other";
+	private static final String REF = "ref";
 	private static final Currency CZK = Currency.getInstance("CZK");
 	private static final OffsetDateTime VALID_AT = OffsetDateTime.parse("2024-06-01T00:00:00Z");
 
@@ -132,11 +141,36 @@ class PrefetchedPriceSortingFunctionalTest implements EvitaTestSupport {
 
 			final BigDecimal thirty = BigDecimal.valueOf(30);
 			session.upsertEntity(session.createNewEntity(PRODUCT, 73)
-				.setPrice(1, OTHER, CZK, hundred, BigDecimal.ZERO, hundred, true)
-				.setPrice(2, BASIC, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true));
-			session.upsertEntity(session.createNewEntity(PRODUCT, 74)
 				.setPrice(1, BASIC, CZK, twenty, BigDecimal.ZERO, twenty, true)
-				.setPrice(2, OTHER, CZK, thirty, BigDecimal.ZERO, thirty, true));
+				.setPrice(2, OTHER, CZK, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN,
+					DateTimeRange.until(VALID_AT.minusDays(2)), true)
+				.setPrice(3, OTHER, CZK, hundred, BigDecimal.ZERO, hundred,
+					DateTimeRange.between(VALID_AT.minusDays(1), VALID_AT.plusDays(1)), true));
+			session.upsertEntity(session.createNewEntity(PRODUCT, 74)
+				.setPrice(1, OTHER, CZK, thirty, BigDecimal.ZERO, thirty, true));
+
+			final EntityBuilder variant =
+				session.createNewEntity(PRODUCT, 81).setPriceInnerRecordHandling(LOWEST_PRICE);
+			addComponent(variant, 1, BASIC, 1, 30);
+			addComponent(variant, 2, BASIC, 2, 20);
+			addComponent(variant, 3, REF, 1, 15);
+			addComponent(variant, 4, REF, 2, 55);
+			session.upsertEntity(variant);
+			final EntityBuilder noVariantDiscount =
+				session.createNewEntity(PRODUCT, 82).setPriceInnerRecordHandling(LOWEST_PRICE);
+			addComponent(noVariantDiscount, 1, REF, 1, 40);
+			session.upsertEntity(noVariantDiscount);
+
+			final EntityBuilder bundle = session.createNewEntity(PRODUCT, 91).setPriceInnerRecordHandling(SUM);
+			addComponent(bundle, 1, BASIC, 1, 10);
+			addComponent(bundle, 2, BASIC, 2, 60);
+			addComponent(bundle, 3, REF, 1, 60);
+			session.upsertEntity(bundle);
+			final EntityBuilder noBundleDiscount =
+				session.createNewEntity(PRODUCT, 92).setPriceInnerRecordHandling(SUM);
+			addComponent(noBundleDiscount, 1, REF, 1, 20);
+			addComponent(noBundleDiscount, 2, REF, 2, 30);
+			session.upsertEntity(noBundleDiscount);
 		});
 	}
 
@@ -188,18 +222,22 @@ class PrefetchedPriceSortingFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Checks the first page when a product matches the currency-only branch and the price-list branch.
+	 * Key 73 sorts first using either currency-only list, at 20 or 10. Reversing the arms makes both routes
+	 * take its dated OTHER quote of 100 instead.
 	 */
 	@Test
-	void shouldPickSameFirstProductWhenCurrencyBranchOverlapsPriceListBranch() {
-		final FilterBy filter = filterBy(
-			entityPrimaryKeyInSet(73, 74),
-			or(
-				and(entityPrimaryKeyInSet(73), priceInCurrency(CZK)),
-				and(entityPrimaryKeyInSet(73, 74), priceInCurrency(CZK), priceInPriceLists(OTHER))
-			)
+	void shouldUseFirstAdmittingArmWhenPriceBranchesOverlap() {
+		final FilterConstraint currencyOnly = and(entityPrimaryKeyInSet(73), priceInCurrency(CZK));
+		final FilterConstraint dated = and(
+			entityPrimaryKeyInSet(73, 74), priceInCurrency(CZK), priceInPriceLists(OTHER), priceValidIn(VALID_AT)
 		);
-		assertRouteParity(filter, orderBy(priceNatural(ASC)), page(1, 1), new int[] {73});
+		final OrderBy order = orderBy(priceNatural(ASC));
+		final FilterBy currencyFirst = filterBy(entityPrimaryKeyInSet(73, 74), or(currencyOnly, dated));
+		final FilterBy datedFirst = filterBy(entityPrimaryKeyInSet(73, 74), or(dated, currencyOnly));
+		assertAll(
+			() -> assertPagedAndFullOrder(currencyFirst, order, 73, 74),
+			() -> assertPagedAndFullOrder(datedFirst, order, 74, 73)
+		);
 	}
 
 	/**
@@ -248,6 +286,60 @@ class PrefetchedPriceSortingFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
+	 * The BASIC arm supplies variant 2 for key 81, so the cheaper reference of variant 1 cannot rank it.
+	 * The currency-only key sells at its own reference amount and has a zero discount.
+	 */
+	@Test
+	void shouldMatchDiscountReferenceToWinningVariantAcrossPriceBranches() {
+		final FilterBy filter = mixedPriceFilter(82, 81, and(priceInPriceLists(BASIC), priceValidIn(VALID_AT)));
+		assertAll(
+			() -> assertPagedAndFullOrder(filter, orderBy(priceDiscount(ASC, REF)), 82, 81),
+			() -> assertPagedAndFullOrder(filter, orderBy(priceDiscount(DESC, REF)), 81, 82)
+		);
+	}
+
+	/**
+	 * Key 91 has a reference for one bundle component. Its other component retains the selling amount of 60,
+	 * making the discount 50. Key 92 sells at its reference amount and has a zero discount.
+	 */
+	@Test
+	void shouldFillUnmatchedBundleReferenceComponentFromWinningSellingRecord() {
+		final FilterBy filter = mixedPriceFilter(92, 91, priceInPriceLists(BASIC));
+		assertAll(
+			() -> assertPagedAndFullOrder(filter, orderBy(priceDiscount(ASC, REF)), 92, 91),
+			() -> assertPagedAndFullOrder(filter, orderBy(priceDiscount(DESC, REF)), 91, 92)
+		);
+	}
+
+	/**
+	 * Checks natural prices and discount ties with a single complete selling context.
+	 */
+	@Test
+	void shouldKeepOrderingWithinSingleSellingContext() {
+		final FilterBy filter = filterBy(entityPrimaryKeyInSet(2, 5), priceInCurrency(CZK), priceInPriceLists(BASIC));
+		assertAll(
+			() -> assertPagedAndFullOrder(filter, orderBy(priceNatural(DESC)), 5, 2),
+			() -> assertPagedAndFullOrder(filter, orderBy(priceDiscount(DESC, BASIC)), 2, 5)
+		);
+	}
+
+	/**
+	 * Stores an indexed component with the same net and gross price.
+	 *
+	 * @param product fixture product receiving the price
+	 * @param priceId unique price identifier on the product
+	 * @param list selling or reference list
+	 * @param innerId variant or bundle component identifier
+	 * @param amount amount in CZK
+	 */
+	private static void addComponent(
+		@Nonnull EntityBuilder product, int priceId, @Nonnull String list, int innerId, int amount
+	) {
+		final BigDecimal price = BigDecimal.valueOf(amount);
+		product.setPrice(priceId, list, CZK, innerId, price, BigDecimal.ZERO, price, true);
+	}
+
+	/**
 	 * Builds a filter that can prefetch one branch and keeps the currency-only branch on the index.
 	 *
 	 * @param currencyOnlyKey entity selected by the currency-only branch
@@ -292,12 +384,12 @@ class PrefetchedPriceSortingFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Checks the indexed order and compares it with the order produced by prefetching.
+	 * Checks both routes against the expected order, independently of the other route's result.
 	 *
 	 * @param filter query filter
 	 * @param order price ordering
 	 * @param pagination optional page restriction
-	 * @param expectedKeys expected indexed keys in order
+	 * @param expectedKeys expected keys in order for either route
 	 */
 	private void assertRouteParity(
 		@Nonnull FilterBy filter,
@@ -305,15 +397,16 @@ class PrefetchedPriceSortingFunctionalTest implements EvitaTestSupport {
 		@Nullable Page pagination,
 		@Nonnull int[] expectedKeys
 	) {
-		final int[] indexed = execute(filter, order, pagination, PREFER_INDEX_SCAN);
 		assertAll(
-			() -> assertArrayEquals(expectedKeys, indexed, "Index order"),
-			() -> assertArrayEquals(indexed, execute(filter, order, pagination, PREFER_PREFETCHING), "Prefetch order")
+			() -> assertArrayEquals(expectedKeys, execute(filter, order, pagination, PREFER_INDEX_SCAN), "Index order"),
+			() -> assertArrayEquals(
+				expectedKeys, execute(filter, order, pagination, PREFER_PREFETCHING), "Prefetch order"
+			)
 		);
 	}
 
 	/**
-	 * Executes the collection's query plan and verifies the execution route from its response.
+	 * Executes the collection query and verifies the route via the prefetch phase and root metric.
 	 *
 	 * @param filter query filter
 	 * @param order price ordering
@@ -334,7 +427,15 @@ class PrefetchedPriceSortingFunctionalTest implements EvitaTestSupport {
 		);
 		return this.evita.queryCatalog(CATALOG, session -> {
 			final EvitaResponse<SealedEntity> response = session.query(query, SealedEntity.class);
-			(route == PREFER_PREFETCHING ? PlanPreference.PREFETCH : PlanPreference.INDEX_SCAN).assertTaken(response);
+			final boolean expectPrefetch = route == PREFER_PREFETCHING;
+			final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
+			assertNotNull(telemetry, "The query must return telemetry");
+			assertAll(
+				() -> (expectPrefetch ? PlanPreference.PREFETCH : PlanPreference.INDEX_SCAN).assertTaken(response),
+				() -> assertEquals(
+					OptionalLong.of(expectPrefetch ? 1L : 0L), telemetry.getMetric(PREFETCHED), "PREFETCHED metric"
+				)
+			);
 			return response.getPrimaryKeys();
 		});
 	}

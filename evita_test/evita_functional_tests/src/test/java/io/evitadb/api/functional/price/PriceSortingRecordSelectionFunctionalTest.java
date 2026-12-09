@@ -510,21 +510,24 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Checks on the index route that an arm repeating the dated price context of the first arm takes its reference
+	 * Checks on both routes that an arm repeating the dated price context of the first arm takes its reference
 	 * from that context, although an undated arm lies between them. Product 61, admitted only by the last arm, has
 	 * no reference valid at the moment and follows product 62. The undated reference lookup would find its expired
 	 * reference price of 110 and sort it first.
+	 *
+	 * @param route requested execution preference
 	 */
 	@DisplayName("Uses the same reference validity for repeated selling contexts")
-	@Test
-	void discountUsesValidityOfRepeatedSellingPriceContext() {
+	@ParameterizedTest
+	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
+	void discountUsesValidityOfRepeatedSellingPriceContext(@Nonnull DebugMode route) {
 		final FilterBy filter = filterBy(or(
 			and(entityPrimaryKeyInSet(62), priceInCurrency(CZK), priceValidIn(VALID_AT)),
 			and(entityPrimaryKeyInSet(63), priceInCurrency(CZK)),
 			and(entityPrimaryKeyInSet(61), priceInCurrency(CZK), priceValidIn(VALID_AT))
 		));
 		assertOrder(
-			REFERENCE_VALIDITY_PRODUCT, filter, orderBy(priceDiscount(DESC, REF)), null, PREFER_INDEX_SCAN, 62, 61, 63
+			REFERENCE_VALIDITY_PRODUCT, filter, orderBy(priceDiscount(DESC, REF)), null, route, 62, 61, 63
 		);
 	}
 
