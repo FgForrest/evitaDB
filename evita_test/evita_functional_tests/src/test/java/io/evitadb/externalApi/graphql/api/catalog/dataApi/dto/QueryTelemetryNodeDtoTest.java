@@ -25,6 +25,7 @@ package io.evitadb.externalApi.graphql.api.catalog.dataApi.dto;
 
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanationSamples;
 import io.evitadb.externalApi.api.catalog.dataApi.dto.QueryTelemetryDto;
+import io.evitadb.externalApi.api.catalog.dataApi.dto.RankingExplanationDto;
 import io.evitadb.externalApi.api.catalog.dataApi.dto.TextMatchingExplanationDto;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.dto.QueryTelemetryNodeDto;
 import org.junit.jupiter.api.DisplayName;
@@ -42,7 +43,7 @@ import static io.evitadb.test.TestTags.GRAPHQL;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Verifies the location and presence of the text-matching record in a flattened profile. */
+/** Verifies the location and presence of the text-matching and ranking records in a flattened profile. */
 @Tag(EXTERNAL_API)
 @Tag(GRAPHQL)
 @Tag(QUERY)
@@ -89,6 +90,30 @@ class QueryTelemetryNodeDtoTest {
 				QueryTelemetryNodeDto.flatten(telemetryTreeWithTextMatching(null));
 			assertEquals(2, nodes.size());
 			nodes.forEach(node -> assertNull(node.textMatching()));
+		}
+	}
+
+	/** Checks that flattening keeps the ranking record on the step that carries it. */
+	@Nested
+	@DisplayName("Flattened ranking record")
+	class FlattenedTextRankingCases {
+
+		/** Verifies that flattening carries the shared response DTO on the child node and leaves the root empty. */
+		@Test
+		@DisplayName("Keeps the shared ranking DTO on its own step alone")
+		void shouldPreserveRankingOnItsStepWhenFlattening() {
+			final RankingExplanationDto record = new RankingExplanationDto(List.of(), List.of(), List.of());
+			final QueryTelemetryDto child = new QueryTelemetryDto(
+				"EXECUTION_SORT_AND_SLICE", 1, List.of(), List.of(), 1, "1 ns", 1, "1 ns",
+				null, null, null, record, null
+			);
+			final QueryTelemetryDto root = new QueryTelemetryDto(
+				"OVERALL", 0, List.of(child), List.of(), 2, "2 ns", 1, "1 ns", null, null, null, null, null
+			);
+			final List<QueryTelemetryNodeDto> nodes = QueryTelemetryNodeDto.flatten(root);
+			assertEquals(List.of(1, 2), nodes.stream().map(QueryTelemetryNodeDto::level).toList());
+			assertNull(nodes.getFirst().textRanking());
+			assertSame(record, nodes.getLast().textRanking());
 		}
 	}
 

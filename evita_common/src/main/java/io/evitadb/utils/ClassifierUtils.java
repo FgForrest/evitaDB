@@ -520,6 +520,7 @@ public class ClassifierUtils {
 		"textMatchingWordOutcome",
 		"textMatchingWordPart",
 		"textMatchingWordVariant",
+		// Text-ranking telemetry objects and enums.
 		"textRanking",
 		"textRankingAttributePosition",
 		"textRankingEntity",

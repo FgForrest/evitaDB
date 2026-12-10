@@ -35,6 +35,7 @@ import io.evitadb.api.requestResponse.extraResult.RankingExplanation.*;
 import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.grpc.builders.query.extraResults.GrpcQueryTelemetryBuilder;
+import io.evitadb.externalApi.grpc.generated.GrpcEvitaValue;
 import io.evitadb.externalApi.grpc.generated.GrpcExtraResults;
 import io.evitadb.externalApi.grpc.generated.GrpcFulltextFieldKind;
 import io.evitadb.externalApi.grpc.generated.GrpcFulltextTermExactness;
@@ -47,6 +48,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -390,6 +392,33 @@ class RankingExplanationConverterTest {
 			assertTrue(value.hasLocalDateEpochDay());
 			assertEquals(date.toEpochDay(), value.getLocalDateEpochDay());
 			assertEquals(record, toRankingExplanation(wire));
+		}
+
+		/** Supplies present comparison values that the receiving side cannot restore to a stored key. */
+		@Nonnull
+		private static Stream<Arguments> malformedComparisonValues() {
+			return Stream.of(
+				Arguments.of("value type unknown to this client", GrpcRankingAttributeValue.newBuilder()
+					.setEvitaValue(GrpcEvitaValue.newBuilder().setTypeValue(9999)).build()),
+				Arguments.of("epoch day outside the LocalDate range", GrpcRankingAttributeValue.newBuilder()
+					.setLocalDateEpochDay(Long.MAX_VALUE).build()),
+				Arguments.of("no representation set", GrpcRankingAttributeValue.getDefaultInstance())
+			);
+		}
+
+		/** A peer value without a known representation fails as invalid usage, like an unknown ranking enum. */
+		@ParameterizedTest(name = "{0}")
+		@MethodSource("malformedComparisonValues")
+		@DisplayName("Rejects a comparison value without a known representation")
+		void shouldRejectMalformedRemoteComparisonValue(
+			@Nonnull String label, @Nonnull GrpcRankingAttributeValue value
+		) {
+			final GrpcRankingExplanation message = GrpcRankingExplanation.newBuilder()
+				.addEntities(GrpcRankingEntity.newBuilder().setPrimaryKey(1).setPosition(1).setAttribute(
+					GrpcRankingAttributePosition.newBuilder().setName("code").setPosition(1).setValue(value)))
+				.build();
+
+			assertThrows(EvitaInvalidUsageException.class, () -> toRankingExplanation(message), label);
 		}
 
 		/** Every public component and nested record has a counterpart in the wire schema. */

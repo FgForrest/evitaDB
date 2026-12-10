@@ -47,14 +47,13 @@ import javax.annotation.Nonnull;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Locale;
-import java.util.stream.Stream;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.order.OrderDirection.ASC;
 import static io.evitadb.api.query.order.OrderDirection.DESC;
-import static io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase.EXECUTION_SORT_AND_SLICE;
 import static io.evitadb.api.requestResponse.extraResult.RankingExplanation.OrderingStatus.RANKED;
+import static io.evitadb.externalApi.RankingTelemetryApiTestSupport.findRanking;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.GRPC;
@@ -74,14 +73,6 @@ class GrpcRankingTelemetryFunctionalTest {
 	private static final String ENTITY = "rankedPage";
 	private static final long FIRST_CODE = 3_000_000_000L;
 
-	/** Walks the telemetry tree to locate the step that recorded ranking. */
-	@Nonnull
-	private static Stream<QueryTelemetry> steps(@Nonnull QueryTelemetry telemetry) {
-		return Stream.concat(
-			Stream.of(telemetry), telemetry.getSteps().stream().flatMap(GrpcRankingTelemetryFunctionalTest::steps)
-		);
-	}
-
 	/** Reads telemetry through either the local engine or the client. */
 	@Nonnull
 	private static QueryTelemetry readTelemetry(@Nonnull EvitaSessionContract session, @Nonnull Query query) {
@@ -89,16 +80,6 @@ class GrpcRankingTelemetryFunctionalTest {
 			session.query(query, EntityReference.class).getExtraResult(QueryTelemetry.class);
 		assertNotNull(telemetry);
 		return telemetry;
-	}
-
-	/** Finds the unique ranking record and checks that it is attached to the executed sort. */
-	@Nonnull
-	private static RankingExplanation ranking(@Nonnull QueryTelemetry telemetry) {
-		final List<QueryTelemetry> rankingSteps = steps(telemetry).filter(step -> step.getRanking() != null).toList();
-		assertEquals(1, rankingSteps.size());
-		final QueryTelemetry step = rankingSteps.getFirst();
-		assertEquals(EXECUTION_SORT_AND_SLICE, step.getOperation());
-		return step.getRanking();
 	}
 
 	/** Creates text hits with different term counts and a separate sortable attribute. */
@@ -145,8 +126,8 @@ class GrpcRankingTelemetryFunctionalTest {
 		final QueryTelemetry remote = client.queryCatalog(CATALOG, session -> {
 			return readTelemetry(session, query);
 		});
-		final RankingExplanation ranking = ranking(remote);
-		assertEquals(ranking(embedded), ranking);
+		final RankingExplanation ranking = findRanking(remote);
+		assertEquals(findRanking(embedded), ranking);
 		assertEquals(embedded.getTextMatching(), remote.getTextMatching());
 		if (withMatching) {
 			assertNotNull(remote.getTextMatching());

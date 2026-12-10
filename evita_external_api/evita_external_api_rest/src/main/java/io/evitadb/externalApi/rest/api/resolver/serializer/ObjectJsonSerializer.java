@@ -42,7 +42,7 @@ import io.evitadb.dataType.data.ComplexDataObjectToJsonConverter;
 import io.evitadb.dataType.expression.ExpressionNode;
 import io.evitadb.externalApi.api.catalog.dataApi.dto.RankingExplanationDto.AttributePositionDto;
 import io.evitadb.externalApi.api.catalog.dataApi.model.PriceDescriptor;
-import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.RankingExplanationDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.RankingExplanationDescriptor.*;
 import io.evitadb.externalApi.rest.exception.RestInternalError;
 
 import javax.annotation.Nonnull;
@@ -329,15 +329,11 @@ public class ObjectJsonSerializer {
 			@Nonnull SerializerProvider serializers
 		) throws IOException {
 			generator.writeStartObject();
-			generator.writeStringField(
-				RankingExplanationDescriptor.AttributePositionDescriptor.NAME.name(), position.name()
-			);
-			generator.writeNumberField(
-				RankingExplanationDescriptor.AttributePositionDescriptor.POSITION.name(), position.position()
-			);
+			generator.writeStringField(AttributePositionDescriptor.NAME.name(), position.name());
+			generator.writeNumberField(AttributePositionDescriptor.POSITION.name(), position.position());
 			final Serializable value = position.value();
 			if (value != null) {
-				generator.writeFieldName(RankingExplanationDescriptor.AttributePositionDescriptor.VALUE.name());
+				generator.writeFieldName(AttributePositionDescriptor.VALUE.name());
 				generator.writeTree(serializeObject(value));
 			}
 			generator.writeEndObject();

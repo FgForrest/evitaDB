@@ -63,7 +63,6 @@ import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -76,6 +75,8 @@ import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.order.OrderDirection.ASC;
 import static io.evitadb.api.query.order.OrderDirection.DESC;
+import static io.evitadb.externalApi.RankingTelemetryApiTestSupport.ENTITY;
+import static io.evitadb.externalApi.RankingTelemetryApiTestSupport.findRanking;
 import static io.evitadb.externalApi.TextMatchingTelemetryApiTestSupport.assertSameRecordJson;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.FULLTEXT;
@@ -90,7 +91,6 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("Ranking telemetry over REST")
 class RankingTelemetryRestFunctionalTest {
 	private static final String CATALOG = "rankingTelemetryRest";
-	private static final String ENTITY = "rankedPage";
 	private static final String SORT_PHASE = "EXECUTION_SORT_AND_SLICE";
 	private static final String DECIMAL_PATTERN = "^[+-]?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$";
 	private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -101,21 +101,7 @@ class RankingTelemetryRestFunctionalTest {
 	/** Creates text hits with different term counts and two attribute types with precision-sensitive values. */
 	@DataSet(value = CATALOG, openWebApi = RestProvider.CODE)
 	void createRankingCatalog(@Nonnull Evita evita) {
-		evita.defineCatalog(CATALOG);
-		evita.updateCatalog(CATALOG, session -> {
-			session.defineEntitySchema(ENTITY).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-				.withAttribute("title", String.class, attribute -> attribute.localized().searchable())
-				.withAttribute("code", Long.class, attribute -> attribute.sortable())
-				.withAttribute("releaseDate", LocalDate.class, attribute -> attribute.sortable())
-				.updateVia(session);
-			for (int key = 1; key <= 5; key++) {
-				session.upsertEntity(session.createNewEntity(ENTITY, key)
-					.setAttribute("title", Locale.ENGLISH, ("quartz ".repeat(5 - key) + "plain ".repeat(key)).trim())
-					.setAttribute("code", 9_007_199_254_740_992L + key)
-					.setAttribute("releaseDate", LocalDate.of(9999, 12, 27).plusDays(key)));
-			}
-			session.goLiveAndClose();
-		});
+		RankingTelemetryApiTestSupport.createRankingCatalog(evita, CATALOG);
 	}
 
 	/** Compares segmented ranking, on its own or with matching, and verifies that the profile still carries timings. */
@@ -161,10 +147,7 @@ class RankingTelemetryRestFunctionalTest {
 			""".formatted(orderKey, orderKey, withMatching ?
 			"{\"textRanking\": true, \"textMatching\": true}" : "{\"textRanking\": true}"));
 
-		final List<QueryTelemetry> embeddedSteps = embeddedSteps(embedded)
-			.filter(step -> step.getRanking() != null).toList();
-		assertEquals(1, embeddedSteps.size());
-		assertEquals(SORT_PHASE, embeddedSteps.getFirst().getOperation().name());
+		final RankingExplanation record = findRanking(embedded);
 		final List<JsonNode> stepsWithRank = responseSteps(telemetry).filter(step -> step.has("textRanking")).toList();
 		assertEquals(1, stepsWithRank.size());
 		assertFalse(telemetry.has("textRanking"));
@@ -180,8 +163,7 @@ class RankingTelemetryRestFunctionalTest {
 		}
 
 		final JsonNode actual = sortStep.path("textRanking");
-		assertSameRecordJson(REST_SERIALIZER.serializeDto(
-			RankingExplanationDto.from(embeddedSteps.getFirst().getRanking())), actual);
+		assertSameRecordJson(REST_SERIALIZER.serializeDto(RankingExplanationDto.from(record)), actual);
 		assertRankingDetails(actual, attribute, withMatching ? "+10000-01-01" : "9007199254740997");
 		if (withMatching) {
 			assertEquals("9999-12-31", actual.at("/entities/2/attribute/value").textValue());
@@ -346,15 +328,7 @@ class RankingTelemetryRestFunctionalTest {
 			return session.query(query, EntityReference.class).getExtraResult(QueryTelemetry.class);
 		});
 		assertNotNull(embedded);
-		return embeddedSteps(embedded).filter(step -> step.getRanking() != null).findFirst().orElseThrow().getRanking();
-	}
-
-	/** Visits each node in the embedded profile. */
-	@Nonnull
-	private static Stream<QueryTelemetry> embeddedSteps(@Nonnull QueryTelemetry root) {
-		return Stream.concat(
-			Stream.of(root), root.getSteps().stream().flatMap(RankingTelemetryRestFunctionalTest::embeddedSteps)
-		);
+		return findRanking(embedded);
 	}
 
 	/** Visits each node in the served profile. */
@@ -397,9 +371,9 @@ class RankingTelemetryRestFunctionalTest {
 			assertEquals(!required.contains(field), dtoComponents[i].isAnnotationPresent(Nullable.class), path);
 			final JsonNode published = schema.path("properties").path(field);
 			if (!required.contains(field)) {
-				assertTrue(published.path("description").asText().contains("Null when") ||
-					published.path("description").asText().contains("Null for") ||
-					published.path("description").asText().contains("Null unless"), path);
+				assertTrue(published.path("description").asText().contains("Absent when") ||
+					published.path("description").asText().contains("Absent for") ||
+					published.path("description").asText().contains("Absent unless"), path);
 			}
 			assertRankingProperty(schemas, published, property, component.getGenericType(),
 				dtoComponents[i].getGenericType(), path);

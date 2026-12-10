@@ -29,6 +29,10 @@ import com.fasterxml.jackson.databind.node.BooleanNode;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.AttributePosition;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.RankingEntity;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.RankingSegment;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanationSamples;
 import org.junit.jupiter.api.DisplayName;
@@ -368,6 +372,44 @@ class QueryTelemetryDtoTest {
 		assertNull(filtering.textMatching());
 		assertNull(childAt(filtering, 0).textMatching());
 		assertNull(childAt(root, 1).textMatching());
+	}
+
+	/** Distinguishes a requested ranking record with nothing ranked from an absent record. */
+	@Test
+	@DisplayName("Keeps a requested ranking record with nothing ranked")
+	@Tag(FULLTEXT)
+	void shouldConvertPresentEmptyRanking() {
+		final QueryTelemetry tree = createDeepTelemetryTree();
+		tree.getSteps().get(1).recordRanking(new RankingExplanation(List.of(), List.of(), List.of()));
+		final RankingExplanationDto record = childAt(QueryTelemetryDto.from(tree), 1).textRanking();
+		assertNotNull(record);
+		assertTrue(record.segments().isEmpty());
+		assertTrue(record.orderings().isEmpty());
+		assertTrue(record.entities().isEmpty());
+	}
+
+	/** Preserves the ranking record on the step that recorded it without copying it to any other node. */
+	@Test
+	@DisplayName("Keeps a ranking record on the recording step alone")
+	@Tag(FULLTEXT)
+	void shouldConvertRankingOnTheRecordingStepOnly() {
+		final RankingExplanation example = new RankingExplanation(
+			List.of(new RankingSegment(
+				0, null, "orderBy(attributeNatural('code',ASC))", null, true, 1, 1, true, List.of()
+			)),
+			List.of(),
+			List.of(new RankingEntity(7, 1, 0, null, new AttributePosition("code", 1, 9_007_199_254_740_993L), null))
+		);
+		final QueryTelemetry tree = createDeepTelemetryTree();
+		tree.getSteps().get(1).recordRanking(example);
+		final QueryTelemetryDto root = QueryTelemetryDto.from(tree);
+		final QueryTelemetryDto planning = childAt(root, 0);
+		final QueryTelemetryDto filtering = childAt(planning, 0);
+		assertEquals(RankingExplanationDto.from(example), childAt(root, 1).textRanking());
+		assertNull(root.textRanking());
+		assertNull(planning.textRanking());
+		assertNull(filtering.textRanking());
+		assertNull(childAt(filtering, 0).textRanking());
 	}
 
 	/**

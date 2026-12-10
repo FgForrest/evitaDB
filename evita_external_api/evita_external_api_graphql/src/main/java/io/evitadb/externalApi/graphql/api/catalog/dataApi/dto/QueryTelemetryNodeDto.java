@@ -58,7 +58,7 @@ import java.util.List;
  * @param plan               the formula plan for this step, itself flattened into a pre-order list, or `null` when
  *                           the query did not ask for a plan or this step owns no formula
  * @param textMatching       recorded text searches, present on the root step when requested
- * @param textRanking        ranking record, present on the sort-and-slice step when collected
+ * @param textRanking        ranking record, present on the sort-and-slice step when requested
  * @param startedAt          wall-clock instant the query began, carried by the root step only
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */

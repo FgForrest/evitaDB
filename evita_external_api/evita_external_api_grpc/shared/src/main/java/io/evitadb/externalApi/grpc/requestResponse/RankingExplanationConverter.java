@@ -26,6 +26,8 @@ package io.evitadb.externalApi.grpc.requestResponse;
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation.*;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.externalApi.grpc.generated.GrpcEvitaDataType;
+import io.evitadb.externalApi.grpc.generated.GrpcEvitaValue;
 import io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation;
 import io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.*;
 import io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.GrpcRankingAttributePosition.*;
@@ -35,6 +37,7 @@ import lombok.NoArgsConstructor;
 import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.time.LocalDate;
+import java.time.temporal.ChronoField;
 
 import static io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.toBigDecimal;
 import static io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.toEvitaValue;
@@ -66,6 +69,9 @@ public class RankingExplanationConverter {
 	 *
 	 * @param message message received from the server
 	 * @return the reconstructed record
+	 * @throws EvitaInvalidUsageException when the message carries an unrecognized enum value, or an attribute
+	 *                                    comparison value of an unknown type, outside the date range or with no
+	 *                                    value set
 	 */
 	@Nonnull
 	public static RankingExplanation toRankingExplanation(@Nonnull GrpcRankingExplanation message) {
@@ -387,8 +393,22 @@ public class RankingExplanationConverter {
 	@Nonnull
 	private static Serializable toAttributeValue(@Nonnull GrpcRankingAttributeValue value) {
 		return switch (value.getKeyCase()) {
-			case EVITAVALUE -> toEvitaValue(value.getEvitaValue());
-			case LOCALDATEEPOCHDAY -> LocalDate.ofEpochDay(value.getLocalDateEpochDay());
+			case EVITAVALUE -> {
+				final GrpcEvitaValue evitaValue = value.getEvitaValue();
+				if (evitaValue.getType() == GrpcEvitaDataType.UNRECOGNIZED) {
+					throw new EvitaInvalidUsageException(
+						"Unrecognized remote ranking attribute value type: " + evitaValue.getTypeValue()
+					);
+				}
+				yield toEvitaValue(evitaValue);
+			}
+			case LOCALDATEEPOCHDAY -> {
+				final long epochDay = value.getLocalDateEpochDay();
+				if (!ChronoField.EPOCH_DAY.range().isValidValue(epochDay)) {
+					throw new EvitaInvalidUsageException("Remote ranking attribute date is out of range: " + epochDay);
+				}
+				yield LocalDate.ofEpochDay(epochDay);
+			}
 			case KEY_NOT_SET -> throw new EvitaInvalidUsageException("Missing remote ranking attribute value.");
 		};
 	}

@@ -26,6 +26,10 @@ package io.evitadb.externalApi.grpc.builders.query.extraResults;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.AttributePosition;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.RankingEntity;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.RankingSegment;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanationSamples;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
@@ -266,6 +270,25 @@ class GrpcQueryTelemetryBuilderTest {
 			.recordTextMatching(TextMatchingExplanationSamples.complete());
 		final GrpcQueryTelemetry grpc = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
 		assertTrue(grpc.hasTextMatching());
+		GrpcAssertions.assertQueryTelemetry(telemetry, grpc);
+	}
+
+	/** Sends a populated ranking record on the nested step that recorded it, and on no other node. */
+	@Test
+	@DisplayName("Carries the ranking record on the recording step only")
+	@Tag(FULLTEXT)
+	void shouldCarryRankingOnTheRecordingStepOnly() {
+		final QueryTelemetry telemetry = createDeepQueryTelemetry();
+		telemetry.getSteps().getFirst().getSteps().getFirst().recordRanking(new RankingExplanation(
+			List.of(new RankingSegment(
+				0, null, "orderBy(attributeNatural('code',ASC))", null, true, 1, 1, true, List.of()
+			)),
+			List.of(),
+			List.of(new RankingEntity(7, 1, 0, null, new AttributePosition("code", 1, 9_007_199_254_740_993L), null))
+		));
+		final GrpcQueryTelemetry grpc = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
+		assertFalse(grpc.hasRanking());
+		assertTrue(grpc.getSteps(0).getSteps(0).hasRanking());
 		GrpcAssertions.assertQueryTelemetry(telemetry, grpc);
 	}
 }

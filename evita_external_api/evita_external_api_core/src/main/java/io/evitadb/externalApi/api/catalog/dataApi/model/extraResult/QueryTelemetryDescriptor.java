@@ -190,7 +190,7 @@ public interface QueryTelemetryDescriptor {
 		.type(nullableRef(TextMatchingExplanationDescriptor.THIS))
 		.build();
 
-	/** The ranking record of the executed query, carried on the sort-and-slice step when collected. */
+	/** The ranking record of the executed query, carried on the sort-and-slice step when requested. */
 	PropertyDescriptor TEXT_RANKING = PropertyDescriptor.builder()
 		.name("textRanking")
 		.description("""

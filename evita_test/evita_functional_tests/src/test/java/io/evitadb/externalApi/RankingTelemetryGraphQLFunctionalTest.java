@@ -74,7 +74,6 @@ import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -89,6 +88,8 @@ import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.order.OrderDirection.ASC;
 import static io.evitadb.api.query.order.OrderDirection.DESC;
+import static io.evitadb.externalApi.RankingTelemetryApiTestSupport.ENTITY;
+import static io.evitadb.externalApi.RankingTelemetryApiTestSupport.findRanking;
 import static io.evitadb.externalApi.TextMatchingTelemetryApiTestSupport.assertSameRecordJson;
 import static io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.PublishedEnumNames.publishedEnumName;
 import static io.evitadb.externalApi.graphql.api.dataType.GraphQLScalars.ANY;
@@ -109,7 +110,6 @@ import static org.junit.jupiter.api.Assertions.*;
 class RankingTelemetryGraphQLFunctionalTest {
 	private static final String CATALOG = "rankingTelemetryGraphQL";
 	private static final String COLLISION_CATALOG = "rankingTypeCollision";
-	private static final String ENTITY = "rankedPage";
 	private static final String SORT_PHASE = "EXECUTION_SORT_AND_SLICE";
 	private static final String TELEMETRY_PATH = "/data/queryRankedPage/extraResults/queryTelemetry";
 	private static final String RANKING_SELECTION = "textRanking { entities { primaryKey text { rank } } }";
@@ -121,21 +121,7 @@ class RankingTelemetryGraphQLFunctionalTest {
 	/** Creates text hits and attribute values that exercise exact date and long serialization. */
 	@DataSet(value = CATALOG, openWebApi = GraphQLProvider.CODE)
 	void createRankingCatalog(@Nonnull Evita evita) {
-		evita.defineCatalog(CATALOG);
-		evita.updateCatalog(CATALOG, session -> {
-			session.defineEntitySchema(ENTITY).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
-				.withAttribute("title", String.class, attribute -> attribute.localized().searchable())
-				.withAttribute("code", Long.class, attribute -> attribute.sortable())
-				.withAttribute("releaseDate", LocalDate.class, attribute -> attribute.sortable())
-				.updateVia(session);
-			for (int key = 1; key <= 5; key++) {
-				session.upsertEntity(session.createNewEntity(ENTITY, key)
-					.setAttribute("title", Locale.ENGLISH, ("quartz ".repeat(5 - key) + "plain ".repeat(key)).trim())
-					.setAttribute("code", 9_007_199_254_740_992L + key)
-					.setAttribute("releaseDate", LocalDate.of(9999, 12, 27).plusDays(key)));
-			}
-			session.goLiveAndClose();
-		});
+		RankingTelemetryApiTestSupport.createRankingCatalog(evita, CATALOG);
 	}
 
 	/** Creates collections whose public type names would collide with unprefixed ranking types. */
@@ -159,12 +145,15 @@ class RankingTelemetryGraphQLFunctionalTest {
 	@DisplayName("Requests and responses")
 	class RequestCases {
 
-		/** Exercises the four selections of ranking, matching and timings. */
-		@ParameterizedTest(name = "matching = {0}, timings = {1}")
+		/**
+		 * Exercises ranking with and without requested matching, with and without the timing field selected. The
+		 * matching record is always selected, so a record served without being requested would show up.
+		 */
+		@ParameterizedTest(name = "matching = {0}, timings selected = {1}")
 		@CsvSource({"false, false", "true, false", "false, true", "true, true"})
 		@UseDataSet(CATALOG)
 		@DisplayName("Returns ranking with the selected telemetry fields")
-		void shouldReturnRequestedParts(boolean withMatching, boolean withTimings, @Nonnull GraphQLTester tester)
+		void shouldReturnRequestedParts(boolean withMatching, boolean timingsSelected, @Nonnull GraphQLTester tester)
 			throws IOException {
 			final String parts = withMatching ? "textRanking: true, textMatching: {}" : "textRanking: true";
 			final String selection = """
@@ -172,9 +161,9 @@ class RankingTelemetryGraphQLFunctionalTest {
 					entities { primaryKey text { rank } }
 					orderings { steps { policy { places { weight } } } }
 				}
+				textMatching { searches { text } }
 				"""
-				+ (withMatching ? " textMatching { searches { text } }" : "")
-				+ (withTimings ? " spentTime" : "");
+				+ (timingsSelected ? " spentTime" : "");
 			final JsonNode steps = execute(tester, CATALOG, rankingQuery(
 				"queryRankedPage", "{attributeTitleWeight: \"100000000\"}",
 				"queryTelemetry(requirements: {" + parts + "}) { operation " + selection + " }"
@@ -187,12 +176,10 @@ class RankingTelemetryGraphQLFunctionalTest {
 			if (withMatching) {
 				assertEquals("quartz ", steps.at("/0/textMatching/searches/0/text").textValue());
 			} else {
-				assertFalse(steps.get(0).has("textMatching"));
+				assertTrue(steps.at("/0/textMatching").isNull(), steps::toString);
 			}
-			if (withTimings) {
+			if (timingsSelected) {
 				assertTimings(steps);
-			} else {
-				assertTrue(steps.valueStream().noneMatch(step -> step.has("spentTime")));
 			}
 		}
 
@@ -230,8 +217,7 @@ class RankingTelemetryGraphQLFunctionalTest {
 			final JsonNode steps = execute(tester, CATALOG, document).at(TELEMETRY_PATH);
 			final JsonNode actual = rankingFromSortStep(steps);
 			assertTimings(steps);
-			final RankingExplanation record = findEmbeddedRanking(embedded);
-			assertNotNull(record);
+			final RankingExplanation record = findRanking(embedded);
 			// The DTO omits absent components. The selection guard also checks the fields that return null here.
 			final JsonNode comparable = MAPPER.reader().without(READ_NULL_PROPERTIES).readTree(actual.toString());
 			assertSameRecordJson(DTO_SERIALIZER.serializeDto(RankingExplanationDto.from(record)), comparable, true);
@@ -261,9 +247,7 @@ class RankingTelemetryGraphQLFunctionalTest {
 				return session.query(query, EntityReference.class).getExtraResult(QueryTelemetry.class);
 			});
 			assertNotNull(embedded);
-			final RankingExplanation record = findEmbeddedRanking(embedded);
-			assertNotNull(record);
-			final RankingSegment expected = record.segments().getFirst();
+			final RankingSegment expected = findRanking(embedded).segments().getFirst();
 
 			final JsonNode steps = execute(tester, CATALOG, """
 				{
@@ -470,22 +454,6 @@ class RankingTelemetryGraphQLFunctionalTest {
 			assertTrue(time.isTextual(), step::toString);
 			assertTrue(Long.parseLong(time.textValue()) >= 0, step::toString);
 		}
-	}
-
-	/** Finds the ranking record on the embedded sort-and-slice phase. */
-	@Nullable
-	private static RankingExplanation findEmbeddedRanking(@Nonnull QueryTelemetry step) {
-		if (step.getRanking() != null) {
-			assertEquals(SORT_PHASE, step.getOperation().name());
-			return step.getRanking();
-		}
-		for (final QueryTelemetry child : step.getSteps()) {
-			final RankingExplanation ranking = findEmbeddedRanking(child);
-			if (ranking != null) {
-				return ranking;
-			}
-		}
-		return null;
 	}
 
 	/** Pins segment reach, independent text evidence and the stored ordering key. */

@@ -92,7 +92,8 @@ public record QueryTelemetryDto(@Nonnull String operation,
                                 @Nullable String startedAt) {
 
 	/**
-	 * Creates a telemetry node with no ranking record using the original constructor signature.
+	 * Creates a telemetry node with no ranking record using the original constructor signature. It keeps callers
+	 * written before the ranking record existed compiling unchanged.
 	 *
 	 * @param operation query phase this node represents
 	 * @param start nanosecond offset from the start of the root node

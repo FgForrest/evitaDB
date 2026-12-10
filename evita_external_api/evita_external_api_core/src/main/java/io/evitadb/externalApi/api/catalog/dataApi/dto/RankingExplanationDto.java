@@ -124,7 +124,7 @@ public record RankingExplanationDto(
 	 * @param ordering zero-based relevance ordering ID
 	 * @param path constraint path from the query ordering root to this relevance ordering
 	 * @param status outcome of this ordering
-	 * @param segment iD of the enclosing segment. Null for a top-level relevance ordering
+	 * @param segment ID of the enclosing segment. Null for a top-level relevance ordering
 	 * @param sources IDs of the text sources feeding this ordering, in ascending order
 	 * @param steps scoring step of this ordering
 	 */
@@ -194,7 +194,7 @@ public record RankingExplanationDto(
 	 * Effective weights and the rules used to combine strengths.
 	 *
 	 * @param otherPlacesShare fraction of the other strengths added to the best strength
-	 * @param referenceTargetFactor fraction of a referenced entity’s strength credited to the referring entity
+	 * @param referenceTargetFactor fraction of a referenced entity's strength credited to the referring entity
 	 * @param places searched fields and their effective weights in scoring order
 	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
@@ -226,7 +226,7 @@ public record RankingExplanationDto(
 	/**
 	 * Effective weighting of a field searched by the ordering.
 	 *
-	 * @param source iD of the text source that identifies the place in the text-matching record
+	 * @param source ID of the text source that identifies the place in the text-matching record
 	 * @param place place ID within that source. Null when the text-matching record has no ID for the place
 	 * @param through reference through which the field was searched. Null when the field was searched directly
 	 * @param kind kind of field searched
@@ -273,8 +273,8 @@ public record RankingExplanationDto(
 	 *
 	 * @param primaryKey primary key as returned in the query response
 	 * @param position one-based result position before page slicing
-	 * @param segment iD of the segment that placed the entity. Null for a top-level placement
-	 * @param ordering iD of the relevance ordering that placed the entity. Null for placement by another kind of
+	 * @param segment ID of the segment that placed the entity. Null for a top-level placement
+	 * @param ordering ID of the relevance ordering that placed the entity. Null for placement by another kind of
 	 *        ordering
 	 * @param attribute position and value in an attribute ordering. Null unless a natural entity attribute order
 	 *        placed the entity

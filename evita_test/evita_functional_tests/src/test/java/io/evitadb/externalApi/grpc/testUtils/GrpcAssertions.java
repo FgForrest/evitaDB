@@ -65,6 +65,7 @@ import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.AssociatedDataForm;
 import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
+import io.evitadb.externalApi.grpc.requestResponse.RankingExplanationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.TextMatchingExplanationConverter;
 
 import javax.annotation.Nonnull;
@@ -858,6 +859,13 @@ public class GrpcAssertions {
 			assertEquals(
 				expectedQueryTelemetry.getTextMatching(),
 				TextMatchingExplanationConverter.toTextMatchingExplanation(actualQueryTelemetry.getTextMatching())
+			);
+		}
+		assertEquals(expectedQueryTelemetry.getRanking() != null, actualQueryTelemetry.hasRanking());
+		if (actualQueryTelemetry.hasRanking()) {
+			assertEquals(
+				expectedQueryTelemetry.getRanking(),
+				RankingExplanationConverter.toRankingExplanation(actualQueryTelemetry.getRanking())
 			);
 		}
 		// the wall-clock anchor belongs to the root alone - every other node derives its position from it

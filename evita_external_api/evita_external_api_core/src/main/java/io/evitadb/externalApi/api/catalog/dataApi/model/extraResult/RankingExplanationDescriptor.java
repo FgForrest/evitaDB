@@ -88,11 +88,11 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(Integer.class))
 			.build();
 
-		/** Entity filter in EvitaQL. Null for a segment with no filter. */
+		/** Entity filter in EvitaQL. Absent for a segment with no filter. */
 		PropertyDescriptor FILTER = PropertyDescriptor.builder()
 			.name("filter")
 			.description("""
-				Entity filter in EvitaQL. Null for a segment with no filter.
+				Entity filter in EvitaQL. Absent for a segment with no filter.
 				""")
 			.type(nullable(String.class))
 			.build();
@@ -106,11 +106,11 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(String.class))
 			.build();
 
-		/** Maximum number of entities the segment can take. Null for an unlimited segment. */
+		/** Maximum number of entities the segment can take. Absent for an unlimited segment. */
 		PropertyDescriptor LIMIT = PropertyDescriptor.builder()
 			.name("limit")
 			.description("""
-				Maximum number of entities the segment can take. Null for an unlimited segment.
+				Maximum number of entities the segment can take. Absent for an unlimited segment.
 				""")
 			.type(nullable(Integer.class))
 			.build();
@@ -124,20 +124,22 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(Boolean.class))
 			.build();
 
-		/** First one-based result position taken. Null when the segment took nothing or was not reached. */
+		/** First one-based result position taken. Absent when the segment took nothing or was not reached. */
 		PropertyDescriptor FIRST_POSITION = PropertyDescriptor.builder()
 			.name("firstPosition")
 			.description("""
-				First one-based result position taken. Null when the segment took nothing or was not reached.
+				First one-based result position taken. Absent when the segment took nothing or was not reached.
 				""")
 			.type(nullable(Integer.class))
 			.build();
 
-		/** Number of entities taken, including those skipped before the page. Null when the segment was not reached. */
+		/**
+		 * Number of entities taken, including those skipped before the page. Absent when the segment was not reached.
+		 */
 		PropertyDescriptor ENTITIES_TAKEN = PropertyDescriptor.builder()
 			.name("entitiesTaken")
 			.description("""
-				Number of entities taken, including those skipped before the page. Null when the segment was not
+				Number of entities taken, including those skipped before the page. Absent when the segment was not
 				reached.
 				""")
 			.type(nullable(Integer.class))
@@ -145,13 +147,13 @@ public interface RankingExplanationDescriptor {
 
 		/**
 		 * True when the segment exhausted its results or reached its limit. False when the page filled first.
-		 * Null when the segment was not reached.
+		 * Absent when the segment was not reached.
 		 */
 		PropertyDescriptor COMPLETE = PropertyDescriptor.builder()
 			.name("complete")
 			.description("""
 				True when the segment exhausted its results or reached its limit. False when the page filled first.
-				Null when the segment was not reached.
+				Absent when the segment was not reached.
 				""")
 			.type(nullable(Boolean.class))
 			.build();
@@ -204,11 +206,11 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(OrderingStatus.class))
 			.build();
 
-		/** ID of the enclosing segment. Null for a top-level relevance ordering. */
+		/** ID of the enclosing segment. Absent for a top-level relevance ordering. */
 		PropertyDescriptor SEGMENT = PropertyDescriptor.builder()
 			.name("segment")
 			.description("""
-				ID of the enclosing segment. Null for a top-level relevance ordering.
+				ID of the enclosing segment. Absent for a top-level relevance ordering.
 				""")
 			.type(nullable(Integer.class))
 			.build();
@@ -250,29 +252,29 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(StepKind.class))
 			.build();
 
-		/** Number of rankable entities. Null unless the ordering ranked. */
+		/** Number of rankable entities. Absent unless the ordering ranked. */
 		PropertyDescriptor ENTITIES_IN = PropertyDescriptor.builder()
 			.name("entitiesIn")
 			.description("""
-				Number of rankable entities. Null unless the ordering ranked.
+				Number of rankable entities. Absent unless the ordering ranked.
 				""")
 			.type(nullable(Integer.class))
 			.build();
 
-		/** Number of entities that scored. Null when no candidates were scored. */
+		/** Number of entities that scored. Absent when no candidates were scored. */
 		PropertyDescriptor ENTITIES_OUT = PropertyDescriptor.builder()
 			.name("entitiesOut")
 			.description("""
-				Number of entities that scored. Null when no candidates were scored.
+				Number of entities that scored. Absent when no candidates were scored.
 				""")
 			.type(nullable(Integer.class))
 			.build();
 
-		/** Text scoring policy. Null when the ordering had no text sources. */
+		/** Text scoring policy. Absent when the ordering had no text sources. */
 		PropertyDescriptor POLICY = PropertyDescriptor.builder()
 			.name("policy")
 			.description("""
-				Text scoring policy. Null when the ordering had no text sources.
+				Text scoring policy. Absent when the ordering had no text sources.
 				""")
 			.type(nullableRef(TextPolicyDescriptor.THIS))
 			.build();
@@ -333,20 +335,20 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(Integer.class))
 			.build();
 
-		/** Place ID within that source. Null when the text-matching record has no ID for the place. */
+		/** Place ID within that source. Absent when the text-matching record has no ID for the place. */
 		PropertyDescriptor PLACE = PropertyDescriptor.builder()
 			.name("place")
 			.description("""
-				Place ID within that source. Null when the text-matching record has no ID for the place.
+				Place ID within that source. Absent when the text-matching record has no ID for the place.
 				""")
 			.type(nullable(Integer.class))
 			.build();
 
-		/** Reference through which the field was searched. Null when the field was searched directly. */
+		/** Reference through which the field was searched. Absent when the field was searched directly. */
 		PropertyDescriptor THROUGH = PropertyDescriptor.builder()
 			.name("through")
 			.description("""
-				Reference through which the field was searched. Null when the field was searched directly.
+				Reference through which the field was searched. Absent when the field was searched directly.
 				""")
 			.type(nullable(String.class))
 			.build();
@@ -360,11 +362,11 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(FulltextFieldKind.class))
 			.build();
 
-		/** Name of the reference that owns the attribute. Null for other kinds of fields. */
+		/** Name of the reference that owns the attribute. Absent for other kinds of fields. */
 		PropertyDescriptor REFERENCE = PropertyDescriptor.builder()
 			.name("reference")
 			.description("""
-				Name of the reference that owns the attribute. Null for other kinds of fields.
+				Name of the reference that owns the attribute. Absent for other kinds of fields.
 				""")
 			.type(nullable(String.class))
 			.build();
@@ -378,11 +380,11 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(String.class))
 			.build();
 
-		/** Effective weight. Null when there is no retained expansion or query override supplying it. */
+		/** Effective weight. Absent when there is no retained expansion or query override supplying it. */
 		PropertyDescriptor WEIGHT = PropertyDescriptor.builder()
 			.name("weight")
 			.description("""
-				Effective weight. Null when there is no retained expansion or query override supplying it.
+				Effective weight. Absent when there is no retained expansion or query override supplying it.
 				""")
 			.type(nullable(BigDecimal.class))
 			.build();
@@ -424,41 +426,42 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(Integer.class))
 			.build();
 
-		/** ID of the segment that placed the entity. Null for a top-level placement. */
+		/** ID of the segment that placed the entity. Absent for a top-level placement. */
 		PropertyDescriptor SEGMENT = PropertyDescriptor.builder()
 			.name("segment")
 			.description("""
-				ID of the segment that placed the entity. Null for a top-level placement.
+				ID of the segment that placed the entity. Absent for a top-level placement.
 				""")
 			.type(nullable(Integer.class))
 			.build();
 
-		/** ID of the relevance ordering that placed the entity. Null for placement by another kind of ordering. */
+		/** ID of the relevance ordering that placed the entity. Absent for placement by another kind of ordering. */
 		PropertyDescriptor ORDERING = PropertyDescriptor.builder()
 			.name("ordering")
 			.description("""
-				ID of the relevance ordering that placed the entity. Null for placement by another kind of ordering.
+				ID of the relevance ordering that placed the entity. Absent for placement by another kind of ordering.
 				""")
 			.type(nullable(Integer.class))
 			.build();
 
 		/**
-		 * Position and value in an attribute ordering. Null unless a natural entity attribute order placed the entity.
+		 * Position and value in an attribute ordering. Absent unless a natural entity attribute order placed the
+		 * entity.
 		 */
 		PropertyDescriptor ATTRIBUTE = PropertyDescriptor.builder()
 			.name("attribute")
 			.description("""
-				Position and value in an attribute ordering. Null unless a natural entity attribute order placed the
+				Position and value in an attribute ordering. Absent unless a natural entity attribute order placed the
 				entity.
 				""")
 			.type(nullableRef(AttributePositionDescriptor.THIS))
 			.build();
 
-		/** Rank and score for a relevance ordering. Null unless a relevance ordering placed the entity. */
+		/** Rank and score for a relevance ordering. Absent unless a relevance ordering placed the entity. */
 		PropertyDescriptor TEXT = PropertyDescriptor.builder()
 			.name("text")
 			.description("""
-				Rank and score for a relevance ordering. Null unless a relevance ordering placed the entity.
+				Rank and score for a relevance ordering. Absent unless a relevance ordering placed the entity.
 				""")
 			.type(nullableRef(TextRankDescriptor.THIS))
 			.build();
@@ -491,11 +494,11 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(Integer.class))
 			.build();
 
-		/** Stored comparison value in the format of its attribute type. Null when unavailable. */
+		/** Stored comparison value in the format of its attribute type. Absent when unavailable. */
 		PropertyDescriptor VALUE = PropertyDescriptor.builder()
 			.name("value")
 			.description("""
-				Stored comparison value in the format of its attribute type. Null when unavailable.
+				Stored comparison value in the format of its attribute type. Absent when unavailable.
 				""")
 			.type(nullable(Any.class))
 			.build();
@@ -556,11 +559,11 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(Integer.class))
 			.build();
 
-		/** Number of matchable units requested. Null when quality is available only for the whole source. */
+		/** Number of matchable units requested. Absent when quality is available only for the whole source. */
 		PropertyDescriptor WORDS_ASKED = PropertyDescriptor.builder()
 			.name("wordsAsked")
 			.description("""
-				Number of matchable units requested. Null when quality is available only for the whole source.
+				Number of matchable units requested. Absent when quality is available only for the whole source.
 				""")
 			.type(nullable(Integer.class))
 			.build();
@@ -629,20 +632,20 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(String.class))
 			.build();
 
-		/** Best match kind. Null when the word had no hit. */
+		/** Best match kind. Absent when the word had no hit. */
 		PropertyDescriptor KIND = PropertyDescriptor.builder()
 			.name("kind")
 			.description("""
-				Best match kind. Null when the word had no hit.
+				Best match kind. Absent when the word had no hit.
 				""")
 			.type(nullable(FulltextTermExactness.class))
 			.build();
 
-		/** Distance for the best match kind. Null when the word had no hit. */
+		/** Distance for the best match kind. Absent when the word had no hit. */
 		PropertyDescriptor DISTANCE = PropertyDescriptor.builder()
 			.name("distance")
 			.description("""
-				Distance for the best match kind. Null when the word had no hit.
+				Distance for the best match kind. Absent when the word had no hit.
 				""")
 			.type(nullable(Integer.class))
 			.build();
@@ -731,12 +734,12 @@ public interface RankingExplanationDescriptor {
 			.build();
 
 		/**
-		 * Target strength before applying the reference target factor. Null for strength without a reference mapping.
+		 * Target strength before applying the reference target factor. Absent for strength without a reference mapping.
 		 */
 		PropertyDescriptor BEFORE_REFERENCE_FACTOR = PropertyDescriptor.builder()
 			.name("beforeReferenceFactor")
 			.description("""
-				Target strength before applying the reference target factor. Null for strength without a reference
+				Target strength before applying the reference target factor. Absent for strength without a reference
 				mapping.
 				""")
 			.type(nullable(BigDecimal.class))
@@ -771,12 +774,12 @@ public interface RankingExplanationDescriptor {
 	/** Strength and matched terms at one searched place. */
 	interface PlaceStrengthDescriptor {
 		/**
-		 * Place ID in the text-matching record of the first enclosing source. Null when that record has no place ID.
+		 * Place ID in the text-matching record of the first enclosing source. Absent when that record has no place ID.
 		 */
 		PropertyDescriptor PLACE = PropertyDescriptor.builder()
 			.name("place")
 			.description("""
-				Place ID in the text-matching record of the first enclosing source. Null when that record has no place
+				Place ID in the text-matching record of the first enclosing source. Absent when that record has no place
 				ID.
 				""")
 			.type(nullable(Integer.class))
@@ -791,11 +794,11 @@ public interface RankingExplanationDescriptor {
 			.type(nonNull(Integer.class))
 			.build();
 
-		/** Effective place weight. Null when the weight is unavailable. */
+		/** Effective place weight. Absent when the weight is unavailable. */
 		PropertyDescriptor WEIGHT = PropertyDescriptor.builder()
 			.name("weight")
 			.description("""
-				Effective place weight. Null when the weight is unavailable.
+				Effective place weight. Absent when the weight is unavailable.
 				""")
 			.type(nullable(BigDecimal.class))
 			.build();
