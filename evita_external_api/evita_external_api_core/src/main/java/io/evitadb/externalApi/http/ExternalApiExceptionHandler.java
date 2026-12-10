@@ -34,6 +34,7 @@ import com.linecorp.armeria.server.HttpService;
 import com.linecorp.armeria.server.RequestTimeoutException;
 import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.server.SimpleDecoratingHttpService;
+import io.evitadb.api.exception.InterruptedSessionCallException;
 import io.evitadb.exception.EvitaError;
 import io.evitadb.externalApi.exception.ExternalApiInternalError;
 import io.evitadb.externalApi.exception.HttpExchangeException;
@@ -50,6 +51,16 @@ import java.util.Optional;
  *
  * This is handler is not registered automatically, instead each API's registrar can use this as ancestor for its own
  * exception handling to not duplication common logic and also provide unified internal exception logging.
+ *
+ * A request timeout is rendered by the subclass as a 408 {@link HttpExchangeException}, while a client disconnect is
+ * answered with Armeria's default 408 response without involving the subclass. A failure that is an interrupt of a
+ * cancelled request is classified by the request's cancellation cause rather than by the failure itself, because the
+ * interrupt does not say why the request was cancelled: a timeout cause is handled as a timeout, any other cause as a
+ * disconnect.
+ *
+ * Any other failure that is, or is directly caused by, an {@link EvitaError} is rendered as that error, except for an
+ * {@link InterruptedSessionCallException}: the engine leaves reporting an interrupt to the API, so on a request that
+ * was not cancelled it is wrapped in an {@link ExternalApiInternalError} and logged like a failure outside the engine.
  *
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
  */
@@ -70,7 +81,7 @@ public abstract class ExternalApiExceptionHandler extends SimpleDecoratingHttpSe
         try {
             httpResponse = unwrap().serve(ctx, httpRequest);
         } catch (Exception exception) {
-            return handleException(exception, httpRequest);
+			return this.handleException(ctx, exception, httpRequest);
         }
 
         // Use recover() to intercept errors from the streaming response without
@@ -78,13 +89,25 @@ public abstract class ExternalApiExceptionHandler extends SimpleDecoratingHttpSe
         // so that Armeria's CancellationScheduler can start immediately on subscription.
         // recover() catches errors signaled before ResponseHeaders are written (i.e., errors
         // during request processing) and replaces the failed stream with a formatted error response.
-        return httpResponse.recover(cause -> handleException(cause, httpRequest));
+		return httpResponse.recover(cause -> this.handleException(ctx, cause, httpRequest));
     }
 
-    private HttpResponse handleException(Throwable exception, HttpRequest httpRequest) {
+	/**
+	 * Maps a service failure to the API's error response, using the cancellation cause for interrupted requests.
+	 *
+	 * @param ctx the failed request's context
+	 * @param exception the failure reported by the service
+	 * @param httpRequest the failed request
+	 * @return the error response
+	 */
+	@Nonnull
+	private HttpResponse handleException(
+		@Nonnull ServiceRequestContext ctx, @Nonnull Throwable exception, @Nonnull HttpRequest httpRequest
+	) {
+		final Throwable cancellationCause = CancellationSupport.getCancellationCauseForInterrupt(ctx, exception);
         // Armeria request timeout — convert to HttpExchangeException so that
         // API-specific renderers format a proper 408 response
-        if (exception instanceof RequestTimeoutException) {
+		if (cancellationCause instanceof RequestTimeoutException || exception instanceof RequestTimeoutException) {
             return handleError(
                 new HttpExchangeException(HttpStatus.REQUEST_TIMEOUT.code(), "Request timed out."),
                 httpRequest
@@ -106,27 +129,28 @@ public abstract class ExternalApiExceptionHandler extends SimpleDecoratingHttpSe
                 httpRequest
             );
         }
-        // Client disconnected — no point formatting an error, return minimal response
-        if (exception instanceof ClosedStreamException) {
+		// Client disconnected, or a worker was interrupted because the request was cancelled for a reason other
+		// than a timeout — no point formatting an error, return minimal response
+		if (cancellationCause != null || exception instanceof ClosedStreamException) {
+			ctx.setAttr(HttpMetricDecorator.CLIENT_DISCONNECT_RESPONSE, true);
             return HttpResponse.of(HttpStatus.REQUEST_TIMEOUT);
         }
 
-        final EvitaError evitaError;
-        if (exception instanceof EvitaError) {
-            evitaError = (EvitaError) exception;
-        } else if (exception.getCause() instanceof EvitaError) {
-            evitaError = (EvitaError) exception.getCause();
-        } else {
-            // wrap any exception occurred inside some external code which was not handled before
-            evitaError = new ExternalApiInternalError(
-                "Unexpected internal Evita " + getExternalApiCode() + " error occurred: " + exception.getMessage(),
-                "Unexpected internal Evita " + getExternalApiCode() + " error occurred.",
-                exception
-            );
-        }
+		final Throwable evitaErrorCandidate = exception instanceof EvitaError ? exception : exception.getCause();
+		final EvitaError evitaError;
+		if (evitaErrorCandidate instanceof InterruptedSessionCallException) {
+			// the session exception itself is the cause even when the service wrapped it, so the logged and counted
+			// error names the interrupt rather than the service's wrapper
+			evitaError = createInternalError(evitaErrorCandidate);
+		} else if (evitaErrorCandidate instanceof EvitaError existingError) {
+			evitaError = existingError;
+		} else {
+			evitaError = createInternalError(exception);
+		}
 
         if (evitaError instanceof final ExternalApiInternalError externalApiInternalError) {
-            // log any API internal errors that Evita cannot handle because they are outside of Evita execution
+			// log any API internal error - a failure outside of Evita execution, or a session interrupt the engine
+			// left to the API to report
             log.error(
                 "Internal Evita " + getExternalApiCode() + " API error occurred in " + externalApiInternalError.getErrorCode() + ": " + externalApiInternalError.getPrivateMessage(),
                 externalApiInternalError
@@ -135,6 +159,21 @@ public abstract class ExternalApiExceptionHandler extends SimpleDecoratingHttpSe
 
         return handleError(evitaError, httpRequest);
     }
+
+	/**
+	 * Wraps a failure the API reports as its own internal error.
+	 *
+	 * @param failure the failure to report, used as the cause and in the private message
+	 * @return the API internal error caused by the failure
+	 */
+	@Nonnull
+	private ExternalApiInternalError createInternalError(@Nonnull Throwable failure) {
+		return new ExternalApiInternalError(
+			"Unexpected internal Evita " + getExternalApiCode() + " error occurred: " + failure.getMessage(),
+			"Unexpected internal Evita " + getExternalApiCode() + " error occurred.",
+			failure
+		);
+	}
 
     /**
      * Common way to set basic error response.

@@ -24,40 +24,67 @@
 
 package io.evitadb.store.catalog;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
+import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.core.Evita;
+import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.invertedIndex.ValueToRecord;
 import io.evitadb.index.invertedIndex.ValueToRecordBitmap;
 import io.evitadb.spi.store.catalog.persistence.PersistenceService;
+import io.evitadb.spi.store.catalog.header.model.CatalogHeader;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexStorageKey;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexStoragePart.AttributeIndexType;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeKeyWithIndexType;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.EntityIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexLeafPagePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FilterIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.GlobalUniqueIndexLeafPagePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.GlobalUniqueIndexStoragePart;
+import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
 import io.evitadb.store.catalog.model.CatalogBootstrap;
+import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.store.model.header.EntityCollectionFileHeader;
+import io.evitadb.store.model.reference.LogFileRecordReference;
+import io.evitadb.store.offsetIndex.OffsetIndexDescriptor;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.test.upgrade.ReleaseFixtureWriter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
 import java.io.Serializable;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.ObjLongConsumer;
+import java.util.stream.IntStream;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.attributeContentAll;
@@ -70,15 +97,22 @@ import static io.evitadb.test.upgrade.ReleaseFixtureValues.BASE;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.FAR;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.U1;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.U2;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Verifies range unique repairs and refusals through storage publication, reopen and subsequent writes. */
 @Tag(STORAGE)
 @Tag(INDEXING)
+@Isolated
 @DisplayName("Migration_2026_3 — range unique keys across upgrade and reopen")
 class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSupport {
+	/** The catalog of the range FILTER images. */
+	private static final String RANGE_CATALOG = "rangeFilters";
+	/** The schema scale of the decimal-range images, finer than some released keys and coarser than others. */
+	private static final int DECIMAL_PLACES = 2;
 	/** Supplies isolated copies of release catalogs. */
 	private final ReleaseFixtureHarness harness = new ReleaseFixtureHarness(this);
 
@@ -90,15 +124,17 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 		final TestPaths paths = this.harness.copy(fixture);
 		try {
 			final var before = this.harness.bootstrapRecords(paths, fixture);
+			assertEquals(6, before.getLast().storageProtocolVersion());
 			final var files = ReleaseFixtureHarness.fileDigests(ReleaseFixtureHarness.catalogDirectory(paths, fixture));
 			final RuntimeException failure = assertThrows(RuntimeException.class, () ->
 				OfflineCatalogImages.withOfflineCatalog(newTestEvitaConfigurationBuilder(paths).build(), fixture,
 					service -> Boolean.TRUE), "Unique collisions must refuse before publication");
 			final String message = LegacyRepresentativeKeyPreflightTest.refusal(failure).getMessage();
 			for (final String detail : List.of(fixture, "period", "product", "`product` 1", "`product` 2",
-				"scope LIVE", "Nothing has been published")) {
+				"scope LIVE", "Nothing has been published - the catalog is unchanged.")) {
 				assertTrue(message.contains(detail), message);
 			}
+			assertFalse(message.contains("Restore a pre-upgrade backup"), message);
 			if (!fixture.equals("d11t")) {
 				assertTrue(message.contains(U1.toString()), message);
 				assertTrue(message.contains(U2.toString()), message);
@@ -186,13 +222,13 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 					paged ? new int[]{0, 1, 2} : new int[0], false, -1, new int[0], old.getStoragePartPK()));
 				final AtomicBoolean published = new AtomicBoolean();
 				final Runnable migration = () -> Migration_2026_3.upgradeFromStorageProtocolVersion_6_to_9(
-					header, catalogParts, ignored -> collectionService, ignored -> published.set(true));
+					header, 6, catalogParts, ignored -> collectionService, ignored -> published.set(true));
 				if (refused) {
 					final String message = LegacyRepresentativeKeyPreflightTest.refusal(
 						assertThrows(RuntimeException.class, migration::run,
 							"Equal range keys across filter parts must refuse before publication")).getMessage();
 					assertTrue(message.contains(U1.toString()) && message.contains(U2.toString()), message);
-					assertTrue(!published.get(), "A collision must not invoke the publication callback");
+					assertFalse(published.get(), "A collision must not invoke the publication callback");
 				} else {
 					migration.run();
 					assertTrue(published.get(), "Healthy ownership must reach the publication callback");
@@ -204,6 +240,397 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 		} finally {
 			cleanupTestPaths(paths);
 		}
+	}
+
+	/**
+	 * Release 2026.1 keyed a decimal range at its own scale, and 2026.2 folded a unique attribute onto that FILTER
+	 * tree with the keys kept, so two owners of numerically equal ranges such as `[0.1,0.1]` and `[0.100,0.100]` hold
+	 * two keys there. At the frozen index scale the paged rewrite merges their buckets. The inline root retains its
+	 * buckets during the rewrite, and the inline loader normalizes them into one key. The owners must therefore be
+	 * refused before publication, whether the release order puts their buckets side by side or apart, inline or across
+	 * pages. Repeated contributions of one owner, a filter-only tree and
+	 * keys that stay apart at the frozen scale must publish. The expected outcome is stated per case.
+	 */
+	@ParameterizedTest
+	@CsvSource({"true,true,false,INVERTED,true", "true,true,false,ADJACENT,true", "false,true,false,INVERTED,true",
+		"false,true,false,ADJACENT,true", "true,true,true,INVERTED,false", "true,false,false,INVERTED,false",
+		"true,true,false,DISTINCT,false", "false,true,false,DISTINCT,false"})
+	@DisplayName("Should refuse owners of decimal ranges meeting at the frozen scale before publication")
+	void shouldRefuseDecimalRangeOwnersMeetingAtFrozenScale(
+		boolean paged, boolean unique, boolean sameOwner, @Nonnull DecimalLayout layout, boolean refused
+	) {
+		final TestPaths paths = createTestPaths("DecimalRange_" + paged + unique + sameOwner + layout);
+		try {
+			final EvitaConfiguration configuration = writeRangeImage(
+				paths, BigDecimalNumberRange.class, unique, List.of(decimal("1"), decimal("2"), decimal("3")),
+				layout.buckets(sameOwner), paged, DECIMAL_PLACES
+			);
+			OfflineCatalogImages.stamp(configuration, RANGE_CATALOG, 6, 6);
+			final List<CatalogBootstrap> before = OfflineCatalogImages.bootstrapRecords(configuration, RANGE_CATALOG);
+			final Executable upgrade = () -> OfflineCatalogImages.withOfflineCatalog(
+				configuration, RANGE_CATALOG, service -> Boolean.TRUE);
+			if (refused) {
+				final String message = LegacyRepresentativeKeyPreflightTest.refusal(assertThrows(
+					RuntimeException.class, upgrade,
+					"Two owners of one decimal-range key at the frozen scale must refuse before publication"
+				)).getMessage();
+				for (final String detail : List.of("range", "`product` 1", "`product` 3", layout.first().toString(),
+					layout.twin().toString(), "Nothing has been published")) {
+					assertTrue(message.contains(detail), message);
+				}
+				assertEquals(before, OfflineCatalogImages.bootstrapRecords(configuration, RANGE_CATALOG),
+					"A refused upgrade must leave the published bootstrap records unchanged");
+				assertEquals(6, OfflineCatalogImages.lastBootstrap(configuration, RANGE_CATALOG)
+					.storageProtocolVersion());
+			} else {
+				assertDoesNotThrow(upgrade, "Ranges meeting no other owner must reach publication");
+				assertEquals(PersistenceService.STORAGE_PROTOCOL_VERSION,
+					OfflineCatalogImages.lastBootstrap(configuration, RANGE_CATALOG).storageProtocolVersion());
+				try (final Evita evita = this.harness.boot(paths)) {
+					ReleaseFixtureHarness.requireAlive(evita, RANGE_CATALOG);
+				}
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** Inherited unique ranges meet at zero index places even though the schema's two places keep them distinct. */
+	@ParameterizedTest
+	@CsvSource({"4,true", "4,false", "5,true", "5,false", "6,true", "6,false"})
+	@DisplayName("Should refuse inherited decimal-range collisions before publishing any bootstrap record")
+	void shouldRefuseInheritedDecimalRangesBeforePublication(int protocol, boolean paged) {
+		final TestPaths paths = createTestPaths("InheritedDecimalRange_" + protocol + paged);
+		try {
+			final BigDecimalNumberRange first = decimal("0.1");
+			final BigDecimalNumberRange second = decimal("0.20");
+			final EvitaConfiguration configuration = writeRangeImage(
+				paths, BigDecimalNumberRange.class, true, List.of(first, second),
+				new ValueToRecordBitmap[]{bucket(first, 1), bucket(second, 2)}, paged, 0
+			);
+			final String message = assertRefusalBeforePublication(configuration, protocol);
+			for (final String detail : List.of(
+				"attribute `range` of entity `product` (scope LIVE)",
+				"`[0.1,0.1]` held by `product` 1", "`[0.20,0.20]` held by `product` 2",
+				"equal at the index's inherited 0 decimal places while the schema declares 2",
+				"Load the affected collections from source into a new catalog on this version, "
+					+ "which builds indexes at their schema scales; values that are equal at the schema scale are "
+					+ "refused there as unique conflicts and must be corrected in the source first. Collisions:"
+			)) {
+				assertTrue(message.contains(detail), message);
+			}
+			assertFalse(message.contains("change or remove"), message);
+			assertFalse(message.contains("retry the upgrade"), message);
+			assertFalse(message.contains("Correct these pairs in the source first"), message);
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Three owners meet at the inherited zero places, and two of them stay equal at the schema's two places: a fresh
+	 * load can tell only the first owner apart, so the pair it cannot must be corrected in the source first.
+	 */
+	@Test
+	@DisplayName("Should advise source correction for owners that stay equal at the schema scale")
+	void shouldAdviseSourceCorrectionForOwnersEqualAtSchemaScale() {
+		final TestPaths paths = createTestPaths("ThreeOwnerInheritedDecimalRange");
+		try {
+			final BigDecimalNumberRange first = decimal("0.1");
+			final BigDecimalNumberRange second = decimal("0.20");
+			final BigDecimalNumberRange third = decimal("0.200");
+			final EvitaConfiguration configuration = writeRangeImage(
+				paths, BigDecimalNumberRange.class, true, List.of(decimal("1"), decimal("2"), decimal("3")),
+				new ValueToRecordBitmap[]{bucket(first, 1), bucket(second, 2), bucket(third, 3)}, false, 0
+			);
+
+			final String message = assertRefusalBeforePublication(configuration, 6);
+
+			final String structure = "attribute `range` of entity `product` (scope LIVE), with keys equal at the " +
+				"index's inherited 0 decimal places while the schema declares 2: ";
+			assertTrue(message.contains("Then load the affected collections from source into a new catalog on this " +
+				"version. Collisions: " + structure + "`" + second + "` held by `product` 2 and `" + third +
+				"` held by `product` 3."), message);
+			assertTrue(message.contains("must be corrected in the source first. Collisions: " + structure + "`" +
+				first + "` held by `product` 1 and `" + second + "` held by `product` 2."), message);
+			assertFalse(message.contains("held by `product` 1 and `" + third + "`"), message);
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * A decimal range indexed in reference partitions has a FILTER root in every partition besides the global one,
+	 * and every root of a 2026.1 catalog inherits the same scale: the upgrade reports the attribute's mismatch once.
+	 */
+	@Test
+	@DisplayName("Should warn once about the inherited scale of a decimal range held by several indexes")
+	void shouldWarnOnceAboutInheritedScaleOfPartitionedDecimalRanges() {
+		final TestPaths paths = createTestPaths("PartitionedInheritedDecimalRange");
+		final Logger logger = (Logger) LoggerFactory.getLogger(Migration_2026_3.class);
+		final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			try (final Evita evita = this.harness.boot(paths)) {
+				evita.defineCatalog(RANGE_CATALOG);
+				try (final EvitaSessionContract session = evita.createReadWriteSession(RANGE_CATALOG)) {
+					session.defineEntitySchema("brand").updateVia(session);
+					session.defineEntitySchema("product")
+						.withAttribute("range", BigDecimalNumberRange.class,
+							attribute -> attribute.filterable().indexDecimalPlaces(DECIMAL_PLACES))
+						.withReferenceToEntity("brand", "brand", Cardinality.ZERO_OR_MORE, reference -> reference
+							.indexedForFilteringAndPartitioning()
+							.indexedWithComponentsInScope(Scope.LIVE, ReferenceIndexedComponents.REFERENCED_ENTITY))
+						.updateVia(session);
+					session.createNewEntity("brand", 1).upsertVia(session);
+					session.createNewEntity("brand", 2).upsertVia(session);
+					for (int owner = 1; owner <= 4; owner++) {
+						session.createNewEntity("product", owner)
+							.setAttribute("range", decimal(String.valueOf(owner)))
+							.setReference("brand", owner <= 2 ? 1 : 2)
+							.upsertVia(session);
+					}
+					session.goLiveAndClose();
+				}
+			}
+			final int rewrittenRoots = inheritZeroScaleInEveryFilterRoot(paths, "range");
+			assertTrue(rewrittenRoots >= 2, "The attribute must have FILTER roots in several indexes");
+			final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+			OfflineCatalogImages.stamp(configuration, RANGE_CATALOG, 6, 6);
+
+			OfflineCatalogImages.withOfflineCatalog(configuration, RANGE_CATALOG, service -> Boolean.TRUE);
+
+			assertEquals(PersistenceService.STORAGE_PROTOCOL_VERSION,
+				OfflineCatalogImages.lastBootstrap(configuration, RANGE_CATALOG).storageProtocolVersion());
+			final List<String> warnings = appender.list.stream()
+				.filter(event -> event.getLevel() == Level.WARN)
+				.map(ILoggingEvent::getFormattedMessage)
+				.filter(message -> message.contains("decimal range FILTER index")).toList();
+			assertEquals(1, warnings.size(), warnings.toString());
+		} finally {
+			logger.detachAppender(appender);
+			appender.stop();
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * A decimal range FILTER whose stored scale differs from the schema's is reported after publication, whether the
+	 * tree is filter-only and merges owners or unique and keeps them apart; a tree at the schema scale is not reported.
+	 */
+	@ParameterizedTest
+	@CsvSource({"false,0,0.20,1", "true,0,2,1", "false,2,0.20,0"})
+	@DisplayName("Should publish and warn only when a decimal range FILTER scale differs from the schema")
+	void shouldWarnOnlyWhenDecimalRangeFilterScaleDiffersFromSchema(
+		boolean unique, int frozenScale, @Nonnull String secondPoint, int expectedWarnings
+	) {
+		final TestPaths paths = createTestPaths("InheritedDecimalRangeWarning_" + unique + frozenScale);
+		final Logger logger = (Logger) LoggerFactory.getLogger(Migration_2026_3.class);
+		final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			final BigDecimalNumberRange first = decimal("0.1");
+			final BigDecimalNumberRange second = decimal(secondPoint);
+			final EvitaConfiguration configuration = writeRangeImage(
+				paths, BigDecimalNumberRange.class, unique, List.of(first, second),
+				new ValueToRecordBitmap[]{bucket(first, 1), bucket(second, 2)}, true, frozenScale
+			);
+			OfflineCatalogImages.stamp(configuration, RANGE_CATALOG, 6, 6);
+			OfflineCatalogImages.withOfflineCatalog(configuration, RANGE_CATALOG, service -> Boolean.TRUE);
+			assertEquals(PersistenceService.STORAGE_PROTOCOL_VERSION,
+				OfflineCatalogImages.lastBootstrap(configuration, RANGE_CATALOG).storageProtocolVersion());
+			final List<String> warnings = appender.list.stream()
+				.filter(event -> event.getLevel() == Level.WARN)
+				.map(ILoggingEvent::getFormattedMessage)
+				.filter(message -> message.contains("decimal range FILTER index")).toList();
+			assertEquals(expectedWarnings, warnings.size(), warnings.toString());
+			for (final String warning : warnings) {
+				for (final String detail : List.of(
+					"Catalog `rangeFilters`, collection `product`, scope LIVE, attribute `range`",
+					"at 0 decimal places while the schema declares 2",
+					"Equality is decided at the index's 0 decimal places",
+					"Range queries with fractional points can miss matches",
+					"Writes to the attribute fail until the collection is republished",
+					"Run a full reindex by republishing the collection from source"
+				)) {
+					assertTrue(warning.contains(detail), warning);
+				}
+			}
+		} finally {
+			logger.detachAppender(appender);
+			appender.stop();
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** Identically rendered bounds can retain different scales and survive as distinct legacy keys. */
+	@Test
+	@DisplayName("Should report the retained precision of identically printed decimal-range keys")
+	void shouldReportRetainedPrecisionOfIdenticallyPrintedRanges() {
+		final TestPaths paths = createTestPaths("IdenticalDecimalRangeSpellings");
+		try {
+			final EvitaConfiguration configuration = writeRangeImage(
+				paths, BigDecimalNumberRange.class, true, List.of(decimal("1"), decimal("2")),
+				new ValueToRecordBitmap[]{
+					bucket(BigDecimalNumberRange.between(BigDecimal.ONE, BigDecimal.ONE, 0), 1),
+					bucket(BigDecimalNumberRange.between(BigDecimal.ONE, BigDecimal.ONE, 1), 2)
+				}, false, 0
+			);
+			final String message = assertRefusalBeforePublication(configuration, 6);
+			assertTrue(message.contains("`[1,1]` (retained precision 0 decimal places) held by `product` 1"), message);
+			assertTrue(message.contains("`[1,1]` (retained precision 1 decimal places) held by `product` 2"), message);
+			assertTrue(message.contains("Correct these pairs in the source first"), message);
+			assertTrue(message.contains("Then load the affected collections from source into a new catalog"), message);
+			assertFalse(message.contains("change or remove"), message);
+			assertFalse(message.contains("retry the upgrade"), message);
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** Protocol 5 checks date-time FILTER collisions before publication and still upgrades a healthy unique tree. */
+	@ParameterizedTest
+	@ValueSource(booleans = {true, false})
+	@DisplayName("Should check unique date-time range FILTER keys before publishing from protocol 5")
+	void shouldCheckDateTimeRangesBeforeProtocol5Publication(boolean collision) {
+		final TestPaths paths = createTestPaths("ChainedDateTimeRange_" + collision);
+		try {
+			final ValueToRecordBitmap[] buckets = collision ?
+				new ValueToRecordBitmap[]{bucket(U1, 1), bucket(U2, 2)} :
+				new ValueToRecordBitmap[]{bucket(FAR, 2), bucket(U1, 1)};
+			final EvitaConfiguration configuration = writeRangeImage(
+				paths, DateTimeRange.class, true, List.of(U1, FAR), buckets, true, 0
+			);
+			if (collision) {
+				final String message = assertRefusalBeforePublication(configuration, 5);
+				assertTrue(message.contains("`" + U1 + "` held by `product` 1"), message);
+				assertTrue(message.contains("`" + U2 + "` held by `product` 2"), message);
+			} else {
+				OfflineCatalogImages.stamp(configuration, RANGE_CATALOG, 5, 5);
+				OfflineCatalogImages.withOfflineCatalog(configuration, RANGE_CATALOG, service -> Boolean.TRUE);
+				assertEquals(PersistenceService.STORAGE_PROTOCOL_VERSION,
+					OfflineCatalogImages.lastBootstrap(configuration, RANGE_CATALOG).storageProtocolVersion());
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** A scalar-time refusal reports the intermediate bootstrap both on the protocol-5 chain and on retry. */
+	@Test
+	@DisplayName("Should report intermediate publication on both attempts to upgrade a scalar temporal collision")
+	void shouldReportIntermediatePublicationForLateUniqueRefusal() {
+		final TestPaths paths = createTestPaths("ChainedScalarTemporalCollision");
+		try {
+			final EvitaConfiguration configuration = writeRangeImage(
+				paths, OffsetDateTime.class, true, List.of(BASE, BASE.plusSeconds(1)),
+				new ValueToRecordBitmap[]{
+					bucket(Instant.parse("2026-01-01T00:00:00.000100Z"), 1),
+					bucket(Instant.parse("2026-01-01T00:00:00.000500Z"), 2)
+				}, false, 0
+			);
+			OfflineCatalogImages.stamp(configuration, RANGE_CATALOG, 5, 5);
+			final List<CatalogBootstrap> before = OfflineCatalogImages.bootstrapRecords(configuration, RANGE_CATALOG);
+			final Executable upgrade =
+				() -> OfflineCatalogImages.withOfflineCatalog(configuration, RANGE_CATALOG, service -> Boolean.TRUE);
+			final String message = LegacyRepresentativeKeyPreflightTest.refusal(assertThrows(
+				RuntimeException.class, upgrade
+			)).getMessage();
+			final List<CatalogBootstrap> after = OfflineCatalogImages.bootstrapRecords(configuration, RANGE_CATALOG);
+			assertEquals(before.size() + 1, after.size());
+			assertEquals(before, after.subList(0, before.size()));
+			assertEquals(PersistenceService.STORAGE_PROTOCOL_VERSION, after.getLast().storageProtocolVersion());
+			assertTrue(message.contains("published through catalog header protocol 6"), message);
+			assertTrue(message.contains(
+				"Restore a pre-upgrade backup and apply the advice below to the restored copy. Start the evitaDB " +
+					"version that wrote this catalog on it"), message);
+			assertFalse(message.contains("Nothing has been published"), message);
+			final String retryMessage = LegacyRepresentativeKeyPreflightTest.refusal(
+				assertThrows(RuntimeException.class, upgrade)
+			).getMessage();
+			assertEquals(message, retryMessage, "A retry must retain the intermediate publication and recovery advice");
+			assertEquals(after, OfflineCatalogImages.bootstrapRecords(configuration, RANGE_CATALOG),
+				"The retry must preserve the intermediate bootstrap and its history");
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** A native protocol-6 refusal can list a date-time pair and an inherited-scale decimal-range pair together. */
+	@Test
+	@DisplayName("Should give each collision in a mixed refusal its own recovery advice")
+	void shouldGiveEachCollisionItsOwnRecoveryAdvice() {
+		final TestPaths paths = createTestPaths("MixedUniqueCollisions");
+		final BigDecimalNumberRange first = decimal("0.1");
+		final BigDecimalNumberRange second = decimal("0.20");
+		try {
+			try (final Evita evita = this.harness.boot(paths)) {
+				evita.defineCatalog(RANGE_CATALOG);
+				try (final EvitaSessionContract session = evita.createReadWriteSession(RANGE_CATALOG)) {
+					session.defineEntitySchema("product")
+						.withAttribute("moment", OffsetDateTime.class, attribute -> attribute.unique())
+						.withAttribute("range", BigDecimalNumberRange.class,
+							attribute -> attribute.unique().indexDecimalPlaces(DECIMAL_PLACES))
+						.updateVia(session);
+					session.createNewEntity("product", 1)
+						.setAttribute("moment", BASE).setAttribute("range", first).upsertVia(session);
+					session.createNewEntity("product", 2)
+						.setAttribute("moment", BASE.plusSeconds(1)).setAttribute("range", second).upsertVia(session);
+					session.goLiveAndClose();
+				}
+			}
+			final EvitaConfiguration configuration = replaceFilterRoots(
+				paths,
+				new FilterImage("range", new ValueToRecordBitmap[]{bucket(first, 1), bucket(second, 2)}, false, 0),
+				new FilterImage("moment", new ValueToRecordBitmap[]{
+					bucket(Instant.parse("2026-01-01T00:00:00.000100Z"), 1),
+					bucket(Instant.parse("2026-01-01T00:00:00.000500Z"), 2)
+				}, false, 0)
+			);
+			final String message = assertRefusalBeforePublication(configuration, 6);
+			assertTrue(message.contains(
+				"change or remove one value of every pair, and then start this version again. " +
+					"Collisions: attribute `moment`"), message);
+			assertTrue(message.contains(
+				"Load the affected collections from source into a new catalog on this version, " +
+					"which builds indexes at their schema scales; values that are equal at the schema scale are " +
+					"refused there as unique conflicts and must be corrected in the source first. " +
+					"Collisions: attribute `range`"), message);
+			assertTrue(message.contains("`[0.20,0.20]` held by `product` 2"), message);
+			assertTrue(message.contains("`2026-01-01T00:00:00.000500Z` held by `product` 2"), message);
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Stamps the image, opens it through the real dispatcher and verifies both bootstrap records and file bytes.
+	 *
+	 * @param configuration the configuration of the stopped engine holding the image
+	 * @param protocol      the storage protocol both the catalog header and the bootstrap record are stamped with
+	 * @return the refusal message
+	 */
+	@Nonnull
+	private static String assertRefusalBeforePublication(@Nonnull EvitaConfiguration configuration, int protocol) {
+		final CatalogBootstrap original = OfflineCatalogImages.stamp(configuration, RANGE_CATALOG, protocol, protocol);
+		final List<CatalogBootstrap> before = OfflineCatalogImages.bootstrapRecords(configuration, RANGE_CATALOG);
+		final Map<String, String> files =
+			ReleaseFixtureHarness.fileDigests(OfflineCatalogImages.catalogFolder(configuration, RANGE_CATALOG));
+		final String message = LegacyRepresentativeKeyPreflightTest.refusal(assertThrows(
+			RuntimeException.class,
+			() -> OfflineCatalogImages.withOfflineCatalog(configuration, RANGE_CATALOG, service -> Boolean.TRUE)
+		)).getMessage();
+		final List<CatalogBootstrap> after = OfflineCatalogImages.bootstrapRecords(configuration, RANGE_CATALOG);
+		assertEquals(before, after);
+		assertEquals(original, after.getLast());
+		ReleaseFixtureHarness.assertByteIdentical(
+			files, OfflineCatalogImages.catalogFolder(configuration, RANGE_CATALOG)
+		);
+		assertTrue(message.contains("Nothing has been published - the catalog is unchanged"), message);
+		assertFalse(message.contains("Restore a pre-upgrade backup"), message);
+		return message;
 	}
 
 	/** Cross-page duplicates need the same complete-payload decision as inline roots. */
@@ -337,6 +764,275 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 			}
 		} finally {
 			this.harness.cleanup(paths);
+		}
+	}
+
+	/**
+	 * Boots the current engine to write a real `product` collection, then replaces its FILTER root offline with
+	 * buckets in release order, inline or one per leaf page. Publishes the image so it can be stamped and reopened.
+	 *
+	 * @param paths       the isolated test paths
+	 * @param type        the schema attribute type
+	 * @param unique      whether the attribute is unique, folding its unique index onto the FILTER tree
+	 * @param values      the values used to populate the collection before the root is replaced
+	 * @param buckets     the buckets in the order the release stored them
+	 * @param paged       whether the buckets live in leaf pages rather than inline
+	 * @param frozenScale the scale stored on the replacement FILTER root
+	 * @return the configuration of the stopped engine
+	 */
+	@Nonnull
+	private EvitaConfiguration writeRangeImage(
+		@Nonnull TestPaths paths,
+		@Nonnull Class<? extends Serializable> type,
+		boolean unique,
+		@Nonnull List<? extends Serializable> values,
+		@Nonnull ValueToRecordBitmap[] buckets,
+		boolean paged,
+		int frozenScale
+	) {
+		try (final Evita evita = this.harness.boot(paths)) {
+			evita.defineCatalog(RANGE_CATALOG);
+			try (final EvitaSessionContract session = evita.createReadWriteSession(RANGE_CATALOG)) {
+				session.defineEntitySchema("product").withAttribute("range", type,
+					attribute -> {
+						if (unique) {
+							attribute.unique();
+						} else {
+							attribute.filterable();
+						}
+						if (type == BigDecimalNumberRange.class) {
+							attribute.indexDecimalPlaces(DECIMAL_PLACES);
+						}
+					})
+					.updateVia(session);
+				for (int owner = 1; owner <= values.size(); owner++) {
+					session.createNewEntity("product", owner)
+						.setAttribute("range", values.get(owner - 1)).upsertVia(session);
+				}
+				session.goLiveAndClose();
+			}
+		}
+		return replaceFilterRoots(paths, new FilterImage("range", buckets, paged, frozenScale));
+	}
+
+	/** Replaces and publishes the selected FILTER roots of the global index in a stopped catalog. */
+	@Nonnull
+	private EvitaConfiguration replaceFilterRoots(@Nonnull TestPaths paths, @Nonnull FilterImage... replacements) {
+		return rewriteProductCollection(paths, (collectionService, version) -> {
+			final int index = Objects.requireNonNull(
+				collectionService.getEntityCollectionHeader().globalEntityIndexPrimaryKey());
+			for (final FilterImage replacement : replacements) {
+				replaceFilterRoot(collectionService.getStoragePartPersistenceService(), version, index, replacement);
+			}
+		});
+	}
+
+	/**
+	 * Gives every FILTER root of `attribute` - in the global index and in every reduced one - the frozen scale of zero
+	 * places a 2026.1 root reads with, keeping its buckets, and publishes the result in a stopped catalog.
+	 *
+	 * @param paths     the isolated test paths
+	 * @param attribute the attribute whose roots inherit the scale
+	 * @return the number of roots rewritten
+	 */
+	private int inheritZeroScaleInEveryFilterRoot(@Nonnull TestPaths paths, @Nonnull String attribute) {
+		final AtomicInteger rewritten = new AtomicInteger();
+		rewriteProductCollection(paths, (collectionService, version) -> {
+			final OffsetIndexStoragePartPersistenceService parts = collectionService.getStoragePartPersistenceService();
+			final EntityCollectionFileHeader header = collectionService.getEntityCollectionHeader();
+			final List<Integer> indexes = new ArrayList<>(header.usedEntityIndexPrimaryKeys());
+			indexes.add(Objects.requireNonNull(header.globalEntityIndexPrimaryKey()));
+			for (final int index : indexes) {
+				final EntityIndexStoragePart manifest =
+					parts.getStoragePart(version, index, EntityIndexStoragePart.class);
+				if (manifest == null) {
+					continue;
+				}
+				for (final AttributeIndexStorageKey storageKey : manifest.getAttributeIndexes()) {
+					if (storageKey.indexType() != AttributeIndexType.FILTER ||
+						!storageKey.attribute().attributeName().equals(attribute)) {
+						continue;
+					}
+					final FilterIndexStoragePart old = Objects.requireNonNull(parts.getStoragePart(version,
+						AttributeIndexStoragePart.computeUniquePartId(index, AttributeIndexType.FILTER,
+							storageKey.attribute(), parts.getReadOnlyKeyCompressor()), FilterIndexStoragePart.class));
+					assertFalse(old.isPaged() || old.isRangePaged(), "The written root must be inline");
+					parts.putStoragePart(version, new FilterIndexStoragePart(index, storageKey.attribute(),
+						old.getAttributeType(), old.getHistogramPoints(), old.getRangeIndex(), 0, false, -1, new int[0],
+						false, -1, new int[0], old.getStoragePartPK()));
+					rewritten.incrementAndGet();
+				}
+			}
+		});
+		return rewritten.get();
+	}
+
+	/**
+	 * Applies `rewrite` to the `product` collection of a stopped catalog, then flushes the collection and publishes
+	 * it under a new catalog header and bootstrap record of the same storage protocol.
+	 *
+	 * @param paths   the isolated test paths
+	 * @param rewrite puts the replacement parts, given the collection service and the catalog version
+	 * @return the configuration of the stopped engine
+	 */
+	@Nonnull
+	private EvitaConfiguration rewriteProductCollection(
+		@Nonnull TestPaths paths, @Nonnull ObjLongConsumer<DefaultEntityCollectionPersistenceService> rewrite
+	) {
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		final int fileIndex = OfflineCatalogImages.lastBootstrap(configuration, RANGE_CATALOG).catalogFileIndex();
+		OfflineCatalogImages.withOfflineCatalog(configuration, RANGE_CATALOG, service -> {
+			final long version = service.getLastCatalogVersion();
+			final CatalogOffsetIndexStoragePartPersistenceService catalogParts =
+				service.getStoragePartPersistenceService(version);
+			final CatalogHeader<LogFileRecordReference, CollectionFileReference> header =
+				catalogParts.getCatalogHeader(version);
+			final CollectionFileReference reference =
+				Objects.requireNonNull(header.collectionFileIndex().get("product"));
+			final DefaultEntityCollectionPersistenceService collectionService =
+				service.getOrCreateEntityCollectionPersistenceService(
+					version, "product", reference.entityTypePrimaryKey()
+				);
+			rewrite.accept(collectionService, version);
+			final OffsetIndexDescriptor descriptor = collectionService.flush(
+				version, new NoChangeHeaderInfoSupplier(collectionService.getEntityCollectionHeader()));
+			catalogParts.putStoragePart(version, collectionService.getEntityCollectionHeader());
+			final Map<String, CollectionFileReference> references = new HashMap<>(header.collectionFileIndex());
+			references.put("product", new CollectionFileReference("product", reference.entityTypePrimaryKey(),
+				reference.fileIndex(), descriptor.fileLocation()));
+			catalogParts.writeCatalogHeader(header.storageProtocolVersion(), version, service.getCatalogStoragePath(),
+				header.walFileReference(), references, header.catalogId(), header.catalogName(),
+				header.catalogState(), header.lastEntityCollectionPrimaryKey());
+			return service.recordBootstrap(version, fileIndex, null);
+		});
+		return configuration;
+	}
+
+	/** Replaces a single FILTER root with release-order buckets, inline or one per leaf page. */
+	private static void replaceFilterRoot(
+		@Nonnull OffsetIndexStoragePartPersistenceService parts, long version, int index, @Nonnull FilterImage image
+	) {
+		final AttributeIndexKey key = new AttributeIndexKey(null, image.attribute(), null);
+		final FilterIndexStoragePart old = Objects.requireNonNull(parts.getStoragePart(version,
+			AttributeIndexStoragePart.computeUniquePartId(index, AttributeIndexType.FILTER, key,
+				parts.getReadOnlyKeyCompressor()), FilterIndexStoragePart.class));
+		final Class<?> type = old.getAttributeType();
+		assertEquals(type == BigDecimalNumberRange.class ? DECIMAL_PLACES : 0, old.getIndexedDecimalPlaces());
+		final ValueToRecordBitmap[] buckets = image.buckets();
+		final boolean paged = image.paged();
+		if (paged) {
+			for (int i = 0; i < buckets.length; i++) {
+				parts.putStoragePart(version, new FilterIndexLeafPagePart(index,
+					new AttributeKeyWithIndexType(key, AttributeIndexType.FILTER), i,
+					new ValueToRecord[]{buckets[i]}, null));
+			}
+		}
+		parts.putStoragePart(version, new FilterIndexStoragePart(index, key, type,
+			paged ? new ValueToRecordBitmap[0] : buckets, old.getRangeIndex(), image.frozenScale(), paged,
+			paged ? buckets.length - 1 : -1, paged ? IntStream.range(0, buckets.length).toArray() : new int[0],
+			false, -1, new int[0], old.getStoragePartPK()));
+	}
+
+	/**
+	 * Describes one FILTER root replacement in a storage image.
+	 *
+	 * @param attribute the attribute whose root is being replaced
+	 * @param buckets the buckets in release order
+	 * @param paged whether the buckets are stored on separate pages
+	 * @param frozenScale the indexed scale on the replacement root
+	 */
+	private record FilterImage(
+		@Nonnull String attribute, @Nonnull ValueToRecordBitmap[] buckets, boolean paged, int frozenScale
+	) {
+	}
+
+	/** Creates a point range retaining the decimal places of its spelling. */
+	@Nonnull
+	private static BigDecimalNumberRange decimal(@Nonnull String value) {
+		final BigDecimal point = new BigDecimal(value);
+		return BigDecimalNumberRange.between(point, point);
+	}
+
+	/** Associates a legacy bucket value with its owner record. */
+	@Nonnull
+	private static ValueToRecordBitmap bucket(@Nonnull Serializable value, int owner) {
+		return new ValueToRecordBitmap(value, new BaseBitmap(owner));
+	}
+
+	/**
+	 * Three owners' decimal ranges in the order a release kept them: compared at each value's own scale, so every
+	 * layout ascends as stored. At the frozen scale of two decimal places the first range meets its twin or stays
+	 * apart from both others.
+	 */
+	enum DecimalLayout {
+		/** Stored bounds 1, 20 and 100 ascend; at the frozen scale the first and the last meet across the middle. */
+		INVERTED(new String[]{"0.1", "0.20", "0.100"}, 2),
+		/** Stored bounds 1, 10 and 20 ascend; at the frozen scale the first two meet side by side. */
+		ADJACENT(new String[]{"0.1", "0.10", "0.20"}, 1),
+		/** Stored bounds 1, 20 and 300 ascend and stay apart at the frozen scale. */
+		DISTINCT(new String[]{"0.1", "0.20", "0.300"}, 2);
+
+		/** The point of every range, spelled at the scale the release kept it at. */
+		@Nonnull private final String[] points;
+		/** The position of the range that owner 3 holds - the twin of the first one where they meet. */
+		private final int twin;
+
+		/**
+		 * Creates the layout.
+		 *
+		 * @param points the point of every range, spelled at its own scale
+		 * @param twin   the position of the range owner 3 holds
+		 */
+		DecimalLayout(@Nonnull String[] points, int twin) {
+			this.points = points;
+			this.twin = twin;
+		}
+
+		/**
+		 * Returns the range of owner 1, stored first.
+		 *
+		 * @return the range
+		 */
+		@Nonnull
+		BigDecimalNumberRange first() {
+			return range(0);
+		}
+
+		/**
+		 * Returns the range of owner 3.
+		 *
+		 * @return the range
+		 */
+		@Nonnull
+		BigDecimalNumberRange twin() {
+			return range(this.twin);
+		}
+
+		/**
+		 * Builds the stored buckets, owner 1 holding the first range, owner 3 the twin and owner 2 the other one.
+		 *
+		 * @param sameOwner whether owner 1 holds the twin as well, in place of owner 3
+		 * @return the buckets in stored order
+		 */
+		@Nonnull
+		ValueToRecordBitmap[] buckets(boolean sameOwner) {
+			final ValueToRecordBitmap[] buckets = new ValueToRecordBitmap[this.points.length];
+			for (int i = 0; i < this.points.length; i++) {
+				final int owner = i == 0 ? 1 : i == this.twin ? (sameOwner ? 1 : 3) : 2;
+				buckets[i] = bucket(range(i), owner);
+			}
+			return buckets;
+		}
+
+		/**
+		 * Builds a point range at the scale of its spelling, as a release kept it.
+		 *
+		 * @param position the position of the range
+		 * @return the range
+		 */
+		@Nonnull
+		private BigDecimalNumberRange range(int position) {
+			return decimal(this.points[position]);
 		}
 	}
 }

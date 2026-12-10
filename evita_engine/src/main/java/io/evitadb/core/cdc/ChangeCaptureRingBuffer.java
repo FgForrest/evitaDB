@@ -152,19 +152,6 @@ class ChangeCaptureRingBuffer<T extends ChangeCapture> extends RingBuffer<T, Wal
 		clearAllUntil(new WalPointer(catalogVersion, 0));
 	}
 
-	/**
-	 * Iterates over all data elements in the buffer that were added since the specified watermark (inclusive)
-	 * and applies the provided consumer to each of them.
-	 *
-	 * @param watermark the watermark since which data elements should be processed
-	 * @param dataConsumer the consumer that will process each data element
-	 * @throws OutsideScopeException if the watermark is outside the scope of data currently in the buffer
-	 */
-	@Override
-	public void forEachSince(@Nonnull WalPointer watermark, @Nonnull java.util.function.Consumer<T> dataConsumer) throws OutsideScopeException {
-		super.forEachSince(watermark, dataConsumer);
-	}
-
 	@Nonnull
 	@Override
 	protected String getRingBufferType() {

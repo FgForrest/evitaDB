@@ -165,6 +165,8 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 
 	/**
 	 * Cached gauge: number of items currently available to scan/copy with respect to {@link #effectiveEnd}.
+	 * Every mutation keeps it exact - an offer that evicts nothing in constant time - so emitting statistics reads
+	 * it without scanning the buffer.
 	 */
 	private int itemsAvailableTotal;
 
@@ -243,6 +245,8 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 				this.endIndex = 1;
 				this.wrappedAround = true;
 			}
+			// Store the new element before an eviction scans the retained slots for availability.
+			this.workspace[this.endIndex - 1] = data;
 			// if the ring buffer is full, remove the oldest element
 			if (this.endIndex - 1 == this.startIndex && this.wrappedAround) {
 				// remove the oldest element
@@ -254,11 +258,13 @@ public abstract class RingBuffer<DATA, BOUNDARY extends Comparable<BOUNDARY> & S
 				// update cached gauges
 				recomputeGaugesLocked();
 			} else {
-				// update just items present (effective boundary hasn't changed)
 				this.itemsPresentTotal = computeItemsPresentLocked();
+				// Entries are ordered by boundary, so the new element is visible only when every retained one is:
+				// availability then equals presence, and otherwise stays as it was - no slot scan is needed.
+				if (this.dataWatermarkComparator.applyAsInt(data, this.effectiveEnd) <= 0) {
+					this.itemsAvailableTotal = this.itemsPresentTotal;
+				}
 			}
-			// add the new element
-			this.workspace[this.endIndex - 1] = data;
 		} finally {
 			this.lock.unlock();
 		}

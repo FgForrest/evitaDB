@@ -349,7 +349,7 @@ class LazyHierarchyNodeStoreTest {
 		void shouldNotAnnounceAHierarchyItDoesNotHave() {
 			final HierarchyIndex index = new HierarchyIndex();
 			// the bootstrap marks the index dirty even though it brought no node, so the flush still owes a part
-			index.initRootNodes(EmptyBitmap.INSTANCE);
+			index.rebuildRootNodes(EmptyBitmap.INSTANCE);
 
 			final EntityIndexManifest manifest = new EntityIndexManifest();
 			final TrappedChanges changes = new TrappedChanges();
@@ -397,7 +397,7 @@ class LazyHierarchyNodeStoreTest {
 		void shouldNotAllocateTheStoreForABootstrapWithNoRoot() {
 			final HierarchyIndex index = new HierarchyIndex();
 
-			index.initRootNodes(EmptyBitmap.INSTANCE);
+			index.rebuildRootNodes(EmptyBitmap.INSTANCE);
 
 			assertNull(nodeStoreOf(index), "a bootstrap that brings no node must not allocate the store");
 			assertTrue(index.isHierarchyIndexEmpty());
@@ -414,7 +414,7 @@ class LazyHierarchyNodeStoreTest {
 		void shouldAllocateTheStoreForABootstrapThatBringsRoots() {
 			final HierarchyIndex index = new HierarchyIndex();
 
-			index.initRootNodes(new BaseBitmap(10, 20));
+			index.rebuildRootNodes(new BaseBitmap(10, 20));
 
 			assertNotNull(nodeStoreOf(index), "a bootstrap that brings roots must allocate the store");
 			assertArrayEquals(new int[]{10, 20}, index.getRootHierarchyNodes(ALL_NODES).getArray());
@@ -451,9 +451,9 @@ class LazyHierarchyNodeStoreTest {
 		@DisplayName("still persists exactly what an eagerly allocated empty hierarchy persisted")
 		void shouldPersistTheSameEmptyShapeAfterANoOpBootstrap() {
 			final HierarchyIndex index = new HierarchyIndex();
-			// initRootNodes marks the index dirty even when it brings nothing, so the flush still writes a part -
+			// rebuildRootNodes marks the index dirty even when it brings nothing, so the flush still writes a part -
 			// and that part must look exactly as it did when the four structures were always allocated
-			index.initRootNodes(EmptyBitmap.INSTANCE);
+			index.rebuildRootNodes(EmptyBitmap.INSTANCE);
 
 			final StoragePart part = index.createStoragePart(1);
 			assertInstanceOf(HierarchyIndexStoragePart.class, part);
@@ -546,7 +546,7 @@ class LazyHierarchyNodeStoreTest {
 
 			assertStateAfterCommit(
 				index,
-				original -> original.initRootNodes(EmptyBitmap.INSTANCE),
+				original -> original.rebuildRootNodes(EmptyBitmap.INSTANCE),
 				(original, committed) -> {
 					// the bootstrap raised the dirty flag but allocated nothing, so the merge has no structure to copy
 					// and the cheapest correct answer is the instance itself
@@ -641,7 +641,7 @@ class LazyHierarchyNodeStoreTest {
 		@DisplayName("round trips the empty part back to no store at all")
 		void shouldRoundTripTheEmptyPartBackToNoStoreAtAll() {
 			final HierarchyIndex index = new HierarchyIndex();
-			index.initRootNodes(EmptyBitmap.INSTANCE);
+			index.rebuildRootNodes(EmptyBitmap.INSTANCE);
 			final HierarchyIndexStoragePart part = (HierarchyIndexStoragePart) index.createStoragePart(1);
 			assertNotNull(part);
 

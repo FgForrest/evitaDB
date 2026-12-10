@@ -193,6 +193,50 @@ class ConflictKeyTest implements EvitaTestSupport {
 	}
 
 	@Nested
+	@DisplayName("EntitySchemaConflictKey")
+	class EntitySchemaConflictKeyTest {
+
+		@Test
+		@DisplayName("should be equal for same entity type")
+		void shouldBeEqualForSameEntityType() {
+			final EntitySchemaConflictKey key1 = new EntitySchemaConflictKey("Product");
+			final EntitySchemaConflictKey key2 = new EntitySchemaConflictKey("Product");
+
+			assertEquals(key1, key2);
+			assertEquals(key1.hashCode(), key2.hashCode());
+		}
+
+		@Test
+		@DisplayName("should not be equal for different entity types")
+		void shouldNotBeEqualForDifferentEntityTypes() {
+			final EntitySchemaConflictKey key1 = new EntitySchemaConflictKey("Product");
+			final EntitySchemaConflictKey key2 = new EntitySchemaConflictKey("Category");
+
+			assertNotEquals(key1, key2);
+		}
+
+		@Test
+		@DisplayName("should stay distinct from the collection key of the same entity type")
+		void shouldNotBeEqualToCollectionConflictKeyOfSameEntityType() {
+			// an entity write emits keys contained by the collection key, never the schema key, so collapsing the two
+			// would make every entity write of the source conflict with a reflection created from it
+			final ConflictKey schemaKey = new EntitySchemaConflictKey("Product");
+			final ConflictKey collectionKey = new CollectionConflictKey("Product");
+
+			assertNotEquals(schemaKey, collectionKey);
+			assertNotEquals(collectionKey, schemaKey);
+		}
+
+		@Test
+		@DisplayName("should produce readable toString")
+		void shouldProduceReadableToString() {
+			final EntitySchemaConflictKey key = new EntitySchemaConflictKey("Product");
+
+			assertEquals("schema of entity collection `Product`", key.toString());
+		}
+	}
+
+	@Nested
 	@DisplayName("EntityConflictKey")
 	class EntityConflictKeyTest {
 
@@ -846,6 +890,15 @@ class ConflictKeyTest implements EvitaTestSupport {
 				new CollectionConflictKey("Product"),
 				new EntityConflictKey("Product", 1).parentConflictKey()
 			);
+		}
+
+		@Test
+		@DisplayName("collection schema key is contained by its collection and terminates there")
+		void shouldChainEntitySchemaToCollection() {
+			final ConflictKey parent = new EntitySchemaConflictKey("Product").parentConflictKey();
+
+			assertEquals(new CollectionConflictKey("Product"), parent);
+			assertNull(parent.parentConflictKey());
 		}
 
 		@Test

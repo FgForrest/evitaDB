@@ -69,7 +69,6 @@ import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.util.Arrays;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -98,15 +97,36 @@ public abstract class SchemaJsonSerializer {
 		final ObjectNode node = this.objectJsonSerializer.objectNode();
 		node.putIfAbsent(NamedSchemaDescriptor.NAME.name(), this.objectJsonSerializer.serializeObject(schema.getName()));
 		node.set(NamedSchemaDescriptor.NAME_VARIANTS.name(), serializeNameVariants(schema.getNameVariants()));
-		node.putIfAbsent(NamedSchemaDescriptor.DESCRIPTION.name(), schema.getDescription() != null ? this.objectJsonSerializer.serializeObject(schema.getDescription()) : null);
-		node.putIfAbsent(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), schema.getDeprecationNotice() != null ? this.objectJsonSerializer.serializeObject(schema.getDeprecationNotice()) : null);
+		putOptionalText(node, NamedSchemaDescriptor.DESCRIPTION.name(), schema.getDescription());
+		putOptionalText(
+			node, NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), schema.getDeprecationNotice()
+		);
 		return node;
+	}
+
+	/**
+	 * Writes a text property only when the schema supplies a value, because the served schema declares optional
+	 * properties without a `null` type.
+	 *
+	 * @param node         the object to write into
+	 * @param propertyName the name of the property
+	 * @param value        the text, or `null` to leave the property out
+	 */
+	protected static void putOptionalText(
+		@Nonnull ObjectNode node,
+		@Nonnull String propertyName,
+		@Nullable String value
+	) {
+		if (value != null) {
+			node.put(propertyName, value);
+		}
 	}
 
 	/**
 	 * Serializes an {@link AttributeSchemaContract} into a JSON object node with all common attribute properties.
 	 * Handles subtype-specific fields via {@code instanceof} checks for {@link GlobalAttributeSchemaContract}
-	 * (global uniqueness type) and {@link EntityAttributeSchemaContract} (representative flag).
+	 * (global uniqueness type) and {@link EntityAttributeSchemaContract} (representative flag). The description,
+	 * deprecation notice and default value are left out when the schema has none.
 	 *
 	 * @param attributeSchema the attribute schema to serialize
 	 * @return an {@link ObjectNode} containing all serialized attribute schema properties
@@ -131,12 +151,12 @@ public abstract class SchemaJsonSerializer {
 			attributeSchemaNode.put(EntityAttributeSchemaDescriptor.REPRESENTATIVE.name(), entityAttributeSchema.isRepresentative());
 		}
 		attributeSchemaNode.put(AttributeSchemaDescriptor.TYPE.name(), DataTypeSerializer.serialize(attributeSchema.getType()));
-		attributeSchemaNode.set(
-			AttributeSchemaDescriptor.DEFAULT_VALUE.name(),
-			Optional.ofNullable(attributeSchema.getDefaultValue())
-				.map(this.objectJsonSerializer::serializeObject)
-				.orElse(null)
-		);
+		final Object defaultValue = attributeSchema.getDefaultValue();
+		if (defaultValue != null) {
+			attributeSchemaNode.set(
+				AttributeSchemaDescriptor.DEFAULT_VALUE.name(), this.objectJsonSerializer.serializeObject(defaultValue)
+			);
+		}
 		attributeSchemaNode.put(AttributeSchemaDescriptor.INDEXED_DECIMAL_PLACES.name(), attributeSchema.getIndexedDecimalPlaces());
 		attributeSchemaNode.put(AttributeSchemaDescriptor.CONFLICT_RESOLUTION_OVERRIDE.name(), attributeSchema.getConflictResolutionOverride().name());
 
@@ -145,13 +165,13 @@ public abstract class SchemaJsonSerializer {
 
 	/**
 	 * Serializes the optional entity/catalog level {@link ConflictResolution} into the given node under the
-	 * property named by `propertyName`. When the schema does not declare its own conflict
-	 * resolution a JSON `null` is emitted; otherwise a nested object combining the coarse
-	 * {@link ConflictResolutionDescriptor#POLICY} and the {@link ConflictResolutionDescriptor#GRANULARITY} array is
-	 * written. The helper lives in the shared ancestor so both entity and catalog serializers reuse it.
+	 * property named by `propertyName`. Writes nothing when `conflictResolution` is `null`, i.e. the schema inherits
+	 * it; otherwise writes a nested object combining the coarse {@link ConflictResolutionDescriptor#POLICY} and the
+	 * {@link ConflictResolutionDescriptor#GRANULARITY} array. The helper lives in the shared ancestor so both entity
+	 * and catalog serializers reuse it.
 	 *
 	 * @param node               the node the conflict resolution is written into
-	 * @param propertyName        the name of the property the nested object (or `null`) is stored under
+	 * @param propertyName        the property under which to write the nested object
 	 * @param conflictResolution  the conflict resolution to serialize, or `null` when the schema inherits it
 	 */
 	protected void serializeConflictResolution(
@@ -160,7 +180,6 @@ public abstract class SchemaJsonSerializer {
 		@Nullable ConflictResolution conflictResolution
 	) {
 		if (conflictResolution == null) {
-			node.putNull(propertyName);
 			return;
 		}
 		final ObjectNode conflictResolutionNode = this.objectJsonSerializer.objectNode();
@@ -355,18 +374,12 @@ public abstract class SchemaJsonSerializer {
 						ScopedHistogramIndexDefinitionDescriptor.VALUE_EXPRESSION.name(),
 						valueExpression.toExpressionString()
 					);
-				} else {
-					bucketedHistogramNode.putNull(ScopedHistogramIndexDefinitionDescriptor.VALUE_EXPRESSION.name());
 				}
 				final Expression assignedWhen = definition.assignedWhen();
 				if (assignedWhen != null) {
 					bucketedHistogramNode.put(
 						ScopedHistogramIndexDefinitionDescriptor.ASSIGNED_WHEN.name(),
 						assignedWhen.toExpressionString()
-					);
-				} else {
-					bucketedHistogramNode.putNull(
-						ScopedHistogramIndexDefinitionDescriptor.ASSIGNED_WHEN.name()
 					);
 				}
 				bucketedHistogramArray.add(bucketedHistogramNode);

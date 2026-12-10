@@ -299,9 +299,11 @@ class PrefetchedRecordsSorterTest {
 			}
 
 			@Override
-			public void prepareForSelection(@Nonnull Bitmap entityPrimaryKeys) {
+			public void prepareForSelection(
+				@Nonnull Bitmap entityPrimaryKeys, @Nonnull QueryExecutionContext context
+			) {
 				calls.add("prepareForSelection " + Arrays.toString(entityPrimaryKeys.getArray()));
-				delegate.prepareForSelection(entityPrimaryKeys);
+				delegate.prepareForSelection(entityPrimaryKeys, context);
 			}
 
 			@Nonnull

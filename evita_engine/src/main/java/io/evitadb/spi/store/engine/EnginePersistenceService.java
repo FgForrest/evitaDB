@@ -83,7 +83,7 @@ public non-sealed interface EnginePersistenceService<T extends LogRecordReferenc
 	long getVersion();
 
 	/**
-	 * Returns {@link EngineState} stored in current boot file.
+	 * Returns the current in-memory {@link EngineState}, which may carry a protocol stamp pending publication.
 	 *
 	 * @return the state of the engine
 	 */

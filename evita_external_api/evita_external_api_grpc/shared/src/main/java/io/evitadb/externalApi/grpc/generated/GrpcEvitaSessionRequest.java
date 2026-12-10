@@ -120,10 +120,9 @@ private static final long serialVersionUID = 0L;
   private int commitBehavior_ = 0;
   /**
    * <pre>
-   * Commit behaviour applied when the session is closed implicitly via `close()`. If absent, or if the catalog is
-   * warming up (a warming-up catalog completes all commit phases at once), the server uses its default
-   * (`WAIT_FOR_CHANGES_VISIBLE`) and echoes it. Otherwise an explicit value, including `WAIT_FOR_CONFLICT_RESOLUTION`,
-   * is honoured. Closing the session explicitly with a specific behaviour overrides this setting for that call.
+   * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+   * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+   * Closing the session explicitly with a specific behaviour overrides this setting for that call.
    * </pre>
    *
    * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
@@ -134,10 +133,9 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Commit behaviour applied when the session is closed implicitly via `close()`. If absent, or if the catalog is
-   * warming up (a warming-up catalog completes all commit phases at once), the server uses its default
-   * (`WAIT_FOR_CHANGES_VISIBLE`) and echoes it. Otherwise an explicit value, including `WAIT_FOR_CONFLICT_RESOLUTION`,
-   * is honoured. Closing the session explicitly with a specific behaviour overrides this setting for that call.
+   * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+   * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+   * Closing the session explicitly with a specific behaviour overrides this setting for that call.
    * </pre>
    *
    * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
@@ -148,10 +146,9 @@ private static final long serialVersionUID = 0L;
   }
   /**
    * <pre>
-   * Commit behaviour applied when the session is closed implicitly via `close()`. If absent, or if the catalog is
-   * warming up (a warming-up catalog completes all commit phases at once), the server uses its default
-   * (`WAIT_FOR_CHANGES_VISIBLE`) and echoes it. Otherwise an explicit value, including `WAIT_FOR_CONFLICT_RESOLUTION`,
-   * is honoured. Closing the session explicitly with a specific behaviour overrides this setting for that call.
+   * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+   * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+   * Closing the session explicitly with a specific behaviour overrides this setting for that call.
    * </pre>
    *
    * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
@@ -656,10 +653,9 @@ private static final long serialVersionUID = 0L;
     private int commitBehavior_ = 0;
     /**
      * <pre>
-     * Commit behaviour applied when the session is closed implicitly via `close()`. If absent, or if the catalog is
-     * warming up (a warming-up catalog completes all commit phases at once), the server uses its default
-     * (`WAIT_FOR_CHANGES_VISIBLE`) and echoes it. Otherwise an explicit value, including `WAIT_FOR_CONFLICT_RESOLUTION`,
-     * is honoured. Closing the session explicitly with a specific behaviour overrides this setting for that call.
+     * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+     * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+     * Closing the session explicitly with a specific behaviour overrides this setting for that call.
      * </pre>
      *
      * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
@@ -670,10 +666,9 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Commit behaviour applied when the session is closed implicitly via `close()`. If absent, or if the catalog is
-     * warming up (a warming-up catalog completes all commit phases at once), the server uses its default
-     * (`WAIT_FOR_CHANGES_VISIBLE`) and echoes it. Otherwise an explicit value, including `WAIT_FOR_CONFLICT_RESOLUTION`,
-     * is honoured. Closing the session explicitly with a specific behaviour overrides this setting for that call.
+     * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+     * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+     * Closing the session explicitly with a specific behaviour overrides this setting for that call.
      * </pre>
      *
      * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
@@ -684,10 +679,9 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Commit behaviour applied when the session is closed implicitly via `close()`. If absent, or if the catalog is
-     * warming up (a warming-up catalog completes all commit phases at once), the server uses its default
-     * (`WAIT_FOR_CHANGES_VISIBLE`) and echoes it. Otherwise an explicit value, including `WAIT_FOR_CONFLICT_RESOLUTION`,
-     * is honoured. Closing the session explicitly with a specific behaviour overrides this setting for that call.
+     * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+     * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+     * Closing the session explicitly with a specific behaviour overrides this setting for that call.
      * </pre>
      *
      * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
@@ -702,10 +696,9 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Commit behaviour applied when the session is closed implicitly via `close()`. If absent, or if the catalog is
-     * warming up (a warming-up catalog completes all commit phases at once), the server uses its default
-     * (`WAIT_FOR_CHANGES_VISIBLE`) and echoes it. Otherwise an explicit value, including `WAIT_FOR_CONFLICT_RESOLUTION`,
-     * is honoured. Closing the session explicitly with a specific behaviour overrides this setting for that call.
+     * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+     * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+     * Closing the session explicitly with a specific behaviour overrides this setting for that call.
      * </pre>
      *
      * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
@@ -718,10 +711,9 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Commit behaviour applied when the session is closed implicitly via `close()`. If absent, or if the catalog is
-     * warming up (a warming-up catalog completes all commit phases at once), the server uses its default
-     * (`WAIT_FOR_CHANGES_VISIBLE`) and echoes it. Otherwise an explicit value, including `WAIT_FOR_CONFLICT_RESOLUTION`,
-     * is honoured. Closing the session explicitly with a specific behaviour overrides this setting for that call.
+     * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+     * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+     * Closing the session explicitly with a specific behaviour overrides this setting for that call.
      * </pre>
      *
      * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>
@@ -739,10 +731,9 @@ private static final long serialVersionUID = 0L;
     }
     /**
      * <pre>
-     * Commit behaviour applied when the session is closed implicitly via `close()`. If absent, or if the catalog is
-     * warming up (a warming-up catalog completes all commit phases at once), the server uses its default
-     * (`WAIT_FOR_CHANGES_VISIBLE`) and echoes it. Otherwise an explicit value, including `WAIT_FOR_CONFLICT_RESOLUTION`,
-     * is honoured. Closing the session explicitly with a specific behaviour overrides this setting for that call.
+     * Commit behaviour applied when the session is closed implicitly via `close()`. An explicit value, including
+     * `WAIT_FOR_CONFLICT_RESOLUTION`, is honoured; if absent, the server uses its default (`WAIT_FOR_CHANGES_VISIBLE`).
+     * Closing the session explicitly with a specific behaviour overrides this setting for that call.
      * </pre>
      *
      * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcCommitBehavior commitBehavior = 2;</code>

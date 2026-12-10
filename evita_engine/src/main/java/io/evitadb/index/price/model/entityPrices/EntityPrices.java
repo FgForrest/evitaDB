@@ -90,10 +90,10 @@ public abstract class EntityPrices {
 	 * currency the price id is unique, so the order is total.
 	 *
 	 * The comparator only picks a winner - no array is sorted or searched by it; {@link #PRICE_ID_COMPARATOR} is the
-	 * order the holders keep and search. It compares the price without tax whatever the query price mode. The entity
-	 * side (`PricesContract`) selects among several prices of one inner record in one price list by the very same
-	 * rule, so the two agree on the price that stands for the group - except for amounts with more decimal places
-	 * than the schema indexes, which this comparator sees rounded.
+	 * order the holders keep and search. It compares the price without tax whatever the query price mode. The prefetch
+	 * route selects among the prices of a group by the same net amount compared at indexed precision. For legacy
+	 * stored prices of one group with overlapping validity, a validity query can make the routes pick different
+	 * representatives.
 	 */
 	protected static final Comparator<PriceRecordContract> WITHOUT_TAX_COMPARATOR =
 		Comparator.comparingInt(PriceRecordContract::priceWithoutTax)

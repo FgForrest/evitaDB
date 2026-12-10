@@ -36,15 +36,21 @@ import io.evitadb.api.requestResponse.cdc.SchemaSite;
 import io.evitadb.api.requestResponse.cdc.SystemCaptureArea;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
 import io.evitadb.api.requestResponse.data.mutation.EntityUpsertMutation;
+import io.evitadb.api.requestResponse.data.mutation.attribute.UpsertAttributeMutation;
+import io.evitadb.api.requestResponse.data.mutation.parent.SetParentMutation;
 import io.evitadb.api.requestResponse.mutation.MutationPredicate;
 import io.evitadb.api.requestResponse.mutation.MutationPredicateContext;
 import io.evitadb.api.requestResponse.mutation.StreamDirection;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateAttributeSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaDescriptionMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyCatalogSchemaDescriptionMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.dataType.ContainerType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.time.OffsetDateTime;
 import java.util.Comparator;
@@ -52,8 +58,11 @@ import java.util.UUID;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.Tag;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.CDC;
@@ -343,11 +352,72 @@ class MutationPredicateFactoryTest {
 		    attributeCreation
 	    );
 
-	    // The predicate should accept mutations matching the criteria
-	    assertTrue(predicate.test(matchingMutation));
-	    // The predicate should reject mutations with wrong entity type
-	    assertFalse(predicate.test(wrongTypeMutation));
+		// The capture traversal sets the collection scope before applying the predicate.
+		context.setEntityType(matchingMutation.getName());
+		assertTrue(predicate.test(matchingMutation));
+		context.setEntityType(wrongTypeMutation.getName());
+		assertFalse(predicate.test(wrongTypeMutation));
     }
+
+	/**
+	 * Tests that a schema criterion for an entity type reads the collection scope the capture traversal assigned and
+	 * neither derives it from the tested mutation nor clears it.
+	 */
+	@Test
+	@DisplayName("match the assigned schema collection scope without changing it")
+	void shouldMatchSchemaScopeWithoutChangingIt() {
+		final MutationPredicateContext context = new MutationPredicateContext(StreamDirection.FORWARD);
+		final MutationPredicate predicate = MutationPredicateFactory.createCriteriaPredicate(
+			ChangeCatalogCaptureCriteria.builder()
+				.area(CaptureArea.SCHEMA)
+				.site(SchemaSite.builder().entityType("product").build())
+				.build(),
+			context
+		);
+		final ModifyCatalogSchemaDescriptionMutation catalogMutation =
+			new ModifyCatalogSchemaDescriptionMutation("Catalog description");
+		final ModifyEntitySchemaMutation productMutation = new ModifyEntitySchemaMutation("product");
+
+		context.setEntityType("product");
+		final boolean catalogMutationMatchesProductScope = predicate.test(catalogMutation);
+		final String scopeAfterCatalogMutation = context.getEntityType();
+		context.resetEntityType();
+		final boolean productMutationMatchesCatalogScope = predicate.test(productMutation);
+
+		assertTrue(catalogMutationMatchesProductScope);
+		assertEquals("product", scopeAfterCatalogMutation);
+		assertFalse(productMutationMatchesCatalogScope);
+		assertNull(context.getEntityType());
+	}
+
+	/**
+	 * Checks that a schema wrapper is filtered by its collection name and its children are filtered separately, for
+	 * the one-name and the two-name filter.
+	 */
+	@ParameterizedTest(name = "include second name = {0}")
+	@ValueSource(booleans = {false, true})
+	@DisplayName("match schema wrappers by their own container name")
+	void shouldMatchSchemaWrapperByItsOwnContainerName(boolean includeSecondName) {
+		final String[] names = includeSecondName ? new String[]{"description", "other"} : new String[]{"description"};
+		final MutationPredicate predicate = MutationPredicateFactory.createCriteriaPredicate(
+			ChangeCatalogCaptureCriteria.builder()
+				.schemaArea(site -> site.containerName(names))
+				.build(),
+			new MutationPredicateContext(StreamDirection.FORWARD)
+		);
+		final ModifyAttributeSchemaDescriptionMutation child =
+			new ModifyAttributeSchemaDescriptionMutation("description", "Full text");
+
+		assertAll(
+			() -> assertTrue(predicate.test(child), "The matching child passes independently"),
+			() -> assertFalse(predicate.test(new ModifyEntitySchemaMutation("Product", child))),
+			() -> assertEquals(
+				includeSecondName,
+				predicate.test(new ModifyEntitySchemaMutation("other")),
+				"The wrapper named by the second name passes only when that name is listed"
+			)
+		);
+	}
 
     /**
      * Tests the {@link MutationPredicateFactory#createCriteriaPredicate(ChangeCatalogCaptureCriteria, MutationPredicateContext)} method
@@ -393,6 +463,47 @@ class MutationPredicateFactoryTest {
 	    // The predicate should reject mutations with wrong primary key
 	    assertFalse(predicate.test(wrongIdMutation));
     }
+
+	/**
+	 * Checks exact matching and upsert admission independently for the one-name and two-name filters, and that the
+	 * second name of the two-name filter is matched too.
+	 */
+	@ParameterizedTest(name = "include second name = {0}")
+	@ValueSource(booleans = {false, true})
+	@DisplayName("match data mutations by exact name or through a matching local mutation")
+	void shouldMatchDataContainersByExactName(boolean includeSecondName) {
+		final String[] names = includeSecondName ? new String[]{"description", "other"} : new String[]{"description"};
+		final MutationPredicate predicate = MutationPredicateFactory.createCriteriaPredicate(
+			ChangeCatalogCaptureCriteria.builder()
+				.dataArea(site -> site.containerName(names))
+				.build(),
+			new MutationPredicateContext(StreamDirection.FORWARD)
+		);
+		final UpsertAttributeMutation exact = new UpsertAttributeMutation("description", "Full text");
+		final UpsertAttributeMutation substring = new UpsertAttributeMutation("desc", "Short text");
+		final UpsertAttributeMutation second = new UpsertAttributeMutation("other", "Other text");
+		final SetParentMutation placement = new SetParentMutation(1);
+
+		assertAll(
+			() -> assertTrue(predicate.test(exact), "The exact name passes"),
+			() -> assertEquals(includeSecondName, predicate.test(second), "The second name passes only when listed"),
+			() -> assertEquals(
+				includeSecondName,
+				predicate.test(new EntityUpsertMutation("Product", 2, EntityExistence.MAY_EXIST, substring, second)),
+				"The upsert with a local mutation of the second name passes only when that name is listed"
+			),
+			() -> assertFalse(predicate.test(substring), "The substring is rejected"),
+			() -> assertTrue(
+				predicate.test(new EntityUpsertMutation("Product", 2, EntityExistence.MAY_EXIST, substring, exact)),
+				"The upsert with a matching local mutation passes"
+			),
+			() -> assertFalse(
+				predicate.test(new EntityUpsertMutation("Product", 2, EntityExistence.MAY_EXIST, substring, placement)),
+				"The upsert without a matching local mutation is rejected"
+			),
+			() -> assertFalse(predicate.test(placement), "The unnamed local mutation is rejected")
+		);
+	}
 
     /**
      * Tests the {@link MutationPredicateFactory#createPredicateUsingComparator(UUID, Long, Integer, ChangeCatalogCaptureCriteria[], Comparator, Comparator, StreamDirection)}

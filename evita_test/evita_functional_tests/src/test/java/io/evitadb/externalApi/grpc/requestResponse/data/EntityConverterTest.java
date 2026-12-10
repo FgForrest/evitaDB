@@ -23,12 +23,14 @@
 
 package io.evitadb.externalApi.grpc.requestResponse.data;
 
+import io.evitadb.api.query.Query;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.EntityClassifierWithParent;
 import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.api.requestResponse.data.PriceForSaleContextWithCachedResult;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.PriceRangeForSale;
 import io.evitadb.api.requestResponse.data.PricesContract.AccompanyingPrice;
@@ -43,6 +45,7 @@ import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceContract
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EvolutionMode;
+import io.evitadb.api.requestResponse.schema.EntitySchemaDecorator;
 import io.evitadb.api.requestResponse.schema.OrderBehaviour;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
@@ -56,6 +59,7 @@ import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.Scope;
 import io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent;
 import io.evitadb.externalApi.grpc.generated.GrpcPrice;
+import io.evitadb.externalApi.grpc.generated.GrpcPriceInnerRecordHandling;
 import io.evitadb.externalApi.grpc.generated.GrpcSealedEntity;
 import io.evitadb.externalApi.grpc.testUtils.GrpcAssertions;
 import io.evitadb.test.Entities;
@@ -82,9 +86,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestTags.*;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -307,6 +314,62 @@ class EntityConverterTest {
 	@Nested
 	@DisplayName("Price range round-trip via gRPC EntityConverter")
 	class PriceRangeRoundTripTests {
+
+		@Test
+		@DisplayName("preserves a full-precision wire seed for reporting when there are no raw prices")
+		void shouldPreserveFullPrecisionWireSeedWithoutRawPrices() {
+			final BigDecimal net = new BigDecimal("1.013");
+			final Price sellingPrice = new Price(
+				new Price.PriceKey(1, "standard", EUR), null,
+				net, BigDecimal.valueOf(21), new BigDecimal("1.22573"), null, true
+			);
+			final GrpcSealedEntity wireEntity = GrpcSealedEntity.newBuilder()
+				.setEntityType(Entities.PRODUCT)
+				.setPrimaryKey(1)
+				.setVersion(1)
+				.setPriceInnerRecordHandling(GrpcPriceInnerRecordHandling.NONE)
+				.setPriceForSale(EntityConverter.toGrpcPrice(sellingPrice))
+				.build();
+			final EvitaRequest request = new EvitaRequest(
+				Query.query(
+					collection(Entities.PRODUCT),
+					filterBy(priceInCurrency(EUR), priceInPriceLists("standard")),
+					require(entityFetch(priceContentRespectingFilter()))
+				),
+				MOMENT_2020, SealedEntity.class, Entities.PRODUCT
+			);
+			final EntitySchemaDecorator schema = new EntitySchemaDecorator(() -> null, createEntitySchema());
+			final SealedEntity client = EntityConverter.toEntity(
+				it -> schema, request, wireEntity, SealedEntity.class, EntityConverter.SEALED_ENTITY_TYPE_CONVERTER
+			);
+			assertTrue(client.getPrices().isEmpty());
+			final Optional<BigDecimal> expected = Optional.of(net);
+			assertEquals(expected, client.getPriceForSale().map(PriceContract::priceWithoutTax), "Initial entity read");
+
+			final PriceForSaleContextWithCachedResult context = assertInstanceOf(
+				PriceForSaleContextWithCachedResult.class, client.getPriceForSaleContext().orElseThrow()
+			);
+			assertAll(
+				() -> assertTrue(
+					context.computeIndexedPriceForSale(List.of(), PriceInnerRecordHandling.NONE, 2, null).isEmpty(),
+					"The full-precision wire seed cannot answer an indexed lookup"
+				),
+				() -> assertEquals(
+					expected, context.computePriceForSale(List.of(), PriceInnerRecordHandling.NONE)
+						.map(PriceContract::priceWithoutTax),
+					"computePriceForSale must return the wire seed"
+				),
+				() -> assertEquals(
+					expected, context.compute(List.of(), PriceInnerRecordHandling.NONE)
+						.map(it -> it.priceForSale().priceWithoutTax()),
+					"compute must return the wire seed"
+				),
+				() -> assertEquals(
+					expected, client.getPriceForSale().map(PriceContract::priceWithoutTax),
+					"compute must preserve the wire seed for subsequent entity reads"
+				)
+			);
+		}
 
 		@Test
 		@DisplayName("NONE strategy collapses range to selling price")

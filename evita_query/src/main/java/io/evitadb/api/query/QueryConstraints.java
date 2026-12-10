@@ -1646,21 +1646,15 @@ public interface QueryConstraints {
 	 */
 
 	/**
-	 * Defines the mandatory container for specifying entity ordering in queries. Sorting in evitaDB uses pre-built sort indexes for high performance, but its multi-attribute sorting differs from typical databases: secondary attributes only apply when the primary is missing, otherwise ties are resolved by primary key. For custom multi-attribute order, define a sortable attribute compound. Supports specifying sort direction and NULL handling per attribute.
-	 *
-	 * ```evitaql
-	 * orderBy(
-	 *     ascending("code"),
-	 *     ascending("create"),
-	 *     priceDescending()
-	 * )
-	 * ```
+	 * Creates an `orderBy` constraint container with the specified ordering constraints, defining how results are
+	 * sorted in the query. If no constraints or only nulls are provided, returns null and omits ordering from the
+	 * query.
 	 *
 	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/basics#order-by)
 	 *
 	 * @see io.evitadb.api.query.order.OrderBy
 	 */
-	@SourceHash("7f51c3ccfb4ba2a78fb8cb12ff402eec")
+	@SourceHash("8486c2a11aff65b62947b219e83534ca")
 	@Nullable
 	static OrderBy orderBy(@Nullable OrderConstraint... constraints) {
 		if (ArrayUtils.isEmptyOrItsValuesNull(constraints)) {
@@ -2139,7 +2133,9 @@ public interface QueryConstraints {
 	}
 
 	/**
-	 * Sorts entities by the natural order of a specified attribute (numeric, alphabetical, or temporal), using the given direction (default: ascending). For localized attributes, set the locale in `filterBy` to ensure culturally correct ordering. Note: evitaDB sorts by the first attribute, then by the second only for entities missing the first; ties are broken by primary key. For classic multi-attribute sorting, use a sortable attribute compound.
+	 * Creates a constraint to sort entities by the given attribute's natural order, using the specified direction
+	 * (ascending or descending). If `orderDirection` is null, sorting defaults to ascending. Sorting respects attribute
+	 * type and locale for localized attributes.
 	 *
 	 * ```evitaql
 	 * orderBy(
@@ -2151,7 +2147,7 @@ public interface QueryConstraints {
 	 *
 	 * @see io.evitadb.api.query.order.AttributeNatural
 	 */
-	@SourceHash("a0b33739a421e2d55adbf46e981b4877")
+	@SourceHash("2e1fef792a0c51a5bbe09f744acaae76")
 	@Nullable
 	static AttributeNatural attributeNatural(@Nonnull String attributeName, @Nullable OrderDirection orderDirection) {
 		requireName(attributeName, "attributeName");

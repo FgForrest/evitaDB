@@ -1161,6 +1161,39 @@ public final class EntitySchema implements EntitySchemaContract {
 	}
 
 	/**
+	 * Checks, without changing anything, whether the reflected references of this schema can be retargeted from entity
+	 * type `oldEntityType` to `newEntityType`. Only managed reflections of `oldEntityType` follow such a change;
+	 * reflections of other entity types and unmanaged ones are ignored. A reflection that would follow is refused when
+	 * this schema already holds a reflection of the same source reference of `newEntityType`, because an entity schema
+	 * can hold only one reflection per source reference. The catalog asks this before a collection rename or
+	 * replacement changes anything.
+	 *
+	 * @param oldEntityType the entity type the managed reflections reference now
+	 * @param newEntityType the entity type they would reference afterwards
+	 * @throws InvalidSchemaMutationException if a retargeted reflection would collide with an existing one
+	 */
+	public void assertReflectionsCanBeRetargeted(@Nonnull String oldEntityType, @Nonnull String newEntityType) {
+		if (oldEntityType.equals(newEntityType)) {
+			// retargeting to the entity type the reflections already reference changes nothing
+			return;
+		}
+		for (final ReferenceSchema reference : this.references.values()) {
+			if (reference instanceof ReflectedReferenceSchema reflection &&
+				reflection.isReferencedEntityTypeManaged() &&
+				oldEntityType.equals(reflection.getReferencedEntityType())) {
+				final String sourceReferenceName = reflection.getReflectedReferenceName();
+				getReflectedReferenceFor(newEntityType, sourceReferenceName).ifPresent(existing -> {
+					throw new InvalidSchemaMutationException(
+						"Reflected reference `" + reflection.getName() + "` cannot be retargeted because `" +
+							existing.getName() + "` already reflects `" + newEntityType + "." + sourceReferenceName +
+							"`."
+					);
+				});
+			}
+		}
+	}
+
+	/**
 	 * Helper DTO to envelope relation between {@link AttributeElement} and {@link SortableAttributeCompoundSchemaContract}.
 	 *
 	 * @param attribute      {@link EntitySortableAttributeCompoundSchemaContract#getAttributeElements()} item

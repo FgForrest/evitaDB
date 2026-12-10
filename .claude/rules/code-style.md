@@ -7,7 +7,7 @@ paths:
 
 **Before writing a helper, check `documentation/developer/utilities.md`.** `evita_common`'s `io.evitadb.utils` package holds thirty shared utilities, and most of them wrap a subtlety that is easy to get wrong by hand. The rules below name the ones that are mandatory; the reference covers the rest.
 
-- **Indentation**: Use tabs for indentation. NEVER use spaces for indentation. When using the Edit tool, ensure `old_string` and `new_string` contain literal tab characters matching the source file. If the Edit tool fails due to whitespace mismatch, fall back to a python3 script for the replacement.
+- **Indentation**: Use literal tabs for Java indentation and spaces for alignment (IntelliJ SMART_TABS).
 - **Line Length**: Limit lines to 120 characters — the project hard wrap (`.editorconfig`, `max_line_length = 120`)
 - **Java modules**: Use Java modules to organize code
 - **JavaDoc**: Use Markdown syntax for formatting in JavaDoc - never use HTML tags

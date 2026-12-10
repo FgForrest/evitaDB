@@ -24,6 +24,7 @@
 package io.evitadb.core.query.sort.reference.sorter;
 
 import io.evitadb.api.query.order.OrderDirection;
+import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.sort.NestedContextSorter;
 import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedRecordsProvider;
 import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter;
@@ -36,6 +37,7 @@ import io.evitadb.index.ReferencePartition;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
+import io.evitadb.utils.RandomUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -54,7 +56,11 @@ import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.ORDER;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Verifies {@link PickFirstReducedIndexResolver} against real reduced indexes and a real
@@ -78,6 +84,9 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 @Tag(ENGINE)
 @Tag(ORDER)
 class PickFirstReducedIndexResolverTest {
+	/** Live execution fixture for resolutions which do not run a query plan. */
+	private final QueryExecutionContext execution = mock(QueryExecutionContext.class);
+
 	/**
 	 * The indexes the standard fixture covers in its membership.
 	 */
@@ -176,7 +185,8 @@ class PickFirstReducedIndexResolverTest {
 	void shouldGatherIndexesOfSelectedOwnersPlusResidual() {
 		final PickFirstReducedIndexFixture fixture = createStandardFixture();
 
-		final ResolvedReducedIndexes resolved = fixture.resolver(false, Scope.LIVE).resolve(new BaseBitmap(1, 3));
+		final ResolvedReducedIndexes resolved = fixture.resolver(false, Scope.LIVE)
+			.resolve(new BaseBitmap(1, 3), this.execution);
 
 		// 101 and 102 through the owners' entries, 104 and 105 through the residual set - 105 holds no selected owner
 		// and is left for the sorter's intersection with the unclaimed owners to reject
@@ -193,7 +203,8 @@ class PickFirstReducedIndexResolverTest {
 		final PickFirstReducedIndexFixture fixture = new PickFirstReducedIndexFixture();
 		addStandardIndexes(fixture);
 
-		final ResolvedReducedIndexes resolved = fixture.resolver(false, Scope.LIVE).resolve(new BaseBitmap(1, 3));
+		final ResolvedReducedIndexes resolved = fixture.resolver(false, Scope.LIVE)
+			.resolve(new BaseBitmap(1, 3), this.execution);
 
 		assertIndexes(new int[]{101, 102, 103, 104, 105, 106}, resolved);
 		for (int indexPrimaryKey = 101; indexPrimaryKey <= 106; indexPrimaryKey++) {
@@ -207,7 +218,7 @@ class PickFirstReducedIndexResolverTest {
 		final PickFirstReducedIndexFixture fixture = createStandardFixture();
 
 		final ResolvedReducedIndexes resolved = fixture.resolver(false, Scope.LIVE)
-			.resolve(new BaseBitmap(WIDE_SELECTION));
+			.resolve(new BaseBitmap(WIDE_SELECTION), this.execution);
 
 		assertIndexes(new int[]{101, 102, 103, 104, 105, 106}, resolved);
 		for (int indexPrimaryKey = 101; indexPrimaryKey <= 106; indexPrimaryKey++) {
@@ -232,7 +243,7 @@ class PickFirstReducedIndexResolverTest {
 		}
 
 		final ResolvedReducedIndexes resolved = fixture.resolver(false, Scope.LIVE)
-			.resolve(new BaseBitmap(WIDE_SELECTION));
+			.resolve(new BaseBitmap(WIDE_SELECTION), this.execution);
 
 		// every path finds all indexes holding a selected owner, in target order; the family paths add 105, which
 		// holds none of them, and the gather adds it too because its only owner is not covered
@@ -263,7 +274,9 @@ class PickFirstReducedIndexResolverTest {
 		);
 
 		// 105 holds no selected owner; a set-dependent target order must never see its target, on any path
-		assertIndexes(new int[]{101, 102, 103, 104, 106}, resolver.resolve(new BaseBitmap(WIDE_SELECTION)));
+		assertIndexes(
+			new int[]{101, 102, 103, 104, 106}, resolver.resolve(new BaseBitmap(WIDE_SELECTION), this.execution)
+		);
 	}
 
 	@Test
@@ -284,7 +297,8 @@ class PickFirstReducedIndexResolverTest {
 			fixture.membership(Scope.LIVE).registerIndexAsResidual(stale);
 		}
 
-		final ResolvedReducedIndexes resolved = fixture.resolver(false, Scope.LIVE).resolve(new BaseBitmap(1));
+		final ResolvedReducedIndexes resolved = fixture.resolver(false, Scope.LIVE)
+			.resolve(new BaseBitmap(1), this.execution);
 
 		assertIndexes(new int[]{101, 104, 105}, resolved);
 		for (int stale : new int[]{200, 201, 202, 203}) {
@@ -299,7 +313,8 @@ class PickFirstReducedIndexResolverTest {
 		// owner 4 leaves index 103 behind the membership's back, so its entry still names the index
 		fixture.getIndex(103).removePrimaryKey(4);
 
-		final ResolvedReducedIndexes resolved = fixture.resolver(false, Scope.LIVE).resolve(new BaseBitmap(4));
+		final ResolvedReducedIndexes resolved = fixture.resolver(false, Scope.LIVE)
+			.resolve(new BaseBitmap(4), this.execution);
 
 		// the stale entry leads to the index, which holds no selected owner; the sorter's intersection with the
 		// unclaimed owners is what rejects it, so no probe is repeated here for every index
@@ -316,7 +331,8 @@ class PickFirstReducedIndexResolverTest {
 		fixture.addIndex(Scope.LIVE, 302, 2, new Serializable[]{"a"}, 2);
 		fixture.addIndex(Scope.LIVE, 303, 1, new Serializable[]{"a"}, 3);
 
-		final ResolvedReducedIndexes resolved = fixture.resolver(true, Scope.LIVE).resolve(new BaseBitmap(1, 2, 3));
+		final ResolvedReducedIndexes resolved = fixture.resolver(true, Scope.LIVE)
+			.resolve(new BaseBitmap(1, 2, 3), this.execution);
 
 		// the targets are reversed, the representative values of one target are not
 		assertIndexes(new int[]{302, 301, 303}, resolved);
@@ -332,8 +348,8 @@ class PickFirstReducedIndexResolverTest {
 		);
 		final Bitmap selection = new BaseBitmap(WIDE_SELECTION);
 
-		final ResolvedReducedIndexes resolved = resolver.resolve(selection);
-		final IntUnaryOperator rank = resolver.getTargetRank(selection);
+		final ResolvedReducedIndexes resolved = resolver.resolve(selection, this.execution);
+		final IntUnaryOperator rank = resolver.getTargetRank(selection, this.execution);
 
 		// index 105 holds only the unselected owner 6: a nested target order may depend on the whole set it orders
 		// (a seeded random order does), so its target must not take part in ranking at all
@@ -351,11 +367,23 @@ class PickFirstReducedIndexResolverTest {
 		final PickFirstReducedIndexFixture fixture = createStandardFixture();
 		final Bitmap selection = new BaseBitmap(1, 2, 3);
 
-		final IntUnaryOperator ascending = fixture.resolver(false, Scope.LIVE).getTargetRank(selection);
-		final IntUnaryOperator descending = fixture.resolver(true, Scope.LIVE).getTargetRank(selection);
+		final IntUnaryOperator ascending = fixture.resolver(false, Scope.LIVE).getTargetRank(selection, this.execution);
+		final IntUnaryOperator descending = fixture.resolver(true, Scope.LIVE).getTargetRank(selection, this.execution);
 
-		assertEquals(5, ascending.applyAsInt(5));
-		assertEquals(-5, descending.applyAsInt(5));
+		// ranks are only compared, so the test pins their order over the whole signed range, not their values
+		final int[] keysInAscendingOrder = {Integer.MIN_VALUE, -1, 0, 5, Integer.MAX_VALUE};
+		for (int i = 1; i < keysInAscendingOrder.length; i++) {
+			final int previous = keysInAscendingOrder[i - 1];
+			final int next = keysInAscendingOrder[i];
+			assertTrue(
+				ascending.applyAsInt(previous) < ascending.applyAsInt(next),
+				"Ascending rank of " + previous + " must precede the rank of " + next
+			);
+			assertTrue(
+				descending.applyAsInt(next) < descending.applyAsInt(previous),
+				"Descending rank of " + next + " must precede the rank of " + previous
+			);
+		}
 		assertEquals(0, fixture.lookups());
 	}
 
@@ -366,17 +394,68 @@ class PickFirstReducedIndexResolverTest {
 		final PickFirstReducedIndexResolver resolver = fixture.resolver(false, Scope.LIVE);
 		final Bitmap selection = new BaseBitmap(1, 3);
 
-		final ResolvedReducedIndexes first = resolver.resolve(selection);
-		final ResolvedReducedIndexes second = resolver.resolve(selection);
+		final ResolvedReducedIndexes first = resolver.resolve(selection, this.execution);
+		final ResolvedReducedIndexes second = resolver.resolve(selection, this.execution);
 
 		assertSame(first, second);
 		assertEquals(1, fixture.lookups(101));
 
 		// an equal but distinct selection is resolved again
-		final ResolvedReducedIndexes third = resolver.resolve(new BaseBitmap(1, 3));
+		final ResolvedReducedIndexes third = resolver.resolve(new BaseBitmap(1, 3), this.execution);
 
 		assertArrayEquals(primaryKeys(first), primaryKeys(third));
 		assertEquals(2, fixture.lookups(101));
+	}
+
+	/**
+	 * Ensures a verification sort cannot satisfy the live target sort from the resolver's memo.
+	 */
+	@Test
+	@DisplayName("the same selection resolves its target order separately during verification and live execution")
+	void shouldResolveTargetOrderAgainWhenVerificationEnds() {
+		final PickFirstReducedIndexFixture fixture = createStandardFixture();
+		final PickFirstReducedIndexResolver resolver = fixture.resolver(
+			createTargetSorter(fixture, 4, 1, 2), () -> new ReducedEntityIndex[0], Scope.LIVE
+		);
+		final Bitmap selection = new BaseBitmap(WIDE_SELECTION);
+		final QueryExecutionContext dryRun = mock(QueryExecutionContext.class);
+		when(dryRun.isDryRun()).thenReturn(true);
+
+		final ResolvedReducedIndexes verified = resolver.resolve(selection, dryRun);
+		assertSame(verified, resolver.resolve(selection, dryRun));
+		try (final QueryExecutionContext live = fixture.createExecutionContext()) {
+			final ResolvedReducedIndexes executed = resolver.resolve(selection, live);
+			assertNotSame(verified, executed);
+			assertArrayEquals(primaryKeys(verified), primaryKeys(executed));
+			assertSame(executed, resolver.resolve(selection, live));
+			// the memo holds one resolution, so verifying after a live run resolves the target order again
+			assertNotSame(executed, resolver.resolve(selection, dryRun));
+		}
+	}
+
+	/**
+	 * Ensures the plain primary key order shares one resolution between verification and live execution: it runs no
+	 * nested sort whose telemetry could leak, so resolving it twice would only repeat the index lookups.
+	 */
+	@Test
+	@DisplayName("the plain primary key order shares one resolution between verification and live execution")
+	void shouldKeepSharedResolutionAcrossVerificationAndLiveWhenOrderIsPrimaryKey() {
+		final PickFirstReducedIndexFixture fixture = createStandardFixture();
+		final PickFirstReducedIndexResolver resolver = fixture.resolver(false, Scope.LIVE);
+		final Bitmap selection = new BaseBitmap(1, 3);
+
+		try (
+			final QueryExecutionContext dryRun = fixture.queryContext.createExecutionContext(
+				false, RandomUtils.getFrozenRandom()
+			);
+			final QueryExecutionContext live = fixture.createExecutionContext()
+		) {
+			final ResolvedReducedIndexes verified = resolver.resolve(selection, dryRun);
+
+			assertSame(verified, resolver.resolve(selection, live));
+			assertSame(verified, resolver.resolve(selection, dryRun));
+			assertEquals(1, fixture.lookups(101));
+		}
 	}
 
 	@Test
@@ -384,7 +463,8 @@ class PickFirstReducedIndexResolverTest {
 	void shouldResolveNothingForEmptySelection() {
 		final PickFirstReducedIndexFixture fixture = createStandardFixture();
 
-		final ResolvedReducedIndexes resolved = fixture.resolver(false, Scope.LIVE).resolve(EmptyBitmap.INSTANCE);
+		final ResolvedReducedIndexes resolved = fixture.resolver(false, Scope.LIVE)
+			.resolve(EmptyBitmap.INSTANCE, this.execution);
 
 		assertIndexes(new int[0], resolved);
 		assertEquals(0, fixture.lookups());
@@ -399,7 +479,7 @@ class PickFirstReducedIndexResolverTest {
 		// the archived scope has no reduced index of the reference yet; 105 is residual and comes along unprobed
 		assertIndexes(
 			new int[]{101, 104, 105},
-			fixture.resolver(false, Scope.LIVE, Scope.ARCHIVED).resolve(selection)
+			fixture.resolver(false, Scope.LIVE, Scope.ARCHIVED).resolve(selection, this.execution)
 		);
 
 		fixture.addIndex(Scope.ARCHIVED, 401, 7, 20);
@@ -407,12 +487,12 @@ class PickFirstReducedIndexResolverTest {
 
 		assertIndexes(
 			new int[]{101, 104, 105, 401},
-			fixture.resolver(false, Scope.LIVE, Scope.ARCHIVED).resolve(selection)
+			fixture.resolver(false, Scope.LIVE, Scope.ARCHIVED).resolve(selection, this.execution)
 		);
 		// a scope the query does not process is not looked into
 		assertIndexes(
 			new int[]{401},
-			fixture.resolver(false, Scope.ARCHIVED).resolve(selection)
+			fixture.resolver(false, Scope.ARCHIVED).resolve(selection, this.execution)
 		);
 	}
 
@@ -431,7 +511,7 @@ class PickFirstReducedIndexResolverTest {
 			Scope.LIVE
 		);
 
-		resolver.resolve(new BaseBitmap(1, 3));
+		resolver.resolve(new BaseBitmap(1, 3), this.execution);
 		assertEquals(0, supplied.get());
 
 		assertSame(planningIndexes, resolver.getPlanningIndexes());

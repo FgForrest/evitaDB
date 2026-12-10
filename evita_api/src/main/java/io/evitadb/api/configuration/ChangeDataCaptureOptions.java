@@ -40,9 +40,8 @@ import static io.evitadb.api.configuration.EvitaConfiguration.MIN_RING_BUFFER_CA
  * @param enabled                Whether CDC is enabled. If true, the server captures all changes to the database
  *                               and makes them available for subscription. If false, CDC is disabled and no changes
  *                               are captured or published.
- * @param recentEventsCacheLimit The maximum number of recent change events to keep in memory, at least 2.
- *                               This buffer allows subscribers to catch up with recent changes even if they
- *                               temporarily disconnect. Once the buffer is full, older events are discarded.
+ * @param recentEventsCacheLimit The maximum number of recent changes in the in-memory cache shared by current
+ *                               subscribers, at least 2. Once the cache is full, the oldest changes are discarded.
  * @param subscriberBufferSize   The buffer size for each subscriber. This controls how many events can be
  *                               queued for a subscriber before it must process them. If a subscriber cannot
  *                               keep up with the rate of changes, it may miss events once its buffer is full.

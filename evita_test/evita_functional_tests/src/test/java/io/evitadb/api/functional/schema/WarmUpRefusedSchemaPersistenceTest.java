@@ -724,9 +724,9 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 			// does not run for the session that calls it
 			WarmUpRefusedSchemaPersistenceTest.this.defineProductWithPlainAttribute();
 
-			// the barrier here is raised by the go-live operator, and the deactivation it schedules races that same
-			// operator's finalization for the catalog's conflict key - so awaiting it also pins the retry in
-			// `Catalog#attemptDeactivation`
+			// The go-live operator raises the barrier while holding the catalog's conflict key.
+			// Waiting for deactivation covers the recovery that runs once the go-live operator
+			// has finalized and released the key.
 			CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
 				WarmUpRefusedSchemaPersistenceTest.this.evita, TEST_CATALOG,
 				InvalidSchemaMutationException.class,

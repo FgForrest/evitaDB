@@ -23,6 +23,8 @@
 
 package io.evitadb.externalApi.rest.api.catalog.schemaApi;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.evitadb.api.requestResponse.schema.EvolutionMode;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
@@ -48,12 +50,14 @@ import io.evitadb.test.Entities;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.DataCarrier;
+import io.evitadb.test.tester.RestOpenApiAssertions;
 import io.evitadb.test.tester.RestTester;
 import io.evitadb.test.tester.RestTester.Request;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -133,9 +137,11 @@ class CatalogRestCatalogSchemaEndpointFunctionalTest extends CatalogRestSchemaEn
 	@Test
 	@UseDataSet(REST_THOUSAND_PRODUCTS_FOR_SCHEMA_UPDATE)
 	@DisplayName("Should return full catalog schema")
-	void shouldReturnFullCatalogSchema(Evita evita, RestTester tester) {
-		tester.test(TEST_CATALOG)
-			.urlPathSuffix("/schema")
+	void shouldReturnFullCatalogSchema(Evita evita, RestTester tester) throws IOException {
+		final String route = "/schema";
+		final JsonNode document = RestOpenApiAssertions.fetchDocument(tester, TEST_CATALOG);
+		final String response = tester.test(TEST_CATALOG)
+			.urlPathSuffix(route)
 			.httpMethod(Request.METHOD_GET)
 			.executeAndThen()
 			.statusCode(200)
@@ -144,7 +150,11 @@ class CatalogRestCatalogSchemaEndpointFunctionalTest extends CatalogRestSchemaEn
 				equalTo(
 					createCatalogSchemaDto(evita, getCatalogSchemaFromTestData(evita))
 				)
-			);
+			).extract().asString();
+		assertSchemaWithKnownReferenceFields(
+			document, route, new ObjectMapper().readTree(response),
+			"$.entitySchemas.product.references.", PRODUCT_REFERENCE_FIELDS_WITHOUT_SCHEMA
+		);
 	}
 
 	@Test
@@ -277,8 +287,6 @@ class CatalogRestCatalogSchemaEndpointFunctionalTest extends CatalogRestSchemaEn
 							.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), "MY_SPECIAL_CODE")
 							.e(NameVariantsDescriptor.KEBAB_CASE.name(), "my-special-code")
 							.build())
-						.e(NamedSchemaDescriptor.DESCRIPTION.name(), null)
-						.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), null)
 						.e(AttributeSchemaDescriptor.UNIQUENESS_TYPE.name(), createAttributeUniquenessTypeDto(AttributeUniquenessType.UNIQUE_WITHIN_COLLECTION))
 						.e(GlobalAttributeSchemaDescriptor.GLOBAL_UNIQUENESS_TYPE.name(), createGlobalAttributeUniquenessTypeDto(GlobalAttributeUniquenessType.UNIQUE_WITHIN_CATALOG))
 						.e(AttributeSchemaDescriptor.FILTERABLE.name(), list().i(Scope.LIVE.name()))
@@ -289,7 +297,6 @@ class CatalogRestCatalogSchemaEndpointFunctionalTest extends CatalogRestSchemaEn
 						.e(AttributeSchemaDescriptor.NULLABLE.name(), false)
 						.e(EntityAttributeSchemaDescriptor.REPRESENTATIVE.name(), false)
 						.e(AttributeSchemaDescriptor.TYPE.name(), String.class.getSimpleName())
-						.e(AttributeSchemaDescriptor.DEFAULT_VALUE.name(), null)
 						.e(AttributeSchemaDescriptor.INDEXED_DECIMAL_PLACES.name(), 0)
 						.e(AttributeSchemaDescriptor.CONFLICT_RESOLUTION_OVERRIDE.name(), ConflictResolutionOverride.INHERITED.name())
 						.build()
@@ -384,8 +391,6 @@ class CatalogRestCatalogSchemaEndpointFunctionalTest extends CatalogRestSchemaEn
 							.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), "MY_NEW_COLLECTION")
 							.e(NameVariantsDescriptor.KEBAB_CASE.name(), "my-new-collection")
 							.build())
-						.e(NamedSchemaDescriptor.DESCRIPTION.name(), null)
-						.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), null)
 						.e(EntitySchemaDescriptor.WITH_GENERATED_PRIMARY_KEY.name(), false)
 						.e(EntitySchemaDescriptor.WITH_HIERARCHY.name(), false)
 						.e(EntitySchemaDescriptor.HIERARCHY_INDEXED.name(), list())
@@ -395,7 +400,6 @@ class CatalogRestCatalogSchemaEndpointFunctionalTest extends CatalogRestSchemaEn
 						.e(EntitySchemaDescriptor.LOCALES.name(), List.of())
 						.e(EntitySchemaDescriptor.CURRENCIES.name(), List.of())
 						.e(EntitySchemaDescriptor.EVOLUTION_MODE.name(), Arrays.stream(EvolutionMode.values()).map(Enum::toString).collect(Collectors.toList()))
-						.e(EntitySchemaDescriptor.CONFLICT_RESOLUTION.name(), null)
 						.e(EntitySchemaDescriptor.ATTRIBUTES.name(), map())
 						.e(SortableAttributeCompoundsSchemaProviderDescriptor.SORTABLE_ATTRIBUTE_COMPOUNDS.name(), map())
 						.e(EntitySchemaDescriptor.ASSOCIATED_DATA.name(), map())

@@ -129,6 +129,8 @@ import java.util.Map.Entry;
 import java.util.PrimitiveIterator.OfInt;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.IntSupplier;
@@ -191,6 +193,10 @@ public final class ContainerizedLocalMutationExecutor
 	private final DataStoreMemoryBuffer dataStoreUpdater;
 	@Getter @Setter private boolean trapChanges;
 	private Scope initialEntityScope;
+	/**
+	 * Whether the prepared upsert addresses an existing entity and requests a different scope.
+	 */
+	private boolean changingExistingEntityScope;
 	/**
 	 * Scope and removal propagation belongs to the entity transition and runs once across all batches. Set by
 	 * the first {@link #popImplicitMutations(List, EnumSet)} that propagates a scope change or a full removal; after
@@ -340,12 +346,16 @@ public final class ContainerizedLocalMutationExecutor
 	 * references to the entity being created and that do not yet have reflected reference to this entity.
 	 * This can be particularly demanding, because we need to fetch external entities reference storage container
 	 * content to read internal primary keys of those entities.
+	 * On a scope change, a reflection explicitly removed by the current upsert is skipped because its primary
+	 * counterpart is about to be removed as well, and a self-reference whose group lost a row in the upsert is left to
+	 * the outgoing pass, which resolves its surviving rows from the in-flight references.
 	 *
 	 * @param entityPrimaryKey           the primary key of the entity to which the references should point
 	 * @param scope                      the scope this entity lives in (or is being moved to)
 	 * @param catalogSchema              the catalog schema used to resolve the counterpart reference schema
 	 * @param referenceSchema            the reference schema, must not be {@code null}
 	 * @param referencesStorageContainer the references storage container if exists
+	 * @param dataStoreReader            reader of partitions containing primary references on the referenced collection
 	 * @param mutationCollector          the mutation collector, must not be {@code null}
 	 * @param eachReferenceConsumer      consumer that is invoked with each created reference
 	 */
@@ -407,21 +417,29 @@ public final class ContainerizedLocalMutationExecutor
 			final List<ReferenceKey> referenceKeys = new ArrayList<>(referencingEntities.size());
 			final OfInt it = referencingEntities.iterator();
 			while (it.hasNext()) {
-				int epk = it.nextInt();
-				final ReferenceKey primaryRefKeyWithInternalPk = findPrimaryReferenceKeyOrThrow(
-					referenceSchema,
-					targetDataStoreReader,
-					epk,
-					new ReferenceKey(
-						referenceSchema.getReflectedReferenceName(),
-						entityPrimaryKey
-					),
-					rrk.representativeAttributeValues()
+				final int epk = it.nextInt();
+				final ReferenceKey primaryKey = new ReferenceKey(
+					referenceSchema.getReflectedReferenceName(), entityPrimaryKey
 				);
+				if (this.changingExistingEntityScope &&
+					isSelfCounterpart(epk, entityPrimaryKey, referenceSchema.getReferencedEntityType()) &&
+					getReferenceKeyManager().hasScopeRetirementInGroup(primaryKey)) {
+					// The outgoing pass resolves every surviving row of this self-reference from the in-flight part.
+					continue;
+				}
+				final ReferenceKey primaryRefKeyWithInternalPk = findPrimaryReferenceKeyOrThrow(
+					referenceSchema, targetDataStoreReader, epk, primaryKey, rrk.representativeAttributeValues()
+				);
+				if (this.changingExistingEntityScope &&
+					getReferenceKeyManager().isCounterpartRemovalPending(
+						referenceSchema.getReferencedEntityType(), epk, primaryRefKeyWithInternalPk
+					)) {
+					continue;
+				}
 				final ReferenceKey insertedRefKey = new ReferenceKey(
 					referenceSchema.getName(), epk, primaryRefKeyWithInternalPk.internalPrimaryKey()
 				);
-				if (referencesStorageContainer == null || !containsExistingReference(referencesStorageContainer, insertedRefKey)) {
+				if (isReflectionInsertionNeeded(referencesStorageContainer, insertedRefKey)) {
 					mutationCollector.addLocalMutation(new InsertReferenceMutation(insertedRefKey));
 					referenceKeys.add(insertedRefKey);
 				}
@@ -569,6 +587,9 @@ public final class ContainerizedLocalMutationExecutor
 	 * propagation: its counterpart is inserted together with the reference's attributes, and ordinary attribute
 	 * propagation skips it. References whose counterpart survives the scope change are not selected and stay
 	 * unmarked, because ordinary attribute propagation is what carries their attribute edits to the counterpart.
+	 * When the upsert moves an existing entity, rows the explicit reconciliation already handled are skipped as well:
+	 * a mirror queued for removal or paired with a replacement primary, and a self primary queued for removal or
+	 * already paired with a replacement mirror.
 	 *
 	 * @param entityPrimaryKey           The primary key of the entity for which the missing
 	 *                                    references need to be generated.
@@ -617,6 +638,11 @@ public final class ContainerizedLocalMutationExecutor
 		while (existingPrimaryKeysIterator.hasNext()) {
 			// this is the primary key of the referenced entity - the owner of a newly created reference
 			final int ownerEntityPrimaryKey = existingPrimaryKeysIterator.next();
+			// the explicit removal pass may have queued removal of this entity's own mirror, which must not get its
+			// primary recreated below
+			final boolean checkPendingSelfRemoval = this.changingExistingEntityScope && scopeChanged &&
+				isSelfCounterpart(ownerEntityPrimaryKey, entityPrimaryKey, referencedEntityType) &&
+				getReferenceKeyManager().hasPendingSelfRemovals();
 			//noinspection rawtypes
 			final List<LocalMutation> localMutations = new ArrayList<>(32);
 			// but we need to match only those, our entity refers to via this reference and doesn't exist
@@ -639,6 +665,15 @@ public final class ContainerizedLocalMutationExecutor
 						entityPrimaryKeyPredicate.test(ownerEntityPrimaryKey, representativeAttributeValues) ||
 							removedRepresentativeReferenceKeyPredicate.test(rrk)
 					) {
+						if (this.changingExistingEntityScope && scopeChanged &&
+							(checkPendingSelfRemoval || getReferenceKeyManager().hasMirrorReplacements())) {
+							final ReferenceContract mirror = this.referencesStorageContainer.findReference(
+								referenceSchema, reflectedReferenceKey, representativeAttributeValues
+							).orElse(null);
+							if (mirror != null && getReferenceKeyManager().isMirrorHandled(mirror.getReferenceKey())) {
+								continue;
+							}
+						}
 						primaryReferenceKeys.add(
 							new PrimaryReferenceKeyWithRepresentativeAttributes(
 								findPrimaryReferenceKey(
@@ -693,7 +728,9 @@ public final class ContainerizedLocalMutationExecutor
 						if (scopeChanged) {
 							getReferenceKeyManager().markReferenceForCreationPropagation(oldKey);
 						}
-						getReferenceKeyManager().reassignReferenceKey(oldKey, newReference.getReferenceKey());
+						getReferenceKeyManager().reassignReferenceKey(
+							oldKey, newReference.getReferenceKey(), this.changingExistingEntityScope
+						);
 						return newReference;
 					}
 				);
@@ -737,6 +774,11 @@ public final class ContainerizedLocalMutationExecutor
 						).ifPresent(
 							reference -> {
 								final ReferenceKey refKey = reference.getReferenceKey();
+								if (this.changingExistingEntityScope && scopeChanged &&
+									isSelfCounterpart(ownerEntityPrimaryKey, entityPrimaryKey, referencedEntityType) &&
+									getReferenceKeyManager().isSelfPrimaryHandled(refKey)) {
+									return;
+								}
 								Assert.isPremiseValid(
 									refKey.isKnownInternalPrimaryKey(),
 									"Expected known internal primary key here!"
@@ -827,6 +869,8 @@ public final class ContainerizedLocalMutationExecutor
 	 * @param entityPrimaryKey          The primary key of the entity for which references are to be removed.
 	 * @param mutationCollector         The collector used for adding mutations to modify entity references.
 	 * @param existingEntityPks         A bitmap containing the primary keys of existing entities to process.
+	 * @param referenceSchema           schema of the local reference whose counterpart is being removed
+	 * @param referencePredicate        selects live or dropped local rows for this removal
 	 * @param referencedSchemaName      The name of the schema for the referenced entities.
 	 * @param referencedEntityType      The type of the referenced entities.
 	 * @param entityPrimaryKeyPredicate A predicate that determines if the entity primary
@@ -852,7 +896,7 @@ public final class ContainerizedLocalMutationExecutor
 			);
 			if (!referencesToRemove.isEmpty()) {
 				final List<LocalMutation<?, ?>> localMutations = new ArrayList<>(referencesToRemove.size());
-				for (ReferenceContract removedReference : referencesToRemove) {
+				for (final ReferenceContract removedReference : referencesToRemove) {
 					if (entityPrimaryKeyPredicate.test(epk, rad.getRepresentativeValues(removedReference))) {
 						localMutations.add(
 							new RemoveReferenceMutation(
@@ -877,6 +921,77 @@ public final class ContainerizedLocalMutationExecutor
 				);
 			}
 		}
+	}
+
+	/**
+	 * Collects counterpart removals for local rows selected by the reference and counterpart predicates.
+	 *
+	 * @param entityPrimaryKey     primary key of the currently mutated entity
+	 * @param mutationCollector    collector for generated mutations
+	 * @param existingEntityPks    primary keys of counterpart entities to process
+	 * @param referenceName        name of the reference on the currently mutated entity
+	 * @param referencedSchemaName name of the counterpart reference
+	 * @param referencedEntityType collection containing the counterpart entities
+	 * @param referencePredicate   selects local rows eligible for removal propagation
+	 * @param counterpartPredicate tests a local row and the full key of its counterpart
+	 */
+	private void removeScopeCounterparts(
+		int entityPrimaryKey,
+		@Nonnull MutationCollector mutationCollector,
+		@Nonnull PersistentRoaringBitmap existingEntityPks,
+		@Nonnull String referenceName,
+		@Nonnull String referencedSchemaName,
+		@Nonnull String referencedEntityType,
+		@Nonnull Predicate<ReferenceContract> referencePredicate,
+		@Nonnull BiPredicate<ReferenceContract, ReferenceKey> counterpartPredicate
+	) {
+		final PeekableIntIterator iterator = existingEntityPks.getIntIterator();
+		while (iterator.hasNext()) {
+			final int epk = iterator.next();
+			final List<ReferenceContract> referencesToRemove = this.referencesStorageContainer.findAllReferences(
+				new ReferenceKey(referenceName, epk), referencePredicate
+			);
+			if (!referencesToRemove.isEmpty()) {
+				final List<LocalMutation<?, ?>> localMutations = new ArrayList<>(referencesToRemove.size());
+				for (final ReferenceContract reference : referencesToRemove) {
+					final ReferenceKey counterpartKey = new ReferenceKey(
+						referencedSchemaName, entityPrimaryKey, reference.getReferenceKey().internalPrimaryKey()
+					);
+					if (counterpartPredicate.test(reference, counterpartKey)) {
+						localMutations.add(new RemoveReferenceMutation(counterpartKey));
+					}
+				}
+				if (!localMutations.isEmpty()) {
+					addCounterpartUpsert(mutationCollector, referencedEntityType, epk, localMutations);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Queues the counterpart side of this entity's reference changes as a generated upsert of the counterpart entity,
+	 * which must exist, with reference attribute generation enabled.
+	 *
+	 * @param mutationCollector collector of the current upsert
+	 * @param entityType        collection of the counterpart entity
+	 * @param entityPrimaryKey  primary key of the counterpart entity
+	 * @param mutations         reference mutations to apply to the counterpart entity
+	 */
+	private static void addCounterpartUpsert(
+		@Nonnull MutationCollector mutationCollector,
+		@Nonnull String entityType,
+		int entityPrimaryKey,
+		@Nonnull List<LocalMutation<?, ?>> mutations
+	) {
+		mutationCollector.addExternalMutation(
+			new ServerEntityUpsertMutation(
+				entityType, entityPrimaryKey, EntityExistence.MUST_EXIST,
+				EnumSet.of(ImplicitMutationBehavior.GENERATE_REFERENCE_ATTRIBUTES),
+				true,
+				true,
+				mutations.toArray(LocalMutation[]::new)
+			)
+		);
 	}
 
 	/**
@@ -1006,7 +1121,8 @@ public final class ContainerizedLocalMutationExecutor
 	 * Discards this entity's own reflected references pointing to the provided referenced primary keys by emitting
 	 * local {@link RemoveReferenceMutation} mutations. Used when a scope transition breaks the visibility rule - the
 	 * mirror is removed from this entity only, the primary reference on the counterpart entity is left untouched so
-	 * the mirror can be recreated from it when visibility is regained.
+	 * the mirror can be recreated from it when visibility is regained. A self mirror already selected for explicit
+	 * removal is left to that removal.
 	 *
 	 * @param referenceName         name of the reflected reference schema
 	 * @param referencedPrimaryKeys primary keys of the counterpart entities whose mirrors are to be discarded
@@ -1024,9 +1140,10 @@ public final class ContainerizedLocalMutationExecutor
 				new ReferenceKey(referenceName, epk), Droppable::exists
 			);
 			for (ReferenceContract localReference : localReferences) {
-				mutationCollector.addLocalMutation(
-					new RemoveReferenceMutation(localReference.getReferenceKey())
-				);
+				final ReferenceKey referenceKey = localReference.getReferenceKey();
+				if (!this.changingExistingEntityScope || !getReferenceKeyManager().isSelfRemovalPending(referenceKey)) {
+					mutationCollector.addLocalMutation(new RemoveReferenceMutation(referenceKey));
+				}
 			}
 		}
 	}
@@ -1072,12 +1189,84 @@ public final class ContainerizedLocalMutationExecutor
 		final List<ReferenceContract> references = referencesStorageContainer.findAllReferences(
 			new ReferenceKey(referenceKey.referenceName(), referenceKey.primaryKey()), Droppable::exists
 		);
-		for (ReferenceContract reference : references) {
+		for (final ReferenceContract reference : references) {
 			if (reference.getReferenceKey().equals(referenceKey)) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Checks whether the storage container holds a live reference with the exact internal key.
+	 * Unlike {@link ReferencesStoragePart#contains(ReferenceKey)} this method ignores references dropped earlier in
+	 * the same transaction, so a previously discarded mirror does not block its own recreation.
+	 *
+	 * @param referencesStorageContainer container with the entity references
+	 * @param referenceKey               full key of the pre-existing or assigned row
+	 * @return true when an existing reference with the given key is present
+	 */
+	private static boolean containsExactReference(
+		@Nonnull ReferencesStoragePart referencesStorageContainer,
+		@Nonnull ReferenceKey referenceKey
+	) {
+		final List<ReferenceContract> references = referencesStorageContainer.findAllReferences(
+			new ReferenceKey(referenceKey.referenceName(), referenceKey.primaryKey()), Droppable::exists
+		);
+		for (final ReferenceContract reference : references) {
+			if (reference.getReferenceKey().internalPrimaryKey() == referenceKey.internalPrimaryKey()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Decides whether the reflected row derived from a primary still has to be inserted on this entity. Outside a
+	 * scope move the row counts as present when a live reference equal to its key exists. During a move only a live
+	 * row with exactly this internal key counts, and a key the upsert removed is never inserted again.
+	 *
+	 * @param referencesStorageContainer references of this entity, or null when it has none yet
+	 * @param insertedRefKey             full key of the reflected row to insert
+	 * @return true when the row must be inserted
+	 */
+	private boolean isReflectionInsertionNeeded(
+		@Nullable ReferencesStoragePart referencesStorageContainer,
+		@Nonnull ReferenceKey insertedRefKey
+	) {
+		if (!this.changingExistingEntityScope) {
+			return referencesStorageContainer == null ||
+				!containsExistingReference(referencesStorageContainer, insertedRefKey);
+		}
+		return (referencesStorageContainer == null ||
+			!containsExactReference(referencesStorageContainer, insertedRefKey)) &&
+			getReferenceKeyManager().isReferenceKeyNotRemoved(insertedRefKey);
+	}
+
+	/**
+	 * Tells whether the entity at the other end of a reference is this entity itself.
+	 *
+	 * @param counterpartPrimaryKey primary key of the entity at the other end
+	 * @param entityPrimaryKey      primary key of this entity
+	 * @param counterpartEntityType collection of the entity at the other end
+	 * @return true for a self-reference
+	 */
+	private boolean isSelfCounterpart(
+		int counterpartPrimaryKey,
+		int entityPrimaryKey,
+		@Nonnull String counterpartEntityType
+	) {
+		return counterpartPrimaryKey == entityPrimaryKey && this.entityType.equals(counterpartEntityType);
+	}
+
+	/**
+	 * Selects the local rows this upsert retired from their pairs before the scope move.
+	 *
+	 * @param reference local row of this entity
+	 * @return true when the upsert removed the row while it was still paired
+	 */
+	private boolean isScopeRetiredRow(@Nonnull ReferenceContract reference) {
+		return getReferenceKeyManager().isScopeRetiredReference(reference.getReferenceKey());
 	}
 
 	/**
@@ -1122,6 +1311,30 @@ public final class ContainerizedLocalMutationExecutor
 		this.initialEntityScope = this.entityContainer.getScope();
 		this.requiresExisting = requiresExisting;
 		this.entityRemovedEntirely = entityRemovedEntirely;
+	}
+
+	/**
+	 * Decides, before the first local mutation, whether the upsert moves an existing entity: true only when the entity
+	 * already exists and the upsert requests a scope other than the one it was loaded in. Deciding up front lets the
+	 * reconciliation also track reference edits that precede the scope write in the batch. Otherwise the executor stays
+	 * on the ordinary same-scope path.
+	 *
+	 * @param requestedScopes bit mask of the scopes the upsert writes, bit `n` standing for the scope with ordinal `n`
+	 */
+	public void prepareScopeChange(int requestedScopes) {
+		this.changingExistingEntityScope =
+			(requestedScopes & ~(1 << this.initialEntityScope.ordinal())) != 0 && !this.entityContainer.isNew();
+	}
+
+	/**
+	 * Tells the collector whether to run the scope-move steps around the batch: preparing the index executor before
+	 * the first local mutation and finishing the mirror replacements after the implicit batches.
+	 *
+	 * @return whether the prepared upsert moves an existing entity between scopes; meaningful once
+	 *         {@link #prepareScopeChange(int)} has run
+	 */
+	public boolean isChangingExistingEntityScope() {
+		return this.changingExistingEntityScope;
 	}
 
 	/**
@@ -1533,7 +1746,7 @@ public final class ContainerizedLocalMutationExecutor
 	public void finishLocalMutationExecutionPhase() {
 		if (this.referencesStorageContainer != null) {
 			getReferenceKeyManager().processAssignedPrimaryKeys(
-				this.referencesStorageContainer.assignMissingIdsAndSort()
+				this.referencesStorageContainer.assignMissingIdsAndSort(), this.changingExistingEntityScope
 			);
 		}
 		if (!this.scopeOrRemovalPropagated && this.initialEntityScope != this.entityContainer.getScope()) {
@@ -1648,6 +1861,7 @@ public final class ContainerizedLocalMutationExecutor
 
 	/**
 	 * Derives implicit work for the current batch. Scope and full removal are executor-wide transitions.
+	 * Explicit reference removals are propagated from the original scope before scope changes recreate counterparts.
 	 *
 	 * @param inputMutations           local mutations that identify the batch's touched references, including a
 	 *                                 self insert already fulfilled by the preceding implicit local batch
@@ -1733,6 +1947,20 @@ public final class ContainerizedLocalMutationExecutor
 				final boolean scopeChanged = this.initialEntityScope != targetEntityScope;
 				if (scopeChanged && !this.scopeOrRemovalPropagated) {
 					this.scopeOrRemovalPropagated = true;
+					// explicit removals propagate from the original scope first, and replacement mirrors are paired
+					// with their primaries; the generic cleanup below reads the in-flight references, where a retired
+					// row is already dropped
+					if (this.changingExistingEntityScope && getReferenceKeyManager().hasScopeRetirements() &&
+						implicitMutationBehavior.contains(ImplicitMutationBehavior.GENERATE_REFLECTED_REFERENCES)) {
+						verifyReflectedReferences(
+							this.entityPrimaryKey, this.initialEntityScope, targetEntityScope,
+							inputMutations, mutationCollector,
+							EnumSet.of(ImplicitMutationBehavior.GENERATE_REFERENCE_ATTRIBUTES)
+						);
+						if (getReferenceKeyManager().hasScopeRetiredMirror()) {
+							propagateMirrorReplacements(inputMutations, targetEntityScope, mutationCollector);
+						}
+					}
 					// we need to drop all reflected references in old scope
 					final ReferencesStoragePart theReferenceStorageContainer =
 						getCachedReferenceStorageContainer(this.entityPrimaryKey);
@@ -1785,6 +2013,9 @@ public final class ContainerizedLocalMutationExecutor
 					throw new MandatoryAttributesNotProvidedException(this.schemaAccessor.get().getName(), missingMandatedAttributes);
 				}
 			}
+		}
+		if (this.changingExistingEntityScope) {
+			getReferenceKeyManager().clearDeferredMirrorAttributeChecks();
 		}
 		return mutationCollector.toImplicitMutations();
 	}
@@ -2583,11 +2814,8 @@ public final class ContainerizedLocalMutationExecutor
 	}
 
 	/**
-	 * Verifies the reflected references of the input mutations and collects them using the provided mutation collector.
-	 * This method checks each mutation in the input list and determines if it is an
-	 * InsertReferenceMutation or a RemoveReferenceMutation.
-	 * For InsertReferenceMutation, it propagates the reference modification by collecting all similar mutations and
-	 * creating a new mutation object. For RemoveReferenceMutation, it follows the same process.
+	 * Collects counterpart changes for explicit reference removals and for insertions within the same scope.
+	 * The scope transition already propagates insertions from the remaining rows in the reference storage part.
 	 *
 	 * @param entityPrimaryKey  The primary key of the entity to verify the reflected references.
 	 * @param sourceEntityScope the source scope of the entity, must not be null
@@ -2610,7 +2838,7 @@ public final class ContainerizedLocalMutationExecutor
 		for (int i = 0; i < inputMutations.size(); i++) {
 			if (!processedMutations.contains(i)) {
 				final LocalMutation<?, ?> inputMutation = inputMutations.get(i);
-				if (inputMutation instanceof InsertReferenceMutation irm) {
+				if (sourceEntityScope == targetEntityScope && inputMutation instanceof InsertReferenceMutation irm) {
 					final ReferenceKey referenceKey = irm.getReferenceKey();
 					final int currentIndex = i;
 					final String thisReferenceName = referenceKey.referenceName();
@@ -2638,6 +2866,10 @@ public final class ContainerizedLocalMutationExecutor
 					);
 				} else if (inputMutation instanceof RemoveReferenceMutation rrm) {
 					final ReferenceKey referenceKey = rrm.getReferenceKey();
+					if (sourceEntityScope != targetEntityScope &&
+						!this.referenceKeyManager.isScopeRetiredReference(referenceKey)) {
+						continue;
+					}
 					final int currentIndex = i;
 					final String thisReferenceName = referenceKey.referenceName();
 					propagateReferenceModification(
@@ -2665,6 +2897,222 @@ public final class ContainerizedLocalMutationExecutor
 				}
 			}
 		}
+	}
+
+	/**
+	 * Pairs each surviving mirror insertion in a group with an original retirement before scope cleanup.
+	 * An explicitly replaced self primary with matching representative values already supplies the primary row.
+	 *
+	 * @param inputMutations explicit mutations of the scope-changing upsert
+	 * @param targetScope scope of the mirror holder after the move
+	 * @param mutationCollector collector for primary insertion and attribute mutations
+	 */
+	private void propagateMirrorReplacements(
+		@Nonnull List<? extends LocalMutation<?, ?>> inputMutations,
+		@Nonnull Scope targetScope,
+		@Nonnull MutationCollector mutationCollector
+	) {
+		final ReferenceKeyManager keyManager = getReferenceKeyManager();
+		final CatalogSchema catalogSchema = this.catalogSchemaAccessor.get();
+		final EntitySchema entitySchema = this.schemaAccessor.get();
+		for (final LocalMutation<?, ?> inputMutation : inputMutations) {
+			if (!(inputMutation instanceof InsertReferenceMutation insert)) {
+				continue;
+			}
+			final ReferenceKey submittedKey = insert.getReferenceKey();
+			if (!(entitySchema.getReferenceOrThrowException(submittedKey.referenceName())
+				instanceof ReflectedReferenceSchema mirrorSchema) ||
+				!keyManager.hasScopeRetirementInGroup(submittedKey)) {
+				continue;
+			}
+			final ReferenceKey mirrorKey = keyManager.getAssignedReferenceKey(submittedKey);
+			final Reference mirror = this.referencesStorageContainer.findReferenceIncludingDropped(mirrorKey);
+			if (mirror == null || mirror.dropped()) {
+				continue;
+			}
+			final String primaryType = mirrorSchema.getReferencedEntityType();
+			final int ownerPk = mirrorKey.primaryKey();
+			final boolean self = isSelfCounterpart(ownerPk, this.entityPrimaryKey, primaryType);
+			final DataStoreReader reader = this.dataStoreReaderAccessor.apply(primaryType);
+			final Scope ownerScope;
+			if (self) {
+				ownerScope = this.initialEntityScope;
+			} else if (reader == null) {
+				ownerScope = null;
+			} else {
+				ownerScope = findScopeOfReferencedEntity(reader, ownerPk);
+			}
+			final ReferenceSchema primarySchema = findCounterpartSchema(catalogSchema, mirrorSchema);
+			// the retired pair is judged by the visibility before the move: only a mirror that was maintained there
+			// had a pair to replace
+			if (ownerScope == null || primarySchema == null ||
+				!isRelationMaintained(mirrorSchema, primarySchema, this.initialEntityScope, ownerScope)) {
+				continue;
+			}
+			final ReferenceKey primaryGroup = new ReferenceKey(primarySchema.getName(), this.entityPrimaryKey);
+			// a self primary the upsert supplies for the same partition already is the mirror's pair
+			final ReferenceContract explicitSelfPrimary = self ?
+				findExplicitSelfPrimary(primarySchema, primaryGroup, mirrorSchema, mirror) : null;
+			final List<LocalMutation<?, ?>> counterpartMutations = new ArrayList<>();
+			final ReferenceKey primaryKey;
+			if (explicitSelfPrimary == null) {
+				primaryKey = keyManager.newReplacementPrimaryKey(primaryGroup);
+				counterpartMutations.add(new InsertReferenceMutation(primaryKey));
+				copyReplacementAttributes(
+					catalogSchema, entitySchema, mirrorSchema, mirror, primaryKey, counterpartMutations::add
+				);
+			} else {
+				primaryKey = explicitSelfPrimary.getReferenceKey();
+			}
+			// the replacement itself is judged by the visibility after the move; a mirror the destination does not
+			// maintain is discarded by the scope cleanup, so it only needs its attribute check deferred
+			if (isRelationMaintained(mirrorSchema, primarySchema, targetScope, self ? targetScope : ownerScope)) {
+				keyManager.registerMirrorReplacement(mirrorKey, primaryKey);
+				if (explicitSelfPrimary != null) {
+					copyReplacementAttributes(
+						catalogSchema, entitySchema, primarySchema, explicitSelfPrimary, mirrorKey,
+						it -> {
+							if (mirrorSchema.getInheritedAttributes().contains(it.getAttributeKey().attributeName())) {
+								counterpartMutations.add(it);
+							}
+						}
+					);
+					if (!counterpartMutations.isEmpty()) {
+						keyManager.deferMirrorAttributeCheck(mirrorKey);
+					}
+				}
+			} else {
+				keyManager.deferMirrorAttributeCheck(mirrorKey);
+			}
+			if (!counterpartMutations.isEmpty()) {
+				addCounterpartUpsert(mutationCollector, primaryType, ownerPk, counterpartMutations);
+			}
+		}
+	}
+
+	/**
+	 * Finds the self primary whose creation this upsert propagates and that carries the replacement mirror's
+	 * representative values. Such a primary already supplies the row the mirror pairs with, so no replacement primary
+	 * is generated for it. A primary queued for removal does not qualify.
+	 *
+	 * @param primarySchema schema of the self primary
+	 * @param primaryGroup  name of the self primary and the primary key of this entity
+	 * @param mirrorSchema  schema of the replacement mirror
+	 * @param mirror        replacement mirror in the in-flight references
+	 * @return the matching self primary, or null when the upsert supplies none
+	 */
+	@Nullable
+	private ReferenceContract findExplicitSelfPrimary(
+		@Nonnull ReferenceSchema primarySchema,
+		@Nonnull ReferenceKey primaryGroup,
+		@Nonnull ReflectedReferenceSchema mirrorSchema,
+		@Nonnull ReferenceContract mirror
+	) {
+		final ReferenceKeyManager keyManager = getReferenceKeyManager();
+		return this.referencesStorageContainer.findReference(
+			primarySchema, primaryGroup,
+			mirrorSchema.getRepresentativeAttributeDefinition().getRepresentativeValues(mirror)
+		).filter(
+			it -> keyManager.isReferenceMarkedForCreationPropagation(it.getReferenceKey()) &&
+				!keyManager.isSelfRemovalPending(it.getReferenceKey())
+		).orElse(null);
+	}
+
+	/**
+	 * Uses the regular attribute creation rules and addresses the counterpart by its key in the generated batch.
+	 *
+	 * @param catalogSchema catalog containing both reference schemas
+	 * @param entitySchema schema of the source entity
+	 * @param referenceSchema schema of the source reference
+	 * @param source in-flight source row containing explicit attribute values
+	 * @param counterpartKey key used to address the counterpart in the current batch
+	 * @param consumer collects generated attribute mutations
+	 */
+	private void copyReplacementAttributes(
+		@Nonnull CatalogSchema catalogSchema,
+		@Nonnull EntitySchema entitySchema,
+		@Nonnull ReferenceSchema referenceSchema,
+		@Nonnull ReferenceContract source,
+		@Nonnull ReferenceKey counterpartKey,
+		@Nonnull Consumer<ReferenceAttributeMutation> consumer
+	) {
+		final ReferenceBlock<ReferenceContract> referenceBlock = new ReferenceBlock<>(
+			catalogSchema, this.entityContainer.getLocales(), entitySchema, referenceSchema,
+			new ReferenceAttributeValueProvider(
+				this.entityPrimaryKey, 0, new ReferenceContract[] {source}, referenceSchema.getName()
+			)
+		);
+		referenceBlock.getAttributeSupplier().apply(source.getReferenceKey()).forEach(
+			it -> consumer.accept(new ReferenceAttributeMutation(counterpartKey, it.getAttributeMutation()))
+		);
+	}
+
+	/**
+	 * Verifies the applied primary rows and copies their keys to the replacement mirrors. Must run after the
+	 * counterpart batches of the upsert have been applied: before that, the premise checks fail because the replacement
+	 * primaries do not exist yet.
+	 */
+	public void finishMirrorReplacements() {
+		if (this.referenceKeyManager == null || !this.referenceKeyManager.hasMirrorReplacements()) {
+			return;
+		}
+		final EntitySchema entitySchema = this.schemaAccessor.get();
+		final Map<ReferenceKey, ReferenceKey> replacements = this.referenceKeyManager.getMirrorReplacements();
+		for (final Entry<ReferenceKey, ReferenceKey> replacement : replacements.entrySet()) {
+			final ReferenceKey mirrorKey = replacement.getKey();
+			final ReflectedReferenceSchema schema =
+				(ReflectedReferenceSchema) entitySchema.getReferenceOrThrowException(mirrorKey.referenceName());
+			final ReferenceKey primaryKey = replacement.getValue();
+			final String primaryType = schema.getReferencedEntityType();
+			final ReferenceKey assignedKey = resolveAssignedPrimaryKey(primaryType, mirrorKey.primaryKey(), primaryKey);
+			final ReferencesStoragePart primaries = getReferencesStoragePart(primaryType, mirrorKey.primaryKey());
+			Assert.isPremiseValid(
+				assignedKey.isKnownInternalPrimaryKey() && containsExactReference(primaries, assignedKey),
+				"The replacement primary must exist before its mirror is rekeyed."
+			);
+			if (this.referenceKeyManager.isScopeRetiredReference(mirrorKey)) {
+				final ReferenceKey retiredPrimary = new ReferenceKey(
+					primaryKey.referenceName(), primaryKey.primaryKey(), mirrorKey.internalPrimaryKey()
+				);
+				Assert.isPremiseValid(
+					!containsExactReference(primaries, retiredPrimary),
+					"The retired primary must be removed before its replacement mirror is rekeyed."
+				);
+			}
+			replacement.setValue(new ReferenceKey(
+				mirrorKey.referenceName(), mirrorKey.primaryKey(), assignedKey.internalPrimaryKey()
+			));
+		}
+		this.referencesStorageContainer.replaceReferenceKeys(replacements);
+		this.referenceKeyManager.reassignReferenceKeys(replacements);
+		this.referenceKeyManager.clearMirrorReplacements();
+	}
+
+	/**
+	 * Resolves the final key of a replacement primary. A primary that already has a known key keeps it; a generated
+	 * replacement primary carries a temporary key until the counterpart batch applies it in the owner's in-flight
+	 * executor, which translates it to the assigned one.
+	 *
+	 * @param primaryType     collection of the entity holding the primary
+	 * @param ownerPrimaryKey primary key of the entity holding the primary
+	 * @param primaryKey      key the replacement pass registered for the primary
+	 * @return the primary's key as assigned in the owner's references
+	 */
+	@Nonnull
+	private ReferenceKey resolveAssignedPrimaryKey(
+		@Nonnull String primaryType,
+		int ownerPrimaryKey,
+		@Nonnull ReferenceKey primaryKey
+	) {
+		if (primaryKey.isKnownInternalPrimaryKey()) {
+			return primaryKey;
+		}
+		final ContainerizedLocalMutationExecutor primaryExecutor =
+			(ContainerizedLocalMutationExecutor) this.inFlightAccessorLookup.findInFlightAccessor(
+				primaryType, ownerPrimaryKey
+			);
+		Assert.notNull(primaryExecutor, "The replacement primary must have been applied.");
+		return primaryExecutor.translateToAssignedReferenceKey(new ComparableReferenceKey(primaryKey));
 	}
 
 	/**
@@ -2750,8 +3198,10 @@ public final class ContainerizedLocalMutationExecutor
 
 	/**
 	 * Propagates reference mutation to the external entity one or more references based on the provided schema
-	 * and reference parameters.
+	 * and reference parameters. For explicit self-removals during a scope transition, both ends are evaluated in
+	 * the original scope and the surviving counterpart is resolved from the in-flight references.
 	 *
+	 * @param <T>                     type carrying reference values
 	 * @param entityPrimaryKey       the primary key of the entity, must not be null
 	 * @param sourceEntityScope      the source scope of the entity, must not be null
 	 * @param targetEntityScope      the target scope of the entity, must not be null
@@ -2867,50 +3317,141 @@ public final class ContainerizedLocalMutationExecutor
 								discardLocalReflectedReferences(referenceName, missingPks, mutationCollector);
 							}
 						} else {
-							// this entity owns the primary side - mirrors on counterpart entities that lost mutual
-							// visibility are removed there; the primary reference itself is always retained
-							for (Scope counterpartScope : scopes) {
+							// the primary row survives scope loss; its mirror on a different entity may not
+							for (final Scope counterpartScope : scopes) {
 								final PersistentRoaringBitmap pksInScope = pksByScope[counterpartScope.ordinal()];
-								if (pksInScope != null && !isRelationMaintained(referenceSchema, referencedSchema, targetEntityScope, counterpartScope)) {
-									removeExistingEntityPks(
-										entityPrimaryKey, mutationCollector,
-										pksInScope,
-										referenceSchema,
-										referencedSchemaName,
-										referencedEntityType,
-										createCounterpartPresencePredicate(
-											hardReference, dataStoreReader, referencedSchemaName, entityPrimaryKey,
-											counterpartScope
-										),
-										Droppable::exists
-									);
+								if (pksInScope != null &&
+									!isRelationMaintained(
+										referenceSchema, referencedSchema, targetEntityScope, counterpartScope
+									)) {
+									if (this.changingExistingEntityScope) {
+										final boolean sameCollection = this.entityType.equals(referencedEntityType);
+										removeScopeCounterparts(
+											entityPrimaryKey, mutationCollector, pksInScope,
+											referenceName, referencedSchemaName, referencedEntityType,
+											Droppable::exists,
+											(reference, counterpartKey) -> {
+												final int epk = reference.getReferencedPrimaryKey();
+												// the reflected-side branch handles mirrors on this entity
+												return !(sameCollection && epk == entityPrimaryKey) &&
+													containsExactReference(
+														getReferencesStoragePart(referencedEntityType, epk),
+														counterpartKey
+													);
+											}
+										);
+									} else {
+										removeExistingEntityPks(
+											entityPrimaryKey, mutationCollector, pksInScope, referenceSchema,
+											referencedSchemaName, referencedEntityType,
+											createCounterpartPresencePredicate(
+												hardReference, dataStoreReader, referencedSchemaName, entityPrimaryKey,
+												counterpartScope
+											),
+											Droppable::exists
+										);
+									}
 								}
 							}
 						}
 					}
 					case REMOVE_ALL_EXISTING -> {
-						// explicit removal (reference removed or entity deleted) is propagated to the counterpart only
+						final boolean scopeMove = this.changingExistingEntityScope &&
+							sourceEntityScope != targetEntityScope;
+						final boolean movedSelf = scopeMove && this.entityType.equals(referencedEntityType) &&
+							referencedPrimaryKeys.contains(entityPrimaryKey);
+						if (movedSelf && isRelationMaintained(
+							referenceSchema, referencedSchema, sourceEntityScope, sourceEntityScope
+						)) {
+							removeScopeCounterparts(
+								entityPrimaryKey, mutationCollector, PersistentRoaringBitmap.bitmapOf(entityPrimaryKey),
+								referenceName, referencedSchemaName, referencedEntityType,
+								this::isScopeRetiredRow,
+								(reference, counterpartKey) -> {
+									if (!containsExactReference(this.referencesStorageContainer, counterpartKey)) {
+										return false;
+									}
+									if (referenceSchema instanceof ReflectedReferenceSchema) {
+										verifySelfPrimaryRemoval(referencedSchema, counterpartKey);
+									}
+									return getReferenceKeyManager().registerPendingSelfRemoval(counterpartKey);
+								}
+							);
+						}
+
+						// Explicit removal (reference removed or entity deleted) is propagated to the counterpart only
 						// when the relation is maintained - a discarded mirror has nothing to clean up on the other
-						// side and a dangling reference to a removed counterpart must remain freely removable
-						for (Scope counterpartScope : scopes) {
+						// side and a dangling reference to a removed counterpart must remain freely removable. Other
+						// endpoints have the same scope as they did before the upsert.
+						for (final Scope counterpartScope : scopes) {
 							final PersistentRoaringBitmap pksInScope = pksByScope[counterpartScope.ordinal()];
-							if (pksInScope != null && isRelationMaintained(referenceSchema, referencedSchema, sourceEntityScope, counterpartScope)) {
-								removeExistingEntityPks(
-									entityPrimaryKey, mutationCollector,
-									pksInScope,
-									referenceSchema,
-									referencedSchemaName,
-									referencedEntityType,
-									createCounterpartPresencePredicate(
-										hardReference, dataStoreReader, referencedSchemaName, entityPrimaryKey,
-										counterpartScope
-									),
-									Droppable::dropped
-								);
+							if (pksInScope != null && isRelationMaintained(
+								referenceSchema, referencedSchema, sourceEntityScope, counterpartScope
+							)) {
+								if (scopeMove) {
+									removeScopeCounterparts(
+										entityPrimaryKey, mutationCollector, pksInScope,
+										referenceName, referencedSchemaName, referencedEntityType,
+										this::isScopeRetiredRow,
+										(reference, counterpartKey) -> {
+											final int epk = reference.getReferencedPrimaryKey();
+											return !(movedSelf && epk == entityPrimaryKey) && containsExactReference(
+												getReferencesStoragePart(referencedEntityType, epk), counterpartKey
+											) && getReferenceKeyManager().registerPendingCounterpartRemoval(
+												referencedEntityType, epk, counterpartKey
+											);
+										}
+									);
+								} else {
+									removeExistingEntityPks(
+										entityPrimaryKey, mutationCollector, pksInScope, referenceSchema,
+										referencedSchemaName, referencedEntityType,
+										createCounterpartPresencePredicate(
+											hardReference, dataStoreReader, referencedSchemaName, entityPrimaryKey,
+											counterpartScope
+										),
+										Droppable::dropped
+									);
+								}
 							}
 						}
 					}
 				}
+			}
+		}
+	}
+
+	/**
+	 * Refuses removal of a self primary through its mirror when a new primary already occupies the same partition.
+	 * Removing that membership would also remove the replacement's membership for the same owner.
+	 *
+	 * @param primarySchema schema defining the primary partition's representative attributes
+	 * @param retiredPrimary full key of the primary which the mirror removal would retire
+	 * @throws InvalidMutationException when a new row shares the retired primary's representative key
+	 */
+	private void verifySelfPrimaryRemoval(
+		@Nonnull ReferenceSchema primarySchema,
+		@Nonnull ReferenceKey retiredPrimary
+	) {
+		if (!primarySchema.getCardinality().allowsDuplicates()) {
+			return;
+		}
+		final RepresentativeAttributeDefinition definition = primarySchema.getRepresentativeAttributeDefinition();
+		final ReferenceContract original =
+			this.referencesStorageContainer.findReferenceOrThrowException(retiredPrimary);
+		final Serializable[] values = definition.getRepresentativeValues(original);
+		final ReferenceKey group = new ReferenceKey(retiredPrimary.referenceName(), retiredPrimary.primaryKey());
+		final ReferenceKeyManager keyManager = getReferenceKeyManager();
+		for (final ReferenceContract candidate :
+			this.referencesStorageContainer.findAllReferences(group, Droppable::exists)) {
+			final ReferenceKey key = candidate.getReferenceKey();
+			if (key.internalPrimaryKey() != retiredPrimary.internalPrimaryKey() &&
+				keyManager.isInsertedDuringScopeChange(key) &&
+				Arrays.equals(values, definition.getRepresentativeValues(candidate))) {
+				throw new InvalidMutationException(
+					"Cannot change scope, remove a self-reference mirror, and insert a primary with the same " +
+						"representative attributes in one upsert. Remove the mirror before inserting the primary."
+				);
 			}
 		}
 	}
@@ -3033,8 +3574,10 @@ public final class ContainerizedLocalMutationExecutor
 	}
 
 	/**
-	 * Verifies a single reference against the mandatory / default-valued attributes its schema declares, recording
-	 * any that are missing and emitting default-value mutations for the rest.
+	 * Verifies a surviving reference against the mandatory and default-valued attributes its schema declares,
+	 * records any that are missing and emits default-value mutations for the rest. A replacement mirror whose check is
+	 * deferred - it is about to be discarded, or it receives its values from an explicit self primary in a generated
+	 * batch - is skipped.
 	 *
 	 * Extracted so the full scan and the touched-references-only scan share one implementation - the two paths must
 	 * never diverge in what they consider compliant.
@@ -3047,7 +3590,7 @@ public final class ContainerizedLocalMutationExecutor
 	 * @param missingMandatedAttributes        output list of missing mandatory attributes across all references
 	 * @param missingAttributeHandler          handler invoked for each missing / defaulted attribute
 	 */
-	private static void verifySingleReferenceAttributes(
+	private void verifySingleReferenceAttributes(
 		@Nonnull ReferenceSchema referenceSchema,
 		@Nonnull Set<Locale> entityLocales,
 		@Nonnull Reference reference,
@@ -3059,7 +3602,9 @@ public final class ContainerizedLocalMutationExecutor
 		// skip references whose schema declares no mandatory / default-valued attributes -
 		// there is nothing to verify or default here, so we avoid probing the reference attributes
 		// for the common case
-		if (referenceSchema.getNonNullableOrDefaultValueAttributes().isEmpty()) {
+		if (referenceSchema.getNonNullableOrDefaultValueAttributes().isEmpty() ||
+			(this.changingExistingEntityScope &&
+				getReferenceKeyManager().isMirrorAttributeCheckDeferred(reference.getReferenceKey()))) {
 			return;
 		}
 		missingReferenceMandatedAttribute.clear();
@@ -3334,7 +3879,11 @@ public final class ContainerizedLocalMutationExecutor
 				}
 				final ReferenceSchema referenceSchema = lastResolvedReferenceSchema;
 				// Creation propagation already copies the attributes of inserted references and recreated counterparts.
-				if (!getReferenceKeyManager().isReferenceMarkedForCreationPropagation(referenceKey)) {
+				// When the entity ends the batch in another scope, a reference the batch removed leaves no counterpart
+				// for its edits to reach.
+				if (!getReferenceKeyManager().isReferenceMarkedForCreationPropagation(referenceKey) &&
+					(!this.changingExistingEntityScope || this.initialEntityScope == scope ||
+						getReferenceKeyManager().isReferenceKeyNotRemoved(referenceKey))) {
 					// access the data store reader of referenced collection
 					final DataStoreReader dataStoreReader =
 						this.dataStoreReaderAccessor.apply(referenceSchema.getReferencedEntityType());
@@ -4011,8 +4560,10 @@ public final class ContainerizedLocalMutationExecutor
 	}
 
 	/**
-	 * Method processes reference related mutations by applying create/update/delete operations in
-	 * {@link ReferencesStoragePart#getReferences()}.
+	 * Applies the reference mutation and records concrete keys needed for scope reconciliation.
+	 *
+	 * @param entitySchema schema of the entity holding the reference
+	 * @param localMutation reference mutation to apply
 	 */
 	private void updateReferences(@Nonnull EntitySchema entitySchema, @Nonnull ReferenceMutation<?> localMutation) {
 		// get or create references container
@@ -4054,8 +4605,57 @@ public final class ContainerizedLocalMutationExecutor
 		if (localMutation instanceof ReferenceAttributeMutation referenceAttributesUpdateMutation) {
 			recomputeLanguageOnAttributeUpdate(referenceAttributesUpdateMutation.getAttributeMutation());
 		} else if (localMutation instanceof RemoveReferenceMutation) {
+			if (this.changingExistingEntityScope) {
+				final ReferenceKey removedKey = updatedReference.getReferenceKey();
+				if (canTrackScopeRetirement(removedKey, referenceSchema)) {
+					getReferenceKeyManager().registerScopeRetirement(
+						removedKey, referenceSchema instanceof ReflectedReferenceSchema
+					);
+				}
+			}
 			removeEntireReference(updatedReference, referenceSchema);
+		} else if (this.changingExistingEntityScope && localMutation instanceof InsertReferenceMutation &&
+			canTrackScopeRetirement(referenceKey, referenceSchema)) {
+			getReferenceKeyManager().registerPositiveInsert(referenceKey);
 		}
+	}
+
+	/**
+	 * Decides whether an insert or removal applied during a scope move is recorded for reconciliation: only a row with
+	 * a known key whose relation has a counterpart qualifies, and recording stops once the scope change starts
+	 * propagating. The storage mutation loop records them because raw upserts can place reference changes before the
+	 * scope mutation.
+	 *
+	 * @param key exact key of the inserted or removed reference
+	 * @param schema schema of the changed reference
+	 * @return whether the key can identify a pre-existing pair that may need scope reconciliation
+	 */
+	private boolean canTrackScopeRetirement(@Nonnull ReferenceKey key, @Nonnull ReferenceSchema schema) {
+		return key.isKnownInternalPrimaryKey() && !this.scopeOrRemovalPropagated &&
+			findCounterpartSchema(this.catalogSchemaAccessor.get(), schema) != null;
+	}
+
+	/**
+	 * Resolves the other side of a reference before recording or reconciling its retirement.
+	 *
+	 * @param catalogSchema catalog owning both entity schemas
+	 * @param referenceSchema schema of the edited reference
+	 * @return the counterpart schema, or null when the relation has no counterpart
+	 */
+	@Nullable
+	private ReferenceSchema findCounterpartSchema(
+		@Nonnull CatalogSchema catalogSchema,
+		@Nonnull ReferenceSchema referenceSchema
+	) {
+		final EntitySchema target = catalogSchema.getEntitySchema(referenceSchema.getReferencedEntityType())
+			.map(it -> ((EntitySchemaDecorator) it).getDelegate())
+			.orElse(null);
+		if (target == null) {
+			return null;
+		}
+		return referenceSchema instanceof ReflectedReferenceSchema mirror ?
+			target.getReferenceOrThrowException(mirror.getReflectedReferenceName()) :
+			target.getReflectedReferenceFor(this.entityType, referenceSchema.getName()).orElse(null);
 	}
 
 	/**
@@ -4354,6 +4954,10 @@ public final class ContainerizedLocalMutationExecutor
 	 * - Removed reference keys - tracking which references were removed in the current mutation
 	 * - Removed representable reference keys - tracking removed references with their representative attributes
 	 *
+	 * When the upsert moves an existing entity, it also holds the scope reconciliation state: the rows retired from
+	 * their pre-move pairs and the keys the batch inserted, the self-counterpart and counterpart removals already
+	 * queued, the replacement mirrors with their primaries, and the mirrors whose attribute check is deferred.
+	 *
 	 * All data structures are allocated lazily to minimize memory footprint when not needed.
 	 */
 	private static class ReferenceKeyManager {
@@ -4377,6 +4981,51 @@ public final class ContainerizedLocalMutationExecutor
 		private Set<ReferenceKey> removedReferenceKeys;
 
 		/**
+		 * Concrete keys inserted by the batch. A subsequent removal of one of these may be transient.
+		 */
+		private Set<ReferenceKey> positiveInsertKeys;
+		/**
+		 * Concrete keys actually retired from the pre-batch reflected pairs.
+		 */
+		private Set<ReferenceKey> scopeRetiredReferenceKeys;
+		/**
+		 * Reference names and targets touched by a retirement, materialized on the first group lookup and never
+		 * rebuilt. That is safe because retirements are recorded only until the scope change starts propagating, and
+		 * the lookups happen during that propagation.
+		 */
+		private Set<ReferenceKey> scopeRetiredReferenceGroups;
+		/**
+		 * Whether a retired row was a mirror and can have an explicit replacement.
+		 */
+		private boolean scopeRetiredMirror;
+
+		/**
+		 * Full keys of self-counterparts whose explicit removal is queued during scope reconciliation.
+		 */
+		private Set<ReferenceKey> pendingSelfRemovals;
+
+		/**
+		 * Replacement mirrors with a queued discard or an attribute copy from an explicit self primary. Cleared at the
+		 * end of each {@link ContainerizedLocalMutationExecutor#popImplicitMutations(List, EnumSet)}.
+		 */
+		private Set<ReferenceKey> deferredMirrorAttributeChecks;
+
+		/**
+		 * Full keys of counterpart rows whose removal is queued, grouped by the entity storing them.
+		 */
+		private Map<EntityReference, Set<ReferenceKey>> pendingCounterpartRemovals;
+
+		/**
+		 * Replacement mirror keys mapped to primary keys, which may await assignment in a counterpart batch.
+		 */
+		private Map<ReferenceKey, ReferenceKey> mirrorReplacements;
+
+		/**
+		 * Sequence for generated temporary primary keys, initialized on the first replacement.
+		 */
+		private int nextReplacementKey;
+
+		/**
 		 * Contains representative reference keys (reference key + representative attributes) that were removed.
 		 * Used for tracking removed references with their distinguishing attribute values.
 		 * Allocated lazily when first reference is removed.
@@ -4388,13 +5037,18 @@ public final class ContainerizedLocalMutationExecutor
 		 * Creates reverse mapping from newly assigned keys to original keys for lookup during mutation propagation.
 		 *
 		 * @param assignedKeys map of comparable keys to their assigned reference keys with internal PKs
+		 * @param scopeMove whether a later reconciliation can still assign a mirror key
 		 */
-		void processAssignedPrimaryKeys(@Nonnull Map<ComparableReferenceKey, ReferenceKey> assignedKeys) {
+		void processAssignedPrimaryKeys(
+			@Nonnull Map<ComparableReferenceKey, ReferenceKey> assignedKeys,
+			boolean scopeMove
+		) {
 			if (assignedKeys.isEmpty()) {
 				this.createdReferenceKeys = this.createdReferenceKeys == null ?
 					Collections.emptyMap() : this.createdReferenceKeys;
-				this.assignedPrimaryKeys = this.assignedPrimaryKeys == null ?
-					Collections.emptyMap() : this.assignedPrimaryKeys;
+				if (!scopeMove && this.assignedPrimaryKeys == null) {
+					this.assignedPrimaryKeys = Collections.emptyMap();
+				}
 			} else {
 				this.createdReferenceKeys = this.createdReferenceKeys == null || this.createdReferenceKeys.isEmpty() ?
 					CollectionUtils.createHashMap(assignedKeys.size()) : this.createdReferenceKeys;
@@ -4438,8 +5092,9 @@ public final class ContainerizedLocalMutationExecutor
 		 *
 		 * @param oldKey the old reference key before reassignment
 		 * @param newKey the new reference key with updated internal PK
+		 * @param scopeMove whether the rekeying may be the first assignment of the upsert
 		 */
-		void reassignReferenceKey(@Nonnull ReferenceKey oldKey, @Nonnull ReferenceKey newKey) {
+		void reassignReferenceKey(@Nonnull ReferenceKey oldKey, @Nonnull ReferenceKey newKey, boolean scopeMove) {
 			if (this.createdReferenceKeys != null && !this.createdReferenceKeys.isEmpty()) {
 				final ReferenceKey originalValue = this.createdReferenceKeys.remove(oldKey);
 				if (originalValue != null) {
@@ -4448,6 +5103,9 @@ public final class ContainerizedLocalMutationExecutor
 						"Reassigned reference key " + newKey + " must have known internal primary key!"
 					);
 					this.createdReferenceKeys.put(newKey, originalValue);
+					if (scopeMove && this.assignedPrimaryKeys == null) {
+						this.assignedPrimaryKeys = CollectionUtils.createHashMap(8);
+					}
 					if (this.assignedPrimaryKeys != null) {
 						this.assignedPrimaryKeys.put(new ComparableReferenceKey(originalValue), newKey);
 					}
@@ -4466,13 +5124,274 @@ public final class ContainerizedLocalMutationExecutor
 		}
 
 		/**
-		 * Checks if the given reference key was removed in the current mutation operation.
+		 * Checks whether a reference key remains eligible after recording explicit removals.
 		 *
 		 * @param referenceKey the reference key to check
-		 * @return true if the reference was removed in this mutation, false otherwise
+		 * @return true if the key has not been recorded as removed in the current mutation
 		 */
 		boolean isReferenceKeyNotRemoved(@Nonnull ReferenceKey referenceKey) {
 			return this.removedReferenceKeys == null || !this.removedReferenceKeys.contains(referenceKey);
+		}
+
+		/**
+		 * Records a self-counterpart removal so remaining scope passes can skip the same row.
+		 *
+		 * @param referenceKey full key of the surviving self-counterpart selected for removal
+		 * @return true when this is the first removal scheduled for the key
+		 */
+		boolean registerPendingSelfRemoval(@Nonnull ReferenceKey referenceKey) {
+			if (this.pendingSelfRemovals == null) {
+				this.pendingSelfRemovals = CollectionUtils.createHashSet(8);
+			}
+			return this.pendingSelfRemovals.add(referenceKey);
+		}
+
+		/**
+		 * @return true when explicit propagation has queued a self-counterpart removal
+		 */
+		boolean hasPendingSelfRemovals() {
+			return this.pendingSelfRemovals != null;
+		}
+
+		/**
+		 * @param referenceKey full key of the local row being reconciled
+		 * @return true when explicit propagation has already queued removal of this row
+		 */
+		boolean isSelfRemovalPending(@Nonnull ReferenceKey referenceKey) {
+			return this.pendingSelfRemovals != null && this.pendingSelfRemovals.contains(referenceKey);
+		}
+
+		/**
+		 * @param mirrorKey exact key of the mirror that will be discarded or inherit explicit primary values
+		 */
+		void deferMirrorAttributeCheck(@Nonnull ReferenceKey mirrorKey) {
+			if (this.deferredMirrorAttributeChecks == null) {
+				this.deferredMirrorAttributeChecks = CollectionUtils.createHashSet(4);
+			}
+			this.deferredMirrorAttributeChecks.add(mirrorKey);
+		}
+
+		/**
+		 * @param key exact key of the row under verification
+		 * @return whether verification should wait until the generated batch has applied
+		 */
+		boolean isMirrorAttributeCheckDeferred(@Nonnull ReferenceKey key) {
+			return this.deferredMirrorAttributeChecks != null && this.deferredMirrorAttributeChecks.contains(key);
+		}
+
+		/**
+		 * @param key concrete key of an insertion that may be removed later in the batch
+		 */
+		void registerPositiveInsert(@Nonnull ReferenceKey key) {
+			if (this.positiveInsertKeys == null) {
+				this.positiveInsertKeys = CollectionUtils.createHashSet(4);
+			}
+			this.positiveInsertKeys.add(key);
+		}
+
+		/**
+		 * @param key assigned key of a live candidate in the current storage part
+		 * @return whether the current upsert inserted the candidate using a temporary or a concrete key
+		 */
+		boolean isInsertedDuringScopeChange(@Nonnull ReferenceKey key) {
+			return isReferenceMarkedForCreationPropagation(key) ||
+				(this.positiveInsertKeys != null && this.positiveInsertKeys.contains(key));
+		}
+
+		/**
+		 * Records a removed row as retired from its pre-move pair. A key this batch inserted itself is not a
+		 * retirement and is ignored.
+		 *
+		 * @param key concrete key of a row that was live just before removal
+		 * @param mirror whether the retired row is on the mirror side
+		 */
+		void registerScopeRetirement(@Nonnull ReferenceKey key, boolean mirror) {
+			if (this.positiveInsertKeys != null && this.positiveInsertKeys.contains(key)) {
+				return;
+			}
+			if (this.scopeRetiredReferenceKeys == null) {
+				this.scopeRetiredReferenceKeys = CollectionUtils.createHashSet(4);
+			}
+			this.scopeRetiredReferenceKeys.add(key);
+			this.scopeRetiredMirror |= mirror;
+		}
+
+		/**
+		 * @param key full storage key or generic key of an explicit removal
+		 * @return whether the batch retired the row or, for a generic key, its unique row
+		 */
+		boolean isScopeRetiredReference(@Nonnull ReferenceKey key) {
+			return !key.isNewReference() && this.scopeRetiredReferenceKeys != null &&
+				this.scopeRetiredReferenceKeys.contains(key);
+		}
+
+		/**
+		 * @param group reference name and target entity of the row being reconciled
+		 * @return whether the upsert retired an existing row in that group
+		 */
+		boolean hasScopeRetirementInGroup(@Nonnull ReferenceKey group) {
+			if (this.scopeRetiredReferenceKeys == null) {
+				return false;
+			}
+			if (this.scopeRetiredReferenceGroups == null) {
+				this.scopeRetiredReferenceGroups = CollectionUtils.createHashSet(this.scopeRetiredReferenceKeys.size());
+				for (final ReferenceKey key : this.scopeRetiredReferenceKeys) {
+					this.scopeRetiredReferenceGroups.add(new ReferenceKey(key.referenceName(), key.primaryKey()));
+				}
+			}
+			final ReferenceKey groupKey = group.isUnknownReference() ?
+				group : new ReferenceKey(group.referenceName(), group.primaryKey());
+			return this.scopeRetiredReferenceGroups.contains(groupKey);
+		}
+
+		/**
+		 * @param entityType collection holding the counterpart
+		 * @param entityPk entity holding the counterpart
+		 * @param key exact counterpart key
+		 * @return whether this is the first removal queued for the row
+		 */
+		boolean registerPendingCounterpartRemoval(@Nonnull String entityType, int entityPk, @Nonnull ReferenceKey key) {
+			if (this.pendingCounterpartRemovals == null) {
+				this.pendingCounterpartRemovals = CollectionUtils.createHashMap(4);
+			}
+			return this.pendingCounterpartRemovals.computeIfAbsent(
+				new EntityReference(entityType, entityPk), it -> CollectionUtils.createHashSet(4)
+			).add(key);
+		}
+
+		/**
+		 * @param entityType collection holding the counterpart
+		 * @param entityPk entity holding the counterpart
+		 * @param key exact counterpart key
+		 * @return whether removal is queued for the row
+		 */
+		boolean isCounterpartRemovalPending(@Nonnull String entityType, int entityPk, @Nonnull ReferenceKey key) {
+			if (this.pendingCounterpartRemovals == null) {
+				return false;
+			}
+			final Set<ReferenceKey> removals =
+				this.pendingCounterpartRemovals.get(new EntityReference(entityType, entityPk));
+			return removals != null && removals.contains(key);
+		}
+
+		/**
+		 * @param primaryGroup name and target of the primary to insert
+		 * @return a temporary key distinct from any key supplied by the caller for the same primary
+		 */
+		@Nonnull
+		ReferenceKey newReplacementPrimaryKey(@Nonnull ReferenceKey primaryGroup) {
+			if (this.nextReplacementKey == 0) {
+				this.nextReplacementKey = Integer.MIN_VALUE;
+			}
+			ReferenceKey key;
+			do {
+				key = new ReferenceKey(
+					primaryGroup.referenceName(), primaryGroup.primaryKey(), this.nextReplacementKey++
+				);
+			} while (getAssignedReferenceKey(key).isKnownInternalPrimaryKey());
+			return key;
+		}
+
+		/**
+		 * @param mirrorKey assigned key of the explicitly inserted mirror
+		 * @param primaryKey key of the matching primary, which may still be temporary
+		 */
+		void registerMirrorReplacement(@Nonnull ReferenceKey mirrorKey, @Nonnull ReferenceKey primaryKey) {
+			if (this.mirrorReplacements == null) {
+				this.mirrorReplacements = CollectionUtils.createHashMap(4);
+			}
+			this.mirrorReplacements.put(mirrorKey, primaryKey);
+		}
+
+		/**
+		 * @return whether any retained replacement mirrors need to be rekeyed
+		 */
+		boolean hasMirrorReplacements() {
+			return this.mirrorReplacements != null;
+		}
+
+		/**
+		 * @return replacement mirror keys mapped to their primary keys, or an empty map when none were registered
+		 */
+		@Nonnull
+		Map<ReferenceKey, ReferenceKey> getMirrorReplacements() {
+			return this.mirrorReplacements == null ? Collections.emptyMap() : this.mirrorReplacements;
+		}
+
+		/**
+		 * Forgets the replacement mirrors once their keys have been copied from the applied primaries.
+		 */
+		void clearMirrorReplacements() {
+			this.mirrorReplacements = null;
+		}
+
+		/**
+		 * @return whether the upsert retired any row from its pre-move pair
+		 */
+		boolean hasScopeRetirements() {
+			return this.scopeRetiredReferenceKeys != null;
+		}
+
+		/**
+		 * @return whether a retired row was on the mirror side and may have an explicit replacement
+		 */
+		boolean hasScopeRetiredMirror() {
+			return this.scopeRetiredMirror;
+		}
+
+		/**
+		 * Ends the deferral of mirror attribute checks registered for the current batch.
+		 */
+		void clearDeferredMirrorAttributeChecks() {
+			this.deferredMirrorAttributeChecks = null;
+		}
+
+		/**
+		 * @param mirrorKey assigned key of the mirror
+		 * @return whether the replacement pass already handled the mirror
+		 */
+		boolean isMirrorHandled(@Nonnull ReferenceKey mirrorKey) {
+			return isSelfRemovalPending(mirrorKey) ||
+				(this.mirrorReplacements != null && this.mirrorReplacements.containsKey(mirrorKey));
+		}
+
+		/**
+		 * @param key in-flight primary key of a self reference
+		 * @return whether removal is queued or an explicit replacement mirror has already been paired with it
+		 */
+		boolean isSelfPrimaryHandled(@Nonnull ReferenceKey key) {
+			if (isSelfRemovalPending(key)) {
+				return true;
+			}
+			if (this.mirrorReplacements != null) {
+				for (final ReferenceKey primaryKey : this.mirrorReplacements.values()) {
+					if (primaryKey.isKnownInternalPrimaryKey() && primaryKey.equals(key)) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		/**
+		 * Updates the caller's assigned keys after replacement mirrors receive their final keys.
+		 *
+		 * @param replacements keys of replacement mirrors before and after reconciliation
+		 */
+		void reassignReferenceKeys(@Nonnull Map<ReferenceKey, ReferenceKey> replacements) {
+			if (this.assignedPrimaryKeys != null) {
+				this.assignedPrimaryKeys.replaceAll((key, assigned) -> replacements.getOrDefault(assigned, assigned));
+			}
+			for (final Entry<ReferenceKey, ReferenceKey> replacement : replacements.entrySet()) {
+				if (isScopeRetiredReference(replacement.getKey())) {
+					if (this.assignedPrimaryKeys == null) {
+						this.assignedPrimaryKeys = CollectionUtils.createHashMap(4);
+					}
+					this.assignedPrimaryKeys.put(
+						new ComparableReferenceKey(replacement.getKey()), replacement.getValue()
+					);
+				}
+			}
 		}
 
 		/**

@@ -54,6 +54,11 @@ public enum ConflictScope {
 	COLLECTION,
 
 	/**
+	 * Entity collection schema scope — {@link EntitySchemaConflictKey}.
+	 */
+	COLLECTION_SCHEMA,
+
+	/**
 	 * Whole-entity scope — {@link EntityConflictKey}.
 	 */
 	ENTITY,

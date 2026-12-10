@@ -26,6 +26,7 @@ package io.evitadb.core.query.sort.reference.sorter;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.structure.InitialEntityBuilder;
+import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.sort.EntityComparator;
 import io.evitadb.core.query.sort.attribute.comparator.PickFirstReferenceAttributeComparator;
 import io.evitadb.core.query.sort.attribute.comparator.PickFirstReferenceCompoundAttributeComparator;
@@ -55,6 +56,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 /**
  * Exercises prefetch pickers directly for scoped hierarchy bounds, including owners without any row inside the
@@ -117,7 +119,7 @@ class PickFirstHierarchyBoundPrefetchTest {
 	void shouldApplyHierarchyBoundOnlyToLiveRows(boolean compound) {
 		final EntityComparator comparator = comparator(compound);
 		comparator.prepareFor(3);
-		comparator.prepareForSelection(new BaseBitmap(11, 12, 13));
+		comparator.prepareForSelection(new BaseBitmap(11, 12, 13), mock(QueryExecutionContext.class));
 		final EntityContract outside = scopedOwner(11, Scope.LIVE);
 		final EntityContract inside = scopedOwner(12, Scope.LIVE);
 		final EntityContract archived = scopedOwner(13, Scope.ARCHIVED);
