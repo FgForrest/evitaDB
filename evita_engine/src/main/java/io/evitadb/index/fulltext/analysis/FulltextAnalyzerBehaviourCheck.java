@@ -45,6 +45,7 @@ import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.index.fulltext.FulltextFieldDefinition;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer;
+import io.evitadb.index.fulltext.analysis.FulltextSelfMatch.QueryMatch;
 import io.evitadb.spi.analysis.AnalysisStepParameterDescriptor;
 import io.evitadb.utils.CollectionUtils;
 
@@ -486,7 +487,7 @@ public final class FulltextAnalyzerBehaviourCheck {
 					if (stops++ >= MAX_STOP_WORDS) {
 						break;
 					}
-					final Set<String> index = indexTerms(compiled.indexSurface(), word);
+					final Set<String> index = FulltextSelfMatch.indexTerms(compiled.indexSurface(), word);
 					if (!index.isEmpty()) {
 						return failure(resolved, "2 stop words", word, index,
 							TextMatchesTranslator.analyzeAlternatives(compiled, word, index));
@@ -525,10 +526,11 @@ public final class FulltextAnalyzerBehaviourCheck {
 							if (a == b) {
 								continue;
 							}
-							final Set<String> index = indexTerms(compiled.indexSurface(), members.get(b));
+							final Set<String> index =
+								FulltextSelfMatch.indexTerms(compiled.indexSurface(), members.get(b));
 							final String[][][] query = TextMatchesTranslator.analyzeAlternatives(
 								compiled, members.get(a), index);
-							if (searchMatch(query, index) != QueryMatch.MATCH) {
+							if (FulltextSelfMatch.searchMatch(query, index) != QueryMatch.MATCH) {
 								return failure(resolved, "4 synonyms", members.get(a) + " -> " + members.get(b),
 									index, query);
 							}
@@ -555,7 +557,7 @@ public final class FulltextAnalyzerBehaviourCheck {
 		@Nonnull ResolvedFulltextAnalyzer resolved, @Nonnull CompiledFulltextAnalyzer compiled,
 		@Nonnull String sample, boolean builtIn
 	) {
-		final Set<String> index = indexTerms(compiled.indexSurface(), sample);
+		final Set<String> index = FulltextSelfMatch.indexTerms(compiled.indexSurface(), sample);
 		if (index.isEmpty() && builtIn) {
 			return null;
 		}
@@ -577,7 +579,7 @@ public final class FulltextAnalyzerBehaviourCheck {
 			if (index.isEmpty()) {
 				return failure(resolved, "1 self-match (empty index terms)", sample, index, query);
 			}
-			final QueryMatch match = searchMatch(query, index);
+			final QueryMatch match = FulltextSelfMatch.searchMatch(query, index);
 			if (match == QueryMatch.EMPTY) {
 				return builtIn ? null :
 					failure(resolved, "1 self-match (" + form + ", empty search alternatives)", sample, index, query);
@@ -631,8 +633,8 @@ public final class FulltextAnalyzerBehaviourCheck {
 						if (checked++ >= MAX_PROTECTED_WORDS) {
 							break;
 						}
-						final Set<String> index = indexTerms(compiled.indexSurface(), word);
-						final Set<String> expected = indexTerms(comparison, word);
+						final Set<String> index = FulltextSelfMatch.indexTerms(compiled.indexSurface(), word);
+						final Set<String> expected = FulltextSelfMatch.indexTerms(comparison, word);
 						if (!index.equals(expected)) {
 							return failure(resolved, "3 protected words (without stemmer: " +
 								expected.stream().limit(MAX_DIAGNOSTIC_TERMS).toList() + ")", word, index,
@@ -643,59 +645,6 @@ public final class FulltextAnalyzerBehaviourCheck {
 			}
 		}
 		return null;
-	}
-
-	/**
-	 * Drives the same full index chain and callback as field indexing, retaining only distinct nonempty terms.
-	 * @param analyzer full compiled index chain
-	 * @param text field value element
-	 * @return distinct terms which would enter postings
-	 */
-	@Nonnull
-	private static Set<String> indexTerms(@Nonnull FulltextAnalyzer analyzer, @Nonnull String text) {
-		final Set<String> terms = CollectionUtils.createLinkedHashSet(8);
-		analyzer.analyzeIndexed(text, (term, preStem, surface, start, end, increment) -> {
-			if (!term.isEmpty()) {
-				terms.add(term);
-			}
-		});
-		return terms;
-	}
-
-	/**
-	 * Applies the planner's all-words rule and requires at least one surviving word, as a closed query does.
-	 * @param query alternatives grouped by word and part; an empty word is skipped
-	 * @param index terms of the candidate document
-	 * @return whether search was empty, missed a mandatory word, or matched all surviving words
-	 */
-	@Nonnull
-	private static QueryMatch searchMatch(@Nonnull String[][][] query, @Nonnull Set<String> index) {
-		boolean anySurvives = false;
-		for (final String[][] word : query) {
-			boolean survives = false;
-			boolean found = false;
-			for (final String[] part : word) {
-				for (final String alternative : part) {
-					survives = true;
-					found |= index.contains(alternative);
-				}
-			}
-			if (survives && !found) {
-				return QueryMatch.MISS;
-			}
-			anySurvives |= survives;
-		}
-		return anySurvives ? QueryMatch.MATCH : QueryMatch.EMPTY;
-	}
-
-	/** Outcomes of comparing the planner's surviving search words to the indexed sample. */
-	private enum QueryMatch {
-		/** The search chains dropped every word. */
-		EMPTY,
-		/** A surviving mandatory word had no exact index term. */
-		MISS,
-		/** At least one word survived and every survivor found an exact term. */
-		MATCH
 	}
 
 	/**

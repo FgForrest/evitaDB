@@ -54,6 +54,7 @@ import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.system.MaterializedVersionBlock;
 import io.evitadb.api.requestResponse.system.TimeFlow;
@@ -72,6 +73,7 @@ import java.io.Serializable;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -408,6 +410,18 @@ public final class UnusableCatalog implements CatalogContract {
 		// an operator hunting for flags to drop must never be given about a catalog that would not load. Like the
 		// browse beside it, this response has no slot to carry a reason in, so the failure has to be the answer
 		throw this.cause.create(this.catalogName, this.catalogFolderId, this.storageRoot);
+	}
+
+	/** {@inheritDoc} */
+	@Nonnull
+	@Override
+	public AnalyzerWalkthrough traceAnalyzer(
+		@Nonnull String analyzerName,
+		@Nonnull Locale locale,
+		@Nonnull String indexText,
+		@Nullable String searchText
+	) {
+		throw getRepresentativeException();
 	}
 
 	@Override

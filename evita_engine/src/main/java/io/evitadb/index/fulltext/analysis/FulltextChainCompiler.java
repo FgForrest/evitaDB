@@ -52,6 +52,7 @@ import io.evitadb.spi.analysis.FulltextWordsPlacement.PlacedStep;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import org.apache.lucene.analysis.Analyzer;
+import org.apache.lucene.analysis.CharFilter;
 import org.apache.lucene.analysis.TokenFilter;
 import org.apache.lucene.analysis.TokenStream;
 import org.apache.lucene.analysis.Tokenizer;
@@ -123,6 +124,43 @@ public final class FulltextChainCompiler {
 	}
 
 	/**
+	 * Compiles the selected text steps into a chain that emits the transformed text as a single token.
+	 *
+	 * @param analyzer the resolved analyzer with the desired text prefix
+	 * @param side the side whose text operations should act
+	 * @return the text-only chain owned by the caller
+	 */
+	@Nonnull
+	Analyzer compileTextPrefix(@Nonnull ResolvedFulltextAnalyzer analyzer, @Nonnull FulltextAnalysisSide side) {
+		final List<FulltextTextAnalysisOperation> operations = new ArrayList<>(analyzer.text().size());
+		for (final AnalysisStep step : analyzer.text()) {
+			final FulltextTextAnalysisStepFactory factory = resolve(step, FulltextTextAnalysisStepFactory.class,
+				"a text step");
+			if (factory.getSides().contains(side)) {
+				operations.add(factory.create(step.parameters(), stepContext(step, factory, analyzer.context())));
+			}
+		}
+		return new WalkthroughChain(operations.toArray(FulltextTextAnalysisOperation[]::new), KeywordTokenizer::new,
+			new FulltextSplittingAnalysisOperation[0], new FulltextWordsAnalysisOperation[0], side, -1, null);
+	}
+
+	/**
+	 * Compiles a walkthrough prefix with reader cleanup and operation-specific placement diagnostics.
+	 *
+	 * @param analyzer the resolved analyzer with the desired prefix
+	 * @param side the side being inspected
+	 * @param keyword whether the input is a single term that already passed through text and splitting
+	 * @return the prefix chain owned by the caller
+	 */
+	@Nonnull
+	Analyzer compileWalkthroughPrefix(
+		@Nonnull ResolvedFulltextAnalyzer analyzer, @Nonnull FulltextAnalysisSide side, boolean keyword
+	) {
+		return compile(keyword ? List.of() : analyzer.text(), analyzer.splitting(), analyzer.words(), side,
+			analyzer.context(), keyword, null, false, false, false, -1, true);
+	}
+
+	/**
 	 * Compiles query analysis of one shared term, retaining text and words steps around a keyword tokenizer.
 	 * Resource preparation still uses the language tokenizer to check that synonym entries are single words.
 	 *
@@ -134,8 +172,23 @@ public final class FulltextChainCompiler {
 	public Analyzer compileWordChain(
 		@Nonnull ResolvedFulltextAnalyzer analyzer, @Nonnull List<StopWordPreparation> stopWords
 	) {
+		return compileWordChain(analyzer, stopWords, false);
+	}
+
+	/**
+	 * Compiles the same operations with optional walkthrough assembly ownership.
+	 *
+	 * @param analyzer the resolved analyzer definition
+	 * @param stopWords index stop-word sets and their query preparations
+	 * @param walkthrough whether to clean partially built streams and readers during walkthrough analysis
+	 * @return the owned chain
+	 */
+	@Nonnull
+	Analyzer compileWordChain(
+		@Nonnull ResolvedFulltextAnalyzer analyzer, @Nonnull List<StopWordPreparation> stopWords, boolean walkthrough
+	) {
 		return compile(analyzer.text(), analyzer.splitting(), analyzer.words(), FulltextAnalysisSide.QUERY,
-			analyzer.context(), true, stopWords);
+			analyzer.context(), true, stopWords, false, false, false, -1, walkthrough);
 	}
 
 	/**
@@ -149,8 +202,22 @@ public final class FulltextChainCompiler {
 	 */
 	@Nonnull
 	public Analyzer compileTextSplitWordChain(@Nonnull ResolvedFulltextAnalyzer analyzer) {
+		return compileTextSplitWordChain(analyzer, false);
+	}
+
+	/**
+	 * Compiles the same operations with optional walkthrough assembly ownership.
+	 *
+	 * @param analyzer the resolved analyzer definition
+	 * @param walkthrough whether to clean partially built streams and readers during walkthrough analysis
+	 * @return the owned chain
+	 */
+	@Nonnull
+	Analyzer compileTextSplitWordChain(
+		@Nonnull ResolvedFulltextAnalyzer analyzer, boolean walkthrough
+	) {
 		return compile(List.of(), analyzer.splitting(), analyzer.words(), FulltextAnalysisSide.QUERY,
-			analyzer.context(), true, null);
+			analyzer.context(), true, null, false, false, false, -1, walkthrough);
 	}
 
 	/**
@@ -215,8 +282,23 @@ public final class FulltextChainCompiler {
 	public Analyzer compileIndexSurfaceChain(
 		@Nonnull ResolvedFulltextAnalyzer analyzer, @Nonnull List<StopWordPreparation> stopWords
 	) {
+		return compileIndexSurfaceChain(analyzer, stopWords, false);
+	}
+
+	/**
+	 * Compiles the same operations with optional walkthrough assembly ownership.
+	 *
+	 * @param analyzer the resolved analyzer definition
+	 * @param stopWords index stop-word sets and their query preparations
+	 * @param walkthrough whether to clean partially built streams and readers during walkthrough analysis
+	 * @return the owned chain
+	 */
+	@Nonnull
+	Analyzer compileIndexSurfaceChain(
+		@Nonnull ResolvedFulltextAnalyzer analyzer, @Nonnull List<StopWordPreparation> stopWords, boolean walkthrough
+	) {
 		return compile(analyzer.text(), analyzer.splitting(), analyzer.words(), FulltextAnalysisSide.INDEX,
-			analyzer.context(), false, stopWords, false, true, false);
+			analyzer.context(), false, stopWords, false, true, false, -1, walkthrough);
 	}
 
 	/**
@@ -265,7 +347,7 @@ public final class FulltextChainCompiler {
 	@Nonnull
 	public Analyzer compileUnstemmedIndexChain(@Nonnull ResolvedFulltextAnalyzer analyzer, int unstemmedStep) {
 		return compile(analyzer.text(), analyzer.splitting(), analyzer.words(), FulltextAnalysisSide.INDEX,
-			analyzer.context(), false, null, false, false, false, unstemmedStep);
+			analyzer.context(), false, null, false, false, false, unstemmedStep, false);
 	}
 
 	/**
@@ -455,7 +537,7 @@ public final class FulltextChainCompiler {
 		@Nullable List<StopWordPreparation> stopWords, boolean surfaceOnly, boolean captureIndex, boolean fragment
 	) {
 		return compile(text, splitting, words, side, context, keyword, stopWords, surfaceOnly, captureIndex, fragment,
-			-1);
+			-1, false);
 	}
 
 	/**
@@ -476,6 +558,7 @@ public final class FulltextChainCompiler {
 	 *                 {@link FulltextWordsAnalysisStepFactory#participatesInQueryFragment()}
 	 * @param unstemmedStep position in `words` of the step whose pass the chain replaces by the step's own surface
 	 *                      normalization after every step is created, prepared and placed; -1 replaces none
+	 * @param walkthrough whether the chain is owned by the walkthrough and should report prefix diagnostics
 	 * @return the owned compiled chain
 	 */
 	@Nonnull
@@ -484,7 +567,7 @@ public final class FulltextChainCompiler {
 		@Nonnull List<AnalysisStep> words, @Nonnull FulltextAnalysisSide side,
 		@Nonnull FulltextAnalysisContext context, boolean keyword,
 		@Nullable List<StopWordPreparation> stopWords, boolean surfaceOnly, boolean captureIndex, boolean fragment,
-		int unstemmedStep
+		int unstemmedStep, boolean walkthrough
 	) {
 		final List<FulltextTextAnalysisOperation> textOperations = new ArrayList<>(text.size());
 		boolean builtIn = true;
@@ -567,7 +650,7 @@ public final class FulltextChainCompiler {
 			}
 		}
 		if (!surfaceOnly) {
-			verifyPlacements(wordOperations, List.copyOf(placedSteps), side);
+			verifyPlacements(wordOperations, List.copyOf(placedSteps), side, walkthrough);
 		}
 		if (unstemmedAt >= 0) {
 			// the following steps were prepared and placed against the real stemmer; only the pass changes
@@ -582,6 +665,11 @@ public final class FulltextChainCompiler {
 		final FulltextWordsAnalysisOperation[] chainWords =
 			wordOperations.toArray(FulltextWordsAnalysisOperation[]::new);
 		final int chainCaptureAt = captureIndex && captureAt < 0 ? wordOperations.size() : captureAt;
+		if (walkthrough) {
+			return new WalkthroughChain(
+				chainText, chainTokenizer, chainSplitting, chainWords, side, chainCaptureAt, captureNormalization
+			);
+		}
 		return new CompiledChain(Analyzer.GLOBAL_REUSE_STRATEGY, chainText, chainTokenizer, chainSplitting,
 			chainWords, side, chainCaptureAt, captureNormalization, builtIn);
 	}
@@ -664,15 +752,43 @@ public final class FulltextChainCompiler {
 	 * @param placedSteps the same steps with their traits on the side, in the same order - immutable, so that every
 	 *                    placement shares it instead of copying it
 	 * @param side        the side the chain is built for
+	 * @param walkthrough whether to add the refusing operation to the diagnostic
 	 * @throws EvitaInvalidUsageException when a step refuses its place
 	 */
 	private static void verifyPlacements(
 		@Nonnull List<FulltextWordsAnalysisOperation> operations,
 		@Nonnull List<PlacedStep> placedSteps,
-		@Nonnull FulltextAnalysisSide side
+		@Nonnull FulltextAnalysisSide side, boolean walkthrough
 	) {
 		for (int i = 0; i < operations.size(); i++) {
-			operations.get(i).verifyPlacement(new FulltextWordsPlacement(side, placedSteps, i));
+			try {
+				operations.get(i).verifyPlacement(new FulltextWordsPlacement(side, placedSteps, i));
+			} catch (EvitaInvalidUsageException e) {
+				if (!walkthrough) {
+					throw e;
+				}
+				final String context = "Analysis step `" + placedSteps.get(i).name() + "` refused its placement: ";
+				throw new EvitaInvalidUsageException(
+					context + e.getPrivateMessage(), context + e.getPublicMessage(), e
+				);
+			}
+		}
+	}
+
+	/**
+	 * Closes an acquired resource while preserving the original failure.
+	 *
+	 * @param resource the resource to release - a reader, a token stream or a compiled chain; null when nothing was
+	 *                 acquired
+	 * @param failure the original failure that will be rethrown
+	 */
+	static void closeAfterFailure(@Nullable Closeable resource, @Nonnull Throwable failure) {
+		try (resource) {
+			// A failure during close is suppressed on the original failure.
+		} catch (Throwable closeFailure) {
+			if (closeFailure != failure) {
+				failure.addSuppressed(closeFailure);
+			}
 		}
 	}
 
@@ -795,19 +911,24 @@ public final class FulltextChainCompiler {
 			}
 			final Tokenizer source = new KeywordTokenizer();
 			TokenStream chain = source;
+			Reader reader = new StringReader(normalized);
+			boolean readerOffered = false;
 			try {
-				Reader reader = new StringReader(normalized);
 				for (final FulltextTextAnalysisOperation operation : this.text) {
 					reader = operation.wrap(reader, this.side);
 				}
 				source.setReader(reader);
+				readerOffered = true;
 				for (final FulltextWordsAnalysisOperation operation : this.operations) {
 					chain = operation.wrap(chain, this.side);
 				}
-			} catch (RuntimeException e) {
-				// the streams built so far are closed through the last of them, which closes its input
-				IOUtils.closeWhileHandlingException(chain);
-				throw e;
+			} catch (RuntimeException | Error failure) {
+				final boolean tokenizerOwnsReader = readerOffered && readerIsActive(source, reader);
+				closeAfterFailure(chain, failure);
+				if (!tokenizerOwnsReader) {
+					closeAfterFailure(reader, failure);
+				}
+				throw failure;
 			}
 			try (final TokenStream stream = chain) {
 				final CharTermAttribute term = stream.addAttribute(CharTermAttribute.class);
@@ -829,6 +950,24 @@ public final class FulltextChainCompiler {
 				);
 			}
 		}
+
+		/**
+		 * Determines ownership after assembly failed, without adding a reader wrapper on successful calls.
+		 * Lucene rejects setting a reader while its current reader is active. If the reader is still pending,
+		 * this assigns the same pending reader again and leaves it for the direct cleanup.
+		 *
+		 * @param source keyword tokenizer that was offered the reader
+		 * @param reader the same reader previously supplied to the tokenizer
+		 * @return whether the tokenizer owns the active reader and closes it through its stream
+		 */
+		private static boolean readerIsActive(@Nonnull Tokenizer source, @Nonnull Reader reader) {
+			try {
+				source.setReader(reader);
+				return false;
+			} catch (IllegalStateException activeReader) {
+				return true;
+			}
+		}
 	}
 
 	/**
@@ -836,9 +975,8 @@ public final class FulltextChainCompiler {
 	 * Unlike the built-in chains, it does not override `Analyzer#normalize`: a single term normalized through it comes
 	 * back unchanged.
 	 *
-	 * A production chain keeps Lucene's own call sequence and its cost, so a reader the text phase wrapped is not
-	 * closed when building the components fails on first use. Closing it costs one more reuse-slot lookup per call,
-	 * which only the caller-owned {@link DiagnosticChain} pays.
+	 * Production chains follow Lucene's ordinary reader handoff. The caller-owned {@link DiagnosticChain} and
+	 * {@link WalkthroughChain} track reader ownership so failed component assembly can release a wrapped reader.
 	 */
 	private static class CompiledChain extends Analyzer {
 		/**
@@ -1127,6 +1265,220 @@ public final class FulltextChainCompiler {
 			}
 		}
 
+	}
+
+	/**
+	 * A walkthrough-owned chain with a cold reader handoff for failure cleanup.
+	 */
+	private static final class WalkthroughChain extends CompiledChain {
+		/**
+		 * Reader wrapped by `initReader` on a call without reusable components, held until `createComponents` on the
+		 * same thread takes it, so that a failed assembly can close it.
+		 */
+		@Nonnull private final ThreadLocal<Reader> pendingReader = new ThreadLocal<>();
+
+		/**
+		 * Creates a walkthrough-owned chain with the resolved operations.
+		 *
+		 * @param text the operations of the text phase
+		 * @param tokenizer the tokenizer
+		 * @param splitting the further splitting operations
+		 * @param words the words operations
+		 * @param side the side being inspected
+		 * @param captureAt the passive capture boundary, or -1 to omit it
+		 * @param captureNormalization normalization for the passive capture, or null
+		 */
+		private WalkthroughChain(
+			@Nonnull FulltextTextAnalysisOperation[] text,
+			@Nonnull FulltextTokenizerAnalysisOperation tokenizer,
+			@Nonnull FulltextSplittingAnalysisOperation[] splitting,
+			@Nonnull FulltextWordsAnalysisOperation[] words,
+			@Nonnull FulltextAnalysisSide side, int captureAt,
+			@Nullable FulltextWordsAnalysisOperation captureNormalization
+		) {
+			super(GLOBAL_REUSE_STRATEGY, text, tokenizer, splitting, words, side,
+				captureAt, captureNormalization, false);
+		}
+
+		/**
+		 * Wraps text first and retains the reader only when component creation will follow.
+		 *
+		 * @param fieldName name passed by Lucene for the reuse lookup
+		 * @param reader original input
+		 * @return outermost reader, which Lucene supplies to the tokenizer
+		 */
+		@Nonnull
+		@Override
+		protected Reader initReader(@Nonnull String fieldName, @Nonnull Reader reader) {
+			Reader wrapped = reader;
+			try {
+				final boolean cold = getReuseStrategy().getReusableComponents(this, fieldName) == null;
+				for (final FulltextTextAnalysisOperation operation : super.text) {
+					wrapped = operation.wrap(wrapped, super.side);
+				}
+				if (cold) {
+					this.pendingReader.set(wrapped);
+				}
+				return wrapped;
+			} catch (RuntimeException | Error failure) {
+				closeAfterFailure(wrapped, failure);
+				throw failure;
+			}
+		}
+
+		/**
+		 * Builds the remaining stream while the cold reader awaits handoff.
+		 *
+		 * @param fieldName field whose reusable components Lucene is building
+		 * @return components Lucene will supply with the wrapped reader
+		 */
+		@Nonnull
+		@Override
+		protected TokenStreamComponents createComponents(@Nonnull String fieldName) {
+			final Reader awaitingHandoff = this.pendingReader.get();
+			this.pendingReader.remove();
+			TokenStream stream = null;
+			try {
+				final Tokenizer source = super.tokenizer.createTokenizer();
+				stream = source;
+				for (final FulltextSplittingAnalysisOperation operation : super.splitting) {
+					stream = operation.wrap(stream);
+				}
+				for (int i = 0; i <= super.words.length; i++) {
+					if (i == super.captureAt) {
+						stream = new PreStemCaptureFilter(stream, super.captureNormalization);
+					}
+					if (i < super.words.length) {
+						stream = super.words[i].wrap(stream, super.side);
+					}
+				}
+				final WalkthroughStream ownedStream = new WalkthroughStream(stream);
+				return new TokenStreamComponents(reader -> ownedStream.setReader(source, reader), ownedStream);
+			} catch (RuntimeException | Error failure) {
+				closeAfterFailure(stream, failure);
+				closeAfterFailure(awaitingHandoff, failure);
+				throw failure;
+			}
+		}
+	}
+
+	/** Holds the reader of a single walkthrough invocation, even if reset never reaches the tokenizer. */
+	private static final class WalkthroughStream extends TokenFilter {
+		/** Reader of the current invocation, closed with the stream; null before the first hand-off and once closed. */
+		@Nullable private Reader reader;
+
+		/**
+		 * Shares the chain's token attributes and manages its reader on each call.
+		 *
+		 * @param input the assembled token stream
+		 */
+		private WalkthroughStream(@Nonnull TokenStream input) {
+			super(input);
+		}
+
+		/**
+		 * Hands a reader to the tokenizer and keeps a reference until stream close.
+		 *
+		 * @param tokenizer the chain's tokenizer
+		 * @param reader the outermost text reader for this invocation
+		 */
+		private void setReader(@Nonnull Tokenizer tokenizer, @Nonnull Reader reader) {
+			try {
+				tokenizer.setReader(new WalkthroughReader(reader));
+				this.reader = reader;
+			} catch (RuntimeException | Error failure) {
+				closeAfterFailure(reader, failure);
+				throw failure;
+			}
+		}
+
+		@Override
+		public boolean incrementToken() throws IOException {
+			return this.input.incrementToken();
+		}
+
+		/**
+		 * Closes the chain and releases the reader even if it is still pending in the tokenizer.
+		 *
+		 * @throws IOException if a resource fails to close
+		 */
+		@Override
+		public void close() throws IOException {
+			final Reader ownedReader = this.reader;
+			this.reader = null;
+			try (ownedReader) {
+				super.close();
+			}
+		}
+	}
+
+	/**
+	 * Borrows the stream's reader for the tokenizer while preserving offset correction. `CharFilter` implements only
+	 * offset correction and `close`, so the reading methods forward to the borrowed reader here; `Reader`'s own
+	 * defaults would report it never ready and unable to mark.
+	 */
+	private static final class WalkthroughReader extends CharFilter {
+
+		/**
+		 * Wraps the reader passed to the tokenizer.
+		 *
+		 * @param reader the outermost text reader
+		 */
+		private WalkthroughReader(@Nonnull Reader reader) {
+			super(reader);
+		}
+
+		/**
+		 * Leaves the offset unchanged here so Lucene can apply the input's own correction.
+		 *
+		 * @param currentOff the offset to pass to the input's correction
+		 * @return the same offset
+		 */
+		@Override
+		protected int correct(int currentOff) {
+			return currentOff;
+		}
+
+		@Override
+		public int read(@Nonnull char[] buffer, int offset, int length) throws IOException {
+			return this.input.read(buffer, offset, length);
+		}
+
+		@Override
+		public int read() throws IOException {
+			return this.input.read();
+		}
+
+		@Override
+		public long skip(long count) throws IOException {
+			return this.input.skip(count);
+		}
+
+		@Override
+		public boolean ready() throws IOException {
+			return this.input.ready();
+		}
+
+		@Override
+		public boolean markSupported() {
+			return this.input.markSupported();
+		}
+
+		@Override
+		public void mark(int readAheadLimit) throws IOException {
+			this.input.mark(readAheadLimit);
+		}
+
+		@Override
+		public void reset() throws IOException {
+			this.input.reset();
+		}
+
+		/** Leaves input closure to the stream that owns the reader. */
+		@Override
+		public void close() {
+			// Tokenizer.close resets its state. The outer stream closes the reader afterwards.
+		}
 	}
 
 	/** Captures token identity without modifying terms, positions, offsets or token order. */

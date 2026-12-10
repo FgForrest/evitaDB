@@ -1371,3 +1371,15 @@ enum GrpcFulltextVariantOrigin {
   // A synonym emission with no ordinary emission of the same term in that lane.
   FULLTEXT_VARIANT_ORIGIN_SYNONYM = 2;
 }
+
+// Exact-match outcomes for an original search word against the analyzed index sample.
+enum GrpcWordMatch {
+	// Missing outcome. A walkthrough response must provide a concrete outcome.
+	WORD_MATCH_UNSPECIFIED = 0;
+	// An alternative of the word or one of its parts occurs in the index sample.
+	WORD_MATCH_FOUND = 1;
+	// At least one alternative survived search analysis and none occurs in the index sample.
+	WORD_MATCH_NOT_FOUND = 2;
+	// Search analysis removed the word and all of its parts.
+	WORD_MATCH_DROPPED = 3;
+}

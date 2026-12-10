@@ -30,6 +30,7 @@ import io.evitadb.api.requestResponse.schema.FulltextLanguageSchemaContract;
 import io.evitadb.api.requestResponse.schema.FulltextResourceSchemaContract;
 import io.evitadb.api.requestResponse.schema.analysis.AnalysisStep;
 import io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.PhaseDefinitions;
 import io.evitadb.api.requestResponse.schema.analysis.FulltextAnalysisPhases;
 import io.evitadb.api.requestResponse.schema.analysis.FulltextResourceContent;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -113,6 +114,36 @@ public record ResolvedFulltextAnalyzer(
 				.orElse(DEFAULT_SPLITTING),
 			resolvePhase(catalogSchema, analyzer, language, FulltextAnalysisPhases::words, null),
 			new FulltextAnalysisContext(locale, collectResources(catalogSchema))
+		);
+	}
+
+	/**
+	 * Reports which definition supplied each phase of an analyzer trace. It consults the same lookup as
+	 * {@link #resolve}, so the two must change together. A text or words phase reports the language when the first
+	 * definition of the phase along `basedOn` is the language's override, even one without steps, and root when it
+	 * is an all-languages phase or no analyzer on the way defines the phase. Splitting reports the language when the
+	 * catalog declares it, and root for the default splitter.
+	 *
+	 * @param schema the same catalog schema used to resolve the steps
+	 * @param analyzer the analyzer whose steps were resolved
+	 * @param locale the requested locale
+	 * @return the language of each phase's definition, or root for all languages
+	 */
+	@Nonnull
+	static PhaseDefinitions phaseDefinitions(
+		@Nonnull CatalogSchemaContract schema, @Nonnull String analyzer, @Nonnull Locale locale
+	) {
+		final String language = locale.getLanguage();
+		if (language.isEmpty()) {
+			return new PhaseDefinitions(Locale.ROOT, Locale.ROOT, Locale.ROOT);
+		}
+		final Locale languageLocale = Locale.of(language);
+		return new PhaseDefinitions(
+			phaseDeclarations(schema, analyzer, language, FulltextAnalysisPhases::text).getLast().override() ?
+				languageLocale : Locale.ROOT,
+			schema.getFulltextLanguage(language).isPresent() ? languageLocale : Locale.ROOT,
+			phaseDeclarations(schema, analyzer, language, FulltextAnalysisPhases::words).getLast().override() ?
+				languageLocale : Locale.ROOT
 		);
 	}
 

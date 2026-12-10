@@ -34,6 +34,7 @@ import io.evitadb.api.exception.FileForFetchNotFoundException;
 import io.evitadb.api.exception.ReadOnlyException;
 import io.evitadb.api.file.FileForFetch;
 import io.evitadb.api.observability.ReadinessState;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
 import io.evitadb.api.requestResponse.system.EngineSettings;
 import io.evitadb.api.requestResponse.system.SystemStatus;
 import io.evitadb.api.statistics.CatalogStatistics;
@@ -54,6 +55,7 @@ import io.evitadb.core.management.EvitaManagement;
 import io.evitadb.core.management.FileManagementService;
 import io.evitadb.dataType.ClassifierType;
 import io.evitadb.dataType.PaginatedList;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.UnexpectedIOException;
 import io.evitadb.externalApi.api.system.ProbesProvider;
 import io.evitadb.externalApi.api.system.ProbesProvider.ApiState;
@@ -69,6 +71,7 @@ import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.externalApi.grpc.generated.GrpcTaskStatusesResponse.Builder;
 import io.evitadb.externalApi.grpc.requestResponse.CatalogStatisticsConverter;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
+import io.evitadb.externalApi.grpc.requestResponse.schema.AnalyzerWalkthroughConverter;
 import io.evitadb.externalApi.grpc.utils.GrpcOutboundGate;
 import io.evitadb.externalApi.utils.RequestTimeoutUtil;
 import io.evitadb.externalApi.http.ExternalApiProvider;
@@ -619,6 +622,40 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 					);
 				}
 				responseObserver.onNext(builder.build());
+				responseObserver.onCompleted();
+			},
+			this.evita.getRequestExecutor(),
+			responseObserver,
+			this.context
+		);
+	}
+
+	/**
+	 * Runs the session-free analyzer trace and sends the ordered result to the caller.
+	 *
+	 * @param request the catalog, analyzer, required locale and samples
+	 * @param responseObserver the observer receiving a walkthrough or a request error
+	 */
+	@Override
+	public void traceAnalyzer(
+		@Nonnull GrpcTraceAnalyzerRequest request,
+		@Nonnull StreamObserver<GrpcTraceAnalyzerResponse> responseObserver
+	) {
+		executeWithClientContext(
+			() -> {
+				if (!request.hasLocale()) {
+					throw new EvitaInvalidUsageException("Tracing an analyzer requires a locale.");
+				}
+				final AnalyzerWalkthrough walkthrough = this.management.traceAnalyzer(
+					request.getCatalogName(),
+					request.getAnalyzerName(),
+					EvitaDataTypesConverter.toLocale(request.getLocale()),
+					request.getIndexText(),
+					request.hasSearchText() ? request.getSearchText().getValue() : null
+				);
+				responseObserver.onNext(GrpcTraceAnalyzerResponse.newBuilder()
+					.setWalkthrough(AnalyzerWalkthroughConverter.toGrpcAnalyzerWalkthrough(walkthrough))
+					.build());
 				responseObserver.onCompleted();
 			},
 			this.evita.getRequestExecutor(),

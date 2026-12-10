@@ -50,6 +50,7 @@ import java.util.stream.Stream;
 
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static org.junit.jupiter.api.Assertions.*;
@@ -61,6 +62,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(EXTERNAL_API)
 @Tag(GRPC)
 @Tag(SCHEMA)
+@Tag(FULLTEXT)
 class AnalysisStepConverterTest {
 
 	/**
@@ -76,6 +78,11 @@ class AnalysisStepConverterTest {
 			List.of(AnalysisStep.of("custom", Map.of(
 				"words", new String[]{"one", "two"}, "count", 2, "amount", new BigDecimal("1.20"),
 				"enabled", true
+			))),
+			List.of(AnalysisStep.of("custom-arrays", Map.of(
+				"ints", new int[]{1, -2}, "boxedInts", new Integer[]{1, -2}, "empty", new int[0],
+				"booleans", new boolean[]{true, false}, "bytes", new byte[]{-1}, "shorts", new short[]{42},
+				"longs", new long[]{9L}, "chars", new char[]{'a', 'é'}, "strings", new String[]{"one", "two"}
 			)))
 		);
 	}

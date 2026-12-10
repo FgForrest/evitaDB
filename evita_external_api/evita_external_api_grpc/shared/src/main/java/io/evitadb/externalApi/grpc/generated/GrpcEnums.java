@@ -316,8 +316,11 @@ public final class GrpcEnums {
       "_EXACTNESS_FUZZY\020\002*\204\001\n\031GrpcFulltextVaria" +
       "ntOrigin\022 \n\034FULLTEXT_VARIANT_ORIGIN_WORD" +
       "\020\000\022 \n\034FULLTEXT_VARIANT_ORIGIN_STEM\020\001\022#\n\037" +
-      "FULLTEXT_VARIANT_ORIGIN_SYNONYM\020\002B\014P\001\252\002\007" +
-      "EvitaDBb\006proto3"
+      "FULLTEXT_VARIANT_ORIGIN_SYNONYM\020\002*s\n\rGrp" +
+      "cWordMatch\022\032\n\026WORD_MATCH_UNSPECIFIED\020\000\022\024" +
+      "\n\020WORD_MATCH_FOUND\020\001\022\030\n\024WORD_MATCH_NOT_F" +
+      "OUND\020\002\022\026\n\022WORD_MATCH_DROPPED\020\003B\014P\001\252\002\007Evi" +
+      "taDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,

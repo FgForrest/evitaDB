@@ -90,6 +90,7 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
@@ -167,6 +168,7 @@ import io.evitadb.index.fulltext.analysis.FulltextAnalyzerBehaviourCheck;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerBehaviourCheck.SessionChecks;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerValidator;
+import io.evitadb.index.fulltext.analysis.FulltextAnalyzerWalkthrough;
 import io.evitadb.index.fulltext.typo.FulltextTypoParameters;
 import io.evitadb.index.map.MapChanges;
 import io.evitadb.index.map.TransactionalMap;
@@ -2480,6 +2482,21 @@ public final class Catalog
 		// null owner rather than this catalog's name: the field names the entity collection a row belongs to, and these
 		// rows belong to none - they describe attributes the catalog schema declares itself
 		return SchemaCapabilityUsageProjection.project(null, this.usageRegistry, isUsageStatisticsTracked());
+	}
+
+	/** {@inheritDoc} */
+	@Nonnull
+	@Override
+	public AnalyzerWalkthrough traceAnalyzer(
+		@Nonnull String analyzerName,
+		@Nonnull Locale locale,
+		@Nonnull String indexText,
+		@Nullable String searchText
+	) {
+		final SealedCatalogSchema schema = getSchema();
+		return FulltextAnalyzerWalkthrough.analyze(
+			schema, this.analysisStepRegistry, analyzerName, locale, indexText, searchText
+		);
 	}
 
 	/**
