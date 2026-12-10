@@ -149,8 +149,8 @@ public class PrefetchFormulaVisitor implements FormulaVisitor, FormulaPostProces
 
 	/**
 	 * Builds a prefetch order from explicit entity references and conjunctive entity keys. When the cost check
-	 * admits prefetching from conjunctive keys for a narrowed target, restricts the combined keys to the
-	 * owners of its reduced indexes.
+	 * admits prefetching from conjunctive keys, marks the bodies suitable for filtering and restricts the
+	 * combined keys to the owners of the reduced indexes when the target is narrowed.
 	 *
 	 * @return the prefetch order, or empty when no prefetch is chosen
 	 */
@@ -159,6 +159,7 @@ public class PrefetchFormulaVisitor implements FormulaVisitor, FormulaPostProces
 	public Optional<PrefetchOrder> createPrefetcherIfNeededOrWorthwhile() {
 		EntityFetchRequire requirements = null;
 		Bitmap entitiesToPrefetch = null;
+		boolean suitableForFiltering = false;
 		// are we forced to prefetch entities from catalog index?
 		if (!this.entityReferences.isEmpty()) {
 			requirements = getRequirements();
@@ -174,6 +175,7 @@ public class PrefetchFormulaVisitor implements FormulaVisitor, FormulaPostProces
 					&& getExpectedComputationalCosts()
 					> this.queryContext.estimatePrefetchCost(conjunctiveEntities.size(), requirements)
 			) {
+				suitableForFiltering = true;
 				if (entitiesToPrefetch == null) {
 					entitiesToPrefetch = conjunctiveEntities;
 				} else {
@@ -242,8 +244,7 @@ public class PrefetchFormulaVisitor implements FormulaVisitor, FormulaPostProces
 		if (entitiesToPrefetch != null && requirements != null) {
 			return of(
 				new PrefetchOrder(
-					// when there are any conjunctive entities registered, they can be used for filtering purposes
-					!this.conjunctiveEntityIds.isEmpty(),
+					suitableForFiltering,
 					entitiesToPrefetch,
 					requirements
 				)

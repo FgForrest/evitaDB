@@ -246,11 +246,11 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 			orderByVisitor.isWithinSegment() || orderedScopeRecords != null
 		);
 
-		// With the full price context, the prefetch sorter passes missing discounts to the next order constraint.
+		// On the prefetch route with a full price context, missing discounts go to the next order constraint.
 		final Sorter recordSorter = (sortingContext, result, skippedRecordsConsumer) -> {
 			final QueryExecutionContext context = sortingContext.queryContext();
 			final EvitaRequest request = context.getEvitaRequest();
-			return context.getPrefetchedEntities() != null
+			return context.hasPrefetchedEntitiesForSorting()
 				&& request.getRequiresCurrency() != null && request.isRequiresPriceLists() ?
 				sortingContext : indexSorter.sortAndSlice(sortingContext, result, skippedRecordsConsumer);
 		};

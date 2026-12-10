@@ -183,6 +183,14 @@ public final class PickFirstReferenceSorter implements Sorter {
 		return (long) groupCount * log2 > distinctValueCount;
 	}
 
+	/**
+	 * Applies the indexed pick-first order when the sorting stage needs index records.
+	 *
+	 * @param sortingContext candidate keys and page window
+	 * @param result destination for sorted keys
+	 * @param skippedRecordsConsumer optional consumer of the keys skipped before the window
+	 * @return the sorting state after this stage
+	 */
 	@Nonnull
 	@Override
 	public SortingContext sortAndSlice(
@@ -192,7 +200,7 @@ public final class PickFirstReferenceSorter implements Sorter {
 	) {
 		final QueryExecutionContext queryContext = sortingContext.queryContext();
 		final Bitmap selection = sortingContext.nonSortedKeys();
-		if (queryContext.getPrefetchedEntities() != null || selection.isEmpty()) {
+		if (queryContext.hasPrefetchedEntitiesForSorting() || selection.isEmpty()) {
 			return sortingContext;
 		}
 		final ReferencePartition[] indexes = this.indexResolver.resolve(selection, queryContext).indexes();

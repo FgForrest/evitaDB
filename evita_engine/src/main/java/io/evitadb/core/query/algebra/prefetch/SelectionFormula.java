@@ -172,89 +172,83 @@ public class SelectionFormula extends AbstractFormula implements ChildrenDepende
 		return "APPLY PREDICATE ON PREFETCHED ENTITIES IF POSSIBLE";
 	}
 
+	/**
+	 * Reads the requested price predicate from the active filter.
+	 *
+	 * @return the price predicate, or `null` when no accessor supplies one
+	 */
 	@Nullable
 	@Override
 	public PriceAmountPredicate getRequestedPredicate() {
 		if (this.memoizedPredicate == null) {
 			Assert.isPremiseValid(this.executionContext != null, "The formula hasn't been initialized!");
-			// if the entities were prefetched we passed the "is it worthwhile" check
-			this.memoizedPredicate = Optional.ofNullable(this.executionContext.getPrefetchedEntities())
-				// ask the alternative solution for filtered price records
-				.map(it ->
-					this.alternative instanceof FilteredOutPriceRecordAccessor ?
-						((FilteredOutPriceRecordAccessor) this.alternative).getRequestedPredicate() :
-						PriceAmountPredicate.ALL
-				)
-				// otherwise collect the filtered records from the delegate
-				.orElseGet(() -> {
-					// collect all FilteredPriceRecordAccessor that were involved in computing delegate result
-					final Collection<FilteredOutPriceRecordAccessor> filteredOutPriceRecordAccessors = FormulaFinder.findAmongChildren(
-						this, FilteredOutPriceRecordAccessor.class, LookUp.SHALLOW
-					);
-					// all accessors must have the same predicate
-					PriceAmountPredicate predicate = null;
-					for (FilteredOutPriceRecordAccessor filteredOutPriceRecordAccessor : filteredOutPriceRecordAccessors) {
-						if (predicate == null) {
-							predicate = filteredOutPriceRecordAccessor.getRequestedPredicate();
-						} else {
-							Assert.isPremiseValid(
-								Objects.equals(predicate, filteredOutPriceRecordAccessor.getRequestedPredicate()),
-								"All filtered out price record accessors must have the same predicate!"
-							);
-						}
+			if (this.executionContext.isPrefetchExecution()) {
+				this.memoizedPredicate = this.alternative instanceof FilteredOutPriceRecordAccessor accessor ?
+					accessor.getRequestedPredicate() : PriceAmountPredicate.ALL;
+			}
+			if (this.memoizedPredicate == null) {
+				final Collection<FilteredOutPriceRecordAccessor> accessors = FormulaFinder.findAmongChildren(
+					this, FilteredOutPriceRecordAccessor.class, LookUp.SHALLOW
+				);
+				PriceAmountPredicate predicate = null;
+				for (final FilteredOutPriceRecordAccessor accessor : accessors) {
+					if (predicate == null) {
+						predicate = accessor.getRequestedPredicate();
+					} else {
+						Assert.isPremiseValid(
+							Objects.equals(predicate, accessor.getRequestedPredicate()),
+							"All filtered out price record accessors must have the same predicate!"
+						);
 					}
-					return predicate;
-				});
+				}
+				this.memoizedPredicate = predicate;
+			}
 		}
 		return this.memoizedPredicate;
 	}
 
+	/**
+	 * Collects the keys excluded by the active price filter.
+	 *
+	 * @return a formula for the keys excluded by the price predicate
+	 */
 	@Nonnull
 	@Override
 	public Formula getCloneWithPricePredicateFilteredOutResults() {
 		if (this.memoizedClone == null) {
 			Assert.isPremiseValid(this.executionContext != null, "The formula hasn't been initialized!");
-			// if the entities were prefetched we passed the "is it worthwhile" check
-			this.memoizedClone = Optional.ofNullable(this.executionContext.getPrefetchedEntities())
-				// ask the alternative solution for filtered price records
-				.map(it ->
-					this.alternative instanceof FilteredOutPriceRecordAccessor ?
-						((FilteredOutPriceRecordAccessor) this.alternative).getCloneWithPricePredicateFilteredOutResults() :
-						EmptyFormula.INSTANCE
-				)
-				// otherwise collect the filtered records from the delegate
-				.orElseGet(() -> {
-					// collect all FilteredPriceRecordAccessor that were involved in computing delegate result
-					final Collection<FilteredOutPriceRecordAccessor> accessors = FormulaFinder.findAmongChildren(
-						this, FilteredOutPriceRecordAccessor.class, LookUp.SHALLOW
-					);
-					final Formula[] filteredOutRecords = new Formula[accessors.size()];
-					int index = 0;
-					for (FilteredOutPriceRecordAccessor accessor : accessors) {
-						filteredOutRecords[index++] = accessor.getCloneWithPricePredicateFilteredOutResults();
-					}
-					return FormulaFactory.or(filteredOutRecords);
-				});
+			if (this.executionContext.isPrefetchExecution()) {
+				this.memoizedClone = this.alternative instanceof FilteredOutPriceRecordAccessor accessor ?
+					accessor.getCloneWithPricePredicateFilteredOutResults() : EmptyFormula.INSTANCE;
+			} else {
+				final Collection<FilteredOutPriceRecordAccessor> accessors = FormulaFinder.findAmongChildren(
+					this, FilteredOutPriceRecordAccessor.class, LookUp.SHALLOW
+				);
+				final Formula[] filteredOutRecords = new Formula[accessors.size()];
+				int index = 0;
+				for (final FilteredOutPriceRecordAccessor accessor : accessors) {
+					filteredOutRecords[index++] = accessor.getCloneWithPricePredicateFilteredOutResults();
+				}
+				this.memoizedClone = FormulaFactory.or(filteredOutRecords);
+			}
 		}
 		return this.memoizedClone;
 	}
 
+	/**
+	 * Provides the selling-price records from the same route as the filter bitmap.
+	 *
+	 * @param context current execution context
+	 * @return the records supplied by the active filter
+	 */
 	@Nonnull
 	@Override
 	public FilteredPriceRecords getFilteredPriceRecords(@Nonnull QueryExecutionContext context) {
-		// if the entities were prefetched we passed the "is it worthwhile" check
-		return Optional.ofNullable(this.executionContext.getPrefetchedEntities())
-			// ask the alternative solution for filtered price records
-			.map(it -> {
-					if (this.alternative instanceof FilteredPriceRecordAccessor fpra) {
-						return fpra.getFilteredPriceRecords(context);
-					} else {
-						return new ResolvedFilteredPriceRecords();
-					}
-				}
-			)
-			// otherwise collect the filtered records from the delegate
-			.orElseGet(() -> FilteredPriceRecords.createFromFormulas(this, this.compute(), this.executionContext));
+		if (!this.executionContext.isPrefetchExecution()) {
+			return FilteredPriceRecords.createFromFormulas(this, this.compute(), this.executionContext);
+		}
+		return this.alternative instanceof FilteredPriceRecordAccessor accessor ?
+			accessor.getFilteredPriceRecords(context) : new ResolvedFilteredPriceRecords();
 	}
 
 	/**
@@ -305,7 +299,7 @@ public class SelectionFormula extends AbstractFormula implements ChildrenDepende
 	 */
 	@Nullable
 	private SellingPriceAvailableBitmapFilter getPrefetchedHistogramFilter() {
-		return this.executionContext != null && this.executionContext.getPrefetchedEntities() != null
+		return this.executionContext != null && this.executionContext.isPrefetchExecution()
 			&& this.alternative instanceof SellingPriceAvailableBitmapFilter filter
 			&& filter.collectsPerInnerRecordHistogramPrices() ? filter : null;
 	}
@@ -401,7 +395,7 @@ public class SelectionFormula extends AbstractFormula implements ChildrenDepende
 	@Override
 	protected Bitmap computeInternal() {
 		Assert.isPremiseValid(this.executionContext != null, "The formula hasn't been initialized!");
-		// if the entities were prefetched we passed the "is it worthwhile" check
+		// filter on the bodies only when the plan chose them - a required lookup may prefetch only some candidates
 		if (this.executionContext.isPrefetchExecution()) {
 			return this.alternative.filter(this.executionContext);
 		} else {

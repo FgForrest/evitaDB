@@ -23,7 +23,9 @@
 
 package io.evitadb.api.functional.price;
 
+import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.FilterConstraint;
+import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.require.DebugMode;
@@ -31,12 +33,16 @@ import io.evitadb.api.query.require.Page;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
+import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
+import io.evitadb.api.requestResponse.extraResult.PriceHistogram;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.PlanPreference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -46,8 +52,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -58,6 +66,8 @@ import java.util.Currency;
 import java.util.List;
 import java.util.Objects;
 import java.util.OptionalLong;
+import java.util.stream.IntStream;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 
 import static io.evitadb.api.query.Query.query;
@@ -68,15 +78,21 @@ import static io.evitadb.api.query.require.DebugMode.PREFER_INDEX_SCAN;
 import static io.evitadb.api.query.require.DebugMode.PREFER_PREFETCHING;
 import static io.evitadb.api.query.require.QueryPriceMode.WITHOUT_TAX;
 import static io.evitadb.api.query.require.QueryPriceMode.WITH_TAX;
+import static io.evitadb.api.requestResponse.data.PriceInnerRecordHandling.LOWEST_PRICE;
+import static io.evitadb.api.requestResponse.data.PriceInnerRecordHandling.NONE;
+import static io.evitadb.api.requestResponse.data.PriceInnerRecordHandling.SUM;
 import static io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric.PREFETCHED;
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.HISTOGRAM;
 import static io.evitadb.test.TestTags.ORDER;
 import static io.evitadb.test.TestTags.PRICE;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies that price sorting uses a single sortable record per product. On the index route the selling price and
@@ -107,11 +123,14 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	private static final String CONTEXT_PRODUCT = "PriceContextProduct";
 	/** Products whose decimal currency amounts can tie at index precision. */
 	private static final String DECIMAL_PRODUCT = "DecimalPriceProduct";
+	/** Products of which a globally unique lookup can prefetch just one body. */
+	private static final String LOOKUP_PRODUCT = "LookupProduct";
 	/** Reference list that contains an entity price absent from the price index. */
 	private static final String OFF_INDEX = "offIndex";
 	/** Reference list used when the first reference list has no eligible entry. */
 	private static final String FALLBACK = "fallback";
 	private static final String BASIC = "basic";
+	private static final String VIP = "vip";
 	private static final String OTHER = "other";
 	private static final String REFERENCE = "reference";
 	/** Reference list for discount ordering. */
@@ -119,6 +138,9 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	private static final Currency CZK = Currency.getInstance("CZK");
 	private static final OffsetDateTime VALID_AT = OffsetDateTime.parse("2024-06-01T00:00:00Z");
 	private static final int[] NATURAL_KEYS = {54, 52, 53};
+	/** Ranks with a single BASIC price of 100 plus the primary key, ordered by that price descending. */
+	private static final int[] LOOKUP_PRODUCT_KEYS_DESCENDING =
+		IntStream.iterate(198, key -> key > 0, key -> key - 3).toArray();
 	/** Plan description of a filter that can be evaluated on prefetched entities instead of the indexes. */
 	private static final String PREFETCH_ALTERNATIVE = "APPLY PREDICATE ON PREFETCHED ENTITIES IF POSSIBLE";
 
@@ -252,6 +274,7 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 					.setPrice(1, BASIC, CZK, amount, BigDecimal.ZERO, amount, null, true);
 				session.upsertEntity(addPrice(product, 2, REF, 50, null));
 			}
+			populateLookupProducts(session);
 		});
 	}
 
@@ -266,6 +289,243 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 		if (this.paths != null) {
 			cleanupTestPaths(this.paths);
 		}
+	}
+
+	/**
+	 * Checks discount order when a globally unique lookup prefetches just one product from the mixed price arms.
+	 * A later page checks that the index route skips the keys before the page window in the same order.
+	 *
+	 * @param pageNumber requested page, starting at 1
+	 * @param pageSize number of keys on a page
+	 */
+	@ParameterizedTest(name = "page {0} of size {1}")
+	@CsvSource({"1, 100", "2, 20"})
+	@DisplayName("Orders all discounts when a required prefetch loads one body")
+	void shouldOrderDiscountsWhenOneBodyIsRequired(int pageNumber, int pageSize) {
+		final FilterConstraint dated = and(ordinaryPriceRanks(1, 100), priceInCurrency(CZK), priceValidIn(VALID_AT));
+		final FilterConstraint prioritized = and(ordinaryPriceRanks(101, 200), priceInCurrency(CZK),
+			priceInPriceLists(VIP, BASIC));
+		final OrderBy order = orderBy(priceDiscount(ASC, REFERENCE));
+		final EvitaResponse<EntityReference> oracle = queryLookupProducts(
+			filterBy(or(dated, prioritized)), order, page(1, 100)
+		);
+		assertFalse(PlanPreference.prefetched(oracle), "Oracle must use the indexes without prefetching");
+		final int[] allKeys = oracle.getPrimaryKeys();
+		assertEquals(66, allKeys.length, "Oracle must include all matching keys");
+
+		final EvitaResponse<EntityReference> response = queryLookupProducts(
+			filterBy(or(dated, prioritized, attributeEquals("lookup", "one-product"))),
+			order,
+			page(pageNumber, pageSize)
+		);
+
+		assertPartialPrefetch(response);
+		assertEquals(allKeys.length, response.getTotalRecordCount(), "All matching keys must be counted");
+		final int from = (pageNumber - 1) * pageSize;
+		assertArrayEquals(
+			Arrays.copyOfRange(allKeys, from, Math.min(from + pageSize, allKeys.length)), response.getPrimaryKeys()
+		);
+	}
+
+	/**
+	 * Checks natural price order with a shared selling context outside the disjunction that triggers the prefetch.
+	 */
+	@Test
+	@DisplayName("Orders all selling prices when a required prefetch loads one body")
+	void shouldOrderPricesWhenOneBodyIsRequired() {
+		assertPartialPrefetchOrder(
+			filterBy(
+				or(ordinaryPriceRanks(1, 200), attributeEquals("lookup", "one-product")),
+				priceInCurrency(CZK), priceInPriceLists(BASIC)
+			),
+			orderBy(priceNatural(DESC)),
+			LOOKUP_PRODUCT_KEYS_DESCENDING
+		);
+	}
+
+	/**
+	 * Checks that an indexed price range and its relaxed histogram agree with the same query without the lookup.
+	 */
+	@Test
+	@Tag(HISTOGRAM)
+	@DisplayName("Builds the full price range histogram when a required prefetch loads one body")
+	void shouldBuildPriceHistogramWhenOneBodyIsRequired() {
+		final FilterConstraint lowerRanks = attributeInSet(
+			"rank", LongStream.rangeClosed(1, 33).boxed().toArray(Long[]::new)
+		);
+		final FilterConstraint upperRanks = attributeInSet(
+			"rank", LongStream.rangeClosed(34, 66).boxed().toArray(Long[]::new)
+		);
+		final FilterConstraint priceRange = userFilter(priceBetween(BigDecimal.valueOf(115), BigDecimal.valueOf(146)));
+		final OrderBy order = orderBy(entityPrimaryKeyNatural(ASC));
+		final EvitaResponse<EntityReference> oracle = queryLookupProducts(
+			filterBy(or(lowerRanks, upperRanks), priceInCurrency(CZK), priceInPriceLists(BASIC), priceRange),
+			order, page(1, 100), priceHistogram(10)
+		);
+		assertFalse(PlanPreference.prefetched(oracle), "Oracle must use the indexes without prefetching");
+		assertTrue(Arrays.stream(oracle.getPrimaryKeys()).anyMatch(key -> key == 16), "Range must admit a variant");
+		assertTrue(oracle.getPrimaryKeys().length < 66, "Range must exclude some candidates");
+		final PriceHistogram expected = oracle.getExtraResult(PriceHistogram.class);
+		assertNotNull(expected, "Oracle price histogram");
+
+		final EvitaResponse<EntityReference> response = queryLookupProducts(
+			filterBy(
+				or(lowerRanks, upperRanks, attributeEquals("lookup", "one-product")),
+				priceInCurrency(CZK), priceInPriceLists(BASIC), priceRange
+			),
+			order, page(1, 100), priceHistogram(10)
+		);
+		assertPartialPrefetch(response);
+		final PriceHistogram actual = response.getExtraResult(PriceHistogram.class);
+		assertNotNull(actual, "Price histogram with partial prefetch");
+		assertAll(
+			() -> assertArrayEquals(oracle.getPrimaryKeys(), response.getPrimaryKeys(), "Price range keys"),
+			() -> assertEquals(expected.getOverallCount(), actual.getOverallCount(), "Histogram observation count"),
+			() -> assertEquals(expected.getMin(), actual.getMin(), "Histogram minimum"),
+			() -> assertEquals(expected.getMax(), actual.getMax(), "Histogram maximum"),
+			() -> assertArrayEquals(expected.getBuckets(), actual.getBuckets(), "Histogram buckets")
+		);
+	}
+
+	/**
+	 * Checks the full attribute order when a required lookup prefetches just one of the listed products.
+	 *
+	 * @param useFilterOrder whether to take the requested rank order from the filter
+	 */
+	@ParameterizedTest(name = "attributeSetInFilter = {0}")
+	@ValueSource(booleans = {false, true})
+	@DisplayName("Orders all listed ranks when a required prefetch loads one body")
+	void shouldOrderExactRanksWhenOneBodyIsRequired(boolean useFilterOrder) {
+		final Long[] ranks = Arrays.stream(LOOKUP_PRODUCT_KEYS_DESCENDING).mapToLong(key -> key)
+			.boxed().toArray(Long[]::new);
+		assertPartialPrefetchOrder(
+			filterBy(or(attributeInSet("rank", ranks), attributeEquals("lookup", "one-product"))),
+			orderBy(useFilterOrder ? attributeSetInFilter("rank") : attributeSetExact("rank", ranks)),
+			LOOKUP_PRODUCT_KEYS_DESCENDING
+		);
+	}
+
+	/**
+	 * Checks that identifying a conjunctive key set leaves a required lookup on the index route when no filter
+	 * can benefit from prefetching the whole set.
+	 */
+	@Test
+	@DisplayName("Orders attributes on the indexes when prefetching the candidate set is too costly")
+	void shouldOrderAttributesWhenCandidatePrefetchIsRejected() {
+		assertPartialPrefetchOrder(
+			filterBy(
+				entityPrimaryKeyInSet(IntStream.rangeClosed(1, 200).toArray()),
+				or(ordinaryPriceRanks(1, 200), attributeEquals("lookup", "one-product"))
+			),
+			orderBy(attributeNatural("rank", DESC)),
+			LOOKUP_PRODUCT_KEYS_DESCENDING
+		);
+	}
+
+	/**
+	 * Creates priced products with all three inner-record handlings. Only key 3 matches the global lookup, and it
+	 * already matches the indexed rank predicate.
+	 *
+	 * @param session session in which to create the catalog fixture
+	 */
+	private static void populateLookupProducts(@Nonnull EvitaSessionContract session) {
+		session.getCatalogSchema().openForWrite()
+			.withAttribute("lookup", String.class, attr -> attr.uniqueGlobally().nullable()).updateVia(session);
+		session.defineEntitySchema(LOOKUP_PRODUCT).withoutGeneratedPrimaryKey().withPrice()
+			.withAttribute("rank", Long.class, attr -> attr.filterable().sortable())
+			.withGlobalAttribute("lookup").updateVia(session);
+		final PriceInnerRecordHandling[] handlings = {NONE, LOWEST_PRICE, SUM};
+		final DateTimeRange validity = DateTimeRange.between(VALID_AT.minusDays(2), VALID_AT.plusDays(2));
+		final List<String> priceLists = List.of(BASIC, VIP, REFERENCE);
+		for (int key = 1; key <= 200; key++) {
+			final PriceInnerRecordHandling handling = handlings[key % handlings.length];
+			final EntityBuilder product = session.createNewEntity(LOOKUP_PRODUCT, key)
+				.setAttribute("rank", (long) key).setPriceInnerRecordHandling(handling);
+			if (key == 3) {
+				product.setAttribute("lookup", "one-product");
+			}
+			int priceId = 0;
+			for (final String list : priceLists) {
+				for (int inner = 1; inner <= (handling == NONE ? 1 : 2); inner++) {
+					final int adjustment = switch (list) {
+						case VIP -> -20;
+						case REFERENCE -> key % 17 + inner * 9;
+						default -> 0;
+					};
+					final BigDecimal amount = BigDecimal.valueOf(100L + key + adjustment);
+					product.setPrice(++priceId, list, CZK, handling == NONE ? null : inner,
+						amount, BigDecimal.ZERO, amount, validity, true);
+				}
+			}
+			session.upsertEntity(product);
+		}
+	}
+
+	/**
+	 * Builds the indexed rank predicate for products using ordinary price handling in the requested interval.
+	 *
+	 * @param from first candidate rank, inclusive
+	 * @param to last candidate rank, inclusive
+	 * @return the rank predicate for that interval
+	 */
+	@Nonnull
+	private static FilterConstraint ordinaryPriceRanks(long from, long to) {
+		return attributeInSet("rank", LongStream.rangeClosed(from, to).filter(rank -> rank % 3 == 0)
+			.boxed().toArray(Long[]::new));
+	}
+
+	/**
+	 * Checks the full candidate order and verifies via telemetry that the lookup prefetched a body while the
+	 * filter ran on the indexes.
+	 *
+	 * @param filter filter with the unique lookup requiring one body
+	 * @param order the order under test
+	 * @param expectedKeys all matching primary keys in their expected order
+	 */
+	private void assertPartialPrefetchOrder(
+		@Nonnull FilterBy filter, @Nonnull OrderBy order, @Nonnull int[] expectedKeys
+	) {
+		final EvitaResponse<EntityReference> response = queryLookupProducts(filter, order, page(1, 100));
+		assertPartialPrefetch(response);
+		assertArrayEquals(expectedKeys, response.getPrimaryKeys());
+	}
+
+	/**
+	 * Checks that the prefetch phase ran and filtering used the indexes.
+	 *
+	 * @param response query response containing execution telemetry
+	 */
+	private static void assertPartialPrefetch(@Nonnull EvitaResponse<EntityReference> response) {
+		assertTrue(PlanPreference.prefetched(response), "The lookup must run the prefetch phase before filtering");
+		final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
+		assertNotNull(telemetry);
+		assertEquals(OptionalLong.of(0L), telemetry.getMetric(PREFETCHED), "Filtering must use the indexes");
+	}
+
+	/**
+	 * Queries the lookup fixture with telemetry and leaves the route selection to the planner.
+	 *
+	 * @param filter product filter
+	 * @param order order under test
+	 * @param page requested page of the ordered keys
+	 * @param extraRequirements additional results requested by the probe
+	 * @return the ordered entity references and query telemetry
+	 */
+	@Nonnull
+	private EvitaResponse<EntityReference> queryLookupProducts(
+		@Nonnull FilterBy filter,
+		@Nonnull OrderBy order,
+		@Nonnull Page page,
+		@Nonnull RequireConstraint... extraRequirements
+	) {
+		return this.evita.queryCatalog(CATALOG, session -> {
+			return session.query(
+				query(collection(LOOKUP_PRODUCT), filter, order, require(ArrayUtils.mergeArrays(
+					new RequireConstraint[]{page, queryTelemetry()}, extraRequirements
+				))),
+				EntityReference.class
+			);
+		});
 	}
 
 	/**

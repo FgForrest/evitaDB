@@ -180,7 +180,7 @@ public final class PriceSortingSources {
 	 * @return whether arm admission applies to the filter and the invocation runs on the index route
 	 */
 	boolean hasIndividualSources(@Nonnull QueryExecutionContext context) {
-		return this.sources != null && context.getPrefetchedEntities() == null;
+		return this.sources != null && !context.hasPrefetchedEntitiesForSorting();
 	}
 
 	/**
@@ -207,7 +207,7 @@ public final class PriceSortingSources {
 		@Nonnull QueryExecutionContext context,
 		@Nullable IntIntMap sourceByEntity
 	) {
-		if (this.sources == null || context.getPrefetchedEntities() != null) {
+		if (this.sources == null || context.hasPrefetchedEntitiesForSorting()) {
 			return this.accessors;
 		}
 		final List<FilteredPriceRecordAccessor> lookups = new ArrayList<>(this.sources.size());
@@ -237,7 +237,7 @@ public final class PriceSortingSources {
 	 * Proves admission for this scope or segment before any price cursor is opened. Every retained source
 	 * needs its enclosing arms' memoized results, including the non-price predicates, and ready selling records.
 	 *
-	 * @param context context of the sorting invocation with prefetched bodies
+	 * @param context context of a sorting invocation on the prefetch route
 	 * @param invocationKeys candidates still available to this ordering
 	 * @param sourceByEntity optional destination for the successful reference context of each entity
 	 * @return branch-scoped accessors, or null if a live source cannot supply proven records
@@ -248,7 +248,7 @@ public final class PriceSortingSources {
 		@Nonnull PersistentRoaringBitmap invocationKeys,
 		@Nullable IntIntMap sourceByEntity
 	) {
-		if (this.sources == null || context.getPrefetchedEntities() == null) {
+		if (this.sources == null) {
 			return null;
 		}
 		final List<FilteredPriceRecordAccessor> lookups = new ArrayList<>(this.sources.size());

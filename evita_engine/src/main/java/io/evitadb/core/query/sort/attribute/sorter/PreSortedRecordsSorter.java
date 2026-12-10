@@ -98,6 +98,14 @@ public class PreSortedRecordsSorter implements Sorter {
 		this.sortedRecordsSupplier = sortedRecordsSupplier;
 	}
 
+	/**
+	 * Applies the indexed order when the sorting stage needs index records.
+	 *
+	 * @param sortingContext candidate keys and page window
+	 * @param result destination for sorted keys
+	 * @param skippedRecordsConsumer optional consumer of the keys skipped before the window
+	 * @return the sorting state after this stage
+	 */
 	@Nonnull
 	@Override
 	public SortingContext sortAndSlice(
@@ -105,7 +113,7 @@ public class PreSortedRecordsSorter implements Sorter {
 		@Nonnull int[] result,
 		@Nullable IntConsumer skippedRecordsConsumer
 	) {
-		if (sortingContext.queryContext().getPrefetchedEntities() == null) {
+		if (!sortingContext.queryContext().hasPrefetchedEntitiesForSorting()) {
 			return getMemoizedResult()
 				.sortAndSlice(sortingContext, result, skippedRecordsConsumer);
 		} else {

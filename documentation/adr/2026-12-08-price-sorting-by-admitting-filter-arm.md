@@ -1,7 +1,7 @@
 ---
 title: Price sorting takes prices from the admitting `or` arm where executed filters prove it
 date: 2026-12-08
-updated: 2026-12-09 23:00
+updated: 2026-12-10 15:26
 status: accepted
 kind: fix
 issues: [2228, 2224]
@@ -132,9 +132,10 @@ all fallback invocations with their original window, counters, callback and scop
 - Existing no-price behavior applies when natural order has no accessor or discount has no envelope.
 - The legacy stages register directly for catalog-wide ordering, unsupported Boolean shapes, fewer than two
   priced arms, equal effective contexts and a context without a currency.
-- The dispatcher uses the existing stages if no bodies were prefetched, a still-relevant arm has no memoized
-  result, or a retained selling source cannot prove ready records. An empty or disjoint outer arm is pruned
-  before inspecting descendants or opening any cursors.
+- The dispatcher uses the existing stages if the plan does not filter on prefetched bodies (for example, a
+  required lookup prefetches only some candidates), a still-relevant arm has no memoized result, or a retained
+  selling source cannot prove ready records. An empty or disjoint outer arm is pruned before inspecting
+  descendants or opening any cursors.
 - Discount preparation falls back for missing provenance, missing or unusable prefetched price contents,
   unproven reference index membership, an unsupported selling record, or multiple eligible quotes in a winning
   dated reference group. An earlier eligible reference list clears any ambiguity in later lists. Loaded bodies
