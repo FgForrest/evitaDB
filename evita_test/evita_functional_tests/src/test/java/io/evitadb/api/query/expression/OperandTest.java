@@ -30,19 +30,23 @@ import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import io.evitadb.dataType.expression.ExpressionNode;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.ExpressionEvaluationException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.EXPRESSION;
@@ -152,6 +156,30 @@ class OperandTest {
 	@DisplayName("VariableOperand")
 	class VariableOperandTests {
 
+		/**
+		 * A value that cannot be converted to a supported target is reported as an evaluation failure, while an
+		 * unsupported target remains a plain usage error and a matching URI retains its identity.
+		 */
+		@Test
+		@DisplayName("should report a value conversion failure but keep the unsupported-target error")
+		void shouldReportValueConversionFailureButKeepUnsupportedTargetError() {
+			final URI uri = URI.create("https://example.invalid");
+			final ExpressionEvaluationContext context = new MultiVariableEvaluationContext(
+				Map.of("uri", uri, "number", 1L, "text", "abc")
+			);
+			final ExpressionEvaluationException valueFailure = assertThrowsExactly(
+				ExpressionEvaluationException.class,
+				() -> new VariableOperand("text").compute(context, BigDecimal.class)
+			);
+			assertNotNull(valueFailure.getCause());
+			final EvitaInvalidUsageException exception = assertThrowsExactly(
+				EvitaInvalidUsageException.class,
+				() -> new VariableOperand("number").compute(context, URI.class)
+			);
+			assertEquals("Requested type `class java.net.URI` is not supported by Evita!", exception.getMessage());
+			assertSame(uri, new VariableOperand("uri").compute(context, URI.class));
+		}
+
 		@Test
 		@DisplayName("should return variable value from context")
 		void shouldReturnVariableValue() {
@@ -224,6 +252,12 @@ class OperandTest {
 				exception.getMessage()
 					.contains("undefined")
 			);
+			// the typed entry point keeps the plain usage error for a missing binding
+			final EvitaInvalidUsageException typedException = assertThrowsExactly(
+				EvitaInvalidUsageException.class,
+				() -> operand.compute(context, BigDecimal.class)
+			);
+			assertEquals(exception.getMessage(), typedException.getMessage());
 		}
 
 		@Test

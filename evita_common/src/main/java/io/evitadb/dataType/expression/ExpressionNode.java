@@ -25,7 +25,9 @@ package io.evitadb.dataType.expression;
 
 import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.EvitaDataTypes;
+import io.evitadb.dataType.exception.InconvertibleDataTypeException;
 import io.evitadb.dataType.exception.UnsupportedDataTypeException;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.ExpressionEvaluationException;
 
 import javax.annotation.Nonnull;
@@ -40,6 +42,57 @@ import java.util.Objects;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
 public interface ExpressionNode extends Serializable {
+
+	/**
+	 * Converts an evaluated operand using the data type conversion rules of
+	 * {@link EvitaDataTypes#toTargetType(Serializable, Class)}, reporting the conversion failures listed below as an
+	 * {@link ExpressionEvaluationException}.
+	 *
+	 * An operand that is already an instance of `targetType` is returned as is, without validating the type.
+	 * Otherwise an unsupported `targetType` is rejected first with the plain {@link EvitaInvalidUsageException},
+	 * which is not wrapped. A conversion that fails with an {@link InconvertibleDataTypeException}, a plain
+	 * {@link EvitaInvalidUsageException} (such as reversed range bounds), a `NumberFormatException` or an
+	 * `ArithmeticException` is wrapped and kept as the cause. Any other exception propagates unchanged, including
+	 * other {@link EvitaInvalidUsageException} subclasses such as {@link UnsupportedDataTypeException}, and the
+	 * `IllegalArgumentException` raised when a non-standard `Number` such as `BigInteger` is converted to
+	 * `BigDecimal`.
+	 *
+	 * @param operand the evaluated operand
+	 * @param targetType the type requested for the operation
+	 * @param <T> the requested type
+	 * @return the converted operand
+	 * @throws ExpressionEvaluationException if the conversion fails in one of the wrapped ways described above
+	 * @throws EvitaInvalidUsageException if `targetType` is not supported and the operand is not already its instance
+	 */
+	@Nullable
+	static <T extends Serializable> T convertOperand(@Nonnull Serializable operand, @Nonnull Class<T> targetType) {
+		if (targetType.isInstance(operand)) {
+			return targetType.cast(operand);
+		}
+		// Pass null to validate the requested type without converting the operand.
+		EvitaDataTypes.toTargetType(null, targetType);
+		try {
+			return EvitaDataTypes.toTargetType(operand, targetType);
+		} catch (EvitaInvalidUsageException | NumberFormatException | ArithmeticException e) {
+			final String publicMessage;
+			if (e.getClass() == EvitaInvalidUsageException.class) {
+				// a plain usage exception carries the converter's own public message, e.g. for reversed range bounds
+				publicMessage = ((EvitaInvalidUsageException) e).getPublicMessage();
+			} else if (e instanceof EvitaInvalidUsageException usageException &&
+				!(usageException instanceof InconvertibleDataTypeException)) {
+				// other usage exception subclasses, such as UnsupportedDataTypeException, keep their own type
+				throw usageException;
+			} else {
+				// the generic public message omits the operand value; the cause message stays in the private message
+				publicMessage = "The expression operand cannot be converted to " + targetType.getSimpleName() + ".";
+			}
+			throw new ExpressionEvaluationException(
+				"Cannot convert expression operand to " + targetType.getSimpleName() + ": " + e.getMessage(),
+				publicMessage,
+				e
+			);
+		}
+	}
 
 	/**
 	 * Returns children of this node. If the node doesn't support children, returns null.
@@ -64,7 +117,9 @@ public interface ExpressionNode extends Serializable {
 	 * @param context the context in which the predicate is evaluated
 	 * @param clazz the class to which the result should be converted
 	 * @return the result of the computation as an object of the specified class
-	 * @throws ExpressionEvaluationException if an error occurs during the evaluation of the expression
+	 * @throws ExpressionEvaluationException if an error occurs during the evaluation of the expression, or if the
+	 *                                       computed value cannot be converted to `clazz` as described in
+	 *                                       {@link #convertOperand(Serializable, Class)}
 	 */
 	@Nullable
 	default <T extends Serializable> T compute(@Nonnull ExpressionEvaluationContext context, @Nonnull Class<T> clazz) throws ExpressionEvaluationException {
@@ -72,7 +127,7 @@ public interface ExpressionNode extends Serializable {
 		if (computed == null) {
 			return null;
 		}
-		return Objects.requireNonNull(EvitaDataTypes.toTargetType(computed, clazz));
+		return Objects.requireNonNull(convertOperand(computed, clazz));
 	}
 
 	/**
