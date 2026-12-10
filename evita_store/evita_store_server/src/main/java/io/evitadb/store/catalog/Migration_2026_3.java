@@ -35,7 +35,8 @@ import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaCont
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.core.buffer.TrappedChanges;
-import io.evitadb.core.collection.EntityCollection;
+import io.evitadb.core.catalog.ReflectedReferenceBinder;
+import io.evitadb.core.catalog.ReflectedReferenceBinder.BindingMode;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.Range;
 import io.evitadb.dataType.Scope;
@@ -514,8 +515,9 @@ public interface Migration_2026_3 {
 		final Map<String, EntitySchema> boundSchemas = CollectionUtils.createHashMap(collections.size());
 		for (final CollectionUnderUpgrade collection : collections) {
 			final String entityType = collection.header().entityType();
-			final EntitySchema boundSchema =
-				EntityCollection.bindReflectedReferences(collection.entitySchema(), schemaLookup);
+			final EntitySchema boundSchema = ReflectedReferenceBinder.bind(
+				collection.entitySchema(), schemaLookup, BindingMode.STORED_STATE, Map.of()
+			);
 			boundSchemas.put(entityType, boundSchema);
 			representativeCollisions.addAll(LegacyRepresentativeKeyPreflight.findCollisions(
 				catalogVersion, entityType, boundSchema,
@@ -1297,8 +1299,9 @@ public interface Migration_2026_3 {
 	) {
 		final Map<String, Set<String>> affectedCollections = new TreeMap<>();
 		for (final CollectionUnderUpgrade collection : collections) {
-			final EntitySchema schema =
-				EntityCollection.bindReflectedReferences(collection.entitySchema(), schemaLookup);
+			final EntitySchema schema = ReflectedReferenceBinder.bind(
+				collection.entitySchema(), schemaLookup, BindingMode.STORED_STATE, Map.of()
+			);
 			final Set<String> affected = new TreeSet<>();
 			collectPotentiallyLossyAttributes(schema.getAttributes(), schema.getSortableAttributeCompounds(),
 				EnumSet.allOf(Scope.class), "", affected);

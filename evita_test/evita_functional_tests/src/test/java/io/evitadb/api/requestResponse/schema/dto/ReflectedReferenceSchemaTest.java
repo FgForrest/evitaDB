@@ -42,11 +42,14 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedHistogramI
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedFacetedPartially;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedReferenceIndexType;
+import io.evitadb.core.catalog.ReflectedReferenceBinder;
+import io.evitadb.core.catalog.ReflectedReferenceBinder.BindingMode;
 import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.ReferencedEntityPredecessor;
 import io.evitadb.dataType.Scope;
 import io.evitadb.dataType.expression.Expression;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.NamingConvention;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
 import org.junit.jupiter.api.DisplayName;
@@ -65,7 +68,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
@@ -196,6 +202,437 @@ class ReflectedReferenceSchemaTest {
 	 */
 	private static AttributeSchema createAttribute(String name, Class<? extends java.io.Serializable> type) {
 		return AttributeSchema._internalBuild(name, type, false, ConflictResolutionOverride.INHERITED);
+	}
+
+	/** Exercises effective inherited values and the stored and live binding rules. */
+	@Nested
+	@DisplayName("Binding inherited settings")
+	class Binding {
+		/** Compares every inheritable setting, including the two group name lookup methods. */
+		@ParameterizedTest
+		@ValueSource(booleans = {true, false})
+		@DisplayName("Resolves managed and unmanaged group variants with the other inherited values")
+		void shouldResolveInheritedValues(boolean managedGroup) {
+			final EntitySchema group = EntitySchema._internalBuild("categoryGroup");
+			final Function<String, EntitySchemaContract> lookup = name -> {
+				assertEquals(group.getName(), name);
+				assertTrue(managedGroup, "An unmanaged group must use its recorded variants");
+				return group;
+			};
+			final ReferenceSchema source = createBindingSource(
+				group, managedGroup, Map.of(
+					Scope.LIVE, ReferenceIndexType.FOR_FILTERING_AND_PARTITIONING,
+					Scope.ARCHIVED, ReferenceIndexType.FOR_FILTERING
+				), true
+			);
+			final ReflectedReferenceSchema reflection = createBindingReflection(
+				"reflected", "Product", source.getName(), "excluded"
+			).withReferencedSchema(source);
+
+			assertAll(
+				() -> assertEquals(source.getDescription(), reflection.getDescription()),
+				() -> assertEquals(source.getDeprecationNotice(), reflection.getDeprecationNotice()),
+				() -> assertEquals(source.getCardinality(), reflection.getCardinality()),
+				() -> assertEquals(source.getIndexedInScopes(), reflection.getIndexedInScopes()),
+				() -> assertEquals(source.getReferenceIndexTypeInScopes(), reflection.getReferenceIndexTypeInScopes()),
+				() -> assertEquals(source.getIndexedComponentsInScopes(), reflection.getIndexedComponentsInScopes()),
+				() -> assertEquals(source.getFacetedInScopes(), reflection.getFacetedInScopes()),
+				() -> assertEquals(source.getFacetedPartiallyInScopes(), reflection.getFacetedPartiallyInScopes()),
+				() -> assertEquals(Map.of("included", source.getAttribute("included").orElseThrow()),
+					reflection.getAttributes()),
+				() -> assertEquals(source.getReferencedGroupType(), reflection.getReferencedGroupType()),
+				() -> assertEquals(source.isReferencedGroupTypeManaged(), reflection.isReferencedGroupTypeManaged()),
+				() -> assertEquals(
+					source.getGroupTypeNameVariants(lookup), reflection.getGroupTypeNameVariants(lookup)
+				),
+				() -> {
+					for (final NamingConvention convention : NamingConvention.values()) {
+						assertEquals(source.getReferencedGroupTypeNameVariant(convention, lookup),
+							reflection.getReferencedGroupTypeNameVariant(convention, lookup), convention.name());
+					}
+				}
+			);
+		}
+
+		/** Checks that a source with directional partial facets requires an explicit reflected facet declaration. */
+		@Test
+		@DisplayName("Keeps a directional partial facet expression explicit")
+		void shouldKeepExplicitPartialFacetExpressionWhenBinding() {
+			final EntitySchema group = EntitySchema._internalBuild("categoryGroup");
+			final Map<Scope, ReferenceIndexType> indexed = Map.of(Scope.LIVE, ReferenceIndexType.FOR_FILTERING);
+			final Expression sourceExpression = ExpressionFactory.parse("$reference.referencedEntity.pk == 1");
+			final ReferenceSchema source = ReferenceSchema._internalBuild(
+				"productRef", NamingConvention.generate("productRef"), null, null, Cardinality.ZERO_OR_MORE,
+				"Category", Map.of(), true, group.getName(), Map.of(), true,
+				indexed, ReferenceSchema.defaultIndexedComponents(indexed), Set.of(Scope.LIVE),
+				Map.of(Scope.LIVE, sourceExpression), Map.of(), Map.of(), Map.of(), Map.of(),
+				ConflictResolutionOverride.INHERITED
+			);
+			final ReflectedReferenceSchema inherited = createFullyInheritingReflectedReference(Map.of());
+			final Expression localExpression = ExpressionFactory.parse("$reference.referencedEntity.pk == 2");
+			final ReflectedReferenceSchema explicit = (ReflectedReferenceSchema) inherited.withFaceted(
+				new Scope[]{Scope.LIVE}
+			);
+
+			final InvalidSchemaMutationException refusal = assertThrows(
+				InvalidSchemaMutationException.class, () -> inherited.withReferencedSchema(source)
+			);
+			assertTrue(
+				refusal.getMessage().contains("`reflected`") &&
+					refusal.getMessage().contains("cannot inherit faceted settings"),
+				refusal::getMessage
+			);
+
+			assertEquals(
+				Map.of(Scope.LIVE, localExpression),
+				explicit.withFacetedPartially(Map.of(Scope.LIVE, localExpression))
+					.withReferencedSchema(source).getFacetedPartiallyInScopes()
+			);
+		}
+
+		/** Checks that plain binding preserves a stored indexed scope with no components. */
+		@Test
+		@DisplayName("Leaves a stored scope without components under plain binding")
+		void shouldLeaveStoredEmptyScopeWithoutComponents() {
+			final ReferenceSchema source = createEmptyBindingSource(Scope.LIVE);
+			final ReflectedReferenceSchema bound = createReflectionWithExplicitEmptyComponents()
+				.withReferencedSchema(source);
+			assertTrue(bound.isIndexedInScope(Scope.LIVE));
+			assertEquals(Set.of(), bound.getIndexedComponents(Scope.LIVE));
+		}
+
+		/** Checks that a live rebind fills only a scope the already bound reflection gains. */
+		@Test
+		@DisplayName("Fills only newly gained scopes during live rebinding")
+		void shouldFillOnlyNewlyGainedScopes() {
+			final ReflectedReferenceSchema bound = createReflectionWithExplicitEmptyComponents()
+				.withReferencedSchema(createEmptyBindingSource(Scope.LIVE));
+			final ReflectedReferenceSchema rebound = bound.withReferencedSchemaAfterSchemaChange(
+				createEmptyBindingSource(Scope.LIVE, Scope.ARCHIVED)
+			);
+			assertTrue(rebound.isIndexedInScope(Scope.LIVE));
+			assertTrue(rebound.isIndexedInScope(Scope.ARCHIVED));
+			assertEquals(Set.of(), rebound.getIndexedComponents(Scope.LIVE));
+			assertEquals(
+				Set.of(ReferenceIndexedComponents.REFERENCED_ENTITY), rebound.getIndexedComponents(Scope.ARCHIVED)
+			);
+		}
+
+		/** Compares both binding methods on a source relabel that retains all its indexed scopes. */
+		@Test
+		@DisplayName("Agrees across both bindings for a scope-preserving source relabel")
+		void shouldBindScopePreservingRelabelTheSameWay() {
+			final ReferenceSchema source = createEmptyBindingSource(Scope.LIVE);
+			final ReflectedReferenceSchema bound = createReflectionWithExplicitEmptyComponents()
+				.withReferencedSchema(source);
+			final ReferenceSchemaContract renamed = source.withUpdatedReferencedGroupType("labelGroup");
+			final ReflectedReferenceSchema plain = bound.withReferencedSchema(renamed);
+			final ReflectedReferenceSchema live = bound.withReferencedSchemaAfterSchemaChange(renamed);
+			assertEquals(plain, live);
+			// DTO equality excludes inherited values, so compare the effective values too.
+			assertEquals(plain.getIndexedComponentsInScopes(), live.getIndexedComponentsInScopes());
+			assertEquals(plain.getReferencedGroupType(), live.getReferencedGroupType());
+		}
+
+		/** Checks that live binding of a new reflection fills every indexed scope with defaults. */
+		@Test
+		@DisplayName("Fills every indexed scope of a new live reflection")
+		void shouldFillEveryIndexedScopeForNewReflection() {
+			final ReflectedReferenceSchema bound = createReflectionWithExplicitEmptyComponents()
+				.withReferencedSchemaAfterSchemaChange(createEmptyBindingSource(Scope.LIVE, Scope.ARCHIVED));
+			for (final Scope scope : Scope.values()) {
+				assertEquals(Set.of(ReferenceIndexedComponents.REFERENCED_ENTITY), bound.getIndexedComponents(scope));
+			}
+		}
+
+		/** Builds a source with inheritance inputs, or with indexed scopes deliberately missing components. */
+		@Nonnull
+		private static ReferenceSchema createBindingSource(
+			@Nonnull EntitySchema group,
+			boolean managedGroup,
+			@Nonnull Map<Scope, ReferenceIndexType> indexed,
+			boolean complete
+		) {
+			return ReferenceSchema._internalBuild(
+				"productRef", NamingConvention.generate("productRef"), "Original description", "Original deprecation",
+				Cardinality.ONE_OR_MORE, "Category", Map.of(), true,
+				group.getName(), managedGroup ? Map.of() : group.getNameVariants(), managedGroup,
+				indexed, complete ? ReferenceSchema.defaultIndexedComponents(indexed) : Map.of(),
+				complete ? Set.of(Scope.LIVE) : Set.of(), Map.of(), Map.of(), Map.of(),
+				Map.of("included", createAttribute("included", String.class),
+					"excluded", createAttribute("excluded", String.class)),
+				Map.of(), ConflictResolutionOverride.INHERITED
+			);
+		}
+
+		/** Creates a reflection with inherited scopes and an explicitly empty component declaration. */
+		@Nonnull
+		private static ReflectedReferenceSchema createReflectionWithExplicitEmptyComponents() {
+			return (ReflectedReferenceSchema) createFullyInheritingReflectedReference(Map.of())
+				.withIndexedComponents(ScopedReferenceIndexedComponents.EMPTY);
+		}
+
+		/** Builds a source with indexed scopes and no components, as could be read from storage. */
+		@Nonnull
+		private static ReferenceSchema createEmptyBindingSource(@Nonnull Scope... scopes) {
+			final Map<Scope, ReferenceIndexType> indexed = new EnumMap<>(Scope.class);
+			for (final Scope scope : scopes) {
+				indexed.put(scope, ReferenceIndexType.FOR_FILTERING);
+			}
+			return createBindingSource(EntitySchema._internalBuild("categoryGroup"), true, indexed, false);
+		}
+	}
+
+	/** Exercises the binder's choice of reflections to rebind and its binding modes with real schemas. */
+	@Nested
+	@DisplayName("Selecting reflections to bind")
+	class BinderDecisions {
+		/** Preserves the schema instance when the current source is a different object of equal value. */
+		@Test
+		@DisplayName("Keeps the same schema with an equal source")
+		void shouldKeepSchemaWhenSourceIsEqual() {
+			final ReferenceSchema previous = createOriginalReference();
+			final ReferenceSchema current = createOriginalReference();
+			assertNotSame(previous, current);
+			assertEquals(previous, current);
+			final EntitySchema schema = ownerWithBinding(createFullyInheritingReflectedReference(Map.of())
+				.withReferencedSchema(previous));
+			assertSame(schema, bind(schema, Map.of("Product", schemaWith("Product", current)), Set.of()));
+		}
+
+		/** Refreshes inheritance after the source changes value. */
+		@Test
+		@DisplayName("Rebinds when the source changes")
+		void shouldRebindChangedSource() {
+			final EntitySchema schema = ownerWithBinding(createFullyInheritingReflectedReference(Map.of())
+				.withReferencedSchema(createOriginalReference()));
+			final ReferenceSchema current = createOriginalReferenceWithAttributes(
+				Map.of("visible", createAttribute("visible", Boolean.class))
+			);
+			final EntitySchema rebound = bind(schema, Map.of("Product", schemaWith("Product", current)), Set.of());
+			assertNotSame(schema, rebound);
+			assertEquals(current.getAttributes(), rebound.getReferenceOrThrowException("reflected").getAttributes());
+		}
+
+		/** Refreshes an addressed reflection even when nothing in its bound source changed. */
+		@Test
+		@DisplayName("Rebinds an addressed reflection with an equal source")
+		void shouldRebindAddressedReflectionWithEqualSource() {
+			final ReferenceSchema source = createOriginalReference();
+			final EntitySchema schema = ownerWithBinding(createFullyInheritingReflectedReference(Map.of())
+				.withReferencedSchema(source));
+			final Map<String, EntitySchema> lookup = Map.of("Product", schemaWith("Product", source));
+			assertAll(
+				() -> assertSame(schema, bind(schema, lookup, Set.of("otherReference"))),
+				() -> assertNotSame(schema, bind(schema, lookup, Set.of("reflected")))
+			);
+		}
+
+		/** Refreshes a reflection whose source reference is addressed by the change, even with an equal source. */
+		@Test
+		@DisplayName("Rebinds a reflection whose source reference is addressed")
+		void shouldRebindWhenSourceSideReferenceIsAddressed() {
+			final ReferenceSchema source = createOriginalReference();
+			final EntitySchema schema = ownerWithBinding(createFullyInheritingReflectedReference(Map.of())
+				.withReferencedSchema(source));
+			final Map<String, EntitySchema> lookup = Map.of("Product", schemaWith("Product", source));
+
+			assertAll(
+				() -> assertSame(schema, bind(
+					schema, lookup, BindingMode.STORED_STATE, Map.of("Product", Set.of("otherReference"))
+				)),
+				() -> assertNotSame(schema, bind(
+					schema, lookup, BindingMode.STORED_STATE, Map.of("Product", Set.of("productRef"))
+				))
+			);
+		}
+
+		/** Fills components only in the scope a bound reflection gains during a live change, unlike stored binding. */
+		@Test
+		@DisplayName("Fills a newly gained scope only when binding a live change")
+		void shouldFillDefaultComponentsWhenBindingLiveChange() {
+			final EntitySchema schema = ownerWithBinding(Binding.createReflectionWithExplicitEmptyComponents()
+				.withReferencedSchema(Binding.createEmptyBindingSource(Scope.LIVE)));
+			final Map<String, EntitySchema> lookup = Map.of(
+				"Product", schemaWith("Product", Binding.createEmptyBindingSource(Scope.LIVE, Scope.ARCHIVED))
+			);
+
+			final ReferenceSchemaContract live = bind(schema, lookup, BindingMode.LIVE_CHANGE, Map.of())
+				.getReferenceOrThrowException("reflected");
+			final ReferenceSchemaContract stored = bind(schema, lookup, BindingMode.STORED_STATE, Map.of())
+				.getReferenceOrThrowException("reflected");
+
+			assertAll(
+				() -> assertEquals(Set.of(), live.getIndexedComponents(Scope.LIVE)),
+				() -> assertEquals(
+					Set.of(ReferenceIndexedComponents.REFERENCED_ENTITY), live.getIndexedComponents(Scope.ARCHIVED)
+				),
+				() -> assertTrue(stored.isIndexedInScope(Scope.ARCHIVED)),
+				() -> assertEquals(Set.of(), stored.getIndexedComponents(Scope.ARCHIVED))
+			);
+		}
+
+		/** Binds a self-reflection against its own owner, which the lookup of other collections need not hold. */
+		@Test
+		@DisplayName("Resolves a self-reflection against the owner schema")
+		void shouldResolveSelfReferenceAgainstTheOwnerSchema() {
+			final ReferenceSchema source = createOriginalReference();
+			final EntitySchema schema = schemaWith(
+				"Product", source, createFullyInheritingReflectedReference(Map.of())
+			);
+
+			final EntitySchema bound = ReflectedReferenceBinder.bind(
+				schema, name -> fail("A self-reflection must not look up `" + name + "`"), BindingMode.STORED_STATE,
+				Map.of()
+			);
+
+			final ReflectedReferenceSchema reflection =
+				(ReflectedReferenceSchema) bound.getReferenceOrThrowException("reflected");
+			assertTrue(reflection.isReflectedReferenceAvailable());
+			assertEquals(source.getDescription(), reflection.getDescription());
+		}
+
+		/** Replaces only the reflection whose source changed and keeps every other reference instance. */
+		@Test
+		@DisplayName("Rebinds only the reflections whose source changed")
+		void shouldRebindOnlyTheReflectionsThatChanged() {
+			final EntitySchema schema = schemaWith(
+				"Category",
+				createOriginalReference(),
+				createFullyInheritingReflectedReference(Map.of()).withReferencedSchema(createOriginalReference()),
+				createBindingReflection("stable", "Brand", "productRef").withReferencedSchema(createOriginalReference())
+			);
+			final Map<String, EntitySchema> lookup = Map.of(
+				"Product", schemaWith("Product", createOriginalReferenceWithAttributes(
+					Map.of("visible", createAttribute("visible", Boolean.class))
+				)),
+				"Brand", schemaWith("Brand", createOriginalReference())
+			);
+
+			final EntitySchema rebound = bind(schema, lookup, Set.of());
+
+			assertAll(
+				() -> assertNotSame(
+					schema.getReferenceOrThrowException("reflected"), rebound.getReferenceOrThrowException("reflected")
+				),
+				() -> assertSame(
+					schema.getReferenceOrThrowException("stable"), rebound.getReferenceOrThrowException("stable")
+				),
+				() -> assertSame(
+					schema.getReferenceOrThrowException("productRef"),
+					rebound.getReferenceOrThrowException("productRef")
+				)
+			);
+		}
+
+		/** Resolves a reflection restored without a bound source. */
+		@Test
+		@DisplayName("Resolves an unbound reflection")
+		void shouldBindUnboundReflection() {
+			final EntitySchema schema = ownerWithBinding(createFullyInheritingReflectedReference(Map.of()));
+			final EntitySchema bound = bind(
+				schema, Map.of("Product", schemaWith("Product", createOriginalReference())), Set.of()
+			);
+			assertNotSame(schema, bound);
+			assertTrue(((ReflectedReferenceSchema) bound.getReferenceOrThrowException("reflected"))
+				.isReflectedReferenceAvailable());
+		}
+
+		/** Traverses a legacy chain even when its intermediate reflection has an outdated bound source. */
+		@Test
+		@DisplayName("Resolves through a stale intermediate reflection")
+		void shouldRebindThroughStaleIntermediate() {
+			final ReferenceSchema previous = createOriginalReference();
+			final ReferenceSchema current = createOriginalReferenceWithAttributes(
+				Map.of("visible", createAttribute("visible", Boolean.class))
+			);
+			final ReflectedReferenceSchema middle = createBindingReflection("middle", "Product", "productRef")
+				.withReferencedSchema(previous);
+			final EntitySchema owner = ownerWithBinding(
+				createBindingReflection("reflected", "Middle", "middle").withReferencedSchema(middle)
+			);
+			final Map<String, EntitySchema> lookup = Map.of(
+				"Product", schemaWith("Product", current), "Middle", schemaWith("Middle", middle)
+			);
+			final EntitySchema rebound = bind(owner, lookup, Set.of());
+			assertNotSame(owner, rebound);
+			assertEquals(current.getAttributes(), rebound.getReferenceOrThrowException("reflected").getAttributes());
+		}
+
+		/** Leaves a reflection unchanged when walking its declarations reaches a cycle. */
+		@Test
+		@DisplayName("Keeps the schema when the source chain contains a cycle")
+		void shouldLeaveCycleUnchanged() {
+			final EntitySchema schema = ownerWithBinding(createBindingReflection("reflected", "Middle", "middle"));
+			final EntitySchema middle = schemaWith(
+				"Middle", createBindingReflection("middle", "Category", "reflected")
+			);
+			assertSame(schema, bind(schema, Map.of("Middle", middle, "Category", schema), Set.of()));
+		}
+
+		/** Preserves the schema for a missing collection or a missing reference in an existing collection. */
+		@Test
+		@DisplayName("Keeps the schema when the source is missing")
+		void shouldLeaveMissingSourceUnchanged() {
+			final EntitySchema bound = ownerWithBinding(createFullyInheritingReflectedReference(Map.of())
+				.withReferencedSchema(createOriginalReference()));
+			assertSame(bound, bind(bound, Map.of(), Set.of()));
+			assertSame(bound, bind(bound, Map.of("Product", EntitySchema._internalBuild("Product")), Set.of()));
+		}
+
+		/** Exercises the main stored schema entry point with references addressed in the owner schema only. */
+		@Nonnull
+		private static EntitySchema bind(
+			@Nonnull EntitySchema schema, @Nonnull Map<String, EntitySchema> lookup, @Nonnull Set<String> addressed
+		) {
+			return bind(schema, lookup, BindingMode.STORED_STATE, Map.of(schema.getName(), addressed));
+		}
+
+		/** Exercises the binder entry point with the given mode and references addressed in any schema. */
+		@Nonnull
+		private static EntitySchema bind(
+			@Nonnull EntitySchema schema,
+			@Nonnull Map<String, EntitySchema> lookup,
+			@Nonnull BindingMode bindingMode,
+			@Nonnull Map<String, Set<String>> addressed
+		) {
+			return ReflectedReferenceBinder.bind(
+				schema, name -> Optional.ofNullable(lookup.get(name)), bindingMode, addressed
+			);
+		}
+
+		/** Holds the reflection under test in its owner schema. */
+		@Nonnull
+		private static EntitySchema ownerWithBinding(@Nonnull ReflectedReferenceSchema reference) {
+			return schemaWith("Category", reference);
+		}
+
+		/** Creates an entity schema containing the supplied references. */
+		@Nonnull
+		private static EntitySchema schemaWith(@Nonnull String name, @Nonnull ReferenceSchemaContract... references) {
+			final Map<String, ReferenceSchemaContract> referencesByName =
+				CollectionUtils.createHashMap(references.length);
+			for (final ReferenceSchemaContract reference : references) {
+				referencesByName.put(reference.getName(), reference);
+			}
+			return EntitySchema._internalBuild(
+				1, name, NamingConvention.generate(name), null, null, null,
+				true, false, null, false, (Set<Scope>) null, 2, Set.of(), Set.of(),
+				Map.of(), Map.of(), referencesByName, EnumSet.allOf(EvolutionMode.class), Map.of()
+			);
+		}
+	}
+
+	/** Declares a reflection with all settings inherited and the supplied attributes excluded. */
+	@Nonnull
+	private static ReflectedReferenceSchema createBindingReflection(
+		@Nonnull String name, @Nonnull String sourceOwner, @Nonnull String sourceReference,
+		@Nonnull String... excludedAttributes
+	) {
+		return ReflectedReferenceSchema._internalBuild(
+			name, null, null, sourceOwner, sourceReference, null, null, null, null, null, null, null,
+			Map.of(), Map.of(), AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT, excludedAttributes
+		);
 	}
 
 	@Nested

@@ -58,7 +58,16 @@ Moving a catalog to the inactive state is itself an engine-level operation, and 
 
 The bulk indexing phase earns its speed by leaving out the machinery a narrower recovery would need.
 
-There is no transaction to roll back. A schema change is applied to each entity collection separately, together with the structural work it implies — root nodes for an entity that becomes hierarchical, reference indexes, capability registries — and only then is the catalog validated as a whole. Sending a corrective schema change afterwards repeats that work on top of what already ran rather than reversing it, and nothing guarantees the result matches what a clean path would have produced. Reloading the last published state is the only recovery that is consistent by construction.
+There is no transaction to roll back in warm-up. An entity schema update completes its child mutations, compound and
+namespace checks, reference bindings and collection checks before applying them. A collection rename or replacement
+also completes its schema and binding checks before applying its changes. Expression triggers compile later, at the
+end of the catalog batch. A refusal there raises the publication barrier in warm-up and rolls back the transaction
+in a live catalog. When `ADDING_ENTITY_TYPES` implicitly creates a collection for an entity schema update,
+that separate operation may already have published the empty collection before the schema update is refused.
+The catalog is validated as a whole after these updates and their structural work have been applied. Sending a
+corrective schema change afterwards repeats that work on top of what already ran rather than reversing it, and nothing
+guarantees the result matches what a clean path would have produced. Reloading the last published state is the only
+recovery that is consistent by construction.
 
 It also costs less than it may appear. Nothing written since the last session close was durable in the first place, so what the reload discards is exactly the work you had not yet checkpointed. How large that is, is the trade-off described at the top of this chapter: frequent session closes make each failure cheap and the import slower, while a single long session makes the import as fast as possible and each failure expensive.
 

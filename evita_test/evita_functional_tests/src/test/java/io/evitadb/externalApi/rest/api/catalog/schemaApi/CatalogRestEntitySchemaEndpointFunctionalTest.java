@@ -25,6 +25,7 @@ package io.evitadb.externalApi.rest.api.catalog.schemaApi;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.evitadb.api.CatalogState;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -59,6 +60,7 @@ import org.junit.jupiter.api.Tag;
 import static io.evitadb.externalApi.graphql.api.testSuite.TestDataGenerator.ENTITY_EMPTY;
 import static io.evitadb.externalApi.rest.api.testSuite.TestDataGenerator.REST_THOUSAND_PRODUCTS;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
+import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.utils.ListBuilder.list;
 import static io.evitadb.utils.MapBuilder.map;
 import static org.awaitility.Awaitility.await;
@@ -87,6 +89,70 @@ class CatalogRestEntitySchemaEndpointFunctionalTest extends CatalogRestSchemaEnd
 	@DataSet(value = REST_THOUSAND_PRODUCTS_FOR_SCHEMA_UPDATE, openWebApi = RestProvider.CODE, readOnly = false, destroyAfterClass = true)
 	protected DataCarrier setUp(Evita evita, EvitaServer evitaServer) {
 		return super.setUpData(evita, evitaServer, 20, false);
+	}
+
+	/** Dataset for the reflected group schema endpoint. */
+	private static final String REFLECTED_GROUP_SCHEMA = "restReflectedGroupSchema";
+	/** The same schema fixture served by a warming-up catalog. */
+	private static final String WARMING_UP_REFLECTED_GROUP_SCHEMA = REFLECTED_GROUP_SCHEMA + "WarmingUp";
+
+
+	/** Defines a managed group on a source reference and reflects it on the target collection. */
+	@DataSet(value = REFLECTED_GROUP_SCHEMA, openWebApi = RestProvider.CODE)
+	void setUpReflectedGroupSchema(@Nonnull Evita evita) {
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema("categoryGroup").updateVia(session);
+			session.defineEntitySchema("source")
+				.withReferenceToEntity("category", "category", Cardinality.ZERO_OR_MORE,
+					ref -> ref.indexedForFiltering().withGroupTypeRelatedToEntity("categoryGroup"))
+				.updateVia(session);
+			session.defineEntitySchema("category")
+				.withReflectedReferenceToEntity("sources", "source", "category")
+				.updateVia(session);
+		});
+	}
+
+	/** Defines the grouped reflection without switching the catalog to transactional mode. */
+	@DataSet(
+		value = WARMING_UP_REFLECTED_GROUP_SCHEMA,
+		expectedCatalogState = CatalogState.WARMING_UP,
+		openWebApi = RestProvider.CODE
+	)
+	void setUpWarmingUpReflectedGroupSchema(@Nonnull Evita evita) {
+		setUpReflectedGroupSchema(evita);
+	}
+
+	/** Exposes the inherited managed group variants from a warming-up catalog. */
+	@Test
+	@Tag(REFERENCE)
+	@UseDataSet(WARMING_UP_REFLECTED_GROUP_SCHEMA)
+	@DisplayName("Exposes the inherited managed group name variants during warm-up")
+	void shouldExposeReflectedGroupNameVariantsDuringWarmUp(@Nonnull RestTester tester) {
+		assertReflectedGroupNameVariants(tester);
+	}
+
+	/** Exposes the managed group's canonical name and all name variants on the reflection. */
+	@Test
+	@Tag(REFERENCE)
+	@UseDataSet(REFLECTED_GROUP_SCHEMA)
+	@DisplayName("Exposes the inherited managed group name variants")
+	void shouldExposeReflectedGroupNameVariants(@Nonnull RestTester tester) {
+		assertReflectedGroupNameVariants(tester);
+	}
+
+	/** Reads the inherited managed group name and variants through the entity schema endpoint. */
+	private static void assertReflectedGroupNameVariants(@Nonnull RestTester tester) {
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/category/schema")
+			.httpMethod(Request.METHOD_GET)
+			.executeAndThen()
+			.statusCode(200)
+			.body("references.sources.referencedGroupType", equalTo("categoryGroup"))
+			.body("references.sources.referencedGroupTypeManaged", equalTo(true))
+			.body("references.sources.groupTypeNameVariants", equalTo(Map.of(
+				"camelCase", "categoryGroup", "pascalCase", "CategoryGroup", "snakeCase", "category_group",
+				"upperSnakeCase", "CATEGORY_GROUP", "kebabCase", "category-group"
+			)));
 	}
 
 	@Test

@@ -1,7 +1,7 @@
 ---
 title: Every scope a reference is indexed in must carry REFERENCED_ENTITY; a stored catalog lacking it loads, and every query and schema change over it refuses loudly
 date: 2026-09-28
-updated: 2026-12-08 12:50
+updated: 2026-12-10 00:26
 status: accepted
 kind: fix
 issues: [1601, 1583]
@@ -12,7 +12,8 @@ superseded-by: []
 relates: [2026-10-20-reference-content-filter-row-by-row, 2026-09-17-row-scoped-reference-having-body,
   2026-09-15-bidirectional-reference-counterpart-rewrite, 2026-11-20-reference-owner-scope,
   2026-11-24-self-reference-work-runs-on-the-entity-executor,
-  2026-12-08-reflected-reference-scope-change-reconciled-in-one-upsert]
+  2026-12-08-reflected-reference-scope-change-reconciled-in-one-upsert,
+  2026-12-10-reflected-references-bound-by-one-binder]
 ---
 
 # Every scope a reference is indexed in must carry `REFERENCED_ENTITY`, and a stored catalog lacking it refuses loudly
@@ -139,19 +140,18 @@ that silently drops one scope's rows looks exactly like a complete answer.
   (`counterpartScopes`), not only the requested ones, and declines otherwise. Skipping a widened scope without a type
   index is safe only because of that check - without it, owners reachable only through such a scope went missing.
 - Default fill (#1583): `ReflectedReferenceSchema#withReferencedSchemaAfterSchemaChange` fills only scopes newly
-  indexed by the binding; `EntityCollection#initSchema` (load) keeps the plain `withReferencedSchema` on purpose. A
-  mutation never fills a scope the previous schema was already indexed in with no component
-  (`ReferenceSchema#mayDefaultComponentsInScope`) - otherwise an unrelated change would silently "heal" a stored empty
-  scope over indexes that were never built. Asking for the component there explicitly is the repair. The same holds
+  indexed by the binding. `EntityCollection#initSchema` uses `ReflectedReferenceBinder#bind` in stored mode to keep
+  the plain `withReferencedSchema` behaviour. A mutation leaves previously indexed scopes with no components
+  empty (`ReferenceSchema#mayDefaultComponentsInScope`). Otherwise an unrelated change would silently "heal" such
+  a scope over indexes that were never built. Asking for the component there explicitly is the repair. The same holds
   for switching a reflected reference back to inherited scopes (`withIndexed(null)`): the inherited scopes are resolved
   from the reflected reference first, so the eligibility rule sees them.
-- Because load re-binds without filling, a fill made by the cascade from the reflected-to reference
-  (`EntityCollection#notifyAboutExternalReferenceUpdate`) must be **stored** by that cascade - it used to exchange the
-  schema in memory only, which was harmless while everything it computed was re-derived on load. The restart check in
+- Because load rebinds without filling, `Catalog#rebindReflectedReferences` stores the bindings it installs for
+  other collections through `EntityCollection#exchangeAndStoreSchema`. The restart check in
   `ReflectedReferenceDefaultComponentsFunctionalTest` caught the filled scope loading empty.
-- A self-referencing pair (the reflected reference lives in the collection of the reference it reflects) cannot use
-  that cascade: the collection would notify itself and then overwrite the result with the schema its own change stores.
-  `EntityCollection#refreshReflectedSchemas` re-binds such references inside the schema being stored instead.
+- For a self-referencing pair the same binder uses the pending collection schema. `EntityCollection#updateSchema`
+  stores the result with its own change.
+  [Bind reflected references through one catalog step](2026-12-10-reflected-references-bound-by-one-binder.md)
 - Error messages offer the `scope(...)` / `inScope(...)` workaround only when the query spans another scope, and point
   a reflected reference inheriting its components at the reference it reflects.
 

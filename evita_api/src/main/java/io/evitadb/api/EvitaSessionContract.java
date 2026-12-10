@@ -1046,8 +1046,9 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * If you need to rename entity collection to a name of existing collection use
 	 * the {@link #replaceCollection(String, String)} method instead.
 	 *
-	 * In case exception occurs the original collection (`entityType`) is guaranteed to be untouched,
-	 * and the `newName` will not be present.
+	 * The rename checks its proposed schemas and bindings before changing the collection. An engine failure while
+	 * applying the rename rolls back the live transaction. In warm-up, it prevents further publication until the
+	 * catalog reloads its last published state.
 	 *
 	 * @param entityType current name of the entity collection
 	 * @param newName    new name of the entity collection
@@ -1061,12 +1062,10 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 		throws EntityTypeAlreadyPresentInCatalogSchemaException;
 
 	/**
-	 * Replaces existing entity collection of particular with the contents of the another collection. When this method
-	 * is successfully finished, the entity collection `entityTypeToBeReplaced` will be known under the name of the
-	 * `entityTypeToBeReplacedWith` and the original contents of the `entityTypeToBeReplaced` will be purged entirely.
+	 * Replaces the collection named `entityTypeToBeReplaced` with the collection named `entityTypeToBeReplacedWith`.
+	 * The incoming collection takes the destination name.
 	 *
-	 * In case exception occurs, both the original collection (`entityTypeToBeReplaced`) and replaced collection
-	 * (`entityTypeToBeReplacedWith`) are guaranteed to be untouched.
+	 * The validation and recovery rules of {@link #renameCollection(String, String)} also apply to replacement.
 	 *
 	 * @param entityTypeToBeReplaced     name of the collection that will be replaced and dropped
 	 * @param entityTypeToBeReplacedWith name of the collection that will become the successor of the original catalog

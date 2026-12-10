@@ -37,7 +37,8 @@ relates: [2026-11-03-release-catalog-upgrade-from-surviving-index-parts,
   2026-08-26-warm-up-per-entity-mutation-atomicity, 2026-08-10-catalog-and-collection-statistics,
   2026-10-20-structure-guards-yield-to-javadoc-and-runtime-failures, 2026-11-19-one-histogram-store-per-group,
   2026-11-21-referenced-entity-predecessor-owner-local-order,
-  2026-11-24-self-reference-work-runs-on-the-entity-executor]
+  2026-11-24-self-reference-work-runs-on-the-entity-executor,
+  2026-12-10-reflected-references-bound-by-one-binder]
 ---
 
 # A single-owner partition of a filtering-only reference is a registry row, not an index object
@@ -311,7 +312,7 @@ The protocol-7 decision and development-format behavior below describe the origi
   an owner unique part or an owner sort part, which an earlier step rewrites and the conversion then removes with the
   rest of the object. The later write wins, so this is harmless; the class javadoc says so.
 - The conversion classifies partitions against the schema the loaded catalog will have
-  (`EntityCollection#bindReflectedReferences`), because a reflected reference may inherit its indexing.
+  (`ReflectedReferenceBinder#bind` in stored mode), because a reflected reference may inherit its indexing.
 - A protocol-6 catalog holds no registry row (2026.2 kept no registry), so a row met during conversion is a premise
   failure, not something to rebuild: it would mean the catalog was stamped with a protocol it was not written under.
 
@@ -677,8 +678,9 @@ the Registry of Single-Owner Partitions") and `data-structures.md` ("Registry of
     `#createExecutorOfOtherOwner`.
   - `PartitionReservations` and `PartitionWriteKind`.
 - **Index lifecycle:** `index/IndexMaintainer#installIndex` and `#allocatePartitionPrimaryKey`;
-  `core/collection/EntityCollection#assertPartitionObjectMayBeCreated`, `#registerPartition` (membership at load) and
-  `#bindReflectedReferences` (the effective schema the conversion classifies against).
+  `core/collection/EntityCollection#assertPartitionObjectMayBeCreated` and `#registerPartition` (membership at load).
+- **Schema binding:** `core/catalog/ReflectedReferenceBinder#bind` in stored mode (the effective schema the
+  conversion classifies against).
 - **Buffer:** `core/buffer/DataStoreChanges#removeIndex` and `#popTrappedUpdates`.
 - **Cross-entity read:** `index/mutation/storagePart/InFlightEntityAccessorLookup` and `ForeignEntityStorageParts`.
 - **Store:** `evita_store_server/…/store/catalog/Migration_2026_3` (`#upgradeFromStorageProtocolVersion_6_to_7`,

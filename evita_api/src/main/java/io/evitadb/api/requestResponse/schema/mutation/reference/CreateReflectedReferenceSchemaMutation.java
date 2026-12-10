@@ -509,6 +509,14 @@ public class CreateReflectedReferenceSchemaMutation
 		);
 	}
 
+	/**
+	 * Inserts a reflected reference with a binding preview for client schema builders. The engine binds the
+	 * finished schema.
+	 *
+	 * @param catalogSchema the catalog schema used to look up the source reference for the preview
+	 * @param entitySchema the pending schema that owns the new reflection
+	 * @return the entity schema with the reflected reference inserted
+	 */
 	@Nonnull
 	@Override
 	public EntitySchemaContract mutate(

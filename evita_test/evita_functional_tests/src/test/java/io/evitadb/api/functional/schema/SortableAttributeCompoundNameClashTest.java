@@ -606,10 +606,10 @@ class SortableAttributeCompoundNameClashTest implements EvitaTestSupport {
 			);
 		}
 
-		/** An edited legacy reflection reads the immediate consumer that refresh has already exchanged. */
+		/** An edited legacy reflection inherits the planned binding of its intermediate source. */
 		@Test
-		@DisplayName("Reads the refreshed source when an edited legacy reflection is rebound")
-		void shouldReadExchangedSourceWhenRebindingEditedReflection() {
+		@DisplayName("Reads the planned source when an edited legacy reflection is rebound")
+		void shouldReadPlannedSourceWhenRebindingEditedReflection() {
 			final TestPaths paths = createTestPaths("EditedLegacyReflection");
 			final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
 			try {
@@ -636,7 +636,7 @@ class SortableAttributeCompoundNameClashTest implements EvitaTestSupport {
 					evita.waitUntilFullyInitialized();
 					final SessionTraits traits = new SessionTraits(TEST_CATALOG, READ_WRITE, DRY_RUN);
 					try (final EvitaSessionContract session = evita.createSession(traits)) {
-						// Refresh visits categories before indirectCategories in the edited-name set.
+						// Update both the terminal source and the outer reflection of the legacy chain.
 						final String description = "Updated reference description";
 						session.updateCatalogSchema(new ModifyEntitySchemaMutation(
 							Entities.PRODUCT,

@@ -28,7 +28,8 @@ import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
-import io.evitadb.core.collection.EntityCollection;
+import io.evitadb.core.catalog.ReflectedReferenceBinder;
+import io.evitadb.core.catalog.ReflectedReferenceBinder.BindingMode;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.exception.ObsoleteStorageProtocolException;
 import io.evitadb.index.EntityIndexKey;
@@ -115,8 +116,9 @@ final class LegacyRepresentativeKeyPreflight {
 				if (collectionHeader.globalEntityIndexPrimaryKey() != null) {
 					indexIds.add(collectionHeader.globalEntityIndexPrimaryKey());
 				}
-				final EntitySchema schema =
-					EntityCollection.bindReflectedReferences(schemas.get(collectionHeader.entityType()), lookup);
+				final EntitySchema schema = ReflectedReferenceBinder.bind(
+					schemas.get(collectionHeader.entityType()), lookup, BindingMode.STORED_STATE, Map.of()
+				);
 				final OffsetIndexStoragePartPersistenceService parts = service.getStoragePartPersistenceService();
 				collisions.addAll(
 					findCollisions(header.version(), collectionHeader.entityType(), schema, indexIds, parts)
