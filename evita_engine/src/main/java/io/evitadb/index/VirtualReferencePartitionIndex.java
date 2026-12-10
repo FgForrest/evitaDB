@@ -369,7 +369,7 @@ public class VirtualReferencePartitionIndex
 	public boolean hasSortKeys(@Nonnull AttributeIndexKey identity) {
 		final boolean[] found = {false};
 		this.sortIndexes.forEach((key, index) -> {
-			if (AttributeNormalizationReconciler.isSameIdentity(key, identity) && !index.isEmpty()) {
+			if (AttributeNormalizationReconciler.hasCompoundSortKeys(key, index, identity)) {
 				found[0] = true;
 			}
 		});

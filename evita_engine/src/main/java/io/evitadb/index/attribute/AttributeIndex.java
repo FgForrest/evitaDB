@@ -259,7 +259,7 @@ public abstract sealed class AttributeIndex implements AttributeIndexContract,
 	public boolean hasSortKeys(@Nonnull AttributeIndexKey identity) {
 		final boolean[] found = {false};
 		forEachInFamily(this.sortIndex, (key, index) -> {
-			if (AttributeNormalizationReconciler.isSameIdentity(key, identity) && !index.isEmpty()) {
+			if (AttributeNormalizationReconciler.hasCompoundSortKeys(key, index, identity)) {
 				found[0] = true;
 			}
 		});

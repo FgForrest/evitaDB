@@ -5973,12 +5973,12 @@ public class DefaultCatalogPersistenceService
 		if (catalogHeader.storageProtocolVersion() == STORAGE_PROTOCOL_VERSION) {
 			return storagePartPersistenceService;
 		} else {
-			if (catalogHeader.storageProtocolVersion() == 4 || catalogHeader.storageProtocolVersion() == 5) {
-				LegacyRepresentativeKeyPreflight.verifyBeforeMigrationChain(
-					catalogHeader, this.bootstrapUsed.storageProtocolVersion(), storagePartPersistenceService,
-					this::createEntityCollectionPersistenceService
-				);
-			}
+			final Map<String, Migration_2026_3.ReferenceRangePostingChecks> rangePostingChecks =
+				catalogHeader.storageProtocolVersion() == 4 || catalogHeader.storageProtocolVersion() == 5 ?
+					LegacyRepresentativeKeyPreflight.verifyBeforeMigrationChain(
+						catalogHeader, this.bootstrapUsed.storageProtocolVersion(), storagePartPersistenceService,
+						this::createEntityCollectionPersistenceService
+					) : new HashMap<>();
 			CatalogOffsetIndexStoragePartPersistenceService currentService = storagePartPersistenceService;
 			do {
 				final int catalogStorageProtocolVersion = catalogHeader.storageProtocolVersion();
@@ -6050,7 +6050,8 @@ public class DefaultCatalogPersistenceService
 						this::createEntityCollectionPersistenceService,
 						newCatalogHeader -> updateStorageProtocolInCatalogHeader(
 							newCatalogHeader, currentService, STORAGE_PROTOCOL_VERSION
-						)
+						),
+						rangePostingChecks
 					);
 				} else {
 					// no migration starts from this protocol - reading the header again would find it unchanged

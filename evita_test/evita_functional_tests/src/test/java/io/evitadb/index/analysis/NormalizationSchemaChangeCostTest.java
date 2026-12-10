@@ -142,6 +142,23 @@ class NormalizationSchemaChangeCostTest implements EvitaTestSupport {
 		);
 	}
 
+	/** A scalar yielded under a compound name does not populate any tuple element. */
+	@Test
+	@DisplayName("A tuple probe skips scalar values under the compound identity")
+	void shouldSkipScalarValuesWhenProbingATupleElement() {
+		final OwnerSortIndex index = mock(OwnerSortIndex.class);
+		when(index.getComparatorBase()).thenReturn(new SortIndex.ComparatorSource[]{
+			new SortIndex.ComparatorSource(String.class, OrderDirection.ASC, OrderBehaviour.NULLS_LAST),
+			new SortIndex.ComparatorSource(Integer.class, OrderDirection.ASC, OrderBehaviour.NULLS_LAST)
+		});
+		when(index.getDistinctValueIterator(false)).thenReturn(List.<Serializable>of("scalar").iterator());
+		assertFalse(AttributeNormalizationReconciler.containsStringKey(COMPOUND, index, CODE,
+			new AttributeNormalizationPolicy(Map.of(), Map.of(COMPOUND, List.of(
+				new ElementBinding("code", String.class, false, false),
+				new ElementBinding("rank", Integer.class, false, false)
+			)), Set.of())));
+	}
+
 	@Test
 	@DisplayName("should probe only decisions that depend on population")
 	void shouldProbeOnlyDecisionsThatDependOnPopulation() {
