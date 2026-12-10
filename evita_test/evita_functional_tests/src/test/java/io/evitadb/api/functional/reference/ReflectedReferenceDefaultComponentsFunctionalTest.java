@@ -302,6 +302,7 @@ class ReflectedReferenceDefaultComponentsFunctionalTest implements EvitaTestSupp
 		final long version = this.evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
 		restart();
 		assertEquals(state, this.evita.getCatalogState(TEST_CATALOG).orElseThrow());
+		// In warm-up, reading the reopened schema below proves publication when both versions are zero.
 		assertCheckpointReached(this.evita.getConfiguration(), TEST_CATALOG, version);
 		this.evita.queryCatalog(TEST_CATALOG,
 			ReflectedReferenceDefaultComponentsFunctionalTest::assertIndexedSelfReflection);

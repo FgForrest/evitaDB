@@ -116,6 +116,7 @@ class ReflectedReferenceSourceCompoundFunctionalTest implements EvitaTestSupport
 				});
 				version = evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
 			}
+			// In warm-up, the reopened schema below proves publication because the catalog version can stay at zero.
 			assertCheckpointReached(configuration, TEST_CATALOG, version);
 			try (Evita reopened = new Evita(configuration)) {
 				reopened.waitUntilFullyInitialized();

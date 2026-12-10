@@ -465,10 +465,10 @@ public final class Catalog
 	 */
 	private long lastPersistedSchemaVersion;
 	/**
-	 * Chains and outer reflection names in the warm-up schema most recently taken for publication. Warm-up writes
-	 * change schemas in place, so the chain checks need a separate baseline. Set at load, carried over to a new
-	 * instance of a warm-up catalog, and replaced when a flush takes its state or shutdown prepares a publication.
-	 * An ALIVE catalog compares each transaction with its starting schema.
+	 * Chains, outer reflection names and collection names in the warm-up schema most recently taken for publication.
+	 * Warm-up writes change schemas in place, so the chain checks need a separate baseline for following renames.
+	 * Set at load, carried over to a new instance of a warm-up catalog, and replaced when a flush takes its state or
+	 * shutdown prepares a publication. An ALIVE catalog compares each transaction with its starting schema.
 	 */
 	@Nonnull private volatile ReflectionChains publishedWarmUpReflectionChains = ReflectionChainValidator.EMPTY;
 	/**
@@ -2892,7 +2892,9 @@ public final class Catalog
 	 * replay checks every replayed transaction that changed the schema, but the transactions of one replay round share
 	 * a single transactional memory, so there the round's cumulative schema is compared with the schema before the
 	 * round. A layer that did not touch the schema index returns at once, so a data-only commit pays one lookup.
-	 * The schema map contains immutable values, so reading its merged view leaves its diff layer available.
+	 * Each schema graph is paired with its own collection name lookup, so a surviving primary key can be followed
+	 * to its current name. The schema map contains immutable values, so reading its merged view leaves its diff
+	 * layer available.
 	 *
 	 * @param transactionalLayer the transaction's schema changes and original schema
 	 * @throws InvalidSchemaMutationException when the changes add a reflection chain
@@ -2939,8 +2941,8 @@ public final class Catalog
 	}
 
 	/**
-	 * Takes the current warm-up schema as the baseline for subsequent updates after checking it against the
-	 * previous baseline. Called on the thread that takes the state for publication.
+	 * Takes the current warm-up chains and collection names as the baseline for subsequent updates after checking
+	 * them against the previous baseline. Called on the thread that takes the state for publication.
 	 */
 	private void captureWarmUpReflectionChains() {
 		final ReflectionChains reflectionChains =

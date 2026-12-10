@@ -262,8 +262,9 @@ public final class OfflineCatalogImages {
 	}
 
 	/**
-	 * Asserts that the engine published a checkpoint covering the given version when it closed, so that the next
-	 * start loads the change from the published state instead of replaying it from the WAL.
+	 * Asserts that the latest bootstrap record reports at least the given catalog version. In an ALIVE catalog
+	 * this verifies that the checkpoint reached that version. In WARMING_UP, successive publications can share
+	 * version zero. Assertions after reopening verify the contents of the warm-up checkpoint.
 	 *
 	 * @param configuration      the configuration of the stopped engine
 	 * @param catalogName        the catalog

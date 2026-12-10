@@ -383,7 +383,7 @@ class ReflectedReferenceSchemaTest {
 		}
 	}
 
-	/** Exercises source resolution for stored bindings with real schemas. */
+	/** Exercises the binder's choice of reflections to rebind and its binding modes with real schemas. */
 	@Nested
 	@DisplayName("Selecting reflections to bind")
 	class BinderDecisions {

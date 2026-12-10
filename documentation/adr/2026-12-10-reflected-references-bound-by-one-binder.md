@@ -1,7 +1,7 @@
 ---
 title: Bind reflected references through one catalog step
 date: 2026-12-10
-updated: 2026-12-10 01:36
+updated: 2026-12-10 02:27
 status: accepted
 kind: fix
 issues: [2253, 2109, 2112]
@@ -116,7 +116,8 @@ catalog operation that may already have published in warm-up before the entity s
   namespace checks.
 - Replacing an occupied destination schedules a trigger rebuild for every surviving owner that references it.
   The primary-key lookup follows the incoming collection and drops the displaced key.
-- Legacy chain comparison uses collection primary keys, so a change of collection name preserves chain identity.
+- Legacy chain comparison follows surviving collection primary keys to their current names. It keeps the old
+  names for removed collections, so recreating a participant under the same name preserves the legacy chain.
 - `EntityCollection#exchangeAndStoreSchema` stores changed bindings and schedules a trigger rebuild even when the
   reflection's collection schema version stays the same.
 - `EntityCollection#initSchema`, `Migration_2026_3` and `LegacyRepresentativeKeyPreflight` use the stored binding.

@@ -43,55 +43,62 @@ import java.util.function.Function;
  */
 final class ReflectionChainValidator {
 	/** Shared collection of chains for a schema that has none. */
-	static final ReflectionChains EMPTY = new ReflectionChains(Map.of());
+	static final ReflectionChains EMPTY = new ReflectionChains(Map.of(), Map.of());
 
 	/** This class only operates on the supplied schemas and chain sets. */
 	private ReflectionChainValidator() {
 	}
 
 	/**
-	 * Groups outer reflections by the links they follow. Collection primary keys preserve a chain's identity
-	 * across collection renames. Declarations and membership come from the same view so a displaced collection
-	 * or a cached binding cannot supply the source of a chain.
+	 * Groups outer reflections by the named links they follow. Records collection names by primary key so that
+	 * comparison can follow surviving collections across renames. Declarations and membership come from the same
+	 * view, which keeps displaced collections and cached bindings out of the scan.
 	 *
 	 * @param schemas the graph of reference declarations at one point in the update
 	 * @param collectionLookup looks up collections in the same view as the schema declarations
-	 * @return the reflection chains and their outer names for later comparison
+	 * @return the reflection chains, their outer names and the collection names for later comparison
 	 */
 	@Nonnull
 	static ReflectionChains collect(
 		@Nonnull Map<String, EntitySchemaContract> schemas,
 		@Nonnull Function<String, EntityCollection> collectionLookup
 	) {
-		final Map<ReflectionChainKey, ReflectedReferenceChain> chains = new LazyHashMap<>(2);
+		final Map<ReflectionChainKey, Set<String>> chains = new LazyHashMap<>(2);
 		for (final EntitySchemaContract owner : schemas.values()) {
-			final EntityCollection outerCollection = collectionLookup.apply(owner.getName());
-			if (outerCollection == null) {
+			if (collectionLookup.apply(owner.getName()) == null) {
 				continue;
 			}
 			for (final ReferenceSchemaContract reference : owner.getReferences().values()) {
 				if (reference instanceof ReflectedReferenceSchemaContract reflection) {
-					collectChain(chains, outerCollection.getEntityTypePrimaryKey(), owner.getName(),
-						reflection, schemas, collectionLookup);
+					collectChain(chains, owner.getName(), reflection, schemas, collectionLookup);
 				}
 			}
 		}
-		return chains.isEmpty() ? EMPTY : new ReflectionChains(Map.copyOf(chains));
+		if (chains.isEmpty()) {
+			return EMPTY;
+		}
+		// A surviving participant may have moved to a collection name that appears in no current chain.
+		final Map<Integer, String> collectionNames = CollectionUtils.createHashMap(schemas.size());
+		for (final String name : schemas.keySet()) {
+			final EntityCollection collection = collectionLookup.apply(name);
+			if (collection != null) {
+				collectionNames.put(collection.getEntityTypePrimaryKey(), name);
+			}
+		}
+		return new ReflectionChains(Map.copyOf(chains), Map.copyOf(collectionNames));
 	}
 
 	/**
 	 * Records an outer reflection when its source is reflected and all three collections exist.
 	 *
 	 * @param chains the chains collected so far
-	 * @param outerCollectionKey the primary key of the collection holding the outer reflection
 	 * @param outerEntityType the current name of that collection in the supplied schema view
 	 * @param reflection the reflection that may be the outer link of a chain
 	 * @param schemas the graph of reference declarations
 	 * @param collectionLookup looks up collections in the same view as the schema declarations
 	 */
 	private static void collectChain(
-		@Nonnull Map<ReflectionChainKey, ReflectedReferenceChain> chains,
-		int outerCollectionKey,
+		@Nonnull Map<ReflectionChainKey, Set<String>> chains,
 		@Nonnull String outerEntityType,
 		@Nonnull ReflectedReferenceSchemaContract reflection,
 		@Nonnull Map<String, EntitySchemaContract> schemas,
@@ -99,8 +106,7 @@ final class ReflectionChainValidator {
 	) {
 		final String sourceEntityType = reflection.getReferencedEntityType();
 		final EntitySchemaContract sourceSchema = schemas.get(sourceEntityType);
-		final EntityCollection sourceCollection = collectionLookup.apply(sourceEntityType);
-		if (sourceSchema == null || sourceCollection == null) {
+		if (sourceSchema == null || collectionLookup.apply(sourceEntityType) == null) {
 			return;
 		}
 		final ReferenceSchemaContract source = sourceSchema.getReferences().get(reflection.getReflectedReferenceName());
@@ -108,25 +114,22 @@ final class ReflectionChainValidator {
 			return;
 		}
 		final String originalEntityType = reflectedSource.getReferencedEntityType();
-		final EntityCollection originalCollection = collectionLookup.apply(originalEntityType);
-		if (originalCollection == null) {
+		if (collectionLookup.apply(originalEntityType) == null) {
 			return;
 		}
-		final String originalReferenceName = reflectedSource.getReflectedReferenceName();
 		final ReflectionChainKey key = new ReflectionChainKey(
-			outerCollectionKey, sourceCollection.getEntityTypePrimaryKey(), source.getName(),
-			originalCollection.getEntityTypePrimaryKey(), originalReferenceName
+			outerEntityType,
+			new QualifiedReferenceName(sourceEntityType, source.getName()),
+			new QualifiedReferenceName(originalEntityType, reflectedSource.getReflectedReferenceName())
 		);
-		chains.computeIfAbsent(key, ignored -> new ReflectedReferenceChain(
-			outerEntityType, new QualifiedReferenceName(sourceEntityType, source.getName()),
-			new QualifiedReferenceName(originalEntityType, originalReferenceName), CollectionUtils.createHashSet(1)
-		)).outerNames().add(reflection.getName());
+		chains.computeIfAbsent(key, ignored -> CollectionUtils.createHashSet(1)).add(reflection.getName());
 	}
 
 	/**
-	 * Refuses growth in the number of outer reflections following the same chain. Existing outer names may change
-	 * while their count stays the same. When several chains grow, the refusal names the first by the outer
-	 * reflection's qualified name, so the message does not depend on the iteration order of the chain map.
+	 * Refuses growth in the number of outer reflections following the same chain after following collection
+	 * renames in the baseline. Existing outer names may change while their count stays the same. When several
+	 * chains grow, the refusal names the first by the outer reflection's qualified name, so the message is
+	 * independent of the order of the chain map.
 	 *
 	 * @param current the chains in the proposed schema and the outer names for each chain
 	 * @param previous the chains and outer names in the schema the update builds on
@@ -136,14 +139,17 @@ final class ReflectionChainValidator {
 		@Nonnull ReflectionChains current,
 		@Nonnull ReflectionChains previous
 	) {
+		if (current.chains.isEmpty()) {
+			return;
+		}
+		final Map<ReflectionChainKey, Set<String>> previousChains = previous.chainsWithCurrentNames(current);
 		// the chain map iterates in no stable order, so when several chains grow the refusal names the first by name
 		QualifiedReferenceName refusedOuter = null;
-		ReflectedReferenceChain refusedChain = null;
-		for (final Entry<ReflectionChainKey, ReflectedReferenceChain> entry : current.chains.entrySet()) {
-			final ReflectedReferenceChain chain = entry.getValue();
-			final Set<String> outerNames = chain.outerNames();
-			final ReflectedReferenceChain previousChain = previous.chains.get(entry.getKey());
-			final Set<String> previousNames = previousChain == null ? Set.of() : previousChain.outerNames();
+		ReflectionChainKey refusedChain = null;
+		for (final Entry<ReflectionChainKey, Set<String>> entry : current.chains.entrySet()) {
+			final ReflectionChainKey chain = entry.getKey();
+			final Set<String> outerNames = entry.getValue();
+			final Set<String> previousNames = previousChains.getOrDefault(chain, Set.of());
 			if (outerNames.size() > previousNames.size()) {
 				final QualifiedReferenceName outer = new QualifiedReferenceName(
 					chain.outerEntityType(),
@@ -178,9 +184,9 @@ final class ReflectionChainValidator {
 	 */
 	private static boolean precedes(
 		@Nonnull QualifiedReferenceName outer,
-		@Nonnull ReflectedReferenceChain chain,
+		@Nonnull ReflectionChainKey chain,
 		@Nonnull QualifiedReferenceName otherOuter,
-		@Nonnull ReflectedReferenceChain otherChain
+		@Nonnull ReflectionChainKey otherChain
 	) {
 		int order = outer.compareTo(otherOuter);
 		if (order == 0) {
@@ -197,50 +203,80 @@ final class ReflectionChainValidator {
 	 * The validator owns the map and its sets, and never modifies them after collecting them.
 	 */
 	static final class ReflectionChains {
-		/** Chains grouped by stable collection keys and the names of the source links. */
-		private final Map<ReflectionChainKey, ReflectedReferenceChain> chains;
+		/** Outer reference names grouped by the collection and reference names along each chain. */
+		private final Map<ReflectionChainKey, Set<String>> chains;
+		/** Collection names by primary key in the same schema view as the chains. */
+		private final Map<Integer, String> collectionNames;
 
 		/**
 		 * Holds the result of a scan for comparison with another schema.
 		 *
 		 * @param chains the chains and outer names collected from the schema
+		 * @param collectionNames the names of collections in the supplied view, by primary key
 		 */
-		private ReflectionChains(@Nonnull Map<ReflectionChainKey, ReflectedReferenceChain> chains) {
+		private ReflectionChains(
+			@Nonnull Map<ReflectionChainKey, Set<String>> chains,
+			@Nonnull Map<Integer, String> collectionNames
+		) {
 			this.chains = chains;
+			this.collectionNames = collectionNames;
+		}
+
+		/**
+		 * Follows renames by primary key and keeps the previous names of removed collections. A recreated
+		 * collection can thus match its old chain, while a surviving collection takes its allowance with it.
+		 *
+		 * @param current the chains and collection names in the proposed schema view
+		 * @return the baseline chains under the proposed names of surviving collections
+		 */
+		@Nonnull
+		private Map<ReflectionChainKey, Set<String>> chainsWithCurrentNames(@Nonnull ReflectionChains current) {
+			final Map<String, String> renamedCollections = new LazyHashMap<>(2);
+			for (final Entry<Integer, String> entry : this.collectionNames.entrySet()) {
+				final String oldName = entry.getValue();
+				final String currentName = current.collectionNames.getOrDefault(entry.getKey(), oldName);
+				if (!currentName.equals(oldName)) {
+					renamedCollections.put(oldName, currentName);
+				}
+			}
+			if (renamedCollections.isEmpty()) {
+				return this.chains;
+			}
+			final Map<ReflectionChainKey, Set<String>> translated = CollectionUtils.createHashMap(this.chains.size());
+			for (final Entry<ReflectionChainKey, Set<String>> entry : this.chains.entrySet()) {
+				// A replacement can give a surviving and a removed participant the same translated name.
+				translated.merge(
+					entry.getKey().withRenamedCollections(renamedCollections),
+					entry.getValue(),
+					CollectionUtils::combine
+				);
+			}
+			return translated;
 		}
 	}
 
 	/**
-	 * Identifies a chain independently of the collection names and the outer reference's name.
-	 *
-	 * @param outerCollectionKey the collection holding the outer reflection
-	 * @param sourceCollectionKey the collection holding the immediate source
-	 * @param sourceReferenceName the name of the immediate source
-	 * @param originalCollectionKey the collection holding the source reflected by the immediate source
-	 * @param originalReferenceName the name of that original reference
-	 */
-	private record ReflectionChainKey(
-		int outerCollectionKey,
-		int sourceCollectionKey,
-		@Nonnull String sourceReferenceName,
-		int originalCollectionKey,
-		@Nonnull String originalReferenceName
-	) {}
-
-	/**
-	 * Holds the display names for a chain and the outer references that follow it.
+	 * Identifies a chain by its collection names and source links. The outer reference has its own name.
 	 *
 	 * @param outerEntityType the collection holding the outer reflection
 	 * @param source the immediate source of the outer reflection
 	 * @param original the source reflected by the immediate source
-	 * @param outerNames the outer reference names that share the same chain
 	 */
-	private record ReflectedReferenceChain(
+	private record ReflectionChainKey(
 		@Nonnull String outerEntityType,
 		@Nonnull QualifiedReferenceName source,
-		@Nonnull QualifiedReferenceName original,
-		@Nonnull Set<String> outerNames
-	) {}
+		@Nonnull QualifiedReferenceName original
+	) {
+		/** Applies the old-to-current collection names to each participant of this chain. */
+		@Nonnull
+		private ReflectionChainKey withRenamedCollections(@Nonnull Map<String, String> renamedCollections) {
+			return new ReflectionChainKey(
+				renamedCollections.getOrDefault(this.outerEntityType, this.outerEntityType),
+				this.source.withRenamedCollection(renamedCollections),
+				this.original.withRenamedCollection(renamedCollections)
+			);
+		}
+	}
 
 	/**
 	 * A reference and its owner. Either name can contain a dot, so the two components are kept separately.
@@ -250,6 +286,13 @@ final class ReflectionChainValidator {
 	 */
 	private record QualifiedReferenceName(@Nonnull String entityType, @Nonnull String referenceName)
 		implements Comparable<QualifiedReferenceName> {
+
+		/** Follows this reference's owner to its current name while keeping the reference name. */
+		@Nonnull
+		private QualifiedReferenceName withRenamedCollection(@Nonnull Map<String, String> renamedCollections) {
+			final String currentName = renamedCollections.get(this.entityType);
+			return currentName == null ? this : new QualifiedReferenceName(currentName, this.referenceName);
+		}
 
 		/** Orders by the owning collection first, then by the reference name. */
 		@Override

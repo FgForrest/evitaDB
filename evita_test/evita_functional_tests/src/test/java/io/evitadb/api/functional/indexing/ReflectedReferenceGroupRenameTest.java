@@ -26,6 +26,7 @@ package io.evitadb.api.functional.indexing;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
+import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReference;
 import io.evitadb.api.requestResponse.data.SealedEntity;
@@ -36,8 +37,13 @@ import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract.AttributeInheritanceBehavior;
 import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
+import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.CreateEntitySchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.catalog.RemoveEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.NamingConvention;
@@ -69,11 +75,13 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Covers inherited managed groups when a collection is renamed or replaced, through queries, checkpoints and WAL
- * recovery. Swapping the source and reflection owners exercises both orders of the catalog's relabel planning.
+ * Covers inherited managed groups and stored reflection chains through schema updates, checkpoints and WAL recovery.
+ * Swapping the source and reflection owners exercises both orders of the catalog's relabel planning.
  */
 @DisplayName("Renaming the managed group of a reflected reference")
 @Tag(INDEXING)
@@ -241,14 +249,7 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 		final TestPaths paths = createTestPaths(getClass().getSimpleName());
 		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
 		try {
-			try (Evita evita = new Evita(configuration)) {
-				evita.defineCatalog(TEST_CATALOG);
-				evita.updateCatalog(TEST_CATALOG, ReflectedReferenceGroupRenameTest::defineLegacyChainFixture);
-				if (state == CatalogState.ALIVE) {
-					evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
-				}
-			}
-			storeLegacyChain(configuration);
+			prepareLegacyChain(configuration, state);
 			final long version;
 			try (Evita evita = new Evita(configuration)) {
 				evita.waitUntilFullyInitialized();
@@ -284,6 +285,180 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 			oldName, LABEL_GROUP, session -> assertRenamedChain(session, oldName),
 			ReflectedReferenceGroupRenameTest::storeLegacyChain
 		);
+	}
+
+	/** Recreates a participant in one batch and checks both bindings after publication and restart. */
+	@ParameterizedTest
+	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+	@DisplayName("Retains a stored legacy chain when its category collection is recreated")
+	void shouldRetainLegacyChainWhenRecreatingParticipant(@Nonnull CatalogState state) {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		try {
+			prepareLegacyChain(configuration, state);
+			final int originalKey;
+			final int recreatedKey;
+			final long version;
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				originalKey = categoryCollectionKey(evita);
+				evita.queryCatalog(TEST_CATALOG, ReflectedReferenceGroupRenameTest::assertLegacyChain);
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.updateCatalogSchema(recreateCategory());
+					assertLegacyChain(session);
+				});
+				recreatedKey = categoryCollectionKey(evita);
+				assertNotEquals(originalKey, recreatedKey, "The recreated category must have a fresh key");
+				evita.queryCatalog(TEST_CATALOG, ReflectedReferenceGroupRenameTest::assertLegacyChain);
+				version = evita.getCatalogInstanceOrThrowException(TEST_CATALOG).getVersion();
+			}
+			if (state == CatalogState.ALIVE) {
+				assertCheckpointReached(configuration, TEST_CATALOG, version);
+			}
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				assertEquals(recreatedKey, categoryCollectionKey(evita));
+				evita.queryCatalog(TEST_CATALOG, ReflectedReferenceGroupRenameTest::assertLegacyChain);
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** Starts from the stored chain and replays all three recreation records in the same WAL transaction. */
+	@Test
+	@Tag(WAL)
+	@DisplayName("Replays recreation of a participant in a stored legacy chain")
+	void shouldReplayRecreatedParticipantInLegacyChain() {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		try {
+			prepareLegacyChain(configuration, CatalogState.ALIVE);
+			final int originalKey;
+			final CatalogSchemaContract catalogSchema;
+			final EntitySchemaContract categorySchema;
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				assertEquals(CatalogState.ALIVE, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				originalKey = categoryCollectionKey(evita);
+				try (EvitaSessionContract session = evita.createReadOnlySession(TEST_CATALOG)) {
+					assertLegacyChain(session);
+					catalogSchema = session.getCatalogSchema();
+					categorySchema = session.getEntitySchemaOrThrowException(CATEGORY);
+				}
+			}
+			final long appendedVersion = appendSchemaTransactionToWal(
+				configuration, TEST_CATALOG, catalogSchema, name -> CATEGORY.equals(name) ? categorySchema : null,
+				recreateCategory()
+			);
+			assertTrue(
+				lastBootstrap(configuration, TEST_CATALOG).catalogVersion() < appendedVersion,
+				"The recreation must be beyond the published checkpoint"
+			);
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				assertEquals(CatalogState.ALIVE, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				assertNotEquals(originalKey, categoryCollectionKey(evita), "Replay must create a fresh category key");
+				assertTrue(evita.getCatalogInstanceOrThrowException(TEST_CATALOG).getVersion() >= appendedVersion);
+				evita.queryCatalog(TEST_CATALOG, ReflectedReferenceGroupRenameTest::assertLegacyChain);
+			}
+			assertCheckpointReached(configuration, TEST_CATALOG, appendedVersion);
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** Reusing a renamed collection's old name cannot transfer its legacy chain allowance to the new collection. */
+	@ParameterizedTest
+	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+	@DisplayName("Refuses a new chain through a collection that takes a renamed participant's old name")
+	void shouldRefuseLegacyChainThroughReusedName(@Nonnull CatalogState state) {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		try {
+			prepareLegacyChain(configuration, state);
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				final int originalKey = categoryCollectionKey(evita);
+				final InvalidSchemaMutationException refusal = assertThrowsExactly(
+					InvalidSchemaMutationException.class, () -> evita.updateCatalog(TEST_CATALOG, session -> {
+						assertTrue(session.renameCollection(CATEGORY, LABEL_GROUP));
+						session.updateCatalogSchema(
+							new ModifyEntitySchemaMutation(LABEL_GROUP, new RemoveReferenceSchemaMutation(PRODUCTS)),
+							new ModifyEntitySchemaMutation(
+								PRODUCT, new RemoveReferenceSchemaMutation("outer"),
+								new RemoveReferenceSchemaMutation(SOURCE_REFERENCE)
+							)
+						);
+						defineGroupedReflection(session, PRODUCT, CATEGORY);
+						session.updateEntitySchema(new ModifyEntitySchemaMutation(
+							PRODUCT, new CreateReflectedReferenceSchemaMutation(
+								"outer", null, null, null, CATEGORY, PRODUCTS, null,
+								AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT, null
+							)
+						));
+						assertLegacyChain(session);
+					})
+				);
+				assertEquals(
+					"Reflected reference `product.outer` cannot reflect `category.products`, " +
+						"which itself reflects `product.category`.",
+					refusal.getMessage()
+				);
+				if (state == CatalogState.ALIVE) {
+					assertEquals(originalKey, categoryCollectionKey(evita));
+					evita.queryCatalog(TEST_CATALOG, ReflectedReferenceGroupRenameTest::assertLegacyChain);
+				}
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** Publishes a checkpoint and rewrites its schema to contain the legacy chain. */
+	private static void prepareLegacyChain(@Nonnull EvitaConfiguration configuration, @Nonnull CatalogState state) {
+		try (Evita evita = new Evita(configuration)) {
+			evita.defineCatalog(TEST_CATALOG);
+			evita.updateCatalog(TEST_CATALOG, ReflectedReferenceGroupRenameTest::defineLegacyChainFixture);
+			if (state == CatalogState.ALIVE) {
+				evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+				// Initialize the WAL without populating either collection in the chain.
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.createNewEntity(CATEGORY_GROUP, GROUP_PK).upsertVia(session);
+				});
+			}
+		}
+		storeLegacyChain(configuration);
+	}
+
+	/** Returns the three catalog mutations that restore the same reflection on a fresh Category collection. */
+	@Nonnull
+	private static LocalCatalogSchemaMutation[] recreateCategory() {
+		return new LocalCatalogSchemaMutation[]{
+			new RemoveEntitySchemaMutation(CATEGORY),
+			new CreateEntitySchemaMutation(CATEGORY),
+			new ModifyEntitySchemaMutation(
+				CATEGORY, new CreateReflectedReferenceSchemaMutation(
+					PRODUCTS, null, null, null, PRODUCT, SOURCE_REFERENCE, null,
+					AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT, null
+				)
+			)
+		};
+	}
+
+	/** Looks up the Category collection key by name in the catalog view. */
+	private static int categoryCollectionKey(@Nonnull Evita evita) {
+		return evita.getCatalogInstanceOrThrowException(TEST_CATALOG)
+			.getCollectionForEntityOrThrowException(CATEGORY).getEntityTypePrimaryKey();
+	}
+
+	/** Checks the original collection names and both resolved links through their inherited settings. */
+	private static void assertLegacyChain(@Nonnull EvitaSessionContract session) {
+		assertGroupedBinding(session, PRODUCT, SOURCE_REFERENCE, CATEGORY, PRODUCTS);
+		assertGroupedBinding(session, CATEGORY, PRODUCTS, PRODUCT, "outer");
 	}
 
 	/** Defines a valid catalog whose outer reference can be rewritten as a legacy reflection. */
