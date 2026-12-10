@@ -230,6 +230,7 @@ public final class SearchableTextExtractor {
 			// EvitaEL uses these types for incompatible access or conversion, zero divisors or non-terminating
 			// decimal division, and unsupported accessor modes. The generic JDK types are here because EvitaEL has
 			// no dedicated value-evaluation exception, so a defect throwing the same type is indistinguishable here.
+			// TOBEDONE JNO #2258 - catch only ExpressionEvaluationException once #2258 reaches this branch
 			if (mode == ExtractionMode.STRICT) {
 				final String hint = e.getMessage() != null && e.getMessage().contains(NULL_SPREAD_OPERAND) ?
 					" Use `?.*` for an optional collection." : "";
