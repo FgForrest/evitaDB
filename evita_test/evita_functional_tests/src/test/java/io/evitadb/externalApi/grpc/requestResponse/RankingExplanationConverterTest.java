@@ -48,10 +48,12 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.Serializable;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.RecordComponent;
 import java.math.BigDecimal;
@@ -59,6 +61,8 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
+import java.util.stream.Stream;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.collection;
@@ -318,6 +322,16 @@ class RankingExplanationConverterTest {
 	@Nested
 	@DisplayName("Records and wire presence")
 	class Records {
+		/** Supplies the sorter's comparison keys, including dates outside the Timestamp range. */
+		@Nonnull
+		private static Stream<Serializable> comparisonValues() {
+			return Stream.of(
+				"quartz", (byte) -12, (short) -1234, -123_456, 9_007_199_254_740_993L, false, 'Q',
+				LocalDate.MIN, LocalDate.MAX, LocalDate.of(9999, 12, 31), LocalDate.of(10_000, 1, 1),
+				UUID.fromString("6d3e2dd2-74dc-4141-86b1-d97633b131e0")
+			);
+		}
+
 		/** A writer that swaps values or drops entries disagrees with the independent protobuf fixture. */
 		@Test
 		@DisplayName("Writes every component to its designated field")
@@ -341,6 +355,23 @@ class RankingExplanationConverterTest {
 			final RankingExplanation record = presenceSample(withDefaults);
 			final byte[] wire = toGrpcRankingExplanation(record).toByteArray();
 			assertEquals(record, toRankingExplanation(GrpcRankingExplanation.parseFrom(wire)));
+		}
+
+		/** Keeps the Java type and value of each supported comparison key across the protobuf wire. */
+		@ParameterizedTest(name = "{index}: {0}")
+		@MethodSource("comparisonValues")
+		@DisplayName("Preserves attribute comparison key types and values")
+		void shouldPreserveAttributeComparisonValue(@Nonnull Serializable expected) throws Exception {
+			final RankingExplanation record = new RankingExplanation(
+				List.of(), List.of(),
+				List.of(new RankingEntity(1, 1, null, null, new AttributePosition("code", 1, expected), null))
+			);
+			final byte[] bytes = toGrpcRankingExplanation(record).toByteArray();
+			final RankingExplanation decoded = toRankingExplanation(GrpcRankingExplanation.parseFrom(bytes));
+			final Serializable actual = decoded.entities().getFirst().attribute().value();
+			assertNotNull(actual);
+			assertEquals(expected.getClass(), actual.getClass());
+			assertEquals(expected, actual);
 		}
 
 		/** A local date retains its precise value at and beyond the standard Timestamp boundaries. */

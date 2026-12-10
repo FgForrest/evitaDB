@@ -461,6 +461,8 @@ field views were never lifted. An `owners` value of `0` means the row cannot mat
 The ranking record explains how the query's `relevanceText` orderings ranked the entities they placed on the page.
 It reports the execution of each ordering segment, the scoring policies, and the placement of returned entities.
 Only queries that request the record incur the cost of collecting it.
+When a query short-circuits, the `EXECUTION_SORT_AND_SLICE` step still carries the requested ranking record with
+empty `segments`, `orderings`, and `entities` lists.
 
 <LS to="e,j">
 

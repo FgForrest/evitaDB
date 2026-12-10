@@ -30,6 +30,7 @@ import io.evitadb.api.query.Query;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.RankingSegment;
 import io.evitadb.core.Evita;
 import io.evitadb.externalApi.api.catalog.dataApi.dto.RankingExplanationDto;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryDescriptor;
@@ -187,6 +188,62 @@ class RankingTelemetryRestFunctionalTest {
 		}
 	}
 
+	/** Compares the served segment filter and limit directly with the engine record. */
+	@Test
+	@UseDataSet(CATALOG)
+	@DisplayName("Returns the filter and limit of a bounded segment")
+	void shouldReportBoundedSegment(@Nonnull Evita evita, @Nonnull RestTester tester) throws IOException {
+		final Query query = query(
+			collection(ENTITY),
+			filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")),
+			orderBy(segments(segment(entityHaving(entityPrimaryKeyInSet(1, 2)), orderBy(relevanceText()), limit(1)))),
+			require(queryTelemetry(textRanking()))
+		);
+		final RankingSegment expected = readEmbeddedRanking(evita, query).segments().getFirst();
+		final JsonNode segment = readRanking(tester, """
+			{
+				"filterBy": {"entityLocaleEquals": "en", "textMatches": {"text": "quartz "}},
+				"orderBy": [{"segments": [{"segment": {
+					"entityHaving": {"entityPrimaryKeyInSet": [1, 2]},
+					"orderBy": [{"relevanceText": []}],
+					"limit": 1
+				}}]}],
+				"require": {"queryTelemetry": {"textRanking": true}}
+			}
+			""").at("/segments/0");
+		assertEquals(expected.filter(), segment.path("filter").textValue());
+		assertEquals(expected.limit(), segment.path("limit").intValue());
+		assertEquals("entityHaving(entityPrimaryKeyInSet(1,2))", segment.path("filter").textValue());
+		assertEquals(1, segment.path("limit").intValue());
+	}
+
+	/** Exercises a policy weight whose embedded decimal has a negative scale. */
+	@Test
+	@UseDataSet(CATALOG)
+	@DisplayName("Serves a negative-scale ranking weight as a plain decimal string")
+	void shouldServeNegativeScaleWeightAsPlainString(@Nonnull Evita evita, @Nonnull RestTester tester)
+		throws IOException {
+		final Query query = query(
+			collection(ENTITY),
+			filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")),
+			orderBy(relevanceText(attributeWeight("title", new BigDecimal("100000000")))),
+			require(queryTelemetry(textRanking()))
+		);
+		final BigDecimal embedded = readEmbeddedRanking(evita, query).orderings().getFirst().steps().getFirst()
+			.policy().places().getFirst().weight();
+		assertTrue(embedded.scale() < 0);
+		final String served = readRanking(tester, """
+			{
+				"filterBy": {"entityLocaleEquals": "en", "textMatches": {"text": "quartz "}},
+				"orderBy": [{"relevanceText": [{"attributeTitleWeight": "100000000"}]}],
+				"require": {"queryTelemetry": {"textRanking": true}}
+			}
+			""").at("/orderings/0/steps/0/policy/places/0/weight").textValue();
+		// REST DTOs serialize BigDecimal as a plain string via BigDecimalSerializer.
+		assertEquals(embedded.toPlainString(), served);
+		assertEquals(0, new BigDecimal(served).compareTo(embedded));
+	}
+
 	/** Checks that a timings-only request omits ranking throughout its tree. */
 	@Test
 	@UseDataSet(CATALOG)
@@ -271,6 +328,25 @@ class RankingTelemetryRestFunctionalTest {
 		final JsonNode root = MAPPER.readTree(response).at("/extraResults/queryTelemetry");
 		assertTrue(root.isObject(), response);
 		return root;
+	}
+
+	/** Finds the ranking record on the served sort-and-slice step. */
+	@Nonnull
+	private static JsonNode readRanking(@Nonnull RestTester tester, @Nonnull String body) throws IOException {
+		final JsonNode telemetry = readTelemetry(tester, body);
+		return responseSteps(telemetry)
+			.filter(step -> SORT_PHASE.equals(step.path("operation").textValue()))
+			.findFirst().orElseThrow().path("textRanking");
+	}
+
+	/** Runs the equivalent query in the embedded engine and reads its ranking record. */
+	@Nonnull
+	private static RankingExplanation readEmbeddedRanking(@Nonnull Evita evita, @Nonnull Query query) {
+		final QueryTelemetry embedded = evita.queryCatalog(CATALOG, session -> {
+			return session.query(query, EntityReference.class).getExtraResult(QueryTelemetry.class);
+		});
+		assertNotNull(embedded);
+		return embeddedSteps(embedded).filter(step -> step.getRanking() != null).findFirst().orElseThrow().getRanking();
 	}
 
 	/** Visits each node in the embedded profile. */

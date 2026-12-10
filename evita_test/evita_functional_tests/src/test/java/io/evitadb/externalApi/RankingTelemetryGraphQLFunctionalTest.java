@@ -39,6 +39,7 @@ import io.evitadb.api.query.Query;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.RankingSegment;
 import io.evitadb.core.Evita;
 import io.evitadb.externalApi.api.catalog.dataApi.dto.RankingExplanationDto;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryDescriptor;
@@ -166,15 +167,23 @@ class RankingTelemetryGraphQLFunctionalTest {
 		void shouldReturnRequestedParts(boolean withMatching, boolean withTimings, @Nonnull GraphQLTester tester)
 			throws IOException {
 			final String parts = withMatching ? "textRanking: true, textMatching: {}" : "textRanking: true";
-			final String selection = RANKING_SELECTION
+			final String selection = """
+				textRanking {
+					entities { primaryKey text { rank } }
+					orderings { steps { policy { places { weight } } } }
+				}
+				"""
 				+ (withMatching ? " textMatching { searches { text } }" : "")
 				+ (withTimings ? " spentTime" : "");
 			final JsonNode steps = execute(tester, CATALOG, rankingQuery(
-				"queryRankedPage", "queryTelemetry(requirements: {" + parts + "}) { operation " + selection + " }"
+				"queryRankedPage", "{attributeTitleWeight: \"100000000\"}",
+				"queryTelemetry(requirements: {" + parts + "}) { operation " + selection + " }"
 			)).at(TELEMETRY_PATH);
 			final JsonNode rank = rankingFromSortStep(steps);
 			assertEquals(1, rank.at("/entities/0/primaryKey").intValue());
 			assertEquals(1, rank.at("/entities/0/text/rank").intValue());
+			final String weight = rank.at("/orderings/0/steps/0/policy/places/0/weight").textValue();
+			assertEquals(new BigDecimal("1.0E+8"), new BigDecimal(weight));
 			if (withMatching) {
 				assertEquals("quartz ", steps.at("/0/textMatching/searches/0/text").textValue());
 			} else {
@@ -231,6 +240,64 @@ class RankingTelemetryGraphQLFunctionalTest {
 				assertEquals("9999-12-31", actual.at("/entities/2/attribute/value").textValue());
 				assertEquals("quartz ", steps.at("/0/textMatching/searches/0/text").textValue());
 			}
+		}
+
+		/** Compares a literal segment request with the embedded ranking record. */
+		@Test
+		@UseDataSet(CATALOG)
+		@DisplayName("Returns the filter, limit and execution of a bounded segment")
+		void shouldReportBoundedSegment(@Nonnull Evita evita, @Nonnull GraphQLTester tester) throws IOException {
+			final Query query = query(
+				collection(ENTITY),
+				filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("quartz ")),
+				orderBy(segments(segment(
+					entityHaving(entityPrimaryKeyInSet(1, 2)),
+					orderBy(relevanceText()),
+					limit(1)
+				))),
+				require(page(1, 3), queryTelemetry(textRanking()))
+			);
+			final QueryTelemetry embedded = evita.queryCatalog(CATALOG, session -> {
+				return session.query(query, EntityReference.class).getExtraResult(QueryTelemetry.class);
+			});
+			assertNotNull(embedded);
+			final RankingExplanation record = findEmbeddedRanking(embedded);
+			assertNotNull(record);
+			final RankingSegment expected = record.segments().getFirst();
+
+			final JsonNode steps = execute(tester, CATALOG, """
+				{
+					queryRankedPage(
+						filterBy: {entityLocaleEquals: en, textMatches: {text: "quartz "}}
+						orderBy: [{segments: [{segment: {
+							entityHaving: {entityPrimaryKeyInSet: [1, 2]}
+							orderBy: [{relevanceText: []}]
+							limit: 1
+						}}]}]
+					) {
+						recordPage(number: 1, size: 3) { data { primaryKey } }
+						extraResults {
+							queryTelemetry(requirements: {textRanking: true}) {
+								operation
+								textRanking { segments { filter limit reached entitiesTaken complete } }
+							}
+						}
+					}
+				}
+				""").at(TELEMETRY_PATH);
+			final JsonNode actual = rankingFromSortStep(steps);
+			final JsonNode segment = actual.at("/segments/0");
+			assertEquals(MAPPER.createObjectNode()
+				.put("filter", expected.filter())
+				.put("limit", expected.limit())
+				.put("reached", expected.reached())
+				.put("entitiesTaken", expected.entitiesTaken())
+				.put("complete", expected.complete()), segment);
+			assertEquals("entityHaving(entityPrimaryKeyInSet(1,2))", segment.path("filter").textValue());
+			assertEquals(1, segment.path("limit").intValue());
+			assertEquals(1, segment.path("entitiesTaken").intValue());
+			assertTrue(segment.path("reached").booleanValue());
+			assertTrue(segment.path("complete").booleanValue());
 		}
 
 		/** Checks the timing profile when ranking is selected without requesting it. */
@@ -332,17 +399,25 @@ class RankingTelemetryGraphQLFunctionalTest {
 	/** Builds a literal GraphQL search with the given extra-results selection. */
 	@Nonnull
 	private static String rankingQuery(@Nonnull String query, @Nonnull String extraResults) {
+		return rankingQuery(query, "", extraResults);
+	}
+
+	/** Builds a literal GraphQL search with the given weights and extra-results selection. */
+	@Nonnull
+	private static String rankingQuery(
+		@Nonnull String query, @Nonnull String weights, @Nonnull String extraResults
+	) {
 		return """
 			{
 				%s(
 					filterBy: {entityLocaleEquals: en, textMatches: {text: "quartz "}}
-					orderBy: [{relevanceText: []}]
+					orderBy: [{relevanceText: [%s]}]
 				) {
 					recordPage { data { primaryKey } }
 					extraResults { %s }
 				}
 			}
-			""".formatted(query, extraResults);
+			""".formatted(query, weights, extraResults);
 	}
 
 	/** Builds a search with two aliases and independently supplied telemetry requirements. */

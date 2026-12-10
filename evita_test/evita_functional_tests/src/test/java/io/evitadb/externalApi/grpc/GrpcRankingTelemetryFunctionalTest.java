@@ -44,6 +44,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Stream;
@@ -129,7 +130,7 @@ class GrpcRankingTelemetryFunctionalTest {
 			filterBy(entityLocaleEquals(Locale.ENGLISH),
 				or(textMatches("quartz "), entityPrimaryKeyInSet(1, 2, 3, 4, 5))),
 			orderBy(segments(
-				segment(orderBy(relevanceText()), limit(1)),
+				segment(orderBy(relevanceText(attributeWeight("title", new BigDecimal("100000000")))), limit(1)),
 				segment(orderBy(attributeNatural("code", DESC))),
 				segment(orderBy(attributeNatural("code", ASC)))
 			)),
@@ -156,6 +157,8 @@ class GrpcRankingTelemetryFunctionalTest {
 
 		assertEquals(List.of(1, 5, 4), ranking.entities().stream().map(RankingEntity::primaryKey).toList());
 		assertEquals(RANKED, ranking.orderings().getFirst().status());
+		assertEquals(new BigDecimal("1.0E+8"), ranking.orderings().getFirst().steps().getFirst()
+			.policy().places().getFirst().weight());
 		final RankingEntity first = ranking.entities().getFirst();
 		assertNotNull(first.text());
 		assertEquals(1, first.text().rank());
