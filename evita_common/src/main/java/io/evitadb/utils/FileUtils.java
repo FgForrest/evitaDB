@@ -34,6 +34,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -274,10 +275,11 @@ public class FileUtils {
 	}
 
 	/**
-	 * Deletes the specified folder if it is empty.
+	 * Deletes the specified folder if it is empty. Returns normally if the folder is missing or non-empty,
+	 * including when it disappears or gains an entry during cleanup.
 	 *
 	 * @param parentDirectory The path to the parent directory.
-	 * @throws UnexpectedIOException If the empty folder cannot be deleted.
+	 * @throws UnexpectedIOException If another I/O error occurs while listing or deleting the folder.
 	 */
 	public static void deleteFolderIfEmpty(@Nonnull Path parentDirectory) {
 		try {
@@ -288,6 +290,8 @@ public class FileUtils {
 					}
 				}
 			}
+		} catch (NoSuchFileException | DirectoryNotEmptyException ignored) {
+			// The folder disappeared or gained an entry during cleanup.
 		} catch (IOException e) {
 			throw new UnexpectedIOException(
 				"Cannot delete empty folder: " + parentDirectory,

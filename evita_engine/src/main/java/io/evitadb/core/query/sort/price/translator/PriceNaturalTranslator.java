@@ -65,7 +65,8 @@ import java.util.stream.Stream;
 public class PriceNaturalTranslator implements OrderingConstraintTranslator<PriceNatural> {
 
 	/**
-	 * Creates the prefetch and index sorters that order by indexed amounts from the query's selling-price sources.
+	 * Orders by indexed selling amounts. Mixed priced arms in a collection can share one prefetch sort when
+	 * their executed filter proves which source supplied each key.
 	 *
 	 * @param priceNatural the requested price ordering
 	 * @param orderByVisitor the query's price mode, filter tree and ordered scopes
@@ -99,7 +100,7 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 		orderByVisitor.addRequirementToPrefetch(PriceContent.respectingFilter());
 
 		// create filtered prices sorter
-		final Sorter thisSorter = new FilteredPricesSorter(
+		final FilteredPricesSorter thisSorter = new FilteredPricesSorter(
 			priceNatural.getOrderDirection(),
 			orderByVisitor.getQueryPriceMode(),
 			priceSources
@@ -109,10 +110,16 @@ public class PriceNaturalTranslator implements OrderingConstraintTranslator<Pric
 			orderByVisitor.getQueryPriceMode(), priceNatural.getOrderDirection(),
 			orderByVisitor.getPrefetchedPriceRecordCheck(priceSources)
 		);
+		final Sorter prefetchSorter = new PrefetchedRecordsSorter(entityComparator);
 
 		// an `inScope` ordering sorts only the entities of its scope on either route, the others are passed on
+		if (orderByVisitor.isEntityTypeKnown() && priceSources.supportsPrefetchArmOrdering()) {
+			return Stream.of(orderByVisitor.restrictToOrderedScopes(
+				thisSorter.withPrefetchArmOrdering(prefetchSorter, thisSorter, null)
+			));
+		}
 		return Stream.of(
-			orderByVisitor.restrictToOrderedScopes(new PrefetchedRecordsSorter(entityComparator)),
+			orderByVisitor.restrictToOrderedScopes(prefetchSorter),
 			orderByVisitor.restrictToOrderedScopes(thisSorter)
 		);
 	}

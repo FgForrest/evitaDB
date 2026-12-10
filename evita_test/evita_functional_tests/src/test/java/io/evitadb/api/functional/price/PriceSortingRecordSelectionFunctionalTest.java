@@ -351,12 +351,15 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Checks that the index sorter selects the lowest eligible amount in the query price mode before applying
-	 * either direction and preserves a selling price already selected by price-list priority.
+	 * Checks that both routes select the lowest eligible amount in the query price mode before applying
+	 * either direction and preserve a selling price already selected by price-list priority.
+	 *
+	 * @param route requested execution route
 	 */
 	@DisplayName("Selects the lowest eligible amount in the query tax mode")
-	@Test
-	void selectsLowestEligibleAmountInQueryPriceMode() {
+	@ParameterizedTest
+	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
+	void selectsLowestEligibleAmountInQueryPriceMode(@Nonnull DebugMode route) {
 		final FilterBy mixedFilter = filterBy(
 			entityPrimaryKeyInSet(55, 56),
 			or(
@@ -369,19 +372,19 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 		);
 		assertAll(
 			() -> assertOrder(
-				TAX_MODE_PRODUCT, mixedFilter, orderBy(priceNatural(ASC)), null, PREFER_INDEX_SCAN, WITH_TAX, 55, 56
+				TAX_MODE_PRODUCT, mixedFilter, orderBy(priceNatural(ASC)), null, route, WITH_TAX, 55, 56
 			),
 			() -> assertOrder(
-				TAX_MODE_PRODUCT, mixedFilter, orderBy(priceNatural(DESC)), null, PREFER_INDEX_SCAN, WITH_TAX, 56, 55
+				TAX_MODE_PRODUCT, mixedFilter, orderBy(priceNatural(DESC)), null, route, WITH_TAX, 56, 55
 			),
 			() -> assertOrder(
-				TAX_MODE_PRODUCT, mixedFilter, orderBy(priceNatural(ASC)), null, PREFER_INDEX_SCAN, WITHOUT_TAX, 55, 56
+				TAX_MODE_PRODUCT, mixedFilter, orderBy(priceNatural(ASC)), null, route, WITHOUT_TAX, 55, 56
 			),
 			() -> assertOrder(
-				TAX_MODE_PRODUCT, mixedFilter, orderBy(priceNatural(DESC)), null, PREFER_INDEX_SCAN, WITHOUT_TAX, 56, 55
+				TAX_MODE_PRODUCT, mixedFilter, orderBy(priceNatural(DESC)), null, route, WITHOUT_TAX, 56, 55
 			),
 			() -> assertOrder(
-				TAX_MODE_PRODUCT, prioritizedFilter, orderBy(priceNatural(ASC)), null, PREFER_INDEX_SCAN,
+				TAX_MODE_PRODUCT, prioritizedFilter, orderBy(priceNatural(ASC)), null, route,
 				WITHOUT_TAX, 56, 55
 			)
 		);
@@ -507,21 +510,24 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Checks on the index route that an arm repeating the dated price context of the first arm takes its reference
+	 * Checks on both routes that an arm repeating the dated price context of the first arm takes its reference
 	 * from that context, although an undated arm lies between them. Product 61, admitted only by the last arm, has
 	 * no reference valid at the moment and follows product 62. The undated reference lookup would find its expired
 	 * reference price of 110 and sort it first.
+	 *
+	 * @param route requested execution preference
 	 */
 	@DisplayName("Uses the same reference validity for repeated selling contexts")
-	@Test
-	void discountUsesValidityOfRepeatedSellingPriceContext() {
+	@ParameterizedTest
+	@EnumSource(value = DebugMode.class, names = {"PREFER_INDEX_SCAN", "PREFER_PREFETCHING"})
+	void discountUsesValidityOfRepeatedSellingPriceContext(@Nonnull DebugMode route) {
 		final FilterBy filter = filterBy(or(
 			and(entityPrimaryKeyInSet(62), priceInCurrency(CZK), priceValidIn(VALID_AT)),
 			and(entityPrimaryKeyInSet(63), priceInCurrency(CZK)),
 			and(entityPrimaryKeyInSet(61), priceInCurrency(CZK), priceValidIn(VALID_AT))
 		));
 		assertOrder(
-			REFERENCE_VALIDITY_PRODUCT, filter, orderBy(priceDiscount(DESC, REF)), null, PREFER_INDEX_SCAN, 62, 61, 63
+			REFERENCE_VALIDITY_PRODUCT, filter, orderBy(priceDiscount(DESC, REF)), null, route, 62, 61, 63
 		);
 	}
 
