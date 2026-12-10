@@ -1,7 +1,7 @@
 ---
 title: A scope change and reference edits in one upsert reconcile the reflected ends inside that upsert, gated on the move
 date: 2026-12-08
-updated: 2026-12-08 13:21
+updated: 2026-12-11 00:22
 status: accepted
 kind: fix
 issues: [2223]
@@ -170,9 +170,11 @@ Two narrower choices belong to the same decision:
 - **Damaged catalogs are not repaired.** A pair whose keys already differ stays damaged; the next removal of that
   reference still fails. The upgrade note on the issue recommends a full reindex for catalogs that combined scope
   changes with reference edits in one upsert.
-- **Unmeasured cost on archive and restore.** With the gate on, `removeScopeCounterparts` loads each counterpart's
+- **Unmeasured cost on archive and restore.** With the gate on, `removeCounterparts` loads each counterpart's
   `ReferencesStoragePart` to find the exact mirror row, where `dev` decided from index partitions alone. Same-scope
-  writes are unaffected. Not benchmarked; measure it on a production WAL replay before optimizing.
+  writes of references allowing duplicates load it too: a removal retires the exact counterpart through
+  `removeCounterparts`, and a duplicate the upsert inserts is matched to its counterpart by exact key. Not
+  benchmarked; measure it on a production WAL replay before optimizing.
 - **Raw hand-built batches still fail as they do on `dev`.** These are a ranked positive-key primary replacement,
   a surviving-rank edit during a move, plain rank writes on both sides of a move with both scopes indexed, and a
   plain row edited to a surviving row's rank and then removed during a move (the destination query then fails on
