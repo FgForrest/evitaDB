@@ -26,6 +26,7 @@ package io.evitadb.api.functional.indexing;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
+import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.exception.AttributeAlreadyPresentInEntitySchemaException;
 import io.evitadb.api.exception.CollectionNotFoundException;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
@@ -34,6 +35,7 @@ import io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
+import io.evitadb.api.requestResponse.progress.ProgressingFuture;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -48,17 +50,22 @@ import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.catalog.CatalogExpressionTriggerRegistry;
 import io.evitadb.core.collection.EntityCollection;
+import io.evitadb.core.exception.CatalogUnpublishableException;
 import io.evitadb.core.expression.trigger.DependencyType;
 import io.evitadb.core.expression.trigger.ExpressionIndexTrigger;
 import io.evitadb.core.expression.trigger.HistogramExpressionTrigger;
 import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.dataType.Scope;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.attribute.FilterIndex;
 import io.evitadb.spi.store.catalog.header.model.CatalogHeader;
 import io.evitadb.spi.store.catalog.header.model.EntityCollectionHeader;
 import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
+import io.evitadb.store.catalog.model.CatalogBootstrap;
+import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.utils.ExceptionUtils;
 import io.evitadb.utils.UUIDUtil;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -70,12 +77,16 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -272,6 +283,169 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 				new ModifyEntitySchemaNameMutation(SOURCE, DESTINATION, true)
 			);
 		}
+	}
+
+	/** Blocks creation of the renamed file after the source has been flushed by the warm-up rename. */
+	@ParameterizedTest
+	@CsvSource({"false, false", "true, false", "false, true"})
+	@DisplayName("Protects the warm-up checkpoint when the rename fails to create its copy")
+	void shouldBarWarmUpPublicationWhenRenameCopyFails(boolean occupied, boolean compactSource) throws IOException {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration defaults = newTestEvitaConfigurationBuilder(paths).build();
+		final EvitaConfiguration configuration = compactSource ?
+			newTestEvitaConfigurationBuilder(paths).storage(
+				StorageOptions.builder(defaults.storage())
+					.fileSizeCompactionThresholdBytes(1L)
+					.minimalActiveRecordShare(0.99)
+					.maxWasteActiveShare(0.99)
+					.minCompactionIntervalMilliseconds(0L)
+					.build()
+			).build() : defaults;
+		try {
+			final Set<String> originalNames = occupied ? Set.of(SOURCE, DESTINATION) : Set.of(SOURCE);
+			final CatalogBootstrap checkpoint;
+			try (Evita evita = new Evita(configuration)) {
+				evita.defineCatalog(TEST_CATALOG);
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.defineEntitySchema(SOURCE).withoutGeneratedPrimaryKey().updateVia(session);
+					session.createNewEntity(SOURCE, 1).upsertVia(session);
+					if (occupied) {
+						session.defineEntitySchema(DESTINATION).withoutGeneratedPrimaryKey().updateVia(session);
+						session.createNewEntity(DESTINATION, 2).upsertVia(session);
+					}
+				});
+				checkpoint = lastBootstrap(configuration, TEST_CATALOG);
+				final Catalog catalog = getCatalog(evita);
+				final CollectionFileReference sourceFile = assertInstanceOf(
+					CollectionFileReference.class,
+					catalog.getPersistenceService().getCatalogHeader(catalog.getVersion())
+						.getEntityTypeFileIndexIfExists(SOURCE).orElseThrow()
+				);
+				final int copyGeneration = sourceFile.fileIndex() + (compactSource ? 2 : 1);
+				final Path blockedCopy = new CollectionFileReference(
+					DESTINATION, sourceFile.entityTypePrimaryKey(), copyGeneration, null
+				).toFilePath(EvitaTestSupport.catalogDirectory(
+					configuration.storage().storageDirectory(), TEST_CATALOG
+				));
+				Files.createDirectory(blockedCopy);
+				try (EvitaSessionContract session = evita.createReadWriteSession(TEST_CATALOG)) {
+					final GenericEvitaInternalError failure = assertThrows(GenericEvitaInternalError.class, () -> {
+						if (occupied) {
+							session.replaceCollection(DESTINATION, SOURCE);
+						} else {
+							session.renameCollection(SOURCE, DESTINATION);
+						}
+					});
+					assertTrue(
+						failure.getMessage().contains("Cannot create new entity collection file") &&
+							failure.getMessage().contains(blockedCopy.getFileName().toString()),
+						failure::getMessage
+					);
+					assertAll(
+						() -> assertFalse(catalog.isPublishable(), "The copy failure must raise the barrier"),
+						() -> assertThrows(CatalogUnpublishableException.class, () -> {
+							final ProgressingFuture<Void> flush = catalog.flush();
+							flush.execute(evita.getTransactionExecutor());
+							flush.get(30, TimeUnit.SECONDS);
+						}),
+						() -> assertEquals(checkpoint, lastBootstrap(configuration, TEST_CATALOG))
+					);
+				} catch (CatalogUnpublishableException closeFailure) {
+					assertNotNull(
+						ExceptionUtils.findInCauseChain(closeFailure, GenericEvitaInternalError.class),
+						"The close must refuse publication with the original copy failure"
+					);
+				} finally {
+					Files.deleteIfExists(blockedCopy);
+				}
+			}
+			assertEquals(checkpoint, lastBootstrap(configuration, TEST_CATALOG));
+			try (Evita reopened = new Evita(configuration)) {
+				reopened.waitUntilFullyInitialized();
+				CatalogUnpublishableBarrierAssertions.activateIfDeactivated(reopened, TEST_CATALOG);
+				assertEquals(CatalogState.WARMING_UP, reopened.getCatalogState(TEST_CATALOG).orElseThrow());
+				reopened.queryCatalog(TEST_CATALOG, session -> {
+					assertEquals(originalNames, Set.copyOf(session.getAllEntityTypes()));
+					assertEquals(SOURCE, session.getEntitySchemaOrThrowException(SOURCE).getName());
+					assertTrue(session.getEntity(SOURCE, 1).isPresent());
+					if (occupied) {
+						assertEquals(DESTINATION, session.getEntitySchemaOrThrowException(DESTINATION).getName());
+						assertTrue(session.getEntity(DESTINATION, 2).isPresent());
+					}
+				});
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** Refuses the raw nested rename before changing either the collection lookups or the schema index. */
+	@ParameterizedTest
+	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+	@DisplayName("Refuses a collection rename nested inside an entity schema update")
+	void shouldRefuseNestedCollectionRename(@Nonnull CatalogState state) {
+		runAndRestart(state, session -> session.defineEntitySchema(SOURCE).updateVia(session), evita -> {
+			final Catalog catalog = getCatalog(evita);
+			final EntityCollection original = catalog.getCollectionForEntityOrThrowException(SOURCE);
+			final Map<String, EntitySchemaContract> originalIndex = Map.copyOf(catalog.getEntitySchemaIndex());
+			final EvitaInternalSessionContract session =
+				(EvitaInternalSessionContract) evita.createReadWriteSession(TEST_CATALOG);
+			try {
+				session.execute(active -> {
+					final InvalidSchemaMutationException refusal = assertThrows(
+						InvalidSchemaMutationException.class, () -> active.updateCatalogSchema(nestedRename())
+					);
+					assertTrue(refusal.getMessage().contains("catalog-level"), refusal::getMessage);
+					assertSame(original, catalog.getCollectionForEntityOrThrowException(SOURCE));
+					assertSame(original, catalog.getCollectionForEntityPrimaryKeyOrThrowException(
+						original.getEntityTypePrimaryKey()));
+					assertFalse(catalog.getCollectionForEntity(DESTINATION).isPresent());
+					assertEquals(originalIndex, catalog.getEntitySchemaIndex());
+					assertOriginalName(active);
+				});
+			} finally {
+				closeAfterRefusal(session);
+			}
+		}, CollectionRelabelExpressionTriggersTest::assertOriginalName,
+			CollectionRelabelExpressionTriggersTest::assertOriginalName);
+	}
+
+	/** Refuses the same nested rename during startup replay without advancing the checkpoint. */
+	@Test
+	@Tag(WAL)
+	@DisplayName("Refuses a collection rename nested inside a replayed entity schema update")
+	void shouldRefuseNestedCollectionRenameOnReplay() {
+		replayFromWal(
+			session -> session.defineEntitySchema(SOURCE).withoutGeneratedPrimaryKey().updateVia(session),
+			CatalogState.CORRUPTED,
+			evita -> {
+				final Exception failure = assertThrows(Exception.class, () -> assertOriginalName(evita));
+				final InvalidSchemaMutationException refusal =
+					ExceptionUtils.findInCauseChain(failure, InvalidSchemaMutationException.class);
+				assertNotNull(refusal, () -> "Expected the nested rename refusal in the cause chain of " + failure);
+				assertTrue(refusal.getMessage().contains("catalog-level"), refusal::getMessage);
+			},
+			nestedRename()
+		);
+	}
+
+	/** Constructs the invalid wrapper in the same form that an external client or WAL can supply. */
+	@Nonnull
+	private static ModifyEntitySchemaMutation nestedRename() {
+		return new ModifyEntitySchemaMutation(SOURCE, new ModifyEntitySchemaNameMutation(SOURCE, DESTINATION, false));
+	}
+
+	/** Verifies the original collection name from a fresh session. */
+	private static void assertOriginalName(@Nonnull Evita evita) {
+		evita.queryCatalog(TEST_CATALOG, session -> {
+			assertOriginalName(session);
+		});
+	}
+
+	/** Verifies that the collection and schema names match inside the supplied session. */
+	private static void assertOriginalName(@Nonnull EvitaSessionContract session) {
+		assertEquals(Set.of(SOURCE), Set.copyOf(session.getAllEntityTypes()));
+		assertEquals(SOURCE, session.getEntitySchemaOrThrowException(SOURCE).getName());
 	}
 
 	/** Refuses inherited partial faceting before a replacement changes either collection. */
@@ -840,16 +1014,27 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 		}
 	}
 
+	/** Verifies a WAL replay that successfully opens the catalog. */
+	private void replayFromWal(
+		@Nonnull Consumer<EvitaSessionContract> fixture,
+		@Nonnull Consumer<Evita> afterReplay,
+		@Nonnull LocalCatalogSchemaMutation... mutations
+	) {
+		replayFromWal(fixture, CatalogState.ALIVE, afterReplay, mutations);
+	}
+
 	/**
 	 * Appends the schema mutations beyond the published checkpoint and starts an engine that must replay them.
 	 * The append is done offline so incorporation during the original engine's shutdown cannot publish the change.
 	 *
 	 * @param fixture the schema and data to publish before appending
-	 * @param afterReplay assertions on the recovered catalog
+	 * @param expectedState the catalog state after startup attempts to replay
+	 * @param afterReplay assertions on the recovered catalog or replay failure
 	 * @param mutations the mutations to commit together in the WAL
 	 */
 	private void replayFromWal(
 		@Nonnull Consumer<EvitaSessionContract> fixture,
+		@Nonnull CatalogState expectedState,
 		@Nonnull Consumer<Evita> afterReplay,
 		@Nonnull LocalCatalogSchemaMutation... mutations
 	) {
@@ -895,16 +1080,22 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 				service.syncWal();
 				return version + 1;
 			});
+			final CatalogBootstrap checkpoint = lastBootstrap(configuration, TEST_CATALOG);
 			assertTrue(
-				lastBootstrap(configuration, TEST_CATALOG).catalogVersion() < appendedVersion,
+				checkpoint.catalogVersion() < appendedVersion,
 				"The schema transaction must be beyond the published checkpoint"
 			);
 			try (Evita evita = new Evita(configuration)) {
-				evita.waitUntilFullyInitialized();
-				assertEquals(
-					CatalogState.ALIVE, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "Catalog after replay"
-				);
+				if (expectedState == CatalogState.CORRUPTED) {
+					assertThrows(Exception.class, evita::waitUntilFullyInitialized);
+				} else {
+					evita.waitUntilFullyInitialized();
+				}
+				assertEquals(expectedState, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "Catalog after replay");
 				afterReplay.accept(evita);
+			}
+			if (expectedState == CatalogState.CORRUPTED) {
+				assertEquals(checkpoint, lastBootstrap(configuration, TEST_CATALOG));
 			}
 		} finally {
 			cleanupTestPaths(paths);

@@ -96,6 +96,7 @@ import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation.CatalogSchemaWithImpactOnEntitySchemas;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.GlobalAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ModifyAttributeSchemaTypeMutation;
@@ -3313,8 +3314,7 @@ public final class Catalog
 	 * record may ever again be derived from it. The FIRST cause wins - it is the one that explains every refusal
 	 * after it - and the deactivation it schedules is therefore issued exactly once.
 	 *
-	 * Three failures reach here, and every one of them leaves the in-memory catalog untrustworthy as a source of
-	 * a new published state:
+	 * The failures that reach here leave the in-memory catalog untrustworthy as a source of a new published state:
 	 *
 	 * - A **flush that failed after collecting**. Collecting is destructive: it hands the pending parts over AND
 	 *   advances every index's change-detection baseline, so a later flush would diff against baselines claiming the
@@ -3328,13 +3328,15 @@ public final class Catalog
 	 * - A **per-entity warm-up rollback that itself threw**. Warm-up writes go in place, so a rewind that fails
 	 *   leaves the live indexes half-mutated - and because inverse replay stops at the first throw, a shared
 	 *   structure can be left inconsistent for entities other than the one that failed.
+	 * - A **collection rename or replacement that failed while applying its plan**. The source may already have
+	 *   been exchanged and flushed with its new schema while the collection lookups still use the old name.
 	 *
 	 * **Nothing on disk is damaged in any of them.** Data files are append-only and the last bootstrap record still
 	 * points at a complete, correct state; reloading the catalog recovers it entirely. This barrier exists so that no
 	 * FUTURE publication derives a record from state that can no longer be trusted - see
 	 * `.claude/rules/durability-model.md`.
 	 *
-	 * This is the **public entry point** for all three: it raises the barrier and reports it in the operator's own
+	 * This is the **public entry point** for these failures. It raises the barrier and reports it in the operator's own
 	 * terms. A caller that has already reported its situation accurately - the message here would contradict it -
 	 * raises the same barrier through {@link #recordUnpublishableCause(Throwable)} instead, and a warm-up schema
 	 * change refused by validation or by the build of its expression triggers takes
@@ -4349,15 +4351,14 @@ public final class Catalog
 	 * the batch changed that state. Earlier global attribute changes are also tracked so a compound preflight can
 	 * recognize affected cascades and attachments.
 	 *
-	 * Before that dry run, every indexing expression the batch carries is checked against the reads its slot admits
-	 * ({@link IndexingExpressionInputValidator}). The check reads the mutation payloads only - it needs no schema and
-	 * no collection - so it covers the collections the dry run skips: one the batch creates, and one whose dry run
-	 * ends without a verdict. Refusing here, before any schema is exchanged, keeps a refused read an ordinary refusal.
+	 * Before that dry run, the payload check refuses a nested collection rename and checks every indexing expression
+	 * against the reads its slot admits ({@link IndexingExpressionInputValidator}). It also covers collections the
+	 * dry run skips, such as a collection the batch creates or one whose dry run ends without a verdict.
 	 * The trigger factories refuse some expressions only in the deferred rebuild, after the collection has exchanged
 	 * and buffered the schema; in a warming-up catalog that refusal raises the unpublishable barrier.
 	 *
 	 * @param schemaMutations the batch about to be applied
-	 * @throws io.evitadb.api.exception.InvalidSchemaMutationException when an accelerator or inheritance is refused
+	 * @throws InvalidSchemaMutationException when a nested collection rename, accelerator or inheritance is refused
 	 * @throws io.evitadb.api.exception.SortableAttributeCompoundSchemaException when a compound element is refused
 	 */
 	private void verifyEntitySchemaMutationsApplicable(
@@ -4365,6 +4366,14 @@ public final class Catalog
 	) {
 		for (final LocalCatalogSchemaMutation theMutation : schemaMutations) {
 			if (theMutation instanceof ModifyEntitySchemaMutation modifyEntitySchemaMutation) {
+				for (final LocalEntitySchemaMutation child : modifyEntitySchemaMutation.getSchemaMutations()) {
+					if (child instanceof ModifyEntitySchemaNameMutation) {
+						throw new InvalidSchemaMutationException(
+							"A collection rename cannot be nested inside an entity schema update. " +
+								"Use a catalog-level collection rename."
+						);
+					}
+				}
 				IndexingExpressionInputValidator.validateEntitySchemaMutation(modifyEntitySchemaMutation);
 			}
 		}
@@ -4494,14 +4503,14 @@ public final class Catalog
 	 * The caller checks and installs the finished pending schema before the other collections adopt their bindings.
 	 *
 	 * @param pendingSchema the candidate for the collection being updated
-	 * @param addressedReflections reflection names addressed by the change, keyed by owner entity type
+	 * @param addressedReferences reference names addressed by the change, keyed by owner entity type
 	 * @param referenceOrigins previous names for renamed references in the pending schema, with null for new names
 	 * @param validateNamespace whether to check for new effective attribute and compound name clashes
 	 * @param checkAndInstallPendingSchema checks the finished pending schema before installing it
 	 */
 	public void rebindReflectedReferences(
 		@Nonnull EntitySchema pendingSchema,
-		@Nonnull Map<String, Set<String>> addressedReflections,
+		@Nonnull Map<String, Set<String>> addressedReferences,
 		@Nonnull Map<String, String> referenceOrigins,
 		boolean validateNamespace,
 		@Nonnull Consumer<EntitySchema> checkAndInstallPendingSchema
@@ -4509,7 +4518,7 @@ public final class Catalog
 		final String pendingType = pendingSchema.getName();
 		final List<ReflectedReferenceRebind> rebindings = planReflectedReferenceBindings(
 			this.entityCollections, entityType -> pendingType.equals(entityType) ? pendingSchema : null,
-			addressedReflections
+			addressedReferences
 		);
 		if (validateNamespace) {
 			checkReflectedReferenceNamespaces(rebindings, pendingSchema, referenceOrigins);
@@ -4530,14 +4539,14 @@ public final class Catalog
 	 *
 	 * @param collections surviving collections keyed by their proposed names
 	 * @param proposedSchema looks up an overriding schema, returning null when the collection schema is unchanged
-	 * @param addressedReflections reflection names that must be rebound, keyed by their proposed owner name
+	 * @param addressedReferences reference names that force a fresh binding, keyed by their proposed owner name
 	 * @return the changed bindings, with their original and proposed declarations
 	 */
 	@Nonnull
 	private static List<ReflectedReferenceRebind> planReflectedReferenceBindings(
 		@Nonnull Map<String, EntityCollection> collections,
 		@Nonnull Function<String, EntitySchema> proposedSchema,
-		@Nonnull Map<String, Set<String>> addressedReflections
+		@Nonnull Map<String, Set<String>> addressedReferences
 	) {
 		final Function<String, Optional<? extends EntitySchemaContract>> schemaLookup = entityType -> {
 			final EntitySchema proposed = proposedSchema.apply(entityType);
@@ -4550,7 +4559,7 @@ public final class Catalog
 			final EntitySchema original = collection.getInternalSchema();
 			final EntitySchema proposed = Objects.requireNonNullElse(proposedSchema.apply(entry.getKey()), original);
 			final EntitySchema bound = ReflectedReferenceBinder.bind(
-				proposed, schemaLookup, BindingMode.LIVE_CHANGE, addressedReflections
+				proposed, schemaLookup, BindingMode.LIVE_CHANGE, addressedReferences
 			);
 			if (bound != proposed) {
 				rebindings.add(new ReflectedReferenceRebind(original, proposed, bound));
@@ -4727,13 +4736,13 @@ public final class Catalog
 	/**
 	 * Applies one collection rename or replacement after its relabel, binding and session namespace checks pass.
 	 * A refusal from those checks leaves both collection lookups, the schema index and pending trigger work intact.
-	 * The expression-trigger build runs separately at the end of the catalog batch. A refusal there raises the
-	 * warm-up publication barrier or rolls back the live transaction.
+	 * An engine failure while applying the plan raises the warm-up publication barrier or rolls back the live
+	 * transaction. The expression-trigger build runs separately at the end of the catalog batch and uses the same
+	 * recovery paths.
 	 *
-	 * In warm-up, the published source name and primary key must match the collection being renamed. This allows
-	 * the storage step to find the source file by both. A collection created or renamed earlier in the session may
-	 * still be unpublished if the inline flush was skipped ({@link #flushMidSessionIfSchemaValid()}) or found
-	 * no change to publish.
+	 * In warm-up, the published source name and primary key must match the collection being renamed. A collection
+	 * created or renamed earlier in the session can still be unpublished if the inline flush was skipped
+	 * ({@link #flushMidSessionIfSchemaValid()}) or found no change to publish.
 	 *
 	 * @param sessionId the originating session, or null during WAL replay
 	 * @param rename the mutation that installs the destination name on the source schema
@@ -4754,11 +4763,8 @@ public final class Catalog
 		final EntityCollection displaced = destination == source ? null : destination;
 		final CollectionRelabelPlan plan = planCollectionRelabel(rename, source, displaced, sessionId != null);
 		final int sourcePrimaryKey = source.getEntityTypePrimaryKey();
-		final EntityCollection incoming;
-		if (transactionOpen) {
-			incoming = source;
-		} else {
-			final long catalogVersion = getVersion();
+		final long catalogVersion = getVersion();
+		if (!transactionOpen) {
 			Assert.isTrue(
 				this.persistenceService.getCatalogHeader(catalogVersion)
 					.getEntityTypeFileIndexIfExists(oldName)
@@ -4772,42 +4778,57 @@ public final class Catalog
 				)
 			);
 			Assert.isPremiseValid(catalogVersion == 0L, "Catalog version is expected to be `0`!");
-			// Store the name in the copied snapshot. A name-only rename leaves no new collection part for
-			// the inline flush to detect, so publication still depends on the batch's other pending changes.
-			final EntitySchema original = source.getInternalSchema();
-			if (plan.namedSource() != original) {
-				source.exchangeAndStoreSchema(original, plan.namedSource());
+		}
+
+		try {
+			final EntityCollection incoming;
+			if (transactionOpen) {
+				incoming = source;
+			} else {
+				// Store the name in the copied snapshot. A name-only rename leaves no new collection part for
+				// the inline flush to detect, so publication still depends on the batch's other pending changes.
+				final EntitySchema original = source.getInternalSchema();
+				if (plan.namedSource() != original) {
+					source.exchangeAndStoreSchema(original, plan.namedSource());
+				}
+				final EntityCollectionHeaderWithCollection flushed = source.flush();
+				final EntityCollectionPersistenceService<StorageDescriptor, EntityCollectionHeader> newService =
+					this.persistenceService.replaceCollectionWith(catalogVersion, flushed.header(), newName);
+				incoming = flushed.collection().createCopyWithNewPersistenceService(
+					catalogVersion, getCatalogState(), newService
+				);
 			}
-			source.flush();
-			final EntityCollectionPersistenceService<StorageDescriptor, EntityCollectionHeader> newPersistenceService =
-				this.persistenceService.replaceCollectionWith(catalogVersion, oldName, sourcePrimaryKey, newName);
-			incoming = source.createCopyWithNewPersistenceService(
-				catalogVersion, getCatalogState(), newPersistenceService
+
+			Assert.isPremiseValid(
+				this.entityCollections.remove(oldName) == source,
+				"Entity collection is expected to be removed from the catalog!"
 			);
-		}
-
-		Assert.isPremiseValid(
-			this.entityCollections.remove(oldName) == source,
-			"Entity collection is expected to be removed from the catalog!"
-		);
-		this.entityCollections.put(newName, incoming);
-		if (displaced != null) {
-			this.entityCollectionsByPrimaryKey.remove(displaced.getEntityTypePrimaryKey());
-		}
-		this.entityCollectionsByPrimaryKey.put(sourcePrimaryKey, incoming);
-
-		plan.relabels().forEach((name, schema) -> {
-			final EntityCollection collection = getCollectionForEntityOrThrowException(name);
-			final EntitySchema current = collection.getInternalSchema();
-			if (current != schema) {
-				collection.exchangeAndStoreSchema(current, schema);
+			this.entityCollections.put(newName, incoming);
+			if (displaced != null) {
+				this.entityCollectionsByPrimaryKey.remove(displaced.getEntityTypePrimaryKey());
 			}
-		});
-		installReflectedReferenceBindings(plan.rebindings(), null);
-		removeRenamedSourceSchema(oldName, newName);
-		plan.triggerOwners().forEach(this::markEntityTypeForTriggerRebuild);
-		if (!transactionOpen) {
-			flushMidSessionIfSchemaValid();
+			this.entityCollectionsByPrimaryKey.put(sourcePrimaryKey, incoming);
+
+			plan.relabels().forEach((name, schema) -> {
+				final EntityCollection collection = getCollectionForEntityOrThrowException(name);
+				final EntitySchema current = collection.getInternalSchema();
+				if (current != schema) {
+					collection.exchangeAndStoreSchema(current, schema);
+				}
+			});
+			installReflectedReferenceBindings(plan.rebindings(), null);
+			removeRenamedSourceSchema(oldName, newName);
+			plan.triggerOwners().forEach(this::markEntityTypeForTriggerRebuild);
+			if (!transactionOpen) {
+				flushMidSessionIfSchemaValid();
+			}
+		} catch (Throwable ex) {
+			// A refused plan has no side effects. An interrupted install can leave the collection under its old
+			// lookup key with its new schema already on disk, which warm-up cannot roll back.
+			if (!transactionOpen) {
+				markUnpublishable(ex);
+			}
+			throw ex;
 		}
 	}
 

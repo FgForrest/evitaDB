@@ -50,13 +50,13 @@ public final class ReflectedReferenceBinder {
 	}
 
 	/**
-	 * Binds reflections that have no source, whose source has changed, or whose declarations the current change
-	 * addressed. A missing source or a cycle leaves that reflection unchanged.
+	 * Binds unbound reflections and reflections whose source has changed. A change that addresses either end
+	 * also forces a fresh binding. A missing source or a cycle leaves that reflection unchanged.
 	 *
 	 * @param schema the schema whose reflected references are considered
 	 * @param schemaLookup finds other collection schemas by entity type
 	 * @param bindingMode determines whether newly indexed scopes receive default components
-	 * @param addressedReflections names of reflections addressed by the change, keyed by their owner entity type
+	 * @param addressedReferences names of references addressed by the change, keyed by their owner entity type
 	 * @return the rebound schema, or the same instance when no reflection was rebound
 	 */
 	@Nonnull
@@ -64,13 +64,13 @@ public final class ReflectedReferenceBinder {
 		@Nonnull EntitySchema schema,
 		@Nonnull Function<String, Optional<? extends EntitySchemaContract>> schemaLookup,
 		@Nonnull BindingMode bindingMode,
-		@Nonnull Map<String, Set<String>> addressedReflections
+		@Nonnull Map<String, Set<String>> addressedReferences
 	) {
 		final List<ReferenceSchemaContract> rebound = new ArrayList<>();
 		for (final ReferenceSchemaContract reference : schema.getReferences().values()) {
 			if (reference instanceof ReflectedReferenceSchema reflection) {
 				final ReflectedReferenceSchema resolved = resolve(
-					schema, reflection, schemaLookup, bindingMode, addressedReflections,
+					schema, reflection, schemaLookup, bindingMode, addressedReferences,
 					CollectionUtils.createHashSet(4)
 				);
 				if (resolved != null && resolved != reflection) {
@@ -84,13 +84,14 @@ public final class ReflectedReferenceBinder {
 
 	/**
 	 * Follows a reflection to its source, resolving any reflected intermediates from their declarations first.
-	 * Even an already bound intermediate may hold the old state of its source.
+	 * Even an already bound intermediate may hold the old state of its source. Its fresh binding also
+	 * refreshes the outer reflection when the intermediate still compares equal by value.
 	 *
 	 * @param owner the schema holding the reflection, also used to look up its self-references
 	 * @param reflection the reflection whose source is being resolved
 	 * @param schemaLookup finds other collection schemas by entity type
 	 * @param bindingMode determines whether newly indexed scopes receive default components
-	 * @param addressedReflections names of reflections addressed by the change, keyed by their owner entity type
+	 * @param addressedReferences names of references addressed by the change, keyed by their owner entity type
 	 * @param visited owner and reference names seen while following this chain
 	 * @return the resolved reflection, or null when the source is missing or the chain has a cycle
 	 */
@@ -100,7 +101,7 @@ public final class ReflectedReferenceBinder {
 		@Nonnull ReflectedReferenceSchema reflection,
 		@Nonnull Function<String, Optional<? extends EntitySchemaContract>> schemaLookup,
 		@Nonnull BindingMode bindingMode,
-		@Nonnull Map<String, Set<String>> addressedReflections,
+		@Nonnull Map<String, Set<String>> addressedReferences,
 		@Nonnull Set<Entry<String, String>> visited
 	) {
 		if (!visited.add(Map.entry(owner.getName(), reflection.getName()))) {
@@ -114,12 +115,13 @@ public final class ReflectedReferenceBinder {
 		}
 		final ReferenceSchemaContract source = sourceSchema.getReferences().get(reflection.getReflectedReferenceName());
 		final ReferenceSchemaContract resolvedSource = source instanceof ReflectedReferenceSchema intermediate ?
-			resolve(sourceSchema, intermediate, schemaLookup, bindingMode, addressedReflections, visited) : source;
+			resolve(sourceSchema, intermediate, schemaLookup, bindingMode, addressedReferences, visited) : source;
 		if (resolvedSource == null) {
 			return null;
 		}
-		if (reflection.isBoundTo(resolvedSource) &&
-			!addressedReflections.getOrDefault(owner.getName(), Set.of()).contains(reflection.getName())) {
+		if (reflection.isBoundTo(resolvedSource) && source == resolvedSource &&
+			!addressedReferences.getOrDefault(owner.getName(), Set.of()).contains(reflection.getName()) &&
+			!addressedReferences.getOrDefault(sourceOwner, Set.of()).contains(resolvedSource.getName())) {
 			return reflection;
 		}
 		return switch (bindingMode) {

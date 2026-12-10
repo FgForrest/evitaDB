@@ -1138,7 +1138,7 @@ public final class EntityCollection implements
 	 * An update applied by a session is also refused, with the builder's error, when it makes an attribute and a
 	 * sortable attribute compound share a name. A replayed update is not checked for such a clash, so a catalog that
 	 * already holds such a pair still loads. Reference renames are followed on both paths, so a replay rebinds a
-	 * renamed reflected reference exactly as the session that applied the update did.
+	 * renamed reference and its reflections exactly as the session that applied the update did.
 	 *
 	 * @param sessionId the originating session, or null during replay
 	 * @param catalogSchema the catalog schema at this mutation's position in the batch
@@ -1185,6 +1185,7 @@ public final class EntityCollection implements
 						rename.getNewName(), referenceOrigins.getOrDefault(referenceName, referenceName)
 					);
 					referenceOrigins.put(referenceName, null);
+					addressedReferences.add(rename.getNewName());
 				} else if (mutation instanceof RemoveReferenceSchemaMutation) {
 					referenceOrigins.put(referenceName, null);
 				}
@@ -1195,22 +1196,11 @@ public final class EntityCollection implements
 		SortableAttributeCompoundSchemaValidator.checkChangedCompounds(originalSchema, updatedSchema, schemaMutation);
 		verifyReferenceCompoundRenames(catalogSchema, updatedSchema, schemaMutation);
 
-		if (!originalSchema.getName().equals(updatedSchema.getName())) {
-			// A child mutation can change the name directly. Catalog-level relabels use their own checked plan.
-			checkAndInstallSchemaUpdate(originalSchema, updatedSchema, schemaMutation);
-		} else {
-			// A rename rebuilds a reflection's declarations, so its destination also needs a binding.
-			for (final String name : referenceOrigins.keySet()) {
-				if (updatedSchema.getReferences().get(name) instanceof ReflectedReferenceSchema) {
-					addressedReferences.add(name);
-				}
-			}
-			this.catalog.rebindReflectedReferences(
-				updatedSchema, Map.of(updatedSchema.getName(), addressedReferences), referenceOrigins,
-				validateNamespace,
-				boundSchema -> checkAndInstallSchemaUpdate(originalSchema, boundSchema, schemaMutation)
-			);
-		}
+		this.catalog.rebindReflectedReferences(
+			updatedSchema, Map.of(updatedSchema.getName(), addressedReferences), referenceOrigins,
+			validateNamespace,
+			boundSchema -> checkAndInstallSchemaUpdate(originalSchema, boundSchema, schemaMutation)
+		);
 		return getSchema();
 	}
 

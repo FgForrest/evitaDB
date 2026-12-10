@@ -45,6 +45,7 @@ import io.evitadb.dataType.ClassifierType;
 import io.evitadb.dataType.Scope;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.ClassifierUtils;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
@@ -512,7 +513,8 @@ public class CreateReflectedReferenceSchemaMutation
 	/**
 	 * Inserts a reflected reference with a binding preview for client schema builders. The engine replaces
 	 * the preview when it binds the finished schema. A self-reflection previews its source from the pending
-	 * entity schema, so it sees changes made by preceding child mutations.
+	 * entity schema, so it sees changes made by preceding child mutations. If the preview cannot bind, the
+	 * reflection is inserted unbound for the finished schema to resolve.
 	 *
 	 * @param catalogSchema the catalog schema used to look up a source in another collection
 	 * @param entitySchema the pending schema that owns the new reflection
@@ -534,12 +536,30 @@ public class CreateReflectedReferenceSchemaMutation
 			sourceEntityType.equals(entitySchema.getName()) ?
 				entitySchema.getReference(sourceReferenceName) :
 				catalogSchema.getEntitySchema(sourceEntityType).flatMap(it -> it.getReference(sourceReferenceName));
-		// creating the reference is a schema change, so a scope it inherits from the reference it reflects and its
-		// explicit components leave uncovered gets the default component rather than none at all
 		final ReferenceSchemaContract referenceToInsert = referencedReferenceSchema
-			.map(newReferenceSchema::withReferencedSchemaAfterSchemaChange)
+			.map(source -> previewBinding(newReferenceSchema, source))
 			.orElse(newReferenceSchema);
 		return insertNewReference(entitySchema, this.name, referenceToInsert, newReferenceSchema);
+	}
+
+	/**
+	 * Previews a new reflection with default components in its newly indexed scopes. The source can still
+	 * change before the engine binds the finished schema.
+	 *
+	 * @param reflection the new unbound reflection
+	 * @param source the current source declaration
+	 * @return the preview, or the unbound reflection if binding would refuse the current source
+	 */
+	@Nonnull
+	private static ReflectedReferenceSchema previewBinding(
+		@Nonnull ReflectedReferenceSchema reflection,
+		@Nonnull ReferenceSchemaContract source
+	) {
+		try {
+			return reflection.withReferencedSchemaAfterSchemaChange(source);
+		} catch (EvitaInvalidUsageException ex) {
+			return reflection;
+		}
 	}
 
 	@Nonnull

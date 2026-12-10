@@ -1,7 +1,7 @@
 ---
 title: Bind reflected references through one catalog step
 date: 2026-12-10
-updated: 2026-12-10 00:38
+updated: 2026-12-10 00:49
 status: accepted
 kind: fix
 issues: [2253, 2109, 2112]
@@ -89,18 +89,20 @@ Use one pure binder for stored and live schemas. Stored state uses plain binding
 replay, uses the after-change binding, which fills default components in newly indexed scopes. The two bindings
 agree when a bound reflection preserves its indexed scopes.
 
-The binder resolves an unbound reflection, a reflection whose source differs by value, or a reflection addressed by
-the change. A rename or replacement first plans the relabeled schemas of all surviving collections. The binder
-reads those schemas, including the incoming collection under its destination name. The catalog checks the bindings
-and, for a session, their effective namespaces before storage, lookup changes or schema exchanges.
+The binder resolves an unbound reflection, a reflection whose source differs by value, or a reflection whose own
+declaration or source is addressed by the change. A rename or replacement first plans the relabeled schemas of all
+surviving collections. The binder reads those schemas, including the incoming collection under its destination
+name. The catalog checks the bindings and, for a session, their effective namespaces before storage, lookup
+changes or schema exchanges.
 
 The all-or-nothing boundary covers each entity schema update's child mutations, compound and namespace checks,
 reflection bindings and collection checks. It also covers the schema and binding checks of one collection rename or
 replacement. An accepted entity schema update installs its own schema, then stores the other collections' bindings.
 An accepted relabel installs both collection lookups, exchanges the relabeled schemas and stores their bindings.
+A failure while applying the relabel plan raises the warm-up publication barrier or rolls back the live transaction.
 
-The deferred expression-trigger build has a later boundary, at the end of the catalog batch. A refusal there raises
-the warm-up publication barrier or rolls back the live transaction.
+The deferred expression-trigger build runs at the end of the catalog batch and uses the same recovery paths
+when it refuses a change.
 [Warm-up trigger build refusal raises the barrier]
 
 When `ADDING_ENTITY_TYPES` implicitly creates an absent collection for `updateEntitySchema`, creation is a separate
@@ -118,7 +120,11 @@ catalog operation that may already have published in warm-up before the entity s
 - `EntityCollection#exchangeAndStoreSchema` stores changed bindings and schedules a trigger rebuild even when the
   reflection's collection schema version stays the same.
 - `EntityCollection#initSchema`, `Migration_2026_3` and `LegacyRepresentativeKeyPreflight` use the stored binding.
-  `CreateReflectedReferenceSchemaMutation` retains the client preview and reads a self-source from the pending schema.
+  `CreateReflectedReferenceSchemaMutation` previews a binding from the pending schema for a self-reference.
+  If the current source cannot be bound, the engine decides against the finished schema.
+- The catalog preflight requires collection renames at catalog level in both session updates and WAL replay.
+- The warm-up relabel copies the generation identified by the source flush and installs a shell derived from that
+  flush result, including after compaction.
 
 ## Verification
 
@@ -148,11 +154,23 @@ passed nine cases, including the raw two-child update and its replay. The 21 exi
 - Live incorporation and startup replay compile expression triggers per WAL record, while a session compiles them
   after applying the batch. Preserving the session's build boundary in the WAL would close the gap.
   [Warm-up trigger build refusal raises the barrier]
+- A replacement followed by a repair of its target in the same catalog schema call can succeed in the session
+  and fail during replay. The trigger rebuild for unchanged owners of the destination checks the replacement
+  record before the repair record. Draining triggers at the session's batch boundary during replay closes this
+  case as well. The rebuild is required because an incompatible replacement on its own can publish a catalog
+  whose triggers refuse to build at startup.
+- Dropping or displacing a collection leaves its catalog-wide unique values in the catalog index. Once the key
+  lookup stops resolving the removed collection, a lookup of one of those values fails with
+  `CollectionNotFoundException`. Cleanup belongs in the collection removal paths.
+- Replacement rebuilds trigger definitions. Existing owner rows whose histograms or conditional facets depend
+  on the replaced collection's attributes retain the results computed before replacement. Updating those rows
+  belongs to schema-change reindexing.
 - Concurrent edits to a source and an existing reflection can both reach the WAL with disjoint conflict keys even
   when incorporation would refuse their combined bindings. Include the source dependency in conflict admission
   for edits to existing reflections.
-- Source value comparison ignores the derived name variants of inherited compounds. A stored variant-only difference
-  becomes visible at restart. Compare the effective variants when deciding whether to reuse a binding.
+- Source value comparison ignores the derived name variants of inherited compounds. A direct update to the source
+  forces a fresh binding. A replacement whose source differs only in stored variants can still retain the previous
+  binding until restart. Compare the effective variants when deciding whether to reuse a binding.
 - A remote client can keep a cached reflection owner's schema across a rebind that preserves its version. Invalidate
   the owner's cache entry when effective inherited settings change.
 - GraphQL and REST schema APIs return group name variants for reflected references, fixing the previous nulls
