@@ -262,25 +262,45 @@ public final class AttributeNormalizationReconciler {
 		}
 		final List<ElementBinding> elements = policy.compounds().get(
 			new AttributeIndexKey(indexKey.referenceName(), indexKey.attributeName(), null));
+		final boolean sameName = indexKey.attributeName().equals(attribute.attributeName());
+		if (elements == null && !sameName) {
+			return false;
+		}
+		// A scalar sort can share its name with a legacy compound and still hold the attribute's own String keys.
+		final SortIndex.ComparatorSource[] sources = index.getComparatorBase();
+		if (sources.length == 1) {
+			return sameName && sources[0].type() == String.class && !index.isEmpty();
+		}
 		if (elements == null) {
-			if (!indexKey.attributeName().equals(attribute.attributeName())) {
-				return false;
-			}
-			final SortIndex.ComparatorSource[] sources = index.getComparatorBase();
-			return sources.length == 1 && sources[0].type() == String.class && !index.isEmpty();
+			return false;
 		}
 		for (int i = 0; i < elements.size(); i++) {
 			final ElementBinding element = elements.get(i);
 			if (element.type() == String.class && element.attributeName().equals(attribute.attributeName())) {
 				final Iterator<Serializable> values = index.getDistinctValueIterator(false);
 				while (values.hasNext()) {
-					if (((SortIndex.ComparableArray) values.next()).array()[i] != null) {
+					if (values.next() instanceof SortIndex.ComparableArray tuple &&
+						i < tuple.array().length && tuple.array()[i] != null) {
 						return true;
 					}
 				}
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Checks whether a physical sort holds tuples for a compound identity.
+	 *
+	 * @param key physical sort identity, including locale
+	 * @param index the physical sort tree
+	 * @param identity scope/locale-free compound identity
+	 * @return true when a populated tuple tree matches the identity
+	 */
+	public static boolean hasCompoundSortKeys(
+		@Nonnull AttributeIndexKey key, @Nonnull SortIndex index, @Nonnull AttributeIndexKey identity
+	) {
+		return isSameIdentity(key, identity) && index.getComparatorBase().length > 1 && !index.isEmpty();
 	}
 
 	/**

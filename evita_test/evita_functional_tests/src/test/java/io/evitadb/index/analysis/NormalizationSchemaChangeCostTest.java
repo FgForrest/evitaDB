@@ -42,6 +42,7 @@ import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.index.VirtualReferencePartitionIndex;
+import io.evitadb.index.analysis.AttributeNormalizationPolicy.ElementBinding;
 import io.evitadb.index.attribute.EntityAttributeIndex;
 import io.evitadb.index.attribute.OwnerSortIndex;
 import io.evitadb.index.attribute.SortIndex;
@@ -65,6 +66,7 @@ import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
@@ -100,13 +102,61 @@ class NormalizationSchemaChangeCostTest implements EvitaTestSupport {
 			AttributeNormalizationPolicy.EMPTY));
 		final AttributeNormalizationPolicy numericPosition = new AttributeNormalizationPolicy(Map.of(),
 			Map.of(COMPOUND, List.of(
-				new AttributeNormalizationPolicy.ElementBinding("code", Integer.class, false, false),
-				new AttributeNormalizationPolicy.ElementBinding("other", String.class, false, false))), Set.of());
+				new ElementBinding("code", Integer.class, false, false),
+				new ElementBinding("other", String.class, false, false))), Set.of());
+		when(index.getComparatorBase()).thenReturn(new SortIndex.ComparatorSource[]{
+			new SortIndex.ComparatorSource(Integer.class, OrderDirection.ASC, OrderBehaviour.NULLS_LAST),
+			new SortIndex.ComparatorSource(String.class, OrderDirection.ASC, OrderBehaviour.NULLS_LAST)
+		});
 		assertFalse(AttributeNormalizationReconciler.containsStringKey(COMPOUND, index, CODE, numericPosition));
 		when(index.getComparatorBase()).thenReturn(sources(String.class));
 		assertTrue(AttributeNormalizationReconciler.containsStringKey(CODE, index, CODE,
 			AttributeNormalizationPolicy.EMPTY));
 		verify(index, never()).getDistinctValueIterator(anyBoolean());
+	}
+
+	/** A same-named legacy compound must leave a populated scalar sort owner's built-with function in effect. */
+	@Test
+	@DisplayName("A legacy compound clash keeps the populated scalar sort policy")
+	void shouldKeepScalarSortPolicyWhenACompoundSharesItsName() {
+		final Locale locale = Locale.forLanguageTag("tr");
+		final AttributeIndexKey localizedCode = new AttributeIndexKey(null, "code", locale);
+		final AttributeNormalizationPolicy policy = new AttributeNormalizationPolicy(
+			Map.of(CODE, List.of(lowercase())),
+			Map.of(CODE, List.of(
+				new ElementBinding("rank", Integer.class, false, false),
+				new ElementBinding("tieBreaker", Integer.class, false, false)
+			)),
+			Set.of()
+		);
+		final BuiltWithAttributeNormalizationResolver builtWith = resolver(policy);
+		final SortIndex index = new OwnerSortIndex(
+			String.class, null, localizedCode, 0,
+			SortIndex.createTypeLevelNormalizerFor(String.class, 0)
+		);
+		index.addRecord("ı", 1);
+		assertAll(
+			() -> assertEquals("ı",
+				builtWith.resolveStoredSortNormalizer(localizedCode, index.getComparatorBase(), 0).apply("I")),
+			() -> assertTrue(AttributeNormalizationReconciler.containsStringKey(localizedCode, index, CODE, policy))
+		);
+	}
+
+	/** A scalar yielded under a compound name does not populate any tuple element. */
+	@Test
+	@DisplayName("A tuple probe skips scalar values under the compound identity")
+	void shouldSkipScalarValuesWhenProbingATupleElement() {
+		final OwnerSortIndex index = mock(OwnerSortIndex.class);
+		when(index.getComparatorBase()).thenReturn(new SortIndex.ComparatorSource[]{
+			new SortIndex.ComparatorSource(String.class, OrderDirection.ASC, OrderBehaviour.NULLS_LAST),
+			new SortIndex.ComparatorSource(Integer.class, OrderDirection.ASC, OrderBehaviour.NULLS_LAST)
+		});
+		when(index.getDistinctValueIterator(false)).thenReturn(List.<Serializable>of("scalar").iterator());
+		assertFalse(AttributeNormalizationReconciler.containsStringKey(COMPOUND, index, CODE,
+			new AttributeNormalizationPolicy(Map.of(), Map.of(COMPOUND, List.of(
+				new ElementBinding("code", String.class, false, false),
+				new ElementBinding("rank", Integer.class, false, false)
+			)), Set.of())));
 	}
 
 	@Test

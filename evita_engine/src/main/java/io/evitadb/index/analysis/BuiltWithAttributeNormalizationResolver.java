@@ -231,8 +231,9 @@ public record BuiltWithAttributeNormalizationResolver(
 	}
 
 	/**
-	 * Restores per-element functions using persisted identities and comparator types, without consulting a possibly
-	 * different compound declaration. Legacy compounds without metadata retain their type-level NFD functions.
+	 * Restores key functions using persisted comparator descriptors and identities. A scalar sort can share a legacy
+	 * compound's name, so only a compound sort consults the element bindings. Legacy compounds without metadata
+	 * retain their type-level NFD functions.
 	 *
 	 * @param key physical sort identity, including locale
 	 * @param sources frozen comparator types of the stored tree
@@ -244,12 +245,15 @@ public record BuiltWithAttributeNormalizationResolver(
 	public UnaryOperator<Serializable> resolveStoredSortNormalizer(
 		@Nonnull AttributeIndexKey key, @Nonnull SortIndex.ComparatorSource[] sources, int scale
 	) {
+		if (sources.length == 1) {
+			return sources[0].type() == String.class ?
+				(UnaryOperator) resolve(key.referenceName(), key.attributeName(), key.locale()) :
+				SortIndex.createTypeLevelNormalizerFor(sources, scale);
+		}
 		final List<AttributeNormalizationPolicy.ElementBinding> bindings = this.policy.compounds().get(
 			new AttributeIndexKey(key.referenceName(), key.attributeName(), null));
 		if (bindings == null) {
-			return sources.length == 1 && sources[0].type() == String.class ?
-				(UnaryOperator) resolve(key.referenceName(), key.attributeName(), key.locale()) :
-				SortIndex.createTypeLevelNormalizerFor(sources, scale);
+			return SortIndex.createTypeLevelNormalizerFor(sources, scale);
 		}
 		if (bindings.size() != sources.length) {
 			throw new GenericEvitaInternalError(

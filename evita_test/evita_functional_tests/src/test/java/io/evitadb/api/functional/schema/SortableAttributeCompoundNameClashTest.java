@@ -62,7 +62,12 @@ import io.evitadb.api.requestResponse.schema.mutation.sortableAttributeCompound
 import io.evitadb.api.requestResponse.schema.mutation.sortableAttributeCompound
 	.RemoveSortableAttributeCompoundSchemaMutation;
 import io.evitadb.core.Evita;
+import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.dataType.Scope;
+import io.evitadb.index.EntityIndex;
+import io.evitadb.index.analysis.AttributeNormalizationPolicy.ElementBinding;
+import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexKey;
 import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
 import io.evitadb.test.Entities;
 import io.evitadb.test.EvitaTestSupport;
@@ -106,6 +111,7 @@ import static io.evitadb.test.TestTags.ORDER;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.WAL;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -791,6 +797,73 @@ class SortableAttributeCompoundNameClashTest implements EvitaTestSupport {
 		} finally {
 			cleanupTestPaths(paths);
 		}
+	}
+
+	/** An empty legacy compound can be removed and replaced while its same-named scalar tree holds keys. */
+	@Test
+	@Tag(WAL)
+	@DisplayName("Drops the binding of an empty legacy compound and adopts its replacement")
+	void shouldReplaceEmptyCompoundWhenSameNamedScalarIsPopulated() {
+		final TestPaths paths = createTestPaths("ReplaceEmptyCompound");
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		final AttributeIndexKey identity = new AttributeIndexKey(null, LABEL, null);
+		try {
+			final CatalogSchemaContract catalogSchema;
+			try (Evita evita = new Evita(configuration)) {
+				defineSchema(evita);
+				evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.createNewEntity(Entities.CATEGORY, 1).upsertVia(session);
+				});
+				catalogSchema = evita.queryCatalog(TEST_CATALOG, EvitaSessionContract::getCatalogSchema);
+			}
+			appendLegacyChange(configuration, catalogSchema,
+				new ModifyEntitySchemaMutation(Entities.PRODUCT, createCompound(LABEL)));
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.createNewEntity(Entities.PRODUCT, 1).setAttribute(LABEL, Locale.ENGLISH, "scalar")
+						.upsertVia(session);
+				});
+				final EntityCollection products = productCollection(evita);
+				final EntityIndex index = products.getGlobalIndexIfExists().orElseThrow();
+				assertFalse(index.getSortIndex(new AttributeIndexKey(null, LABEL, Locale.ENGLISH)).isEmpty());
+				assertTrue(index.getSortIndex(identity) == null || index.getSortIndex(identity).isEmpty());
+				assertTrue(products.getNormalizationPolicy().compounds().containsKey(identity));
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.updateCatalogSchema(new ModifyEntitySchemaMutation(Entities.PRODUCT,
+						new RemoveSortableAttributeCompoundSchemaMutation(LABEL)));
+				});
+				assertFalse(productCollection(evita).getNormalizationPolicy().compounds().containsKey(identity));
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.updateCatalogSchema(new ModifyEntitySchemaMutation(Entities.PRODUCT,
+						new ModifyAttributeSchemaNameMutation(LABEL, "oldLabel")));
+					session.getEntitySchemaOrThrowException(Entities.PRODUCT).openForWrite()
+						.withSortableAttributeCompound(LABEL,
+							attributeElement(TIE_BREAKER), attributeElement(RANK), attributeElement(GLOBAL_LABEL))
+						.updateVia(session);
+					session.createNewEntity(Entities.PRODUCT, 2).setAttribute("oldLabel", Locale.ENGLISH, "other")
+						.setAttribute(RANK, 2).setAttribute(TIE_BREAKER, 1).upsertVia(session);
+				});
+				assertEquals(List.of(TIE_BREAKER, RANK, GLOBAL_LABEL),
+					productCollection(evita).getNormalizationPolicy().compounds().get(identity)
+						.stream().map(ElementBinding::attributeName).toList());
+			}
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				final EntityIndex index = productCollection(evita).getGlobalIndexIfExists().orElseThrow();
+				assertFalse(index.getSortIndex(identity).isEmpty());
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** Looks up the product collection on the current catalog snapshot. */
+	@Nonnull
+	private static EntityCollection productCollection(@Nonnull Evita evita) {
+		return ((Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG))
+			.getCollectionForEntityOrThrowException(Entities.PRODUCT);
 	}
 
 	/**

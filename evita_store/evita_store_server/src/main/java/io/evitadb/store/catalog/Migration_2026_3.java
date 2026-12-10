@@ -2147,7 +2147,8 @@ public interface Migration_2026_3 {
 	 * matching unique key are read. Apart from the range checks, only trees that
 	 * {@link LegacyInvertedIndexCorrection#correct} would merge need a collision check.
 	 *
-	 * Range checks use the frozen index scale and cover the whole tree even when released ordering separates twins.
+	 * Owner range checks use the frozen index scale and cover the whole tree even when released ordering separates
+	 * twins. Type-level decimal ranges use the canonical bucket check.
 	 * The early preflight reads only unique range roots and skips roots that only a non-range attribute could own.
 	 *
 	 * @param catalogVersion the catalog version being upgraded
@@ -2195,11 +2196,15 @@ public interface Migration_2026_3 {
 					continue;
 				}
 				final Class<?> plainType = plainTypeOf(root.getAttributeType());
-				if (isCheckedRangeType(plainType)) {
+				final EntityIndexType indexType = indexPart.getEntityIndexKey().type();
+				final boolean typeLevelDecimalRange = BigDecimalNumberRange.class.isAssignableFrom(plainType) &&
+					(indexType == EntityIndexType.REFERENCED_ENTITY_TYPE ||
+						indexType == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE);
+				if (isCheckedRangeType(plainType) && !typeLevelDecimalRange) {
 					findUniqueRangeFilterCollisions(catalogVersion, root, service, schema, indexPart, collisions);
 					continue;
 				}
-				if (rangePreflightOnly) {
+				if (rangePreflightOnly && !typeLevelDecimalRange) {
 					continue;
 				}
 				final FilterTreeData tree = readFilterTree(catalogVersion, root, service);
@@ -2209,7 +2214,11 @@ public interface Migration_2026_3 {
 				) == null) {
 					continue;
 				}
-				new FilterKeyCollisionDetector(schema.getName(), indexPart, root).detect(tree.pages(), collisions);
+				new FilterKeyCollisionDetector(schema.getName(), indexPart, root).detect(
+					tree.pages(), collisions, typeLevelDecimalRange ?
+						UniqueCollisionRecovery.EDIT_OR_REPUBLISH_TYPE_LEVEL_RANGE :
+						UniqueCollisionRecovery.EDIT_IN_WRITING_RELEASE
+				);
 			}
 		}
 	}
@@ -2386,8 +2395,8 @@ public interface Migration_2026_3 {
 	 * {@link LegacyDecimalRangeFilterIndexCorrection} unions the owners of keys that meet once rescaled.
 	 * When that frozen scale differs from the schema scale, the owners meeting at one key are compared at the schema
 	 * scale as well: a pair equal there is reported for correction in the source, any other with the key's first owner.
-	 * Type-level reference indexes carry partition ids and may retain a withdrawn owner's representative spelling;
-	 * those buckets cannot establish a collision between current owners and are excluded.
+	 * Type-level reference indexes carry partition ids and may retain a withdrawn owner's representative spelling.
+	 * Their decimal range roots use the canonical bucket check instead.
 	 *
 	 * @param catalogVersion the catalog version being upgraded
 	 * @param root the range filter root and its frozen decimal scale
@@ -3308,8 +3317,13 @@ public interface Migration_2026_3 {
 		 *
 		 * @param pages the persisted buckets in root page order
 		 * @param collisions receives all canonical-key collisions between different owners
+		 * @param recovery the recovery advice for collisions in this tree
 		 */
-		void detect(@Nonnull ValueToRecord[][] pages, @Nonnull List<UniqueKeyCollision> collisions) {
+		void detect(
+			@Nonnull ValueToRecord[][] pages,
+			@Nonnull List<UniqueKeyCollision> collisions,
+			@Nonnull UniqueCollisionRecovery recovery
+		) {
 			int bucketCount = 0;
 			for (final ValueToRecord[] page : pages) {
 				bucketCount += page.length;
@@ -3339,7 +3353,8 @@ public interface Migration_2026_3 {
 							bucket.getValue(),
 							describeOwnerRecord(
 								this.entityType, this.indexPart, globalIndex, bucket.getRecordIds().getFirst()
-							)
+							),
+							recovery
 						)
 					);
 				}
@@ -3460,6 +3475,12 @@ public interface Migration_2026_3 {
 		EDIT_IN_WRITING_RELEASE(
 			"Start the evitaDB version that wrote this catalog on it, change or remove one value of every pair, " +
 				"and then start this version again."
+		),
+		/** A type-level decimal range collision can also come from a stale posting. */
+		EDIT_OR_REPUBLISH_TYPE_LEVEL_RANGE(
+			EDIT_IN_WRITING_RELEASE.advice + " A withdrawn (stale) spelling retained in a type-level index can " +
+				"also cause this refusal. In that case, republish the affected collection from source by " +
+				"rebuilding it in a new catalog on this version."
 		),
 		/** Keys distinct at the schema scale can be built directly from the source; equal ones are refused there. */
 		REBUILD_FROM_SOURCE(
