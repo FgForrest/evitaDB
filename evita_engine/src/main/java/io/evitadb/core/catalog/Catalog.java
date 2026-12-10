@@ -3034,6 +3034,14 @@ public final class Catalog
 	}
 
 	/**
+	 * Reads the server-wide switch for text-match classification.
+	 * @return true when finished queries can be classified for a subscriber
+	 */
+	public boolean isTextMatchMetricEnabled() {
+		return this.evitaConfiguration.fulltext().textMatchMetric();
+	}
+
+	/**
 	 * Whether this catalog counts how often its indexes and schema capabilities are queried against how often they are
 	 * maintained - the server-wide `server.usageStatisticsTracking` switch, answered here so that the index-creation
 	 * sites and the query and write paths all read the one value rather than each reaching for the configuration.

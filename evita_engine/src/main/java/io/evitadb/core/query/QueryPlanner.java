@@ -163,11 +163,10 @@ public class QueryPlanner {
 	 * With no output requested, occurrence collection performs no per-request allocation, enumeration, binding or
 	 * retention of query-specific occurrence data. A constant number of null checks, field loads and the existing
 	 * constructor delegation are allowed. The two shared marker stores are constant-time.
-	 * A root {@link QueryPlanningContext} created without an explicit demand resolves it from the request: the
-	 * `textMatching` part of `queryTelemetry` gives {@link TextMatchesOccurrenceDemand.Output#TEXT_MATCHING}, the
-	 * `textRanking` part {@link TextMatchesOccurrenceDemand.Output#RANKING}, and a request with neither
-	 * {@link TextMatchesOccurrenceDemand#NONE}. With the {@link TextMatchesOccurrenceDemand#NONE} demand, each
-	 * {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either construction path.
+	 * A root {@link QueryPlanningContext} created without explicit demand combines the request's `textMatching`
+	 * and `textRanking` telemetry parts with occurrence formulas for a subscribed text-match metric.
+	 * With no requested output, it uses {@link TextMatchesOccurrenceDemand#NONE} and each {@link QueryPlan}
+	 * stores {@link TextMatchesOccurrences#EMPTY} through either construction path.
 	 *
 	 * @param context planning context of the query, also the collector of the planning telemetry
 	 * @return plan ready to be executed, possibly an empty one when the filter cannot match anything

@@ -1003,7 +1003,7 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 					constructTestArguments());
 				try {
 					server.run();
-					assertEquals(new FulltextOptions(6, 8, 1, true, false, true, 4, 4),
+					assertEquals(new FulltextOptions(6, 8, 1, true, false, true, 4, 4, false),
 						server.getEvita().getConfiguration().fulltext());
 				} finally {
 					closeServerAndEvita(server);
@@ -1046,11 +1046,12 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 			arguments.put("fulltext.prefixLeg", "false");
 			arguments.put("fulltext.minFragmentLength", "5");
 			arguments.put("fulltext.openEndedStartLength", "6");
+			arguments.put("fulltext.textMatchMetric", "true");
 			final EvitaServer server = new EvitaServer(getPathInTargetDirectory(DIR_EVITA_SERVER_TEST), arguments);
 			try {
 				server.run();
 
-				assertEquals(new FulltextOptions(3, 9, 2, false, false, false, 5, 6),
+				assertEquals(new FulltextOptions(3, 9, 2, false, false, false, 5, 6, true),
 					server.getEvita().getConfiguration().fulltext());
 			} finally {
 				closeServerAndEvita(server);

@@ -45,19 +45,20 @@ class FulltextOptionsTest {
 		@Test
 		@DisplayName("Uses the specified defaults")
 		void shouldUseSpecDefaults() {
-			assertEquals(new FulltextOptions(4, 8, 1, true, true, true, 4, 4), new FulltextOptions());
+			assertEquals(new FulltextOptions(4, 8, 1, true, true, true, 4, 4, false), new FulltextOptions());
 			assertEquals(new FulltextOptions(), FulltextOptions.builder().build());
 			assertEquals(new FulltextOptions(), EvitaConfiguration.builder().name("options-test").build().fulltext());
 		}
 
-		/** Every setter reaches its own item, and a configuration copy keeps the options. */
+		/** Every setter reaches its own item, and both a builder copy and a configuration copy keep the options. */
 		@Test
-		@DisplayName("Sets every builder field and keeps the options in a configuration copy")
+		@DisplayName("Sets every builder field and keeps the options in builder and configuration copies")
 		void shouldSetEveryItemAndKeepOptionsInConfigurationCopy() {
 			final FulltextOptions custom = FulltextOptions.builder().minLengthOneTypo(6).minLengthTwoTypos(10)
 				.nonFuzzyPrefix(0).transpositions(false).digitsExact(false).prefixLeg(false)
-				.minFragmentLength(3).openEndedStartLength(5).build();
-			assertEquals(new FulltextOptions(6, 10, 0, false, false, false, 3, 5), custom);
+				.minFragmentLength(3).openEndedStartLength(5).textMatchMetric(true).build();
+			assertEquals(new FulltextOptions(6, 10, 0, false, false, false, 3, 5, true), custom);
+			assertEquals(custom, new FulltextOptions.Builder(custom).build());
 			final EvitaConfiguration config = EvitaConfiguration.builder().name("options-test").fulltext(custom).build();
 			assertSame(custom, EvitaConfiguration.builder(config).build().fulltext());
 		}
@@ -87,7 +88,7 @@ class FulltextOptionsTest {
 		@DisplayName("Rejects values below each bound and names the YAML key")
 		void shouldRejectInvalidValues(int one, int two, int prefix, int fragment, int openEnd, String key) {
 			final EvitaInvalidUsageException error = assertThrows(EvitaInvalidUsageException.class,
-				() -> new FulltextOptions(one, two, prefix, true, true, true, fragment, openEnd));
+				() -> new FulltextOptions(one, two, prefix, true, true, true, fragment, openEnd, false));
 			assertTrue(error.getMessage().contains("fulltext." + key), error.getMessage());
 		}
 
@@ -95,9 +96,9 @@ class FulltextOptionsTest {
 		@Test
 		@DisplayName("Accepts lower bounds, equal thresholds and the largest integer values")
 		void shouldAcceptBoundaries() {
-			assertDoesNotThrow(() -> new FulltextOptions(1, 1, 0, true, true, true, 1, 1));
+			assertDoesNotThrow(() -> new FulltextOptions(1, 1, 0, true, true, true, 1, 1, false));
 			assertDoesNotThrow(() -> new FulltextOptions(Integer.MAX_VALUE, Integer.MAX_VALUE,
-				Integer.MAX_VALUE, false, false, false, Integer.MAX_VALUE, Integer.MAX_VALUE));
+				Integer.MAX_VALUE, false, false, false, Integer.MAX_VALUE, Integer.MAX_VALUE, false));
 		}
 	}
 }

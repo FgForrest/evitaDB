@@ -83,6 +83,7 @@ import io.evitadb.core.cache.NoCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.metric.event.query.FinishedEvent;
+import io.evitadb.core.metric.event.query.TextMatchClassifiedEvent;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.extraResult.CacheableEvitaResponseExtraResultComputer;
 import io.evitadb.core.query.extraResult.EvitaResponseExtraResultComputer;
@@ -472,6 +473,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 
 	/** Occurrence data to collect; null only on a root given no explicit demand, until the demand is first read. */
 	@Nullable private TextMatchesOccurrenceDemand textMatchesOccurrenceDemand;
+	/** Classification event retained only when a subscriber activates occurrence collection for this query. */
+	@Nullable private TextMatchClassifiedEvent textMatchClassifiedEvent;
 	/** Lazily shared enumeration for the candidates of an opted-in root query. */
 	@Nullable private List<TextMatchesOccurrence> textMatchesOccurrenceEnumeration;
 	/** Query-level ordering positions and segment text ids, created only for eligible root candidates. */
@@ -509,7 +512,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
-	 * Creates a top-level context with an explicit occurrence demand or deferred request resolution.
+	 * Creates a top-level context with an explicit occurrence demand, or with the demand resolved on its first read.
 	 *
 	 * @param <S> key type of the available indexes
 	 * @param <T> type of the available indexes
@@ -522,7 +525,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param indexes          indexes available for the query, keyed by their {@link IndexKey}
 	 * @param indexesByPk      the very same indexes keyed by their primary key
 	 * @param cacheSupervisor  supervisor deciding which formulas get their results memoized in the shared cache
-	 * @param demand           occurrence data to collect, null to resolve it lazily from the request
+	 * @param demand           occurrence data to collect, null to resolve from the request and metric subscription
 	 */
 	public <S extends IndexKey, T extends Index<S>> QueryPlanningContext(
 		@Nonnull Catalog catalog,
@@ -1939,8 +1942,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	/**
 	 * Returns the occurrence demand for this planning context.
 	 *
-	 * @return the demand passed to the constructor, or the one resolved from the request when none was passed;
-	 *         nested and internal contexts always carry {@link TextMatchesOccurrenceDemand#NONE}
+	 * @return explicit demand, or the root's telemetry demand with formulas added when text-match classification
+	 *         is enabled and subscribed. Nested and internal contexts carry {@link TextMatchesOccurrenceDemand#NONE}.
 	 */
 	@Nonnull
 	public TextMatchesOccurrenceDemand getTextMatchesOccurrenceDemand() {
@@ -1988,22 +1991,41 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
-	 * Resolves the request parts that need occurrence data once per root without an explicit demand.
-	 * The `textMatching` part supplies the expanded terms limit and `textRanking` asks for ranking capture.
+	 * Combines requested telemetry with occurrence formulas for the text-match classification event.
+	 * The event is created once for an opted-in root whose JFR subscriber is active during planning.
 	 *
-	 * @return demand for the requested parts, or {@link TextMatchesOccurrenceDemand#NONE} by identity without either
+	 * @return combined demand, or the shared {@link TextMatchesOccurrenceDemand#NONE} when neither needs data
 	 */
 	@Nonnull
 	private TextMatchesOccurrenceDemand resolveTextMatchesOccurrenceDemand() {
 		final Integer expandedTermsLimit = this.evitaRequest.getQueryTelemetryExpandedTermsLimit();
 		final boolean rankingRequested = this.evitaRequest.isQueryTelemetryRankingRequested();
+		final TextMatchesOccurrenceDemand demand;
 		if (expandedTermsLimit == null) {
-			return rankingRequested ? TextMatchesOccurrenceDemand.of(Output.RANKING) : TextMatchesOccurrenceDemand.NONE;
+			demand = rankingRequested ?
+				TextMatchesOccurrenceDemand.of(Output.RANKING) : TextMatchesOccurrenceDemand.NONE;
+		} else {
+			demand = (rankingRequested ?
+				TextMatchesOccurrenceDemand.of(Output.TEXT_MATCHING, Output.RANKING) :
+				TextMatchesOccurrenceDemand.of(Output.TEXT_MATCHING)).withExpandedTermsLimit(expandedTermsLimit);
 		}
-		final TextMatchesOccurrenceDemand demand = rankingRequested ?
-			TextMatchesOccurrenceDemand.of(Output.TEXT_MATCHING, Output.RANKING) :
-			TextMatchesOccurrenceDemand.of(Output.TEXT_MATCHING);
-		return demand.withExpandedTermsLimit(expandedTermsLimit);
+		if (this.queryFinishedEvent != null && this.catalog.isTextMatchMetricEnabled() &&
+			TextMatchClassifiedEvent.isRecordingEnabled()) {
+			this.textMatchClassifiedEvent = new TextMatchClassifiedEvent(
+				this.queryFinishedEvent.getCatalogName(), this.queryFinishedEvent.getEntityType()
+			);
+			return demand.withOccurrenceFormulas();
+		}
+		return demand;
+	}
+
+	/**
+	 * Returns the event created when resolving classification demand for this root.
+	 * @return classification event, or null when classification was inactive during planning
+	 */
+	@Nullable
+	TextMatchClassifiedEvent getTextMatchClassifiedEvent() {
+		return this.textMatchClassifiedEvent;
 	}
 
 	/**

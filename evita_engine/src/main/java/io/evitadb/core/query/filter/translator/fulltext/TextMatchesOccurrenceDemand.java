@@ -32,6 +32,7 @@ import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.Set;
 
 /**
@@ -41,10 +42,10 @@ import java.util.Set;
  * retention of query-specific occurrence data. A constant number of null checks, field loads and the existing
  * constructor delegation are allowed. The two shared marker stores are constant-time.
  * A root {@link QueryPlanningContext} without an explicit demand resolves `textMatching` to
- * {@link Output#TEXT_MATCHING} with its listing limit and `textRanking` to {@link Output#RANKING}. Both are parts
- * of `queryTelemetry`. A request with neither part uses {@link #NONE}.
- * With {@link #NONE}, each {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either construction
- * path.
+ * {@link Output#TEXT_MATCHING} with its listing limit and `textRanking` to {@link Output#RANKING}. Those
+ * telemetry outputs can accompany {@link Output#OCCURRENCE_FORMULAS} for a subscribed text-match metric.
+ * With {@link #NONE}, each {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either
+ * construction path.
  */
 public final class TextMatchesOccurrenceDemand {
 
@@ -190,6 +191,26 @@ public final class TextMatchesOccurrenceDemand {
 	 */
 	public boolean capturesRanking() {
 		return contains(Output.RANKING) || contains(Output.EXPLAINED_ENTITIES);
+	}
+
+	/**
+	 * Adds formula collection for text-match classification while preserving the requested telemetry inputs.
+	 *
+	 * @return demand with occurrence formulas enabled
+	 */
+	@Nonnull
+	public TextMatchesOccurrenceDemand withOccurrenceFormulas() {
+		if (this == NONE) {
+			return of(Output.OCCURRENCE_FORMULAS);
+		}
+		if (contains(Output.OCCURRENCE_FORMULAS)) {
+			return this;
+		}
+		final Set<Output> combined = EnumSet.copyOf(this.outputs);
+		combined.add(Output.OCCURRENCE_FORMULAS);
+		return new TextMatchesOccurrenceDemand(
+			Set.copyOf(combined), this.expandedTermsLimit, this.explainedPrimaryKeys
+		);
 	}
 
 	/** Data the engine can collect for a request. */

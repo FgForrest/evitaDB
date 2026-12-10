@@ -96,6 +96,7 @@ fulltext:
   prefixLeg: ${fulltext.prefixLeg:true}
   minFragmentLength: ${fulltext.minFragmentLength:4}
   openEndedStartLength: ${fulltext.openEndedStartLength:4}
+  textMatchMetric: ${fulltext.textMatchMetric:false}
 
 api:
   workerGroupThreads: ${api.workerGroupThreads:null}

@@ -43,6 +43,7 @@ import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.core.metric.event.query.FinishedEvent;
+import io.evitadb.core.metric.event.query.TextMatchClassifiedEvent;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.prefetch.PrefetchOrder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaPlanVisitor;
@@ -67,6 +68,7 @@ import io.evitadb.dataType.DataChunk;
 import io.evitadb.dataType.PaginatedList;
 import io.evitadb.dataType.StripList;
 import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.Assert;
 import io.evitadb.utils.RandomUtils;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -481,6 +483,10 @@ public class QueryPlan {
 				writeTelemetryExplanations(executionContext, textMatchesIds, offsetAndLimit, sortStep);
 				executionContext.finalizeTelemetry();
 
+				// runs before the finished event's finish-and-commit pair so that the pair stays one uninterrupted
+				// unit; the finished event's duration therefore includes the classification
+				commitTextMatchClassifiedEvent(executionContext);
+
 				ofNullable(this.queryContext.getQueryFinishedEvent())
 					.ifPresent(
 						it -> it.finish(
@@ -499,6 +505,26 @@ public class QueryPlan {
 				executionContext.popStep();
 			}
 		}
+	}
+
+	/**
+	 * Publishes the classification of the logical query when the subscriber is still active. Planning creates
+	 * the event only for opted-in root queries, and alternative-plan dry runs do not publish it.
+	 * A failure of a bound text formula propagates before either query event is committed.
+	 * @param executionContext execution that produced the complete result
+	 */
+	private void commitTextMatchClassifiedEvent(@Nonnull QueryExecutionContext executionContext) {
+		final TextMatchClassifiedEvent event = this.queryContext.getTextMatchClassifiedEvent();
+		if (event == null || executionContext.isDryRun() || !event.shouldCommit()) {
+			return;
+		}
+		Assert.isPremiseValid(
+			this.queryContext.getTextMatchesOccurrenceDemand().contains(Output.OCCURRENCE_FORMULAS),
+			() -> "Text-match classification has no occurrence formula demand for " +
+				this.queryContext.getEvitaRequest().getEntityType() + "."
+		);
+		event.classify(executionContext.getTextMatchesEvaluation(this).textMatch());
+		event.commit();
 	}
 
 	/**

@@ -59,7 +59,7 @@ class FulltextTypoParametersTest {
 		@DisplayName("Uses the specified defaults and honors configurable thresholds and digit policy")
 		void shouldExposeDefaultsAndOverrides() {
 			assertEquals(
-				new FulltextTypoParameters(new FulltextOptions(4, 8, 1, true, true, true, 4, 4)),
+				new FulltextTypoParameters(new FulltextOptions(4, 8, 1, true, true, true, 4, 4, false)),
 				DEFAULT_PARAMETERS
 			);
 			final FulltextOptions digitTypos = FulltextOptions.builder()
@@ -79,7 +79,8 @@ class FulltextTypoParametersTest {
 		@CsvSource({"false,true,false", "true,false,false"})
 		@DisplayName("Maps every option item to its own policy component")
 		void shouldMapEveryOptionItem(boolean transpositions, boolean digitsExact, boolean prefixLeg) {
-			final FulltextOptions options = new FulltextOptions(3, 9, 2, transpositions, digitsExact, prefixLeg, 5, 6);
+			final FulltextOptions options =
+				new FulltextOptions(3, 9, 2, transpositions, digitsExact, prefixLeg, 5, 6, false);
 
 			final FulltextTypoParameters parameters = new FulltextTypoParameters(options);
 
