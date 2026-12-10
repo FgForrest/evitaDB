@@ -78,6 +78,19 @@ class PricePredicateIdentityTest {
 		assertDifferent(base, rescaled);
 	}
 
+	/** Bounds exposed by the requested predicate can differ even when their indexed values agree. */
+	@Test
+	@DisplayName("Includes the requested decimal bounds separately from the indexed bounds")
+	void shouldIncludeRequestedDecimalBounds() {
+		final PricePredicate.PriceRecordPredicate base =
+			predicate(BigDecimal.ONE, BigDecimal.TEN, QueryPriceMode.WITH_TAX, 2);
+		final PricePredicate.PriceRecordPredicate rounded =
+			predicate(new BigDecimal("1.001"), new BigDecimal("10.001"), QueryPriceMode.WITH_TAX, 2);
+		assertEquals(base.identity().fromAsInt(), rounded.identity().fromAsInt());
+		assertEquals(base.identity().toAsInt(), rounded.identity().toAsInt());
+		assertDifferent(base, rounded);
+	}
+
 	/** The lower bound contributes without changing the upper bound, precision or tax mode. */
 	@Test
 	@DisplayName("Includes the lower bound")

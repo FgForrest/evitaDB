@@ -68,7 +68,7 @@ class SellingPriceAvailableBitmapFilterIdentityTest {
 	void shouldDeferAmbiguousScopedPriceListsAndKeepKeyOpaque() {
 		final EvitaRequest request = SellingPriceAvailableBitmapFilterIdentityFixture.ambiguousRequest();
 		final SellingPriceAvailableBitmapFilter filter = assertDoesNotThrow(
-			() -> SellingPriceAvailableBitmapFilter.forRequest(request, PricePredicate.ALL_CONTRACT_FILTER)
+			() -> SellingPriceAvailableBitmapFilter.forRequest(request, 2, PricePredicate.ALL_CONTRACT_FILTER, false)
 		);
 
 		final IdentityRecord identity = assertDoesNotThrow(filter::identity);
@@ -143,7 +143,7 @@ class SellingPriceAvailableBitmapFilterIdentityTest {
 			query(collection("product"), filterBy(priceInCurrency(currency))),
 			OffsetDateTime.parse("2026-01-01T00:00:00Z"), EntityReference.class, null
 		);
-		return key(SellingPriceAvailableBitmapFilter.forRequest(request, PricePredicate.ALL_CONTRACT_FILTER));
+		return key(SellingPriceAvailableBitmapFilter.forRequest(request, 2, PricePredicate.ALL_CONTRACT_FILTER, false));
 	}
 
 	/** Verifies that local criteria contribute independently of the request-wide price context. */
@@ -194,7 +194,9 @@ class SellingPriceAvailableBitmapFilterIdentityTest {
 		@DisplayName("Distinguishes unrestricted membership from request-based selling-price evaluation")
 		void shouldDistinguishLocalCriteriaEvaluation() {
 			assertDistinctValueKeys(
-				key(SellingPriceAvailableBitmapFilter.forRequest(this.request, PricePredicate.ALL_CONTRACT_FILTER)),
+				key(SellingPriceAvailableBitmapFilter.forRequest(
+					this.request, 2, PricePredicate.ALL_CONTRACT_FILTER, false
+				)),
 				localCriteriaKey(null, null, null)
 			);
 		}
@@ -240,7 +242,7 @@ class SellingPriceAvailableBitmapFilterIdentityTest {
 			SellingPriceAvailableBitmapFilterIdentityFixture.request(
 				CZK, null, QueryPriceMode.WITH_TAX, new String[]{"basic"}, "basic"
 			),
-			predicate
+			2, predicate, false
 		));
 	}
 
@@ -251,7 +253,7 @@ class SellingPriceAvailableBitmapFilterIdentityTest {
 			SellingPriceAvailableBitmapFilterIdentityFixture.request(
 				CZK, null, QueryPriceMode.WITH_TAX, additionalPriceLists, "basic"
 			),
-			PricePredicate.ALL_CONTRACT_FILTER
+			2, PricePredicate.ALL_CONTRACT_FILTER, false
 		);
 	}
 

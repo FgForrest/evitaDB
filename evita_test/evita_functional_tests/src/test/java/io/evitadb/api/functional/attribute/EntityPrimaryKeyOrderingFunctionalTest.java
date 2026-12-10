@@ -36,6 +36,7 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.FacetSummary;
 import io.evitadb.api.requestResponse.extraResult.Hierarchy;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
 import io.evitadb.core.Evita;
 import io.evitadb.core.cache.NoCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
@@ -85,6 +86,8 @@ class EntityPrimaryKeyOrderingFunctionalTest implements EvitaTestSupport {
 	private static final String DATA_SET = "primaryKeyOrdering";
 	/** Mixed-scope catalog fixture with a globally unique code. */
 	private static final String CATALOG_DATA_SET = "catalogPrimaryKeyOrdering";
+	/** Product fixture with ties both within and across scopes. */
+	private static final String TIE_DATA_SET = "attributeTieOrdering";
 	/** The collection whose primary keys the queries return. */
 	private static final String PRODUCT = "product";
 	/** The collection of referenced entities. */
@@ -99,6 +102,8 @@ class EntityPrimaryKeyOrderingFunctionalTest implements EvitaTestSupport {
 	private static final String CODE = "code";
 	/** Sortable reference attribute with a different order from both product and brand keys. */
 	private static final String RANK = "rank";
+	/** Sortable compound of the product code and rank. */
+	private static final String CODE_AND_RANK = "codeAndRank";
 	/** Every product key, supplied to the prefetch plan to make the candidates known. */
 	private static final int[] PRODUCT_KEYS = {1, 2, 3, 4, 5, 6};
 	/** Page and strip size used by the product queries. */
@@ -159,6 +164,36 @@ class EntityPrimaryKeyOrderingFunctionalTest implements EvitaTestSupport {
 			session.createNewEntity(CATEGORY, 1).setAttribute(CODE, "Z").upsertVia(session);
 			session.archiveEntity(CATEGORY, 1);
 		});
+	}
+
+	/**
+	 * Creates two groups tied by code, with ranks that distinguish a secondary sort from a primary-key tie-break.
+	 * Some products also have the same rank within a code, so the compound has ties of its own.
+	 *
+	 * @param session the fixture writer
+	 */
+	@DataSet(TIE_DATA_SET)
+	void setUpAttributeTies(@Nonnull EvitaSessionContract session) {
+		session.defineEntitySchema(PRODUCT)
+			.withAttribute(CODE, String.class, attr -> attr.sortableInScope(Scope.values()))
+			.withAttribute(RANK, Integer.class, attr -> attr.sortableInScope(Scope.values()))
+			.withSortableAttributeCompound(
+				CODE_AND_RANK,
+				new AttributeElement[]{
+					AttributeElement.attributeElement(CODE), AttributeElement.attributeElement(RANK)
+				},
+				compound -> compound.indexedInScope(Scope.values())
+			)
+			.updateVia(session);
+		// In LIVE, rank falls as the key rises for code A and rises for code B.
+		final int[] ranks = {2, 3, 2, 1, 3, 1};
+		for (int key : PRODUCT_KEYS) {
+			session.createNewEntity(PRODUCT, key)
+				.setAttribute(CODE, key % 2 == 0 ? "A" : "B")
+				.setAttribute(RANK, ranks[key - 1])
+				.upsertVia(session);
+		}
+		session.archiveEntity(PRODUCT, 4);
 	}
 
 	/**
@@ -283,6 +318,78 @@ class EntityPrimaryKeyOrderingFunctionalTest implements EvitaTestSupport {
 			assertEquals(expected, actual, route.name());
 			return null;
 		});
+	}
+
+	/** Covers primary-key tie-breaking within and across scopes. */
+	@Nested
+	@DisplayName("Primary-key ties in natural attribute ordering")
+	class AttributeTieOrderTest {
+
+		/** A single attribute breaks ties by primary key in the requested direction. */
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(PlanPreference.class)
+		@UseDataSet(TIE_DATA_SET)
+		@DisplayName("Equal attribute values follow the ordering direction")
+		void shouldOrderEqualAttributeValuesByPrimaryKey(@Nonnull PlanPreference route, @Nonnull Evita evita) {
+			assertTieOrder(
+				evita, route, List.of(2, 6, 1, 3, 5), List.of(2, 4, 6, 1, 3, 5), attributeNatural(CODE, ASC)
+			);
+			assertTieOrder(
+				evita, route, List.of(5, 3, 1, 6, 2), List.of(5, 3, 1, 6, 4, 2), attributeNatural(CODE, DESC)
+			);
+		}
+
+		/** A second attribute in the sorter chain leaves the first attribute's ties in primary-key order. */
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(PlanPreference.class)
+		@UseDataSet(TIE_DATA_SET)
+		@DisplayName("The first attribute's direction decides ties with a second attribute present")
+		void shouldIgnoreSecondAttributeWhenFirstTies(@Nonnull PlanPreference route, @Nonnull Evita evita) {
+			assertTieOrder(
+				evita, route, List.of(2, 6, 1, 3, 5), List.of(2, 4, 6, 1, 3, 5),
+				attributeNatural(CODE, ASC), attributeNatural(RANK, ASC)
+			);
+			assertTieOrder(
+				evita, route, List.of(5, 3, 1, 6, 2), List.of(5, 3, 1, 6, 4, 2),
+				attributeNatural(CODE, DESC), attributeNatural(RANK, DESC)
+			);
+		}
+
+		/** A compound uses all its elements before breaking a tie by primary key. */
+		@ParameterizedTest(name = "{0}")
+		@EnumSource(PlanPreference.class)
+		@UseDataSet(TIE_DATA_SET)
+		@DisplayName("Equal compound tuples follow the ordering direction")
+		void shouldOrderEqualCompoundValuesByPrimaryKey(@Nonnull PlanPreference route, @Nonnull Evita evita) {
+			assertTieOrder(
+				evita, route, List.of(6, 2, 1, 3, 5), List.of(4, 6, 2, 1, 3, 5),
+				attributeNatural(CODE_AND_RANK, ASC)
+			);
+			assertTieOrder(
+				evita, route, List.of(5, 3, 1, 2, 6), List.of(5, 3, 1, 2, 6, 4),
+				attributeNatural(CODE_AND_RANK, DESC)
+			);
+		}
+
+		/**
+		 * Verifies the complete order first in the live scope and then when both scopes contribute records.
+		 *
+		 * @param evita the fixture engine
+		 * @param route the required execution path
+		 * @param liveExpected expected product keys in the live scope
+		 * @param allExpected expected product keys across both scopes
+		 * @param ordering the constraints under `orderBy`
+		 */
+		private void assertTieOrder(
+			@Nonnull Evita evita,
+			@Nonnull PlanPreference route,
+			@Nonnull List<Integer> liveExpected,
+			@Nonnull List<Integer> allExpected,
+			@Nonnull OrderConstraint... ordering
+		) {
+			assertOrder(evita, route, liveExpected, route.filter(PRODUCT_KEYS, scope(Scope.LIVE)), ordering);
+			assertOrder(evita, route, allExpected, route.filter(PRODUCT_KEYS, scope(Scope.values())), ordering);
+		}
 	}
 
 	/** Checks whether the ascending sorter can use original keys in a query with no collection. */

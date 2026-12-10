@@ -28,10 +28,14 @@ import com.carrotsearch.hppc.IntIntMap;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.query.order.PriceNatural;
 import io.evitadb.api.query.require.QueryPriceMode;
+import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.core.query.QueryExecutionContext;
+import io.evitadb.core.query.QueryPlanningContext;
+import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
 import io.evitadb.core.query.algebra.price.FilteredPriceRecordsLookupResult;
 import io.evitadb.core.query.algebra.price.termination.SumPriceTerminationFormula;
+import io.evitadb.core.query.response.ServerEntityDecorator;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
@@ -44,10 +48,14 @@ import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
 import java.util.function.IntConsumer;
+import java.util.function.Predicate;
 
 /**
  * This sorter implementation executes sorting by price according to passed {@link PriceNatural} and {@link QueryPriceMode}.
@@ -123,6 +131,127 @@ public class FilteredPricesSorter implements Sorter {
 	}
 
 	/**
+	 * Builds the shared price-record check for a query with price filters under OR or NOT.
+	 *
+	 * @param context context translating the sorted entities to query keys
+	 * @param priceSources sources used by the index sorter
+	 * @return the prefetch record check, or `null` when there is no prefetch price filter
+	 */
+	@Nullable
+	public static Predicate<EntityContract> getPrefetchedPriceRecordCheck(
+		@Nonnull QueryPlanningContext context,
+		@Nonnull PriceSortingSources priceSources
+	) {
+		final Collection<FilteredPriceRecordAccessor> sellingPriceAccessors = priceSources.getAccessors();
+		final List<SelectionFormula> priceFilters = new ArrayList<>(sellingPriceAccessors.size());
+		for (final FilteredPriceRecordAccessor accessor : sellingPriceAccessors) {
+			if (accessor instanceof SelectionFormula selection && selection.hasPrefetchedPriceRecordAccessor()) {
+				priceFilters.add(selection);
+			}
+		}
+		return priceFilters.isEmpty() ? null : new Predicate<>() {
+			/**
+			 * Union of the keys matched by the prefetch price filters, resolved on first use.
+			 */
+			@Nullable private Bitmap matchingRecords;
+
+			/**
+			 * @param entity the entity being sorted
+			 * @return whether any of the prefetch price filters matched the entity
+			 */
+			@Override
+			public boolean test(@Nonnull EntityContract entity) {
+				if (this.matchingRecords == null) {
+					if (priceFilters.size() == 1) {
+						this.matchingRecords = priceFilters.getFirst().getPrefetchedPriceFilterBitmap();
+					} else {
+						final BaseBitmap union = new BaseBitmap();
+						for (final SelectionFormula filter : priceFilters) {
+							union.addAll(filter.getPrefetchedPriceFilterBitmap());
+						}
+						this.matchingRecords = union;
+					}
+				}
+				return this.matchingRecords.contains(context.translateEntity(entity));
+			}
+		};
+	}
+
+	/**
+	 * Reads the selling record that the prefetch price filter stored on the entity.
+	 *
+	 * @param entity entity being sorted
+	 * @return the selling record already emitted by the prefetch filter, or `null` when there is none
+	 */
+	@Nullable
+	public static PriceRecordContract getPrefetchedSellingPriceRecord(@Nonnull EntityContract entity) {
+		return entity instanceof ServerEntityDecorator decorator ? decorator.getPrefetchedSellingPriceRecord() : null;
+	}
+
+	/**
+	 * Registers a single mixed-arm sorter with the existing stages as its fallback. The caller applies any scope
+	 * gate to this sorter so both paths see the same candidates, slice and counters.
+	 *
+	 * @param bodySorter first stage of the existing chain
+	 * @param recordSorter second stage of the existing chain, including any route-specific shortcut
+	 * @param comparatorFactory optional discount comparator factory; natural order uses the existing comparator
+	 * @return the sorter that decides which path to use before writing or draining any keys
+	 */
+	@Nonnull
+	public Sorter withPrefetchArmOrdering(
+		@Nonnull Sorter bodySorter,
+		@Nonnull Sorter recordSorter,
+		@Nullable PrefetchedPriceComparatorFactory comparatorFactory
+	) {
+		return (sortingContext, result, skippedRecordsConsumer) -> {
+			if (sortingContext.nonSortedKeys().isEmpty()) {
+				return sortingContext;
+			}
+			// Preparation may reject a source or a discount winner. The fallback must get the original context
+			// and callback, so neither the slice nor the skipped-key drain can start until preparation succeeds.
+			if (preparePrefetched(sortingContext, comparatorFactory) instanceof Prepared prepared) {
+				return sortPrepared(
+					sortingContext, result, skippedRecordsConsumer, prepared.records(), prepared.order()
+				);
+			}
+			final SortingContext afterBody = bodySorter.sortAndSlice(sortingContext, result, skippedRecordsConsumer);
+			return afterBody.peak() == result.length || afterBody.nonSortedKeys().isEmpty() ?
+				afterBody : recordSorter.sortAndSlice(afterBody, result, skippedRecordsConsumer);
+		};
+	}
+
+	/**
+	 * Collects already available arm records and prepares the comparator for this invocation.
+	 *
+	 * @param sortingContext candidate entities and pagination window
+	 * @param comparatorFactory optional factory to classify discounts from the compacted winners
+	 * @return prepared records and comparator, or a request to run the existing stages from the original context
+	 */
+	@Nonnull
+	private PrefetchPreparation preparePrefetched(
+		@Nonnull SortingContext sortingContext,
+		@Nullable PrefetchedPriceComparatorFactory comparatorFactory
+	) {
+		final QueryExecutionContext context = sortingContext.queryContext();
+		if (context.getPrefetchedEntities() == null) {
+			return Fallback.INSTANCE;
+		}
+		final PersistentRoaringBitmap keys = RoaringBitmapBackedBitmap.getRoaringBitmap(sortingContext.nonSortedKeys());
+		final IntIntMap sourceByEntity = comparatorFactory == null ? null : new IntIntHashMap(128);
+		final Collection<FilteredPriceRecordAccessor> accessors =
+			this.priceSources.forPrefetchedSorting(context, keys, sourceByEntity);
+		if (accessors == null) {
+			return Fallback.INSTANCE;
+		}
+		final FilteredPriceRecordsLookupResult records = selectPriceRecordsForSorting(
+			new FilteredPriceRecordsCollector(keys, accessors, context).getResult(), context.getQueryPriceMode()
+		);
+		final Comparator<PriceRecordContract> order = comparatorFactory == null ? this.priceRecordComparator :
+			comparatorFactory.prepare(context, records.getPriceRecords(), Objects.requireNonNull(sourceByEntity));
+		return order == null ? Fallback.INSTANCE : new Prepared(records, order);
+	}
+
+	/**
 	 * Orders and slices the entities by the representative price record selected for each entity.
 	 *
 	 * @param sortingContext candidate entities and pagination window
@@ -162,22 +291,47 @@ public class FilteredPricesSorter implements Sorter {
 			);
 		}
 
-		// now sort filtered prices by passed comparator
+		return sortPrepared(
+			sortingContext, result, skippedRecordsConsumer, priceRecordsLookupResult, this.priceRecordComparator
+		);
+	}
+
+	/**
+	 * Sorts all compacted records in a stable order before slicing. Both routes supply records in ascending key
+	 * order, so equal amounts retain that order. The slice can drain skipped keys even when it writes no rows.
+	 *
+	 * @param sortingContext candidate entities and pagination window
+	 * @param result destination for sorted entity keys
+	 * @param skippedRecordsConsumer optional consumer of keys skipped before the window
+	 * @param priceRecordsLookupResult prepared selling records and the keys without prices
+	 * @param order initialized comparator, including missing-discount classification where applicable
+	 * @return the sorting state with the written and skipped counts and any unsortable keys
+	 */
+	@Nonnull
+	private static SortingContext sortPrepared(
+		@Nonnull SortingContext sortingContext,
+		@Nonnull int[] result,
+		@Nullable IntConsumer skippedRecordsConsumer,
+		@Nonnull FilteredPriceRecordsLookupResult priceRecordsLookupResult,
+		@Nonnull Comparator<PriceRecordContract> order
+	) {
 		final PriceRecordContract[] translatedResult = priceRecordsLookupResult.getPriceRecords();
-		Arrays.sort(translatedResult, getPriceRecordComparator());
+		Arrays.sort(translatedResult, order);
 
 		// determine the count and set of non-found (not-sorted) entities - the entities without any price record are
 		// not among the sorted price records at all, the ones the comparator cannot sort are sorted after the others
 		final Bitmap entitiesWithoutPrice = priceRecordsLookupResult.getNotFoundEntities();
 		Bitmap notFoundEntities = entitiesWithoutPrice;
-		if (this.priceRecordComparator instanceof NonSortedRecordsProvider notSortedRecordsProvider && notSortedRecordsProvider.getNonSortedRecords() != null) {
-			if (notFoundEntities == null) {
-				notFoundEntities = notSortedRecordsProvider.getNonSortedRecords();
+		final Bitmap missingDiscounts =
+			order instanceof NonSortedRecordsProvider provider ? provider.getNonSortedRecords() : null;
+		if (missingDiscounts != null) {
+			if (entitiesWithoutPrice == null) {
+				notFoundEntities = missingDiscounts;
 			} else {
 				notFoundEntities = new BaseBitmap(
 					PersistentRoaringBitmap.or(
-						RoaringBitmapBackedBitmap.getRoaringBitmap(notFoundEntities),
-						RoaringBitmapBackedBitmap.getRoaringBitmap(notSortedRecordsProvider.getNonSortedRecords())
+						RoaringBitmapBackedBitmap.getRoaringBitmap(entitiesWithoutPrice),
+						RoaringBitmapBackedBitmap.getRoaringBitmap(missingDiscounts)
 					)
 				);
 			}
@@ -288,14 +442,45 @@ public class FilteredPricesSorter implements Sorter {
 		};
 	}
 
+	/** Outcome of preparing the prefetch order before consuming any keys. */
+	private sealed interface PrefetchPreparation permits Prepared, Fallback {
+	}
+
 	/**
-	 * Provides a comparator used for sorting {@link PriceRecordContract} instances.
+	 * Compacted winners and a comparator ready for stable sorting and slicing.
 	 *
-	 * @return A comparator for sorting {@link PriceRecordContract} objects.
+	 * @param records selling-price lookup result
+	 * @param order initialized comparator for those records
 	 */
-	@Nonnull
-	private Comparator<PriceRecordContract> getPriceRecordComparator() {
-		return this.priceRecordComparator;
+	private record Prepared(
+		@Nonnull FilteredPriceRecordsLookupResult records,
+		@Nonnull Comparator<PriceRecordContract> order
+	) implements PrefetchPreparation {
+	}
+
+	/** Requests the existing body and record stages for the entire invocation. */
+	private enum Fallback implements PrefetchPreparation {
+		INSTANCE
+	}
+
+	/** Initializes a comparator from the compacted records and their winning selling contexts. */
+	@FunctionalInterface
+	public interface PrefetchedPriceComparatorFactory {
+
+		/**
+		 * Classifies each winner before the sorter compares or consumes any keys.
+		 *
+		 * @param context execution context with the prefetched bodies
+		 * @param sellingPrices compacted selling records in ascending key order
+		 * @param sourceByEntity winning envelope position for every priced key
+		 * @return the ready comparator, or null if the whole invocation must use the existing chain
+		 */
+		@Nullable
+		Comparator<PriceRecordContract> prepare(
+			@Nonnull QueryExecutionContext context,
+			@Nonnull PriceRecordContract[] sellingPrices,
+			@Nonnull IntIntMap sourceByEntity
+		);
 	}
 
 	/**

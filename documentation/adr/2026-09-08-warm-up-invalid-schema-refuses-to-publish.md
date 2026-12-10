@@ -1,7 +1,7 @@
 ---
 title: A warm-up schema change refused by validation raises the unpublishable barrier, so the catalog deactivates and recovers by reload rather than by an undo
 date: 2026-09-08
-updated: 2026-12-03 14:24
+updated: 2026-12-10 10:28
 status: accepted
 kind: fix
 issues: [1466, 2014, 2032, 2033, 2040]
@@ -226,19 +226,15 @@ forbids partial replay.
   moment later; an activation issued in between is refused with `ConflictingEngineMutationException`. That is the
   engine's "another lifecycle operation is still in flight" signal, and a client reacting instantly to the
   deactivation has to retry. `WarmUpRefusedSchemaPersistenceTest#activateOnceTheDeactivationSettles` documents it.
-- **Admission conflicts are retried every 200 ms without an attempt limit.** The mutation that raises the
-  barrier can itself hold the catalog conflict key: both the go-live flush failure and a refused warm-up
-  `ModifyCatalogSchemaMutation` schedule deactivation before their own finalization releases it. Five attempts
-  separated by four delays abandoned recovery after approximately 800 ms, but the holder's finalization time is
-  unbounded under load, including its progress observers and logging. A fixed budget cannot guarantee recovery.
-  Pending admission retries stop when the engine becomes inactive or the originating instance's persistence
-  service closes (`Catalog#isTerminated`): drop, replacement, rename and deactivation close that service. A go-live
-  successor shares the service, so superseding the warm-up instance alone does not cancel the pending deactivation.
-  Each conflict logs its catalog and attempt at DEBUG; stopping for an ended instance logs a stable DEBUG record.
-  Lifetime checks precede name-based admission and are separate from it. An inactive engine suppresses failures,
-  including shutdown scheduler rejections. While the engine is active, every non-conflict failure is an ERROR
-  without retry, including scheduler rejections and application failures reported after the instance terminates.
-  The returned progress is observed for application failures too.
+- **Automatic deactivation retries transient refusals without an attempt limit.** An engine mutation can hold
+  the catalog conflict key while raising the barrier and until its own finalization completes. Retries start at
+  200 ms and double up to 3,200 ms. The fifth deferral logs a single warning. Admission conflicts and engine-state
+  lock timeouts reported at submission or by the returned progress are retried. The task waits while the name
+  resolves to a `GOING_ALIVE` placeholder that could restore the barred instance. It submits only when the name
+  resolves to that instance, and stops when the binding changes, the originating persistence service closes,
+  or the engine becomes inactive. Transient failures and the end of the originating instance have DEBUG
+  diagnostics. While the engine is active, terminal failures are logged at ERROR, including rejected scheduler
+  dispatches. The publication barrier still protects the last published state while recovery waits.
 
 ### Termination racing a running warm-up call (#2014)
 

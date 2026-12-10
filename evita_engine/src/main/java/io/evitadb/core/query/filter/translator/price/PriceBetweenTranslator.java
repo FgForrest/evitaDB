@@ -32,13 +32,11 @@ import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.prefetch.EntityFilteringFormula;
-import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.PriceBetweenFormula;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate.PriceContractPredicate;
 import io.evitadb.core.query.algebra.price.predicate.PricePredicate.PriceRecordPredicate;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
-import io.evitadb.core.query.filter.translator.price.alternative.SellingPriceAvailableBitmapFilter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -127,14 +125,12 @@ public class PriceBetweenTranslator extends AbstractPriceRelatedConstraintTransl
 			// baseline; placed inside SelectionFormula so prefetch trees still expose it via getDelegate()
 			final Formula taggedFilteringFormula = new PriceBetweenFormula(filteringFormula);
 			if (isSellingPricePrefetchPossible(filterByVisitor, priceLists, currency, theMoment)) {
-				return new SelectionFormula(
-					taggedFilteringFormula,
-					SellingPriceAvailableBitmapFilter.forRequest(
-						filterByVisitor.getEvitaRequest(),
-						new PriceContractPredicate(
-							priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces
-						)
-					)
+				return withPrefetchAlternative(
+					filterByVisitor, taggedFilteringFormula,
+					new PriceContractPredicate(
+						priceBetween.getFrom(), priceBetween.getTo(), queryPriceMode, indexedPricePlaces
+					),
+					filterByVisitor.isHistogramSideOutputApplicable()
 				);
 			} else {
 				return taggedFilteringFormula;

@@ -33,12 +33,10 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.infra.SkipFormula;
 import io.evitadb.core.query.algebra.prefetch.EntityFilteringFormula;
-import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
-import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
+import io.evitadb.core.query.algebra.price.predicate.PricePredicate;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
-import io.evitadb.core.query.filter.translator.price.alternative.SellingPriceAvailableBitmapFilter;
 import io.evitadb.core.query.sort.price.translator.PriceDiscountTranslator;
 import io.evitadb.function.TriFunction;
 import io.evitadb.index.price.model.PriceIndexKey;
@@ -87,18 +85,17 @@ public class PriceInPriceListsTranslator extends AbstractPriceRelatedConstraintT
 				.map(PriceInCurrency::getCurrency)
 				.orElse(null);
 
+			final boolean collectHistogram = filterByVisitor.isHistogramSideOutputApplicable();
 			if (filterByVisitor.isEntityTypeKnown()) {
 				final List<Formula> priceListFormula = createFormula(filterByVisitor, priceLists, currency);
 				final Formula filteringFormula = PriceListCompositionTerminationVisitor.translate(
 					priceListFormula, priceLists, currency, null, filterByVisitor.getQueryPriceMode(), null,
-					filterByVisitor.isHistogramSideOutputApplicable()
+					collectHistogram
 				);
 				if (isSellingPricePrefetchPossible(filterByVisitor, priceLists, currency, null)) {
-					return new SelectionFormula(
-						filteringFormula,
-						SellingPriceAvailableBitmapFilter.forRequest(
-							filterByVisitor.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
-						)
+					return withPrefetchAlternative(
+						filterByVisitor, filteringFormula,
+						PricePredicate.ALL_CONTRACT_FILTER, collectHistogram
 					);
 				} else {
 					return filteringFormula;

@@ -9,7 +9,8 @@ paths:
 # Testing Conventions
 
 - **Framework**: JUnit 5
-- **Test location**: All test files are located in `evita_test/evita_functional_tests/src/test/java`
+- **Fast test location**: Functional and unit tests live in `evita_test/evita_functional_tests/src/test/java`.
+  See the module table below for the other suites.
 - **Test naming**: Use format `shouldDoSomethingWhenCondition` or `shouldThrowExceptionWhenCondition`
 - **Display names**: Use `@DisplayName` for entire class and for test methods to provide clear descriptions (do not repeat class description content in method descriptions)
 - **Coverage**: Automatically generate test cases for all public methods
@@ -74,8 +75,8 @@ The test suite is split across four sibling modules under `evita_test/`:
   ```
 - **Tag-filter expressions** — pass to surefire via `-Dgroups` / `-DexcludedGroups`; JUnit 5 supports boolean expressions:
   ```bash
-  mvn -pl evita_test/evita_functional_tests test -Dgroups="facet & external_api"
-  mvn -pl evita_test/evita_functional_tests test -Dgroups="(query | indexing) & !external_api"
+  mvn -pl evita_test/evita_functional_tests test -P unitAndFunctional -Dgroups="facet & external_api"
+  mvn -pl evita_test/evita_functional_tests test -P unitAndFunctional -Dgroups="(query | indexing) & !external_api"
   ```
 - **Documentation runners** — `mvn -P documentation`. The matching profile in the docs module flips its `skipTests` to `false`; the root profile sets `skipTests=true` everywhere else, so only documentation tests run. Running them against anything but the public demo server takes a rig — see "Documentation runners" below.
 - **Slow / long-running tests** — `mvn -P longRunning`. Same pattern as `documentation`; selects only the long-running module.
@@ -187,7 +188,9 @@ expect, as unproven until you have read the count.
   grep -o 'classname="[^"]*"' target/surefire-reports/TEST-<fqcn>.xml | sort | uniq -c
   ```
   The same file's `tests="N"` attribute is the authoritative class total. Note also that a run with `-am` builds and tests upstream modules too, so the console aggregate spans more than the module you targeted — sum the XML files when you need the figure for one module.
-- **The default reactor skips tests entirely.** The base surefire config sets `skipTests`, flipped on only by a profile — so a bare `mvn -pl evita_test/evita_functional_tests test` (no `-P`) runs **zero** tests and still reports `BUILD SUCCESS`. Always pass `-P unitAndFunctional` (fast loop) for functional/unit tests. Zero-count + success without the profile is the tell.
+- **Verify test execution.** Use `-P unitAndFunctional` to match the CI fast suite and check
+  `target/surefire-reports` for the expected test count. A successful Maven command alone does not establish
+  that the intended tests ran.
 - **Stale engine jar in the local repository after a signature change.** A dependent test module resolves
   `evita_engine` from the local repository — see the next bullet for where that actually is — not from its
   freshly-compiled `target/classes`. After any signature / type-parameter / method change in `evita_engine`,

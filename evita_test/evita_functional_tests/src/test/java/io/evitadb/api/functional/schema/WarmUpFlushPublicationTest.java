@@ -23,6 +23,7 @@
 
 package io.evitadb.api.functional.schema;
 
+import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.configuration.EvitaConfiguration;
@@ -31,6 +32,7 @@ import io.evitadb.api.configuration.ThreadPoolOptions;
 import io.evitadb.api.exception.ConcurrentInitializationException;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.exception.TransactionException;
+import io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.SettledStateLatch;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -213,6 +215,71 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 				}
 				withReopenedEngine(configuration, session -> {
 					assertFalse(session.getEntitySchemaOrThrow(Entities.PRODUCT).getReference("brand").isPresent());
+				});
+			} finally {
+				cleanupTestPaths(paths);
+			}
+		}
+
+		/** A reflection chain left by a failed go-live is refused before a later publication can use it. */
+		@Test
+		@DisplayName("A throwing termination callback still refuses a new reflection chain")
+		void shouldRefuseReflectionChainLeftByGoLiveWhoseTerminationCallbackFailed() {
+			final TestPaths paths = createTestPaths("WarmUpGoLiveCallbackReflectionChain");
+			final EvitaConfiguration configuration = configuration(paths);
+			final IllegalStateException callbackFailure = new IllegalStateException("Termination callback failed");
+			final AtomicBoolean failTermination = new AtomicBoolean();
+			try {
+				try (final Evita evita = evitaFailingTermination(configuration, callbackFailure, failTermination)) {
+					defineProduct(evita);
+					evita.updateCatalog(TEST_CATALOG, session -> {
+						session.defineEntitySchema(Entities.BRAND).updateVia(session);
+						session.getEntitySchemaOrThrow(Entities.PRODUCT).openForWrite()
+							.withReferenceToEntity(
+								"brand", Entities.BRAND, Cardinality.ZERO_OR_ONE, it -> it.indexedForFiltering()
+							)
+							.updateVia(session);
+						session.getEntitySchemaOrThrow(Entities.BRAND).openForWrite()
+							.withReflectedReferenceToEntity(
+								"products", Entities.PRODUCT, "brand", it -> it.withAttributesInherited()
+							)
+							.updateVia(session);
+					});
+					try (
+						final EvitaSessionContract writer = evita.createReadWriteSession(TEST_CATALOG);
+						final SettledStateLatch deactivation = CatalogUnpublishableBarrierAssertions
+							.subscribeToSettledState(evita, TEST_CATALOG, CatalogState.INACTIVE)
+					) {
+						writer.getEntitySchemaOrThrow(Entities.PRODUCT).openForWrite()
+							.withReflectedReferenceToEntity(
+								"reflectedBrand", Entities.BRAND, "products", it -> it.withAttributesInherited()
+							)
+							.updateVia(writer);
+						writer.getCatalogSchema().validate();
+
+						failTermination.set(true);
+						final TransactionException exception = assertThrowsExactly(
+							TransactionException.class, writer::goLiveAndCloseWithProgress
+						);
+						assertSame(callbackFailure, exception.getCause());
+						assertEquals(1, exception.getSuppressed().length, "The reflection chain must be refused");
+						final InvalidSchemaMutationException refusal = assertInstanceOf(
+							InvalidSchemaMutationException.class, exception.getSuppressed()[0]
+						);
+						assertEquals(
+							"Reflected reference `PRODUCT.reflectedBrand` cannot reflect `BRAND.products`, " +
+								"which itself reflects `PRODUCT.brand`.",
+							refusal.getMessage()
+						);
+						assertFalse(writer.isActive());
+						deactivation.await();
+					}
+				}
+				withReopenedEngine(configuration, session -> {
+					assertTrue(session.getEntitySchemaOrThrow(Entities.BRAND).getReference("products").isPresent());
+					assertTrue(
+						session.getEntitySchemaOrThrow(Entities.PRODUCT).getReference("reflectedBrand").isEmpty()
+					);
 				});
 			} finally {
 				cleanupTestPaths(paths);

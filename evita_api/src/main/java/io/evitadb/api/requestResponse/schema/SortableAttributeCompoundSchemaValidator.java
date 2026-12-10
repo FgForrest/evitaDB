@@ -371,7 +371,7 @@ public final class SortableAttributeCompoundSchemaValidator {
 	 * @return the effective attributes, or the declared attributes if the source is unavailable
 	 */
 	@Nonnull
-	private static Map<String, ? extends AttributeSchemaContract> attributesOf(
+	static Map<String, ? extends AttributeSchemaContract> attributesOf(
 		@Nullable SortableAttributeCompoundSchemaProvider<?, ?> schema
 	) {
 		if (schema instanceof ReflectedReferenceSchema reflected && !reflected.isReflectedReferenceAvailable()) {
@@ -387,7 +387,7 @@ public final class SortableAttributeCompoundSchemaValidator {
 	 * @return the effective compounds, or the declared compounds if the source is unavailable
 	 */
 	@Nonnull
-	private static Map<String, ? extends SortableAttributeCompoundSchemaContract> compoundsOf(
+	static Map<String, ? extends SortableAttributeCompoundSchemaContract> compoundsOf(
 		@Nullable SortableAttributeCompoundSchemaProvider<?, ?> schema
 	) {
 		if (schema instanceof ReflectedReferenceSchema reflected && !reflected.isReflectedReferenceAvailable()) {

@@ -50,7 +50,9 @@ import java.io.Serial;
  *
  * The rename moves the compound to the new name and frees the old name. The renamed compound
  * gets the variants of its new name. The rename is refused with `InvalidSchemaMutationException` if the new name
- * or one of its variants conflicts with an attribute or another compound of the entity or reference.
+ * or one of its variants conflicts with another compound of the entity or reference. A conflict with an attribute is
+ * not judged here, because the mutation is also replayed: the session that applies the update refuses it with the
+ * builder's error.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */

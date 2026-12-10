@@ -29,6 +29,8 @@ import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.InitialEntityBuilder;
+import io.evitadb.api.requestResponse.data.structure.Price;
+import io.evitadb.api.requestResponse.data.structure.Price.PriceKey;
 import io.evitadb.api.requestResponse.schema.CatalogEvolutionMode;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
@@ -42,6 +44,9 @@ import io.evitadb.core.query.filter.translator.TestQueryExecutionContext;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
+import io.evitadb.index.price.model.priceRecord.CumulatedVirtualPriceRecord;
+import io.evitadb.index.price.model.priceRecord.PriceRecord;
+import io.evitadb.index.price.model.priceRecord.PriceRecordInnerRecordSpecific;
 import io.evitadb.test.Entities;
 import io.evitadb.test.TestConstants;
 import org.junit.jupiter.api.Assertions;
@@ -49,11 +54,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Currency;
@@ -71,6 +80,8 @@ import static java.util.Optional.of;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FILTER;
 import static io.evitadb.test.TestTags.PRICE;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 
 /**
  * This test verifies behaviour of {@link SellingPriceAvailableBitmapFilter}.
@@ -156,7 +167,7 @@ class SellingPriceAvailableBitmapFilterTest {
 			this.entities
 		);
 		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
-			context.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), PricePredicate.ALL_CONTRACT_FILTER, false
 		);
 		final Bitmap result = filter.filter(context);
 
@@ -183,7 +194,7 @@ class SellingPriceAvailableBitmapFilterTest {
 			this.entities
 		);
 		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
-			context.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), PricePredicate.ALL_CONTRACT_FILTER, false
 		);
 		final Bitmap result = filter.filter(context);
 
@@ -211,9 +222,9 @@ class SellingPriceAvailableBitmapFilterTest {
 			this.entities
 		);
 		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
-			context.getEvitaRequest(), new PriceContractPredicate(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), new PriceContractPredicate(
 				new BigDecimal("90"), new BigDecimal("130"), QueryPriceMode.WITH_TAX, 0
-			)
+			), false
 		);
 		final Bitmap result = filter.filter(context);
 
@@ -241,9 +252,9 @@ class SellingPriceAvailableBitmapFilterTest {
 			this.entities
 		);
 		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
-			context.getEvitaRequest(), new PriceContractPredicate(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), new PriceContractPredicate(
 				new BigDecimal("90"), new BigDecimal("130"), QueryPriceMode.WITH_TAX, 0
-			)
+			), false
 		);
 		final Bitmap result = filter.filter(context);
 
@@ -271,7 +282,7 @@ class SellingPriceAvailableBitmapFilterTest {
 			this.entities
 		);
 		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
-			context.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), PricePredicate.ALL_CONTRACT_FILTER, false
 		);
 		final Bitmap result = filter.filter(context);
 
@@ -299,7 +310,7 @@ class SellingPriceAvailableBitmapFilterTest {
 			this.entities
 		);
 		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
-			context.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), PricePredicate.ALL_CONTRACT_FILTER, false
 		);
 		final Bitmap result = filter.filter(context);
 
@@ -317,7 +328,8 @@ class SellingPriceAvailableBitmapFilterTest {
 			this.entities, QueryPriceMode.WITH_TAX, null, CZK, PRICE_LIST_BASIC, PRICE_LIST_VIP
 		);
 		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forLocalCriteria(
-			context.getEvitaRequest(), new String[]{PRICE_LIST_VIP}, CZK, OffsetDateTime.now(),
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(),
+			new String[]{PRICE_LIST_VIP}, CZK, OffsetDateTime.now(),
 			PricePredicate.ALL_CONTRACT_FILTER
 		);
 		Assertions.assertArrayEquals(new int[]{3, 4}, filter.filter(context).getArray());
@@ -438,7 +450,7 @@ class SellingPriceAvailableBitmapFilterTest {
 	@Nonnull
 	private static SellingPriceAvailableBitmapFilter alternativeFor(@Nonnull TestQueryExecutionContext context) {
 		return SellingPriceAvailableBitmapFilter.forRequest(
-			context.getEvitaRequest(), PricePredicate.ALL_CONTRACT_FILTER
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(), PricePredicate.ALL_CONTRACT_FILTER, false
 		);
 	}
 
@@ -530,4 +542,186 @@ class SellingPriceAvailableBitmapFilterTest {
 		};
 	}
 
+	/**
+	 * A null inner record and a positive inner record remain separately addressable after summation.
+	 */
+	@Test
+	@DisplayName("keeps the plain SUM component under inner-record key zero")
+	void shouldKeepNullInnerRecordInTheSumComponentMap() {
+		final BigDecimal net = new BigDecimal("1.005");
+		final BigDecimal vat = BigDecimal.valueOf(21);
+		final BigDecimal gross = net.multiply(new BigDecimal("1.21"));
+		final SealedEntity bundle = new InitialEntityBuilder(Entities.PRODUCT, 1)
+			.setPriceInnerRecordHandling(PriceInnerRecordHandling.SUM)
+			.setPrice(1, PRICE_LIST_BASIC, CZK, null, net, vat, gross, true)
+			.setPrice(2, PRICE_LIST_BASIC, CZK, 1, net.negate(), vat, gross.negate(), true)
+			.toInstance();
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(priceInCurrency(CZK), priceInPriceLists(PRICE_LIST_BASIC)),
+				require(entityFetch(priceContentRespectingFilter()), priceType(QueryPriceMode.WITHOUT_TAX))
+			),
+			Map.of(1, bundle)
+		) {
+			@Nonnull
+			@Override
+			public QueryPriceMode getQueryPriceMode() {
+				return QueryPriceMode.WITHOUT_TAX;
+			}
+		};
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(),
+			new PriceContractPredicate(BigDecimal.ZERO, BigDecimal.ZERO, QueryPriceMode.WITHOUT_TAX, 2), false
+		);
+		Assertions.assertArrayEquals(new int[]{1}, filter.filter(context).getArray());
+		final ResolvedFilteredPriceRecords records = Assertions.assertInstanceOf(
+			ResolvedFilteredPriceRecords.class, filter.getFilteredPriceRecords(context)
+		);
+		final CumulatedVirtualPriceRecord sum = Assertions.assertInstanceOf(
+			CumulatedVirtualPriceRecord.class, records.getPriceRecords()[0]
+		);
+		Assertions.assertEquals(0, sum.priceWithoutTax());
+		Assertions.assertEquals(2, sum.innerRecordPrices().size());
+		final PriceRecord plain = Assertions.assertInstanceOf(PriceRecord.class, sum.innerRecordPrices().get(0));
+		Assertions.assertEquals(101, plain.priceWithoutTax());
+		Assertions.assertEquals(-101, sum.innerRecordPrices().get(1).priceWithoutTax());
+	}
+
+	/**
+	 * The variants tie on their net amount at two decimal places, so without tax the lower price ID sells; their
+	 * indexed gross amounts differ, so with tax the cheaper gross sells. `PRODUCT_SCHEMA` indexes prices at the
+	 * default two decimal places, which the amounts rely on.
+	 *
+	 * @param mode price mode the query filters and sorts by
+	 */
+	@ParameterizedTest
+	@EnumSource(QueryPriceMode.class)
+	@DisplayName("emits the index-equivalent variant and both histogram observations")
+	void shouldEmitIndexEquivalentVariantInEachPriceMode(@Nonnull QueryPriceMode mode) {
+		final SealedEntity product = new InitialEntityBuilder(PRODUCT_SCHEMA, 1)
+			.setPriceInnerRecordHandling(PriceInnerRecordHandling.LOWEST_PRICE)
+			.setPrice(
+				1, PRICE_LIST_BASIC, CZK, 1, new BigDecimal("1.013"), BigDecimal.valueOf(21),
+				new BigDecimal("1.22573"), true
+			)
+			.setPrice(
+				2, PRICE_LIST_BASIC, CZK, 2, new BigDecimal("1.009"), BigDecimal.valueOf(21),
+				new BigDecimal("1.22089"), true
+			)
+			.toInstance();
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(priceInCurrency(CZK), priceInPriceLists(PRICE_LIST_BASIC)),
+				require(entityFetch(priceContentRespectingFilter()), priceType(mode))
+			),
+			Map.of(1, product)
+		) {
+			@Nonnull
+			@Override
+			public QueryPriceMode getQueryPriceMode() {
+				return mode;
+			}
+		};
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(),
+			PricePredicate.ALL_CONTRACT_FILTER, true
+		);
+		final boolean withTax = mode == QueryPriceMode.WITH_TAX;
+		final int expectedVariant = withTax ? 2 : 1;
+		Assertions.assertArrayEquals(new int[]{1}, filter.filter(context).getArray());
+		final ResolvedFilteredPriceRecords records = Assertions.assertInstanceOf(
+			ResolvedFilteredPriceRecords.class, filter.getFilteredPriceRecords(context)
+		);
+		final PriceRecordInnerRecordSpecific sellingPrice = Assertions.assertInstanceOf(
+			PriceRecordInnerRecordSpecific.class, records.getPriceRecords()[0]
+		);
+		Assertions.assertAll(
+			() -> Assertions.assertEquals(expectedVariant, sellingPrice.priceId()),
+			() -> Assertions.assertEquals(expectedVariant, sellingPrice.innerRecordId()),
+			() -> Assertions.assertEquals(101, sellingPrice.priceWithoutTax()),
+			() -> Assertions.assertEquals(withTax ? 122 : 123, sellingPrice.priceWithTax())
+		);
+		final ResolvedFilteredPriceRecords histogram = Assertions.assertInstanceOf(
+			ResolvedFilteredPriceRecords.class, filter.getFilteredPriceRecordsForHistogram(context)
+		);
+		assertThat(
+			Arrays.stream(histogram.getPriceRecords())
+				.map(price -> List.of(
+					price.innerRecordId(), price.priceId(), price.priceWithoutTax(), price.priceWithTax()
+				))
+				.toList(),
+			containsInAnyOrder(List.of(1, 1, 101, 123), List.of(2, 2, 101, 122))
+		);
+	}
+
+	/**
+	 * @param handling price handling of the only entity in the prefetched pool
+	 */
+	@ParameterizedTest
+	@EnumSource(value = PriceInnerRecordHandling.class, names = {"NONE", "SUM", "LOWEST_PRICE"})
+	@DisplayName("advertises per-inner-record histogram observations only when it emits them")
+	void shouldExposeHistogramCapabilityOnlyForEmittedInnerRecords(@Nonnull PriceInnerRecordHandling handling) {
+		final SealedEntity product = new InitialEntityBuilder(PRODUCT_SCHEMA, 1)
+			.setPriceInnerRecordHandling(handling)
+			.setPrice(1, PRICE_LIST_BASIC, CZK, 1, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, true)
+			.toInstance();
+		final TestQueryExecutionContext context = new TestQueryExecutionContext(
+			PRODUCT_SCHEMA,
+			Query.query(
+				collection(Entities.PRODUCT),
+				filterBy(priceInCurrency(CZK), priceInPriceLists(PRICE_LIST_BASIC)),
+				require(entityFetch(priceContentRespectingFilter()))
+			),
+			Map.of(1, product)
+		);
+		final SellingPriceAvailableBitmapFilter filter = SellingPriceAvailableBitmapFilter.forRequest(
+			context.getEvitaRequest(), PRODUCT_SCHEMA.getIndexedPricePlaces(),
+			PricePredicate.ALL_CONTRACT_FILTER, true
+		);
+		Assertions.assertArrayEquals(new int[]{1}, filter.filter(context).getArray());
+		final boolean perInnerRecord = handling == PriceInnerRecordHandling.LOWEST_PRICE;
+		Assertions.assertAll(
+			() -> Assertions.assertEquals(perInnerRecord, filter.exposesPerInnerRecordHistogramRecords(), "Capability"),
+			() -> Assertions.assertEquals(
+				perInnerRecord ? 1 : 0,
+				Assertions.assertInstanceOf(
+					ResolvedFilteredPriceRecords.class, filter.getFilteredPriceRecordsForHistogram(context)
+				).getPriceRecords().length,
+				"Number of per-inner-record observations"
+			)
+		);
+	}
+
+	/**
+	 * @param net stored net amount
+	 * @param gross stored gross amount
+	 * @param indexedNet expected net amount in cents
+	 * @param indexedGross expected gross amount in cents
+	 */
+	@ParameterizedTest
+	@CsvSource({
+		"12.30, 14.88, 1230, 1488",
+		"-21474836.48, 21474836.47, -2147483648, 2147483647",
+		"1.2E+2, 1.4E+2, 12000, 14000",
+		"1.0049, 1.005, 100, 101",
+		"-1.0049, -1.005, -100, -101"
+	})
+	@DisplayName("converts net and gross prices to cents, rounding half cents away from zero")
+	void shouldConvertAmountsAtIndexedPrecision(
+		@Nonnull BigDecimal net, @Nonnull BigDecimal gross, int indexedNet, int indexedGross
+	) {
+		final Price price = new Price(
+			new PriceKey(1, PRICE_LIST_BASIC, CZK), null, net, BigDecimal.ZERO, gross, null, true
+		);
+		final int actualNet = PricePredicate.toIndexedPrice(price, 2, QueryPriceMode.WITHOUT_TAX);
+		final int actualGross = PricePredicate.toIndexedPrice(price, 2, QueryPriceMode.WITH_TAX);
+		Assertions.assertAll(
+			() -> Assertions.assertEquals(indexedNet, actualNet, "Net amount"),
+			() -> Assertions.assertEquals(indexedGross, actualGross, "Gross amount")
+		);
+	}
 }

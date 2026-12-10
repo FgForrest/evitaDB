@@ -34,30 +34,38 @@ import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.FilteredPriceRecords;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.FilteredPriceRecords.PriceRecordLookup;
 import io.evitadb.core.query.algebra.price.filteredPriceRecords.PriceBetweenFormula;
+import io.evitadb.core.query.algebra.price.priceIndex.PriceIndexContainerFormula;
 import io.evitadb.core.query.algebra.price.termination.PriceFilteringEnvelopeContainer;
+import io.evitadb.core.query.algebra.price.termination.PriceTerminationFormula;
+import io.evitadb.core.query.algebra.price.translate.PriceIdToEntityIdTranslateFormula;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
+import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 import static io.evitadb.index.bitmap.RoaringBitmapBackedBitmap.getRoaringBitmap;
 
 /**
  * Discovers shallow selling-price accessors and reference contexts in filter-tree order. Constrains the
- * accessors on the index route when their enclosing Boolean arms prove which keys they admitted.
+ * accessors when their enclosing Boolean arms prove which keys they admitted.
  *
  * Arm admission applies only when every price context sits below an `or` reached through conjunctions, no
  * conjunction pairs a price context of its own with a deeper `or` holding price contexts, and the original filter
  * negates no price constraint, not even twice. Every other shape falls back to the flattened accessors, where the
- * first accessor with prices of an entity supplies them, and so do the prefetch route and a sort that finds a
- * filter result not available yet.
+ * first accessor with prices of an entity supplies them. The prefetch route requires multiple arms with
+ * different price criteria and evidence that each live source can supply its records from completed filtering.
  *
  * @author Jan Novotný, FG Forrest a.s. (c) 2026
  */
@@ -81,6 +89,12 @@ public final class PriceSortingSources {
 	@Nullable private List<Source> sources;
 	/** Whether a price context falls outside the supported Boolean shape. */
 	private boolean unsupportedShape;
+	/** Whether the supported discovery walk found more than one priced path. */
+	private boolean multiplePricedArms;
+	/** Whether any context differs from the first by currency, ordered lists or validity. */
+	private boolean differentContexts;
+	/** Whether a price context lacks an explicit currency. */
+	private boolean missingCurrency;
 
 	/**
 	 * Discovers both shallow collections and verifies the Boolean shape during the same walk.
@@ -102,6 +116,25 @@ public final class PriceSortingSources {
 	 */
 	public boolean isEmpty() {
 		return this.accessors.isEmpty();
+	}
+
+	/**
+	 * Tests the filter shape and effective criteria before registering the prefetch dispatcher.
+	 *
+	 * @return whether the filter has supported priced arms with different, currency-specific contexts
+	 */
+	public boolean supportsPrefetchArmOrdering() {
+		return this.sources != null && this.multiplePricedArms && this.differentContexts && !this.missingCurrency;
+	}
+
+	/**
+	 * Exposes the shallow accessors for inspecting prefetch price-filter membership.
+	 *
+	 * @return the shallow accessors in filter-tree order
+	 */
+	@Nonnull
+	Collection<FilteredPriceRecordAccessor> getAccessors() {
+		return this.accessors;
 	}
 
 	/**
@@ -182,7 +215,7 @@ public final class PriceSortingSources {
 		for (final Source source : this.sources) {
 			if (source.branch() != lastBranch) {
 				lastBranch = source.branch();
-				lastAdmitted = lastBranch.admittedKeys();
+				lastAdmitted = lastBranch.admittedKeys(null, null);
 			}
 			final Bitmap admitted = lastAdmitted;
 			if (admitted == null) {
@@ -192,6 +225,42 @@ public final class PriceSortingSources {
 				if (!source.hasComputedPriceFilter()) {
 					return this.accessors;
 				}
+				lookups.add(executionContext -> source.getPriceRecords(executionContext, admitted, sourceByEntity));
+			}
+		}
+		return lookups;
+	}
+
+	/**
+	 * Proves admission for this scope or segment before any price cursor is opened. Every retained source
+	 * needs its enclosing arms' memoized results, including the non-price predicates, and ready selling records.
+	 *
+	 * @param context context of the sorting invocation with prefetched bodies
+	 * @param invocationKeys candidates still available to this ordering
+	 * @param sourceByEntity optional destination for the successful reference context of each entity
+	 * @return branch-scoped accessors, or null if a live source cannot supply proven records
+	 */
+	@Nullable
+	Collection<FilteredPriceRecordAccessor> forPrefetchedSorting(
+		@Nonnull QueryExecutionContext context,
+		@Nonnull PersistentRoaringBitmap invocationKeys,
+		@Nullable IntIntMap sourceByEntity
+	) {
+		if (this.sources == null || context.getPrefetchedEntities() == null) {
+			return null;
+		}
+		final List<FilteredPriceRecordAccessor> lookups = new ArrayList<>(this.sources.size());
+		final Map<Branch, Bitmap> admissionProofs = new IdentityHashMap<>();
+		for (final Source source : this.sources) {
+			final Bitmap admitted = source.branch().admittedKeys(invocationKeys, admissionProofs);
+			if (admitted == null) {
+				return null;
+			}
+			if (!admitted.isEmpty()) {
+				if (!source.hasPrefetchedSortingRecords(context)) {
+					return null;
+				}
+				// The collector opens this cursor only after every live source has been validated.
 				lookups.add(executionContext -> source.getPriceRecords(executionContext, admitted, sourceByEntity));
 			}
 		}
@@ -297,12 +366,19 @@ public final class PriceSortingSources {
 	 * @return the position of that context in reference lookup order
 	 */
 	private int addEnvelope(@Nonnull PriceFilteringEnvelopeContainer envelope) {
+		this.missingCurrency |= envelope.getCurrency() == null;
 		if (this.firstEnvelope == null) {
 			this.firstEnvelope = envelope;
 			return 0;
 		}
 		if (this.firstEnvelope.equals(envelope)) {
 			return 0;
+		}
+		if (!this.differentContexts) {
+			this.differentContexts =
+				!Objects.equals(this.firstEnvelope.getCurrency(), envelope.getCurrency()) ||
+					!Objects.equals(this.firstEnvelope.getValidIn(), envelope.getValidIn()) ||
+					!Arrays.equals(this.firstEnvelope.getPriceLists(), envelope.getPriceLists());
 		}
 		if (this.envelopePositions == null) {
 			this.envelopePositions = new LinkedHashMap<>();
@@ -325,6 +401,8 @@ public final class PriceSortingSources {
 		if (branch != null) {
 			if (this.sources == null) {
 				this.sources = new ArrayList<>();
+			} else if (this.sources.getFirst().branch() != branch) {
+				this.multiplePricedArms = true;
 			}
 			this.sources.add(new Source(accessor, branch, envelopeIndex));
 		}
@@ -348,6 +426,26 @@ public final class PriceSortingSources {
 			return this.accessor.getMemoizedResult() != null &&
 				(!(this.accessor instanceof SelectionFormula selection) ||
 					selection.getDelegate().getMemoizedResult() != null);
+		}
+
+		/**
+		 * Checks that opening a selling lookup can read published body or index records. Resolved index
+		 * accessors publish records as part of computing their bitmap. A price-index container reads its
+		 * existing per-key holder. Other supported index accessors expose the records on the live formula.
+		 *
+		 * @param context execution context indicating which branch of a selection ran
+		 * @return whether the lookup can open without computing a delegate
+		 */
+		private boolean hasPrefetchedSortingRecords(@Nonnull QueryExecutionContext context) {
+			if (this.accessor.getMemoizedResult() == null) {
+				return false;
+			}
+			if (this.accessor instanceof SelectionFormula selection) {
+				return context.isPrefetchExecution() && selection.hasPrefetchedPriceRecordAccessor();
+			}
+			return this.accessor instanceof PriceIndexContainerFormula ||
+				this.accessor instanceof PriceIdToEntityIdTranslateFormula ||
+				this.accessor instanceof PriceTerminationFormula;
 		}
 
 		/**
@@ -386,23 +484,35 @@ public final class PriceSortingSources {
 	 */
 	private record Branch(@Nonnull Formula formula, @Nullable Branch parent) {
 		/**
-		 * Reads each enclosing arm before its descendants. An empty or unknown outer result ends the walk.
+		 * Reads each enclosing arm before its descendants. An empty, disjoint or unknown result ends the walk.
 		 *
+		 * @param invocationKeys keys still eligible to sort, or null when only arm membership is needed
+		 * @param admissionProofs memoized path proofs for this invocation, or null on the index route
 		 * @return keys admitted by every arm, or null if a required result is unavailable
 		 */
 		@Nullable
-		private Bitmap admittedKeys() {
-			if (this.parent == null) {
-				return this.formula.getMemoizedResult();
+		private Bitmap admittedKeys(
+			@Nullable PersistentRoaringBitmap invocationKeys, @Nullable Map<Branch, Bitmap> admissionProofs
+		) {
+			final Bitmap proven = admissionProofs == null ? null : admissionProofs.get(this);
+			if (proven != null) {
+				return proven;
 			}
-			final Bitmap outer = this.parent.admittedKeys();
-			if (outer == null || outer.isEmpty()) {
-				return outer;
+			final Bitmap outer = this.parent == null ? null : this.parent.admittedKeys(invocationKeys, admissionProofs);
+			if (this.parent != null && outer == null) {
+				return null;
 			}
-			final Bitmap local = this.formula.getMemoizedResult();
-			return local == null || local.isEmpty() ? local : new BaseBitmap(
-				PersistentRoaringBitmap.and(getRoaringBitmap(outer), getRoaringBitmap(local))
-			);
+			// A proven empty ancestor makes every descendant irrelevant, even if its filter never ran.
+			final Bitmap local = outer != null && outer.isEmpty() ? outer : this.formula.getMemoizedResult();
+			final Bitmap admitted = outer == null || local == null || local.isEmpty() ? local :
+				new BaseBitmap(PersistentRoaringBitmap.and(getRoaringBitmap(outer), getRoaringBitmap(local)));
+			final Bitmap relevant = invocationKeys != null && admitted != null && !admitted.isEmpty() &&
+				!PersistentRoaringBitmap.intersects(getRoaringBitmap(admitted), invocationKeys) ?
+				EmptyBitmap.INSTANCE : admitted;
+			if (admissionProofs != null && relevant != null) {
+				admissionProofs.put(this, relevant);
+			}
+			return relevant;
 		}
 	}
 }

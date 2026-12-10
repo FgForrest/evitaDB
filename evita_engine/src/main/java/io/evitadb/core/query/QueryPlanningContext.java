@@ -174,6 +174,12 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 */
 	@Nullable private final QueryPlanningContext parentContext;
 	/**
+	 * Whether this nested ordering receives fetched reference targets, whose scopes may differ from the
+	 * scopes searched by this context. Raised once by {@link #markFetchedReferenceOrdering()} and never reset;
+	 * only the nested contexts that order a fetched reference's entities or groups carry it.
+	 */
+	@Getter private boolean fetchedReferenceOrdering;
+	/**
 	 * Reference to the collector of requirements for entity prefetch phase.
 	 *
 	 * Translators register here the {@link EntityContentRequire} they will need on a prefetched entity body, so that
@@ -809,6 +815,14 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 */
 	public boolean isNestedQuery() {
 		return this.parentContext != null;
+	}
+
+	/**
+	 * Marks this nested plan as an ordering for a fetched reference's entities or groups. `ReferencedEntityFetcher`
+	 * calls it before the nested plan is built, because the sorters read the mark while they are created.
+	 */
+	public void markFetchedReferenceOrdering() {
+		this.fetchedReferenceOrdering = true;
 	}
 
 	/**

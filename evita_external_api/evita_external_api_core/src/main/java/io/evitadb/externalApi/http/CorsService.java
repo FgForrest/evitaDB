@@ -41,9 +41,9 @@ import lombok.extern.slf4j.Slf4j;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -64,6 +64,10 @@ public class CorsService extends SimpleDecoratingHttpService implements WebSocke
 
 	private final boolean preflightEnabled;
 
+	/**
+	 * Lower-case names of the allowed methods, so that the requested method matches case-insensitively. The preflight
+	 * response upper-cases them, because browsers compare the advertised names case-sensitively.
+	 */
 	@Nonnull
 	private final Set<String> allowedMethods;
 	@Nonnull
@@ -117,6 +121,9 @@ public class CorsService extends SimpleDecoratingHttpService implements WebSocke
 		);
 	}
 
+	/**
+	 * Validates CORS preflights and delegates other requests to the decorated service.
+	 */
 	@Nonnull
 	@Override
 	public HttpResponse serve(@Nonnull ServiceRequestContext ctx, @Nonnull HttpRequest req) throws Exception {
@@ -129,9 +136,13 @@ public class CorsService extends SimpleDecoratingHttpService implements WebSocke
 					log.warn("Forbidden request method `{}` for origin `{}` is trying to access the API.", requestMethod, requestOrigin);
 					return handleForbidden();
 				}
-				final String requestHeaders = req.headers().get(HttpHeaderNames.ACCESS_CONTROL_REQUEST_HEADERS);
-				if (!isRequestHeaderAllowed(requestHeaders)) {
-					log.warn("Forbidden request headers `{}` for origin `{}` is trying to access the API.", requestHeaders, requestOrigin);
+				final List<String> requestHeaders = req.headers()
+					.getAll(HttpHeaderNames.ACCESS_CONTROL_REQUEST_HEADERS);
+				if (!areRequestHeadersAllowed(requestHeaders)) {
+					log.warn(
+						"Forbidden request headers `{}` for origin `{}` are trying to access the API.",
+						requestHeaders, requestOrigin
+					);
 					return handleForbidden();
 				}
 
@@ -164,12 +175,22 @@ public class CorsService extends SimpleDecoratingHttpService implements WebSocke
 		return this.allowedMethods.contains(requestMethod.toLowerCase(Locale.ROOT));
 	}
 
-	private boolean isRequestHeaderAllowed(@Nullable String requestHeaders) {
-		if (requestHeaders == null) {
-			log.warn("Missing request header in preflight request.");
-			return false;
-		}
-		return Arrays.stream(requestHeaders.split(REQUEST_HEADERS_DELIMITER_PATTERN))
+	/**
+	 * Checks every non-blank preflight header field for allowed names. Blank fields request no headers.
+	 */
+	private boolean areRequestHeadersAllowed(@Nonnull List<String> requestHeaders) {
+		return requestHeaders.stream()
+			.filter(value -> !value.isBlank())
+			.allMatch(this::isRequestHeaderValueAllowed);
+	}
+
+	/**
+	 * Checks that one non-blank `Access-Control-Request-Headers` field value names only allowed headers.
+	 */
+	private boolean isRequestHeaderValueAllowed(@Nonnull String value) {
+		final String[] headerNames = value.split(REQUEST_HEADERS_DELIMITER_PATTERN);
+		// a value made only of delimiters (",") names no header; refuse it rather than accept it vacuously
+		return headerNames.length > 0 && Arrays.stream(headerNames)
 			.map(String::trim)
 			.map(header -> header.toLowerCase(Locale.ROOT))
 			.allMatch(this.allowedHeaders::contains);
@@ -186,12 +207,20 @@ public class CorsService extends SimpleDecoratingHttpService implements WebSocke
 		return HttpMethod.OPTIONS.equals(req.method());
 	}
 
+	/**
+	 * Builds the preflight response with canonical upper-case method names for the browser's case-sensitive check.
+	 */
 	@Nonnull
 	private HttpResponse handlePreflightRequest() {
 		final HttpResponseBuilder responseBuilder = HttpResponse.builder();
 
 		responseBuilder.header(HttpHeaderNames.ACCESS_CONTROL_ALLOW_ORIGIN, "*");
-		responseBuilder.header(HttpHeaderNames.ACCESS_CONTROL_ALLOW_METHODS, this.allowedMethods.stream().map(Objects::toString).collect(Collectors.joining(", ")));
+		responseBuilder.header(
+			HttpHeaderNames.ACCESS_CONTROL_ALLOW_METHODS,
+			this.allowedMethods.stream()
+				.map(method -> method.toUpperCase(Locale.ROOT))
+				.collect(Collectors.joining(", "))
+		);
 		responseBuilder.header(HttpHeaderNames.ACCESS_CONTROL_ALLOW_HEADERS, String.join(", ", this.allowedHeaders));
 		responseBuilder.header(HttpHeaderNames.ACCESS_CONTROL_MAX_AGE, CORS_MAX_AGE);
 		responseBuilder.status(HttpStatus.OK);

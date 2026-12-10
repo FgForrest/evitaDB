@@ -85,7 +85,8 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 				),
 				Map.of(), Map.of(), Map.of(), Set.of(
 					"additionalPriceLists", "filter", "priceContext", "localCriteria",
-					"constraintPriceLists", "constraintCurrency", "constraintValidIn"
+					"constraintPriceLists", "constraintCurrency", "constraintValidIn", "indexedPricePlaces",
+					"collectPerInnerRecordPrices"
 				),
 				Set.of("priceContext"), Set.of()),
 			"additional lists and predicate", new ConstructionMode<>(
@@ -98,7 +99,8 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 				),
 				Map.of(), Map.of(), Map.of(), Set.of(
 					"priceLists", "currency", "validIn", "queryPriceMode", "priceContext", "localCriteria",
-					"constraintPriceLists", "constraintCurrency", "constraintValidIn"
+					"constraintPriceLists", "constraintCurrency", "constraintValidIn", "indexedPricePlaces",
+					"collectPerInnerRecordPrices"
 				),
 				Set.of("priceContext"), Set.of("request")),
 			"local criteria", new ConstructionMode<>(
@@ -108,18 +110,36 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 					"local currency", () -> localCriteria(baseRequest, null, CZK, null),
 					"local validity", () -> localCriteria(baseRequest, null, null, NOW),
 					"request context", () -> SellingPriceAvailableBitmapFilter.forRequest(
-						baseRequest, PricePredicate.ALL_CONTRACT_FILTER
+						baseRequest, 2, PricePredicate.ALL_CONTRACT_FILTER, false
 					)
 				),
 				Map.of(), Map.of(), Map.of(), Set.of(
 					"additionalPriceLists", "filter", "priceLists", "currency", "validIn", "queryPriceMode",
-					"priceContext"
+					"priceContext", "indexedPricePlaces", "collectPerInnerRecordPrices"
+				), Set.of("priceContext"), Set.of("request")
+			),
+			"emitted prices", new ConstructionMode<>(
+				() -> SellingPriceAvailableBitmapFilter.forRequest(
+					baseRequest, 2, PricePredicate.ALL_CONTRACT_FILTER, false
+				),
+				Map.of(
+					"index precision", () -> SellingPriceAvailableBitmapFilter.forRequest(
+						baseRequest, 3, PricePredicate.ALL_CONTRACT_FILTER, false
+					),
+					"histogram collection", () -> SellingPriceAvailableBitmapFilter.forRequest(
+						baseRequest, 2, PricePredicate.ALL_CONTRACT_FILTER, true
+					)
+				),
+				Map.of(), Map.of(), Map.of(), Set.of(
+					"additionalPriceLists", "filter", "priceLists", "currency", "validIn", "queryPriceMode",
+					"priceContext",
+					"localCriteria", "constraintPriceLists", "constraintCurrency", "constraintValidIn"
 				), Set.of("priceContext"), Set.of("request")
 			),
 			"ambiguous request", new ConstructionMode<>(
 				null, Map.of(),
 				Map.of("scoped lists", () -> SellingPriceAvailableBitmapFilter.forRequest(
-					ambiguousRequest(), PricePredicate.ALL_CONTRACT_FILTER
+					ambiguousRequest(), 2, PricePredicate.ALL_CONTRACT_FILTER, false
 				)),
 				Map.of(), Map.of(), Set.of(), Set.of(), Set.of()
 			)
@@ -163,7 +183,7 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 		@Nullable OffsetDateTime validIn
 	) {
 		return SellingPriceAvailableBitmapFilter.forLocalCriteria(
-			request, priceLists, currency, validIn, PricePredicate.ALL_CONTRACT_FILTER
+			request, 2, priceLists, currency, validIn, PricePredicate.ALL_CONTRACT_FILTER
 		);
 	}
 
@@ -180,7 +200,7 @@ public class SellingPriceAvailableBitmapFilterIdentityFixture
 		@Nonnull String... priceLists
 	) {
 		return SellingPriceAvailableBitmapFilter.forRequest(
-			request(currency, validIn, priceMode, new String[]{additionalPriceList}, priceLists), filter
+			request(currency, validIn, priceMode, new String[]{additionalPriceList}, priceLists), 2, filter, false
 		);
 	}
 

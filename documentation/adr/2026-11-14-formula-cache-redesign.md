@@ -1,7 +1,7 @@
 ---
 title: Reuse formula results by declared value identity, inject complete tuples at execution, and disable the owning cache on a verified mismatch
 date: 2026-11-14
-updated: 2026-12-04 11:03
+updated: 2026-12-10 10:28
 status: accepted
 kind: refactor
 issues: [37]
@@ -211,12 +211,21 @@ fail with an `InconsistentResultsException` naming both plans; restoring the com
 
 ## Consequences & open follow-ups
 
-**The prefetch route comparison found three divergences that predate it.** All three are reproduced on `dev`, and
-queries without a debug mode reach them through a globally unique lookup next to the key set or through data
-volume: #2176 (a price list fetched by `priceContentRespectingFilter` widens `priceInPriceLists` without a currency),
-#2177 (an internal error for a prefetched plan narrowed to a partition after a raise to partitioning) and a new
-symptom of #1951 (a locale below `or` drops entities on the prefetch route). Until they are fixed, a query of these
-shapes that sets both `VERIFY_ALTERNATIVE_INDEX_RESULTS` and `PREFER_PREFETCHING` fails.
+**The prefetch price-list divergence (#2176) is fixed.** A list loaded by `priceContentRespectingFilter`
+for the response no longer widens `priceInPriceLists`. The selling-price alternative captures ordered requested
+and additional lists, currency, validity, tax mode, local constraint criteria, collection precision and the
+per-inner-record histogram flag in its detached identity. Catalog-wide filters with per-entity precision and
+requests with ambiguous pricing contexts use opaque keys. Prefetch selects at indexed precision and emits
+the selling records used by the sorters, including rounded SUM components and LOWEST_PRICE representatives.
+The price termination keys carry ordered price inputs and the detached range predicate. Admitting-arm ordering
+reads the ordered filter tree and execution-local records. Its cache-enabled interaction remains a separate
+follow-up.
+
+**Two prefetch divergences remain open.** #2177 is an internal error for a prefetched plan narrowed to a partition
+after a raise to partitioning. A symptom of #1951 drops entities on the prefetch route when a locale is below
+`or`. Queries of these shapes can reach the divergences through a globally unique lookup next to the key set or
+through data volume. A query of either shape that sets both `VERIFY_ALTERNATIVE_INDEX_RESULTS` and
+`PREFER_PREFETCHING` fails until that divergence is fixed.
 
 **Query-scoped result sharing: measured and declined.** Per-instance memoization and plan deduplication exist;
 there is no additional table sharing results across separately built trees. A measurement-only counter on the

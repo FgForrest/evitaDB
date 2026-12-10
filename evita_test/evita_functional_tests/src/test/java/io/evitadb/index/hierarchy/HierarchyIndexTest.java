@@ -28,6 +28,7 @@ import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.deferred.DeferredFormula;
+import io.evitadb.core.transaction.memory.WarmUpSavepoint;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
@@ -48,6 +49,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.time.Duration;
 import java.util.Arrays;
@@ -1189,11 +1191,12 @@ class HierarchyIndexTest implements TimeBoundedTestSupport {
 			assertEquals(3, fromDeserialization.getHierarchySize());
 		}
 
+		/** A rebuild on a new index registers the requested root keys. */
 		@Test
-		@DisplayName("initRootNodes bootstrap on empty index")
-		void shouldInitRootNodesOnEmptyIndex() {
+		@DisplayName("rebuilds roots on an empty index")
+		void shouldRebuildRootsOnEmptyIndex() {
 			final HierarchyIndex index = new HierarchyIndex();
-			index.initRootNodes(new BaseBitmap(10, 20, 30));
+			index.rebuildRootNodes(new BaseBitmap(10, 20, 30));
 
 			assertArrayEquals(
 				new int[]{10, 20, 30},
@@ -1203,12 +1206,13 @@ class HierarchyIndexTest implements TimeBoundedTestSupport {
 			assertFalse(index.isHierarchyIndexEmpty());
 		}
 
+		/** A rebuild makes newly seeded roots visible in the all-nodes bitmap and formula. */
 		@Test
-		@DisplayName("initRootNodes bootstrap is visible in the all-nodes bitmap")
-		void shouldSeeBootstrappedRootsInTheAllNodesBitmap() {
+		@DisplayName("shows newly seeded roots in the all-nodes bitmap")
+		void shouldSeeRebuiltRootsInTheAllNodesBitmap() {
 			final HierarchyIndex index = new HierarchyIndex();
 
-			index.initRootNodes(new BaseBitmap(10, 20, 30));
+			index.rebuildRootNodes(new BaseBitmap(10, 20, 30));
 
 			// the roots themselves did arrive
 			assertArrayEquals(new int[]{10, 20, 30}, index.getRootHierarchyNodes().getArray());
@@ -1223,18 +1227,6 @@ class HierarchyIndexTest implements TimeBoundedTestSupport {
 		}
 
 		@Test
-		@DisplayName("initRootNodes on non-empty index throws")
-		void shouldThrowWhenInitRootNodesOnNonEmptyIndex() {
-			// hierarchyIndex is already populated from setUp()
-			assertThrows(
-				Exception.class,
-				() -> HierarchyIndexTest.this.hierarchyIndex.initRootNodes(
-					new BaseBitmap(99)
-				)
-			);
-		}
-
-		@Test
 		@DisplayName("empty index state: isHierarchyIndexEmpty, getHierarchySize, getAllHierarchyNodesFormula")
 		void shouldReportEmptyIndexState() {
 			final HierarchyIndex emptyIndex = new HierarchyIndex();
@@ -1242,6 +1234,113 @@ class HierarchyIndexTest implements TimeBoundedTestSupport {
 			assertEquals(0, emptyIndex.getHierarchySize());
 			final Formula allNodes = emptyIndex.getAllHierarchyNodesFormula();
 			assertInstanceOf(EmptyFormula.class, allNodes);
+		}
+	}
+
+	/** Checks that rebuilding a populated hierarchy replaces its placements in each write mode. */
+	@Nested
+	@DisplayName("Rebuilding a populated hierarchy")
+	class RebuildTest {
+
+		/** A tree with one root, one reachable child and one orphan. */
+		private HierarchyIndex index;
+
+		/** Creates and verifies the original tree, populating the all-nodes memo before the rebuild. */
+		@BeforeEach
+		void setUpPopulatedTree() {
+			this.index = new HierarchyIndex();
+			this.index.addNode(1, null);
+			this.index.addNode(2, 1);
+			this.index.addNode(3, 99);
+			this.index.resetDirty();
+			assertOriginalTree(this.index);
+		}
+
+		/** Warm-up reads reflect only the requested roots as soon as the rebuild finishes. */
+		@Test
+		@DisplayName("replaces a populated tree with the requested roots during warm-up")
+		void shouldRebuildOnlyRequestedRootsWhenTreeIsPopulated() {
+			this.index.rebuildRootNodes(new BaseBitmap(1, 4));
+			assertRebuiltRoots(this.index);
+		}
+
+		/** Clearing a populated store still invalidates its memo when there are no roots to seed. */
+		@Test
+		@DisplayName("clears the all-nodes bitmap when rebuilt with no roots during warm-up")
+		void shouldClearMemoizedNodesWhenRebuiltWithoutRoots() {
+			this.index.rebuildRootNodes(EmptyBitmap.INSTANCE);
+			assertTrue(this.index.isHierarchyIndexEmpty());
+			assertTrue(this.index.getRootHierarchyNodes().isEmpty());
+			assertTrue(this.index.getOrphanHierarchyNodes().isEmpty());
+			assertTrue(this.index.getAllHierarchyNodes().isEmpty());
+		}
+
+		/** Committing a rebuild also sweeps the original root's child array after the writer changes it. */
+		@Test
+		@DisplayName("commits rebuilt roots after modifying an existing root's child array")
+		void shouldCommitRebuiltRootsAfterChangingExistingChildren() {
+			assertStateAfterCommit(
+				this.index,
+				writer -> {
+					writer.addNode(5, 1);
+					assertArrayEquals(new int[]{2, 5}, writer.listHierarchyNodesFromParentDownTo(1, 1).getArray());
+					writer.rebuildRootNodes(new BaseBitmap(1, 4));
+					assertRebuiltRoots(writer);
+				},
+				(original, committed) -> {
+					assertRebuiltRoots(committed);
+					assertOriginalTree(original);
+				}
+			);
+		}
+
+		/** Rolling back a rebuild restores the original roots, children and orphans. */
+		@Test
+		@DisplayName("restores the original hierarchy when a rebuild rolls back")
+		void shouldRestoreOriginalTreeWhenRebuildRollsBack() {
+			assertStateAfterRollback(
+				this.index,
+				writer -> {
+					writer.rebuildRootNodes(new BaseBitmap(1, 4));
+					assertRebuiltRoots(writer);
+				},
+				(original, committed) -> {
+					assertNull(committed);
+					assertOriginalTree(original);
+				}
+			);
+		}
+
+		/** A warm-up savepoint rollback of a rebuild restores the original placements and all-nodes bitmap. */
+		@Test
+		@DisplayName("restores the original hierarchy when a warm-up savepoint rolls back a rebuild")
+		void shouldRestoreOriginalTreeWhenWarmUpSavepointRollsBackRebuild() {
+			final WarmUpSavepoint savepoint = WarmUpSavepoint.open();
+			try {
+				this.index.rebuildRootNodes(new BaseBitmap(1, 4));
+				// the read memoizes the rebuilt nodes, so only the rollback's invalidation can bring the original back
+				assertRebuiltRoots(this.index);
+			} finally {
+				savepoint.rollback();
+			}
+			assertOriginalTree(this.index);
+		}
+
+		/** Checks the original placements and all-nodes memo. */
+		private static void assertOriginalTree(@Nonnull HierarchyIndex index) {
+			assertArrayEquals(new int[]{1}, index.getRootHierarchyNodes().getArray());
+			assertArrayEquals(new int[]{2}, index.listHierarchyNodesFromParentDownTo(1, 1).getArray());
+			assertArrayEquals(new int[]{3}, index.getOrphanHierarchyNodes().getArray());
+			assertArrayEquals(new int[]{1, 2}, index.getAllHierarchyNodes().getArray());
+		}
+
+		/** Checks the exact root keys and the absence of stale children, orphans and nodes. */
+		private static void assertRebuiltRoots(@Nonnull HierarchyIndex index) {
+			assertArrayEquals(new int[]{1, 4}, index.getRootHierarchyNodes().getArray());
+			assertArrayEquals(new int[]{1, 4}, index.getAllHierarchyNodes().getArray());
+			assertTrue(index.listHierarchyNodesFromParentDownTo(1, 1).isEmpty());
+			assertTrue(index.getOrphanHierarchyNodes().isEmpty());
+			assertEquals(2, index.getHierarchySizeIncludingOrphans());
 		}
 	}
 
