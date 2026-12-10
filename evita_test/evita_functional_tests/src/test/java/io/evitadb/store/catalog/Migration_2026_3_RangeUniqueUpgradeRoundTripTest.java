@@ -100,6 +100,8 @@ import static io.evitadb.test.upgrade.ReleaseFixtureValues.BASE;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.FAR;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.U1;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.U2;
+import static io.evitadb.test.upgrade.ReleaseFixtureValues.UNTIL_100_PLUS_ONE;
+import static io.evitadb.test.upgrade.ReleaseFixtureValues.UNTIL_100_PLUS_TWO;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -336,32 +338,86 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 	@CsvSource({"uniqueReferenceRangeCollision,4", "uniqueReferenceRangeCollisionOpened,6"})
 	@DisplayName("Should refuse decimal range collisions between live reference partitions before publication")
 	void shouldRefuseDecimalRangeCollisionsBetweenReferencePartitions(@Nonnull String catalog, int protocol) {
-		final TestPaths paths = this.harness.copy(catalog);
-		try {
-			final List<CatalogBootstrap> before = this.harness.bootstrapRecords(paths, catalog);
-			assertEquals(protocol, before.getLast().storageProtocolVersion());
-			final Map<String, String> files = ReleaseFixtureHarness.fileDigests(
-				ReleaseFixtureHarness.catalogDirectory(paths, catalog)
-			);
-			final RuntimeException failure;
-			try (final Evita evita = this.harness.boot(paths)) {
-				assertEquals(CatalogState.CORRUPTED, ReleaseFixtureWriter.awaitSettled(evita, catalog));
-				failure = assertInstanceOf(UnusableCatalog.class, evita.getCatalogInstanceOrThrowException(catalog))
-					.getRepresentativeException();
-			}
-			final String message = LegacyRepresentativeKeyPreflightTest.refusal(failure).getMessage();
-			assertEquals(before, this.harness.bootstrapRecords(paths, catalog));
-			ReleaseFixtureHarness.assertByteIdentical(files, ReleaseFixtureHarness.catalogDirectory(paths, catalog));
-			for (final String detail : List.of(
-				"`[0.1,0.1]` held by reference partition 3", "`[0.20,0.20]` held by reference partition 4",
-				"REFERENCED_ENTITY_TYPE - brand", "Nothing has been published - the catalog is unchanged",
-				"Load the affected collections from source into a new catalog on this version"
-			)) {
-				assertTrue(message.contains(detail), message);
-			}
-		} finally {
-			this.harness.cleanup(paths);
+		final String message = assertReleasedCatalogRefusal(catalog, protocol);
+		for (final String detail : List.of(
+			"`[0.1,0.1]` held by reference partition 3", "`[0.20,0.20]` held by reference partition 4",
+			"REFERENCED_ENTITY_TYPE - manufacturer", "targeting `brand`",
+			"Load the affected collections from source into a new catalog on this version"
+		)) {
+			assertTrue(message.contains(detail), message);
 		}
+	}
+
+	@ParameterizedTest
+	@CsvSource({"uniqueReferenceDateTimeCollision,4", "uniqueReferenceDateTimeCollisionOpened,6"})
+	@DisplayName("Should refuse date-time range collisions between live reference partitions before publication")
+	void shouldRefuseDateTimeRangeCollisionsBetweenReferencePartitions(@Nonnull String catalog, int protocol) {
+		final String message = assertReleasedCatalogRefusal(catalog, protocol);
+		assertTrue(message.contains("`" + U1 + "` held by reference partition 3"), message);
+		assertTrue(message.contains("`" + U2 + "` held by reference partition 4"), message);
+		assertTrue(message.contains("REFERENCED_ENTITY_TYPE - brand"), message);
+		assertTrue(message.contains("Load the affected collections from source into a new catalog"), message);
+	}
+
+	@Test
+	@DisplayName("Should refuse a date-time range collision across group index pages and name the group type")
+	void shouldRefuseDateTimeRangeCollisionsAcrossGroupPages() {
+		final String message = assertReleasedCatalogRefusal("uniquePagedGroupRangeCollision", 6);
+		assertTrue(message.contains("`" + U1 + "` held by reference partition 3 "), message);
+		assertTrue(message.contains("`" + U2 + "` held by reference partition 4 "), message);
+		assertTrue(message.contains("REFERENCED_GROUP_ENTITY_TYPE - manufacturer"), message);
+		assertTrue(message.contains("targeting `group`"), message);
+		assertTrue(message.contains("Load the affected collections from source into a new catalog"), message);
+	}
+
+	@ParameterizedTest
+	@CsvSource({"uniqueReflectedRangeCollision,4", "uniqueReflectedRangeCollisionOpened,6"})
+	@DisplayName("Should refuse decimal range collisions at the inherited scale of a reflected reference")
+	void shouldRefuseDecimalRangeCollisionsInReflectedReferences(@Nonnull String catalog, int protocol) {
+		final String message = assertReleasedCatalogRefusal(catalog, protocol);
+		final String ownerIndex = " of index Live index: REFERENCED_ENTITY_TYPE - manufacturer " +
+			"of `product` targeting `brand`";
+		assertTrue(message.contains(
+			"attribute `manufacturer.range` of entity `product` (scope LIVE), " +
+				"with keys equal at the index's inherited 0 decimal places while the schema declares 2"), message);
+		assertTrue(message.contains("`[0.1,0.1]` held by reference partition 3" + ownerIndex), message);
+		assertTrue(message.contains("`[0.20,0.20]` held by reference partition 4" + ownerIndex), message);
+	}
+
+	@Test
+	@DisplayName("Should refuse a retained group key that collides with a live key after rehydration")
+	void shouldRefuseCollisionWithWithdrawnGroupRange() {
+		final String message = assertReleasedCatalogRefusal("dUw", 6);
+		assertTrue(message.contains("`" + UNTIL_100_PLUS_ONE + "` held by reference partition "), message);
+		assertTrue(message.contains("`" + UNTIL_100_PLUS_TWO + "` held by reference partition "), message);
+		assertTrue(message.contains("REFERENCED_GROUP_ENTITY_TYPE - brand"), message);
+		assertTrue(message.contains("targeting `group`"), message);
+		assertTrue(message.contains("Load the affected collections from source into a new catalog"), message);
+	}
+
+	@Test
+	@DisplayName("Should give a type-level date-time range collision its own advice in a mixed refusal")
+	void shouldGiveTypeLevelDateTimeRangeCollisionItsOwnRecoveryAdvice() {
+		final String message = assertReleasedCatalogRefusal("uniqueReferenceDateTimeMixedAdvice", 6);
+		assertTrue(message.contains(
+			"change or remove one value of every pair, and then start this version again. " +
+				"Collisions: attribute `period`"), message);
+		assertTrue(message.contains(
+			"must be corrected in the source first. Collisions: attribute `brand.validity`"), message);
+	}
+
+	@Test
+	@DisplayName("Should upgrade and query distinct date-time ranges in separate reference partitions")
+	void shouldUpgradeDistinctUniqueReferenceDateTimeRanges() {
+		final String catalog = "uniqueReferenceDateTimeDistinctKeys";
+		this.harness.withUpgradedCatalog(catalog, evita -> {
+			assertEquals(PersistenceService.STORAGE_PROTOCOL_VERSION,
+				ReleaseFixtureHarness.headerStorageProtocol(evita, catalog));
+			assertEquals(List.of(1), ReleaseFixtureHarness.pks(evita, catalog, query(collection("product"),
+				filterBy(referenceHaving("brand", attributeEquals("validity", U1))))));
+			assertEquals(List.of(2), ReleaseFixtureHarness.pks(evita, catalog, query(collection("product"),
+				filterBy(referenceHaving("brand", attributeEquals("validity", FAR))))));
+		});
 	}
 
 	/** One partition can contribute twice to one key, and different partitions can hold distinct folded keys. */
@@ -375,10 +431,41 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 			assertEquals(PersistenceService.STORAGE_PROTOCOL_VERSION,
 				ReleaseFixtureHarness.headerStorageProtocol(evita, catalog));
 			assertEquals(List.of(1), ReleaseFixtureHarness.pks(evita, catalog, query(collection("product"),
-				filterBy(referenceHaving("brand", attributeEquals("range", decimal("0")))))));
+				filterBy(referenceHaving("manufacturer", attributeEquals("range", decimal("0")))))));
 			assertEquals(List.of(secondProduct), ReleaseFixtureHarness.pks(evita, catalog, query(collection("product"),
-				filterBy(referenceHaving("brand", attributeEquals("range", decimal(secondPoint)))))));
+				filterBy(referenceHaving("manufacturer", attributeEquals("range", decimal(secondPoint)))))));
 		});
+	}
+
+	/**
+	 * Boots a released catalog and verifies that the refusal preserves its bootstrap history and files.
+	 *
+	 * @param catalog the release fixture and catalog name
+	 * @param protocol the storage protocol before the upgrade attempt
+	 * @return the refusal message
+	 */
+	@Nonnull
+	private String assertReleasedCatalogRefusal(@Nonnull String catalog, int protocol) {
+		final TestPaths paths = this.harness.copy(catalog);
+		try {
+			final List<CatalogBootstrap> before = this.harness.bootstrapRecords(paths, catalog);
+			assertEquals(protocol, before.getLast().storageProtocolVersion());
+			final var directory = ReleaseFixtureHarness.catalogDirectory(paths, catalog);
+			final Map<String, String> files = ReleaseFixtureHarness.fileDigests(directory);
+			final RuntimeException failure;
+			try (final Evita evita = this.harness.boot(paths)) {
+				assertEquals(CatalogState.CORRUPTED, ReleaseFixtureWriter.awaitSettled(evita, catalog));
+				failure = assertInstanceOf(UnusableCatalog.class, evita.getCatalogInstanceOrThrowException(catalog))
+					.getRepresentativeException();
+			}
+			final String message = LegacyRepresentativeKeyPreflightTest.refusal(failure).getMessage();
+			assertEquals(before, this.harness.bootstrapRecords(paths, catalog));
+			ReleaseFixtureHarness.assertByteIdentical(files, directory);
+			assertTrue(message.contains("Nothing has been published - the catalog is unchanged"), message);
+			return message;
+		} finally {
+			this.harness.cleanup(paths);
+		}
 	}
 
 	/**

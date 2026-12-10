@@ -146,7 +146,7 @@ class Release2026_2UpgradeDefectsTest implements EvitaTestSupport {
 	static Stream<String> loadingFixtures() {
 		return Stream.of(
 			"d1a", "d1c", "d2", "d3", "d3p", "d4", "d4c", "d4t", "d4f", "d5f", "d5s", "dF1p", "dS1p", "dX", "dv",
-			"dN1h", "d14", "d2p", "dDel", "d16", "d16n", "d5r", "dK1h", "dGrp", "groupedHistogram", "dUw", "drf",
+			"dN1h", "d14", "d2p", "dDel", "d16", "d16n", "d5r", "dK1h", "dGrp", "groupedHistogram", "drf",
 			"dRR", "dRng", "dU",
 			"d12", "d12b", "d15", "d4cp", "d7", "d17", "d17a", "d10s", SHARED_PREDECESSOR, PARTITIONED_PREDECESSOR
 		);
@@ -744,38 +744,6 @@ class Release2026_2UpgradeDefectsTest implements EvitaTestSupport {
 			Release2026_2UpgradeDefectsTest.this.harness.withUpgradedCatalog(
 				"dGrp", evita -> assertEquals(fresh.get(), applySteps(evita, steps))
 			);
-		}
-
-		@Test
-		@DisplayName("a group-only unique reference attribute with a withdrawn release key loads every value intact")
-		void shouldKeepEveryValueWhenWithdrawnUniqueRepresentativeIsHealthy() {
-			Release2026_2UpgradeDefectsTest.this.harness.withUpgradedCatalog("dUw", evita -> {
-				final List<String> references = evita.queryCatalog(
-					"dUw",
-					session -> {
-						return session.queryList(
-								query(collection(PRODUCT), require(entityFetch(referenceContentAllWithAttributes()))),
-								SealedEntity.class
-							)
-							.stream()
-							.flatMap(
-								product -> product.getReferences(BRAND).stream().map(
-									reference -> product.getPrimaryKey() + "->" + reference.getReferencedPrimaryKey() +
-										"/" + reference.getGroup().orElseThrow().getPrimaryKey() + " " +
-										reference.getAttribute("validity")
-								)
-							)
-							.toList();
-					}
-				);
-				assertEquals(
-					List.of(
-						"2->2/10 " + UNTIL_900_PLUS_ONE,
-						"3->3/20 " + UNTIL_100_PLUS_TWO
-					),
-					references
-				);
-			});
 		}
 
 		/**

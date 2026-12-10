@@ -93,7 +93,43 @@ public final class Release2026_2ReferenceFixtureRecipes {
 	public static List<ReleaseFixtureRecipe> all() {
 		return Arrays.asList(
 			d6(), d7(), d8(), d16(), d16n(), d17(), d17a(), d5r(), dK1h(), dGrp(), groupedHistogram(), dUw(), drf(),
-			dRR(), dRng(), sharedReferencedEntityPredecessor(), partitionedReferencedEntityPredecessor()
+			dRR(), dRng(), sharedReferencedEntityPredecessor(), partitionedReferencedEntityPredecessor(),
+			uniquePagedGroupRanges()
+		);
+	}
+
+	/**
+	 * Writes a group-only unique FILTER with open-bound twins separated by enough release-distinct values to page
+	 * the tree. The extra values use U2's offset, so they sort between U2 and U1 in the release.
+	 *
+	 * @return the recipe for the released engine
+	 */
+	@Nonnull
+	private static ReleaseFixtureRecipe uniquePagedGroupRanges() {
+		return ReleaseFixtureRecipe.writtenBy2026_2(
+			"uniquePagedGroupRangeCollision",
+			"paged unique date-time ranges of a group-only reference",
+			session -> {
+				session.defineEntitySchema(BRAND).updateVia(session);
+				session.defineEntitySchema(GROUP).updateVia(session);
+				session.defineEntitySchema(PRODUCT)
+					.withReferenceToEntity("manufacturer", BRAND, Cardinality.ZERO_OR_MORE, reference -> reference
+						.withGroupTypeRelatedToEntity(GROUP)
+						.indexedForFilteringAndPartitioning()
+						.indexedWithComponents(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY)
+						.withAttribute("validity", DateTimeRange.class, attribute -> attribute.unique()))
+					.updateVia(session);
+				for (int pk = 1; pk <= 300; pk++) {
+					final int group = pk;
+					final DateTimeRange value = pk == 1 ? U1 : pk == 2 ? U2 :
+						DateTimeRange.until(U2.getPreciseTo().plusDays(pk));
+					session.createNewEntity(BRAND, pk).upsertVia(session);
+					session.createNewEntity(GROUP, pk).upsertVia(session);
+					session.createNewEntity(PRODUCT, pk)
+						.setReference("manufacturer", pk, ref -> ref.setGroup(group).setAttribute("validity", value))
+						.upsertVia(session);
+				}
+			}
 		);
 	}
 
@@ -633,8 +669,8 @@ public final class Release2026_2ReferenceFixtureRecipes {
 	 * partitions only and has a non-localized unique `DateTimeRange` attribute. Group 10 receives
 	 * {@link ReleaseFixtureValues#UNTIL_100_PLUS_ONE} (product 1) and {@link ReleaseFixtureValues#UNTIL_900_PLUS_ONE}
 	 * (product 2), release-equal; product 1's contribution is then removed, and only afterwards group 20 receives
-	 * {@link ReleaseFixtureValues#UNTIL_100_PLUS_TWO} (product 3), equal today to the withdrawn value only. No two
-	 * owners ever shared a value under today's rules, so the catalog is healthy and must not be refused.
+	 * {@link ReleaseFixtureValues#UNTIL_100_PLUS_TWO} (product 3), equal today to the withdrawn value only. The
+	 * source values are distinct, but the retained FILTER key collides with the live key during preflight.
 	 *
 	 * @return the recipe
 	 */
