@@ -380,7 +380,7 @@ flowchart TD
 | `analyzerName` | string — provisional, see [below](#provisional-parts-of-the-format) |
 | `defaultLengthPivot` | `double` — provisional |
 | field count | var-int |
-| per field: kind, reference name, name | three strings; the `FieldKind` by name, the reference name `null` except for a reference attribute |
+| per field: kind, reference name, name | three strings; the `FulltextFieldKind` by name, the reference name `null` except for a reference attribute |
 | per field: `lengthPivot` | `double` — provisional |
 | per field: `retired` | boolean |
 | per field: `lengthBlocks` | var-int count, then one var-int block key each, strictly ascending |

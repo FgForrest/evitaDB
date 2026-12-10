@@ -23,11 +23,13 @@
 
 package io.evitadb.index.fulltext;
 
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.core.transaction.Transaction;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
 import io.evitadb.core.transaction.memory.TransactionalObjectVersion;
 import io.evitadb.core.transaction.memory.WarmUpSavepoint;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.IndexHeapSize;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bPlusTree.OverflowRecords;
@@ -331,7 +333,7 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 			double lengthPivot, @Nullable String textExpression, boolean retired, @Nonnull FieldLengthTable lengths
 		) {
 			this(key, analyzerName, indexFingerprint, wordPhaseId, lengthPivot, textExpression, retired, lengths,
-				key.kind() == FulltextFieldKey.FieldKind.REFERENCE_ATTRIBUTE
+				key.kind() == FulltextFieldKind.REFERENCE_ATTRIBUTE
 					? new ReferenceFulltextValueIndex() : null);
 		}
 
@@ -349,7 +351,7 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 		 * @param referenceValues reference row dictionary, null for other fields
 		 */
 		public Field {
-			Assert.isPremiseValid((key.kind() == FulltextFieldKey.FieldKind.REFERENCE_ATTRIBUTE) ==
+			Assert.isPremiseValid((key.kind() == FulltextFieldKind.REFERENCE_ATTRIBUTE) ==
 				(referenceValues != null), "Reference fulltext state must match its field kind!");
 			analyzerName = new String(analyzerName.toCharArray());
 		}
@@ -435,9 +437,10 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 *                                                        only one; when a field has a non-positive or non-finite
 	 *                                                        pivot; when two fields of one key are persisted as not
 	 *                                                        retired; when two word phases share an id or an id cannot
-	 *                                                        be encoded; when a surface key names no persisted word
-	 *                                                        phase or is malformed or not canonically encoded; or when
-	 *                                                        a field not retired names no persisted word phase
+	 *                                                        be encoded; when a term key names an unknown or
+	 *                                                        malformed field; when a surface key names no persisted
+	 *                                                        word phase or is malformed or not canonically encoded; or
+	 *                                                        when a field not retired names no persisted word phase
 	 */
 	@Nonnull
 	public static FulltextIndex fromPersistedPages(
@@ -458,13 +461,16 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 		Assert.isPremiseValid(orderedPageSequences.length > 0, "A persisted dictionary lists at least one page!");
 		final TransactionalBucketBPlusTree<String> dictionary;
 		if (pages.length == 1 && pages[0].buckets().length == 0) {
+			Assert.isPremiseValid(pages[0].pageSequence() == orderedPageSequences[0],
+				() -> "Empty fulltext dictionary page " + pages[0].pageSequence() +
+					" is listed as page " + orderedPageSequences[0] + ".");
 			// the empty root leaf keeps its page, so it is not written again until it holds something
 			dictionary = createDictionary();
 			dictionary.leafPageHandles().get(0).setPageSequence(orderedPageSequences[0]);
 		} else {
 			final List<TransactionalBucketBPlusTree<String>> pageTrees = new ArrayList<>(pages.length);
 			for (int i = 0; i < pages.length; i++) {
-				pageTrees.add(loadPage(pages[i], orderedPageSequences[i]));
+				pageTrees.add(loadPage(pages[i], orderedPageSequences[i], fields.size()));
 			}
 			dictionary = createDictionary().assembleFromSingleLeafTrees(
 				pageTrees, orderedPageSequences, "fulltext dictionary"
@@ -512,10 +518,13 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 *
 	 * @param page         the page
 	 * @param pageSequence the sequence the page list gives it
+	 * @param fieldCount number of registered fields, including retired generations
 	 * @return the tree, holding exactly the page's buckets with their impacts
 	 */
 	@Nonnull
-	private static TransactionalBucketBPlusTree<String> loadPage(@Nonnull DictionaryPage page, int pageSequence) {
+	private static TransactionalBucketBPlusTree<String> loadPage(
+		@Nonnull DictionaryPage page, int pageSequence, int fieldCount
+	) {
 		Assert.isPremiseValid(
 			page.pageSequence() == pageSequence,
 			() -> "Dictionary page " + page.pageSequence() + " is listed as page " + pageSequence + "!"
@@ -529,7 +538,13 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 		final long[] payloads = new long[buckets.length];
 		Object[] overflow = null;
 		for (int i = 0; i < buckets.length; i++) {
-			keys[i] = buckets[i].getValue();
+			final Object key = buckets[i].getValue();
+			final int fieldId = key instanceof String termKey ? FulltextTermKeys.fieldIdOrUnknown(termKey) : -1;
+			if (fieldId < 0 || fieldId >= fieldCount) {
+				throw new GenericEvitaInternalError("Fulltext dictionary page " + pageSequence +
+					" contains term key " + key + " for unknown or malformed field " + fieldId + ".");
+			}
+			keys[i] = key;
 			final Bitmap recordIds = buckets[i].getRecordIds();
 			if (recordIds.size() == 1) {
 				payloads[i] = recordIds.getFirst();
@@ -711,6 +726,11 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 		if (fieldId == UNKNOWN_FIELD_ID) {
 			return false;
 		}
+		final long fingerprint = fieldAt(fieldId).wordPhaseId();
+		final WordPhaseId phase = this.wordPhaseIds.get(fingerprint);
+		Assert.isPremiseValid(phase != null,
+			() -> "Retired fulltext field " + fieldId +
+				" had no surface dictionary prefix for word phase " + fingerprint + ".");
 		final FulltextIndexChanges layer = Transaction.getOrCreateTransactionalMemoryLayer(this);
 		// the field registry is persisted, and it changed
 		this.dirty.setToTrue();
@@ -725,7 +745,7 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 			this.fieldIds.remove(fieldKey);
 			replaceField(fieldId, field.retire());
 		}
-		releaseWordPhaseIdIfUnused(fieldAt(fieldId).wordPhaseId());
+		releaseWordPhaseIdIfUnused(fingerprint, phase);
 		return true;
 	}
 
@@ -970,6 +990,8 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 * @param analyzer the compiled index chain that built its postings
 	 * @param primaryKey primary key of the entity
 	 * @param values     the elements of the value that was indexed
+	 * @throws GenericEvitaInternalError when the entity has a length in the field but a term of the value has no
+	 *                                   posting for it
 	 */
 	private void unindexValues(
 		int fieldId, int primaryKey, @Nonnull CompiledFulltextAnalyzer analyzer, @Nonnull String... values
@@ -985,7 +1007,10 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 		}
 		markWritten();
 		for (final String term : analyzed.termImpacts().keySet()) {
-			this.dictionary.removeRecord(FulltextTermKeys.encode(fieldId, term), primaryKey);
+			if (!this.dictionary.removeRecordIfPresent(FulltextTermKeys.encode(fieldId, term), primaryKey)) {
+				throw new GenericEvitaInternalError("Fulltext field " + fieldId + ", term " + term +
+					" is missing the posting for indexed entity " + primaryKey + ".");
+			}
 		}
 		updateSurfaceForms(fieldAt(fieldId).wordPhaseId(), analyzed.surfacePairs(), -1);
 		fieldAt(fieldId).lengths().remove(primaryKey);
@@ -1502,6 +1527,8 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 			termFrequencies.clear();
 			length[0] = 0;
 			Assert.isPremiseValid(value != null, "A fulltext value must not contain a null element!");
+			// We rely on analysis extensions to start each stream with a positive position increment
+			// and avoid tracking the first token in this per-token callback.
 			analyzer.indexSurface().analyzeIndexed(value, (term, folded, surface, start, end, increment) -> {
 				if (increment > 0) {
 					length[0]++;
@@ -1635,12 +1662,9 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 * Drops an identity only when neither a current field nor a lane key can still use it.
 	 *
 	 * @param fingerprint the word phase that may have become unused
+	 * @param phaseId registered prefix of the field that just retired
 	 */
-	private void releaseWordPhaseIdIfUnused(long fingerprint) {
-		final WordPhaseId phaseId = this.wordPhaseIds.get(fingerprint);
-		if (phaseId == null) {
-			return;
-		}
+	private void releaseWordPhaseIdIfUnused(long fingerprint, @Nonnull WordPhaseId phaseId) {
 		for (int fieldId = 0; fieldId < getFieldCount(); fieldId++) {
 			if (!isFieldRetired(fieldId) && fieldAt(fieldId).wordPhaseId() == fingerprint) {
 				return;
@@ -1789,7 +1813,7 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 */
 	@Nonnull
 	public SurfaceFormCursor surfaceFormCursor(long wordPhase, @Nonnull String foldedPrefix) {
-		return createSurfaceFormCursor(wordPhase, foldedPrefix, false);
+		return createSurfaceFormCursor(wordPhase, foldedPrefix, false, false);
 	}
 
 	/**
@@ -1802,7 +1826,21 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 */
 	@Nonnull
 	public SurfaceFormCursor exactSurfaceFormCursor(long wordPhase, @Nonnull String foldedWord) {
-		return createSurfaceFormCursor(wordPhase, foldedWord, true);
+		return createSurfaceFormCursor(wordPhase, foldedWord, true, false);
+	}
+
+	/**
+	 * Opens a cursor for a phase selected from current fields, which must have a registered surface prefix. Unlike
+	 * the two cursors above, which yield nothing for an unknown phase, a missing prefix here is a broken premise.
+	 * @param wordPhase persistent phase fingerprint of the current fields
+	 * @param folded literal folded word or prefix
+	 * @param exact whether the complete folded component must match
+	 * @return bounded surface cursor
+	 * @throws GenericEvitaInternalError when the word phase has no registered surface prefix
+	 */
+	@Nonnull
+	public SurfaceFormCursor requiredSurfaceFormCursor(long wordPhase, @Nonnull String folded, boolean exact) {
+		return createSurfaceFormCursor(wordPhase, folded, exact, true);
 	}
 
 	/**
@@ -1810,11 +1848,19 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 	 * @param wordPhase persistent phase fingerprint
 	 * @param folded literal folded word or prefix
 	 * @param exact whether the complete folded component must match
-	 * @return bounded cursor, empty when this phase has no id
+	 * @param required whether the phase must have a registered prefix
+	 * @return bounded cursor, empty when an optional phase has no id
 	 */
 	@Nonnull
-	private SurfaceFormCursor createSurfaceFormCursor(long wordPhase, @Nonnull String folded, boolean exact) {
+	private SurfaceFormCursor createSurfaceFormCursor(
+		long wordPhase, @Nonnull String folded, boolean exact, boolean required
+	) {
 		final WordPhaseId phaseId = this.wordPhaseIds.get(wordPhase);
+		if (required && phaseId == null) {
+			throw new GenericEvitaInternalError(
+				"Current fulltext word phase " + wordPhase + " has no surface dictionary prefix."
+			);
+		}
 		return new SurfaceFormCursor(phaseId == null ? null : surfacePhasePrefix(phaseId), folded, exact);
 	}
 

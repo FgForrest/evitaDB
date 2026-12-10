@@ -23,21 +23,28 @@
 
 package io.evitadb.index.fulltext.analysis;
 
+import io.evitadb.exception.EvitaError;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.utils.Assert;
 import lombok.Getter;
 import org.apache.lucene.analysis.Analyzer;
 import org.apache.lucene.analysis.TokenStream;
+import org.apache.lucene.analysis.synonym.SynonymGraphFilter;
 import org.apache.lucene.analysis.tokenattributes.CharTermAttribute;
 import org.apache.lucene.analysis.tokenattributes.OffsetAttribute;
 import org.apache.lucene.analysis.tokenattributes.PositionIncrementAttribute;
+import org.apache.lucene.analysis.tokenattributes.TypeAttribute;
 import org.apache.lucene.store.AlreadyClosedException;
+import org.apache.lucene.util.Attribute;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Closeable;
 import java.io.IOException;
 import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -192,6 +199,235 @@ public class FulltextAnalyzer implements Closeable {
 				"Failed to analyse text with analyzer `" + this.analyzerName + "`.",
 				e
 			);
+		}
+	}
+
+	/** Creates an independent variant replay over this word chain's prepared operations when it is eligible. */
+	@Nullable
+	FulltextAnalyzer compileVariantOriginWordChain(@Nonnull FulltextChainCompiler compiler) {
+		final Analyzer replay = compiler.compileVariantOriginWordChain(this.analyzer);
+		return replay == null ? null : new FulltextAnalyzer(this.analyzerName, replay);
+	}
+
+	/**
+	 * Tells whether a replay of this stream would execute only built-in analysis operations.
+	 * @return true when every operation of the chain comes from a built-in factory
+	 */
+	boolean isBuiltInReplayChain() {
+		return FulltextChainCompiler.isBuiltInReplayChain(this.analyzer);
+	}
+
+	/**
+	 * Emits typed tokens under the same NFC and stream protocol as {@link #analyzeIndexed}.
+	 * Origin capture requires parity with an ordinary pass before publishing evidence. Shared surface and
+	 * fragment chains use token types.
+	 *
+	 * @param text one query input term
+	 * @param consumer callback receiving each emission and its available diagnostic state
+	 * @throws EvitaInvalidUsageException when the analyzer has already been closed
+	 * @throws GenericEvitaInternalError when a stream fails or the ordinary and diagnostic streams diverge
+	 */
+	void analyzeVariants(@Nonnull String text, @Nonnull AnalyzedVariantConsumer consumer) {
+		final String normalizedText = Normalizer.normalize(text, Normalizer.Form.NFC);
+		final Analyzer baseline = FulltextChainCompiler.variantBaseline(this.analyzer);
+		if (baseline == null) {
+			readVariantTokens(this.analyzer, normalizedText, false, consumer);
+			return;
+		}
+
+		final List<VariantEmission> production = new ArrayList<>(2);
+		final boolean productionTypes = collectVariantTokens(baseline, normalizedText, production);
+		final List<VariantEmission> diagnostic = new ArrayList<>(production.size());
+		final boolean diagnosticTypes;
+		try {
+			diagnosticTypes = collectVariantTokens(this.analyzer, normalizedText, diagnostic);
+		} catch (RuntimeException failure) {
+			if (failure instanceof EvitaError) {
+				throw failure;
+			}
+			throw new GenericEvitaInternalError(
+				"Fulltext diagnostic word analysis failed for analyzer " + this.analyzerName + ".", failure
+			);
+		}
+		Assert.isPremiseValid(sameVariantTokens(production, diagnostic, productionTypes && diagnosticTypes),
+			() -> "Fulltext diagnostic and ordinary token streams diverged for analyzer " + this.analyzerName + ".");
+		for (final VariantEmission token : diagnostic) {
+			token.emit(consumer);
+		}
+	}
+
+	/**
+	 * Materializes a complete private word pass, including successful stream cleanup, before forwarding tokens.
+	 * @param chain the ordinary or diagnostic word chain
+	 * @param normalizedText one NFC-normalized query input
+	 * @param tokens destination for ordered emissions with owned character data
+	 * @return whether the optional token type was installed
+	 */
+	private boolean collectVariantTokens(
+		@Nonnull Analyzer chain, @Nonnull String normalizedText, @Nonnull List<VariantEmission> tokens
+	) {
+		return readVariantTokens(chain, normalizedText, true, (term, synonym, provenance, stemmed, preStem, spelling,
+			start, end, increment) -> tokens.add(new VariantEmission(
+			term, synonym, provenance, stemmed, preStem == null ? null : preStem.toString(),
+			spelling == null ? null : spelling.toString(), start, end, increment
+		)));
+	}
+
+	/**
+	 * Checks whether diagnostics retained the ordinary stream's complete token sequence.
+	 * @param production ordinary tokens in emission order
+	 * @param diagnostic candidate tokens in emission order
+	 * @param compareTypes whether both streams expose token types
+	 * @return whether the emissions agree in spelling, available type classification and coordinates
+	 */
+	private static boolean sameVariantTokens(
+		@Nonnull List<VariantEmission> production, @Nonnull List<VariantEmission> diagnostic, boolean compareTypes
+	) {
+		if (production.size() != diagnostic.size()) {
+			return false;
+		}
+		for (int i = 0; i < production.size(); i++) {
+			if (!production.get(i).sameToken(diagnostic.get(i), compareTypes)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Reads one stream. Private word chains request the same standard attributes as ordinary analysis.
+	 * @param chain the chain to drive
+	 * @param normalizedText one NFC-normalized query input
+	 * @param requestCoordinates whether this private stream may request standard token attributes
+	 * @param consumer token callback
+	 * @return whether the optional token type was installed
+	 */
+	private boolean readVariantTokens(
+		@Nonnull Analyzer chain, @Nonnull String normalizedText, boolean requestCoordinates,
+		@Nonnull AnalyzedVariantConsumer consumer
+	) {
+		try (final TokenStream tokenStream = chain.tokenStream(FIELD_NAME, normalizedText)) {
+			final CharTermAttribute term =
+				coordinateAttribute(tokenStream, CharTermAttribute.class, requestCoordinates);
+			final OffsetAttribute offset = coordinateAttribute(tokenStream, OffsetAttribute.class, requestCoordinates);
+			final PositionIncrementAttribute position =
+				coordinateAttribute(tokenStream, PositionIncrementAttribute.class, requestCoordinates);
+			final TypeAttribute type = tokenStream.getAttribute(TypeAttribute.class);
+			final FulltextVariantOriginAttribute origin = requestCoordinates && chain == this.analyzer
+				? tokenStream.getAttribute(FulltextVariantOriginAttribute.class) : null;
+			tokenStream.reset();
+			while (tokenStream.incrementToken()) {
+				if (term == null) {
+					throw new GenericEvitaInternalError(
+						"Analyzer " + this.analyzerName + " emitted a diagnostic token without CharTermAttribute."
+					);
+				}
+				final Boolean stemmed = stemmedState(origin);
+				consumer.accept(
+					term.toString(), isSynonym(type), origin != null, stemmed,
+					Boolean.TRUE.equals(stemmed) && !origin.preStem().isEmpty() ? origin.preStem() : null,
+					origin != null && origin.synonym() ? origin.synonymSpelling() : null,
+					offset == null ? 0 : offset.startOffset(), offset == null ? 0 : offset.endOffset(),
+					position == null ? 1 : position.getPositionIncrement()
+				);
+			}
+			tokenStream.end();
+			return type != null;
+		} catch (AlreadyClosedException e) {
+			throw new EvitaInvalidUsageException(
+				"Full-text analyzer `" + this.analyzerName + "` has already been closed."
+			);
+		} catch (IOException e) {
+			throw new GenericEvitaInternalError(
+				"Failed to analyse text with analyzer `" + this.analyzerName + "`: " + e.getMessage(),
+				"Failed to analyse text with analyzer `" + this.analyzerName + "`.",
+				e
+			);
+		}
+	}
+
+	/** Reads an installed type without changing a shared stream's attribute layout. */
+	private boolean isSynonym(@Nullable TypeAttribute type) {
+		if (type == null) {
+			return false;
+		}
+		try {
+			return SynonymGraphFilter.TYPE_SYNONYM.equals(type.type());
+		} catch (RuntimeException failure) {
+			if (failure instanceof EvitaError) {
+				throw failure;
+			}
+			throw new GenericEvitaInternalError(
+				"Cannot read fulltext token type for analyzer " + this.analyzerName + ".", failure
+			);
+		}
+	}
+
+	/**
+	 * Obtains a standard token attribute, adding it only to a stream whose attribute layout this driver may change.
+	 * @param stream the stream being read
+	 * @param type the attribute interface
+	 * @param request whether the stream is private to this driver, so the attribute may be added
+	 * @param <T> the attribute type
+	 * @return the attribute, or null when the stream lacks it and it may not be added
+	 */
+	@Nullable
+	private static <T extends Attribute> T coordinateAttribute(
+		@Nonnull TokenStream stream, @Nonnull Class<T> type, boolean request
+	) {
+		return request ? stream.addAttribute(type) : stream.getAttribute(type);
+	}
+
+	/**
+	 * Tells whether the current token passed the stemming operation.
+	 * @param origin the diagnostic state of the stream, null when the stream carries none
+	 * @return true for a token captured at the stemming boundary; false for a token of a chain without stemming or
+	 *         a synonym emitted after the boundary; null when there is no evidence either way
+	 */
+	@Nullable
+	private static Boolean stemmedState(@Nullable FulltextVariantOriginAttribute origin) {
+		if (origin == null) {
+			return null;
+		} else if (!origin.stems()) {
+			return Boolean.FALSE;
+		} else if (origin.captured()) {
+			return Boolean.TRUE;
+		} else {
+			return origin.synonym() ? Boolean.FALSE : null;
+		}
+	}
+
+	/**
+	 * Holds one emission until the stream's parity and cleanup are known.
+	 * @param term emitted term
+	 * @param synonym whether the type denotes a synonym
+	 * @param provenance whether the stream carried origin state
+	 * @param stemmed whether the token passed through stemming, or null when unavailable
+	 * @param preStem unstemmed term in lookup space, or null when unavailable
+	 * @param spelling emitted synonym spelling, or null when unavailable
+	 * @param start token start offset
+	 * @param end token end offset
+	 * @param increment position increment
+	 */
+	private record VariantEmission(
+		@Nonnull String term, boolean synonym, boolean provenance, @Nullable Boolean stemmed,
+		@Nullable String preStem, @Nullable String spelling, int start, int end, int increment
+	) {
+		/**
+		 * Compares the ordinary contract, independently of diagnostic evidence.
+		 * @param other paired emission from the other stream
+		 * @param compareTypes whether both streams expose token types
+		 * @return whether both emissions have the same term, type classification and coordinates
+		 */
+		private boolean sameToken(@Nonnull VariantEmission other, boolean compareTypes) {
+			return this.term.equals(other.term) && (!compareTypes || this.synonym == other.synonym) &&
+				this.start == other.start && this.end == other.end && this.increment == other.increment;
+		}
+
+		/** Forwards the verified diagnostic emission. */
+		private void emit(@Nonnull AnalyzedVariantConsumer consumer) {
+			consumer.accept(this.term, this.synonym, this.provenance, this.stemmed,
+				this.preStem, this.spelling, this.start, this.end, this.increment);
 		}
 	}
 

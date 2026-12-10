@@ -24,6 +24,7 @@
 package io.evitadb.core.query.algebra.fulltext;
 
 import io.evitadb.api.query.filter.TextMatches;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.SourceScores;
 import io.evitadb.core.query.algebra.prefetch.EntityFilteringFormula;
 import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.algebra.price.FilteredPriceRecordAccessor;
@@ -32,6 +33,7 @@ import io.evitadb.core.query.algebra.utils.visitor.FormulaFinder.LookUp;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
+import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -105,7 +107,7 @@ public interface FulltextScoreAccessor {
 	 * represented by a zero composite.
 	 *
 	 * @param candidates primary keys of the entities to rank — typically the final result of the whole filter —
-	 *                   ascending and distinct
+	 *                   distinct and ascending in signed integer order
 	 * @param weights immutable overrides of this relevance ordering, keyed in the source owner namespace
 	 * @return all candidate primary keys and their aligned composites, as {@link FulltextPhaseOneScorer} defines them
 	 * @throws io.evitadb.exception.GenericEvitaInternalError when {@link #providesFulltextScores()} is false
@@ -115,5 +117,20 @@ public interface FulltextScoreAccessor {
 		@Nonnull int[] candidates,
 		@Nonnull Map<Place, Float> weights
 	);
+
+	/**
+	 * Explains the composites this source gives the ordering for a subset of its candidates. Call after the ordering's
+	 * scoring has returned, since posting traversal cannot be re-entered.
+	 *
+	 * @param keys ascending, distinct candidate keys, shared by every node of the explanation
+	 * @param weights overrides of the requesting relevance ordering
+	 * @return candidate-aligned evidence rooted at this source
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when this accessor provides no fulltext scores
+	 */
+	@Nonnull
+	default FulltextScoreExplanation explainFulltextScores(@Nonnull int[] keys, @Nonnull Map<Place, Float> weights) {
+		Assert.isPremiseValid(providesFulltextScores(), "The accessor provides no fulltext scores!");
+		return new SourceScores(this, keys, getFulltextScores(keys, weights).composites());
+	}
 
 }

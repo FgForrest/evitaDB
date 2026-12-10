@@ -179,6 +179,17 @@ public interface QueryTelemetryDescriptor {
 		.type(nullableRef(FormulaPlanDescriptor.THIS))
 		.build();
 
+	/** The text-matching record of the executed query, carried on the root step when requested. */
+	PropertyDescriptor TEXT_MATCHING = PropertyDescriptor.builder()
+		.name("textMatching")
+		.description("""
+			How the executed query prepared its text searches. Present only on the root step when the query
+			requested text matching telemetry, absent otherwise. The `searches` list is empty when requested and no
+			text was searched.
+			""")
+		.type(nullableRef(TextMatchingExplanationDescriptor.THIS))
+		.build();
+
 	/**
 	 * The one value in the object that is an absolute point in time rather than a duration or an offset, which is
 	 * why it is a string in ISO-8601 form and not a number. Nullable because only the root step carries it - every
@@ -213,7 +224,7 @@ public interface QueryTelemetryDescriptor {
 			List.of(
 				OPERATION, START, STEPS, ARGUMENTS,
 				SPENT_TIME, FORMATTED_SPENT_TIME, SELF_TIME, FORMATTED_SELF_TIME,
-				METRICS, PLAN, STARTED_AT
+				METRICS, PLAN, TEXT_MATCHING, STARTED_AT
 			)
 		)
 		.build();

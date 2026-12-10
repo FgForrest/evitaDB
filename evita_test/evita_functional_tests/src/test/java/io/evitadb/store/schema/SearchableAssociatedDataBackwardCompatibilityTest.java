@@ -52,6 +52,7 @@ import java.io.ByteArrayOutputStream;
 import java.util.EnumSet;
 
 import static java.math.BigDecimal.valueOf;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static io.evitadb.test.TestTags.STORAGE;
@@ -79,6 +80,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag(SERIALIZATION)
 @Tag(WAL)
 @Tag(SCHEMA)
+@Tag(FULLTEXT)
 class SearchableAssociatedDataBackwardCompatibilityTest {
 
 	/**

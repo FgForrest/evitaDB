@@ -276,6 +276,30 @@ public class FulltextAnalyzerRegistry implements Closeable {
 	}
 
 	/**
+	 * Builds variant replays from the word chains already used to prepare a query. The holder owns the new
+	 * streams, while the prepared analyzers retain their lifecycle. A replay is unavailable when its word
+	 * chain includes an extension.
+	 *
+	 * @param prepared the compiled analyzer whose word chains supplied the expansion inputs
+	 * @return a holder that the caller must close
+	 * @throws EvitaInvalidUsageException when the registry is closed
+	 */
+	@Nonnull
+	public FulltextQueryVariants compileQueryVariants(@Nonnull CompiledFulltextAnalyzer prepared) {
+		assertNotClosed();
+		final FulltextAnalyzer word = prepared.word().compileVariantOriginWordChain(this.compiler);
+		try {
+			final FulltextAnalyzer textSplitWord = prepared.textSplitWord() == prepared.word() ? word :
+				prepared.textSplitWord().compileVariantOriginWordChain(this.compiler);
+			return new FulltextQueryVariants(word, textSplitWord);
+		} catch (RuntimeException | Error failure) {
+			try (word) {
+				throw failure;
+			}
+		}
+	}
+
+	/**
 	 * Compiles all chains of a content cache miss, releasing partially built chains on failure.
 	 *
 	 * @param resolved the complete content and locale of the definition

@@ -21,14 +21,25 @@
  *   limitations under the License.
  */
 
-package io.evitadb.index.fulltext;
+package io.evitadb.api.requestResponse.schema;
 
-/** Best matching class of a dictionary term across a query word's expansion legs, in preference order. */
-public enum FulltextTermExactness {
-	/** The dictionary term is one of the query word's analyzed variants. */
-	EXACT,
-	/** The dictionary term starts with the unfinished fragment or one of its analyzed variants. */
-	PREFIX,
-	/** The dictionary term is reached through a finite or open-ended typo walk. */
-	FUZZY
+/**
+ * The kinds of entity data a searchable field indexes.
+ */
+public enum FulltextFieldKind {
+
+	/**
+	 * An attribute of the entity, global attributes included.
+	 */
+	ATTRIBUTE,
+	/**
+	 * An associated data item of the entity.
+	 */
+	ASSOCIATED_DATA,
+	/**
+	 * An attribute of the entity's references of one name. The entity's value of the field is the set of the
+	 * attribute's values over all its references of that name.
+	 */
+	REFERENCE_ATTRIBUTE
+
 }

@@ -51,6 +51,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 import static io.evitadb.test.TestTags.TRANSACTION;
@@ -85,6 +86,7 @@ import static org.mockito.Mockito.when;
 @Tag(INDEXING)
 @Tag(MANAGEMENT)
 @Tag(TRANSACTION)
+@Tag(FULLTEXT)
 class LongRunningSavepointGlobalEntityIndexTest extends AbstractSavepointFuzzTest<GlobalSnapshot> {
 	private static final String ENTITY_TYPE = "Product";
 	private static final int INDEX_PK = 1;

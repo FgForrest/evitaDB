@@ -26,6 +26,7 @@ package io.evitadb.api.requestResponse;
 import io.evitadb.api.proxy.mock.EmptyEntitySchemaAccessor;
 import io.evitadb.api.query.Constraint;
 import io.evitadb.api.query.QueryUtils;
+import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.EntityScope;
 import io.evitadb.api.query.filter.FilterBy;
@@ -36,7 +37,9 @@ import io.evitadb.api.query.require.EntityContentRequire;
 import io.evitadb.api.query.require.EntityFetch;
 import io.evitadb.api.query.require.HierarchyContent;
 import io.evitadb.api.query.require.ManagedReferencesBehaviour;
+import io.evitadb.api.query.require.QueryTelemetry;
 import io.evitadb.api.query.require.ReferenceContent;
+import io.evitadb.api.query.require.Require;
 import io.evitadb.api.query.require.SeparateEntityContentRequireContainer;
 import io.evitadb.api.requestResponse.EvitaRequest.ReferenceContentKey;
 import io.evitadb.api.requestResponse.EvitaRequest.RequirementContext;
@@ -86,7 +89,9 @@ import static io.evitadb.api.query.require.PriceContentMode.NONE;
 import static io.evitadb.api.query.require.PriceContentMode.RESPECTING_FILTER;
 import static io.evitadb.api.query.require.QueryPriceMode.WITHOUT_TAX;
 import static io.evitadb.api.query.require.QueryPriceMode.WITH_TAX;
+import static io.evitadb.index.IndexHeapSizeAssertions.readField;
 import static io.evitadb.test.TestTags.*;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -1917,6 +1922,208 @@ class EvitaRequestTest {
 			assertTrue(
 				request.isQueryTelemetryRequested()
 			);
+		}
+
+		/** Ordinary accessors record absence only in the presence flag. */
+		@Test
+		@DisplayName("Caches only the presence flag on the ordinary query path")
+		@Tag(FULLTEXT)
+		void shouldCacheOnlyPresenceWhenTelemetryIsAbsent() {
+			final EvitaRequest request = createRequest(query(collection("product")));
+
+			assertFalse(request.isQueryTelemetryRequested());
+			assertFalse(request.isQueryTelemetryRankingRequested());
+			assertNull(request.getQueryTelemetryExpandedTermsLimit());
+			assertEquals(Boolean.FALSE, readField(request, "queryTelemetryRequested"));
+			assertNull(readField(request, "queryTelemetryContainer"));
+			assertEquals(Boolean.FALSE, readField(request, "queryTelemetryContainerExamined"));
+		}
+
+		/** The first plan check caches its absent container once the request knows telemetry is absent. */
+		@Test
+		@DisplayName("Caches an absent container when the plan check follows the presence check")
+		void shouldCacheAbsenceWhenPlanCheckFollowsPresenceCheck() {
+			final EvitaRequest request = createRequest(query(collection("product")));
+			assertFalse(request.isQueryTelemetryRequested());
+			assertEquals(Boolean.FALSE, readField(request, "queryTelemetryContainerExamined"));
+			assertNull(readField(request, "queryTelemetryPlanRequested"));
+
+			assertFalse(request.isQueryTelemetryPlanRequested());
+			assertNull(readField(request, "queryTelemetryContainer"));
+			assertEquals(Boolean.TRUE, readField(request, "queryTelemetryContainerExamined"));
+		}
+
+		/** The first presence check caches the actual container when one exists. */
+		@Test
+		@DisplayName("Caches the telemetry container when the query carries one")
+		@Tag(FULLTEXT)
+		void shouldCacheContainerWhenTelemetryIsPresent() {
+			final QueryTelemetry telemetry = queryTelemetry(textRanking());
+			final EvitaRequest request = createRequest(query(collection("product"), require(telemetry)));
+
+			assertTrue(request.isQueryTelemetryRequested());
+			assertSame(telemetry, readField(request, "queryTelemetryContainer"));
+			assertEquals(Boolean.TRUE, readField(request, "queryTelemetryContainerExamined"));
+			assertTrue(request.isQueryTelemetryRankingRequested());
+		}
+
+		/** A rebuilt query caches its own absence after the first ranking check uses the inherited presence flag. */
+		@Test
+		@DisplayName("Caches an absent container when a rebuilt query inherits the presence flag")
+		@Tag(FULLTEXT)
+		void shouldCacheAbsentContainerWhenDerivedRequestInheritsPresence() {
+			final EvitaRequest request = createRequest(
+				query(collection("product"), require(queryTelemetry(textRanking())))
+			);
+			assertTrue(request.isQueryTelemetryRequested());
+			final EvitaRequest derived = request.deriveCopyWith("category", null, null, null, Set.of(Scope.LIVE));
+			assertNull(readField(derived, "queryTelemetryContainer"));
+			assertEquals(Boolean.FALSE, readField(derived, "queryTelemetryContainerExamined"));
+
+			assertFalse(derived.isQueryTelemetryRankingRequested());
+			assertTrue(derived.isQueryTelemetryRequested());
+			assertNull(readField(derived, "queryTelemetryContainer"));
+			assertEquals(Boolean.TRUE, readField(derived, "queryTelemetryContainerExamined"));
+		}
+
+		/** Queries without a direct text-matching part have no listing limit. */
+		@Test
+		@DisplayName("Omits the listing limit without a direct text-matching part")
+		@Tag(FULLTEXT)
+		void shouldReturnNoListingLimitWhenTextMatchingIsNotRequested() {
+			final Query[] queries = {
+				query(collection("product")),
+				query(collection("product"), require(queryTelemetry())),
+				query(collection("product"), require(queryTelemetry(plan()))),
+				query(collection("product"), require(textMatching())),
+				query(collection("product"), require(queryTelemetry(), textMatching()))
+			};
+			for (final Query query : queries) {
+				final EvitaRequest request = createRequest(query);
+				assertNull(request.getQueryTelemetryExpandedTermsLimit(), query::toString);
+				// the second read answers from the cached absence
+				assertNull(request.getQueryTelemetryExpandedTermsLimit(), query::toString);
+			}
+		}
+
+		/** The text-matching part supplies a default, a positive limit or an explicit zero. */
+		@Test
+		@DisplayName("Returns the requested limit, including zero and the default")
+		@Tag(FULLTEXT)
+		void shouldReturnListingLimitWhenTextMatchingIsRequested() {
+			assertEquals(20, createRequest(query(collection("product"), require(queryTelemetry(textMatching()))))
+				.getQueryTelemetryExpandedTermsLimit());
+			assertEquals(5, createRequest(query(collection("product"),
+				require(queryTelemetry(textMatching(expandedTerms(5)))))).getQueryTelemetryExpandedTermsLimit());
+			assertEquals(0, createRequest(query(collection("product"),
+				require(queryTelemetry(plan(), textMatching(expandedTerms(0))))))
+				.getQueryTelemetryExpandedTermsLimit());
+		}
+
+		/** A derived request rebuilds its query without telemetry even when the source has cached a limit. */
+		@Test
+		@DisplayName("Omits the cached limit when deriving a request that rebuilds the query")
+		@Tag(FULLTEXT)
+		void shouldReturnNoListingLimitWhenRequestIsDerived() {
+			final EvitaRequest request = createRequest(query(collection("product"),
+				require(queryTelemetry(textMatching(expandedTerms(5))))));
+			assertEquals(5, request.getQueryTelemetryExpandedTermsLimit());
+			final EvitaRequest derived = request.deriveCopyWith("category", null, null, null, Set.of(Scope.LIVE));
+			assertNull(derived.getQueryTelemetryExpandedTermsLimit());
+		}
+
+		/** Adding an implicit locale leaves the original query and its limit intact. */
+		@Test
+		@DisplayName("Returns the same listing limit when the copy adds an implicit locale")
+		@Tag(FULLTEXT)
+		void shouldPreserveListingLimitWhenCopyAddsImplicitLocale() {
+			final EvitaRequest request = createRequest(query(collection("product"),
+				require(queryTelemetry(textMatching(expandedTerms(5))))));
+			assertEquals(5, request.getQueryTelemetryExpandedTermsLimit());
+			final EvitaRequest localized = new EvitaRequest(request, Locale.ENGLISH);
+			assertEquals(5, localized.getQueryTelemetryExpandedTermsLimit());
+		}
+
+		/** Other telemetry parts and standalone ranking leave ranking capture off. */
+		@Test
+		@DisplayName("Leaves ranking off without a direct telemetry part")
+		@Tag(FULLTEXT)
+		void shouldKeepRankingOffWhenDirectPartIsAbsent() {
+			final Query[] queries = {
+				query(collection("product")),
+				query(collection("product"), require(queryTelemetry())),
+				query(collection("product"), require(queryTelemetry(plan()))),
+				query(collection("product"), require(queryTelemetry(textMatching()))),
+				query(collection("product"), require(textRanking())),
+				query(collection("product"), require(queryTelemetry(), textRanking()))
+			};
+			for (final Query query : queries) {
+				assertFalse(createRequest(query).isQueryTelemetryRankingRequested(), query::toString);
+			}
+		}
+
+		/** Direct ranking survives alongside other parts in either order and through an implicit locale copy. */
+		@Test
+		@DisplayName("Enables ranking for a direct child and preserves it when adding a locale")
+		@Tag(FULLTEXT)
+		void shouldRequestRankingWhenPartIsDirect() {
+			final Require[] requirements = {
+				require(queryTelemetry(textRanking())),
+				require(queryTelemetry(plan(), textMatching(expandedTerms(5)), textRanking())),
+				require(queryTelemetry(textRanking(), textMatching(expandedTerms(5)), plan()))
+			};
+			for (final Require require : requirements) {
+				final EvitaRequest request = createRequest(query(collection("product"), require));
+				assertTrue(request.isQueryTelemetryRankingRequested(), require::toString);
+				assertTrue(new EvitaRequest(request, Locale.ENGLISH).isQueryTelemetryRankingRequested(),
+					require::toString);
+			}
+		}
+
+		/** The shared container lookup gives every telemetry accessor the same answer whichever runs first. */
+		@Test
+		@DisplayName("Returns the same telemetry answers whichever accessor runs first")
+		@Tag(FULLTEXT)
+		void shouldReturnSameTelemetryAnswersWhicheverAccessorRunsFirst() {
+			final Query query = query(collection("product"),
+				require(queryTelemetry(plan(), textMatching(expandedTerms(5)), textRanking())));
+			final EvitaRequest rankingFirst = createRequest(query);
+			final EvitaRequest limitFirst = createRequest(query);
+			final EvitaRequest planFirst = createRequest(query);
+
+			assertTrue(rankingFirst.isQueryTelemetryRankingRequested());
+			assertEquals(5, limitFirst.getQueryTelemetryExpandedTermsLimit());
+			assertTrue(planFirst.isQueryTelemetryPlanRequested());
+
+			final Map<String, EvitaRequest> requestsByFirstAccessor = Map.of(
+				"ranking first", rankingFirst, "limit first", limitFirst, "plan first", planFirst
+			);
+			for (final Map.Entry<String, EvitaRequest> entry : requestsByFirstAccessor.entrySet()) {
+				final EvitaRequest request = entry.getValue();
+				assertTrue(request.isQueryTelemetryRequested(), entry.getKey());
+				assertTrue(request.isQueryTelemetryPlanRequested(), entry.getKey());
+				assertEquals(5, request.getQueryTelemetryExpandedTermsLimit(), entry.getKey());
+				assertTrue(request.isQueryTelemetryRankingRequested(), entry.getKey());
+			}
+		}
+
+		/** A rebuilt query retains the cached parent flags and evaluates its own request for either record. */
+		@Test
+		@DisplayName("Retains inherited telemetry flags and drops record parts when deriving a request")
+		@Tag(FULLTEXT)
+		void shouldKeepOnlyParentFlagsWhenRequestIsDerived() {
+			final EvitaRequest request = createRequest(query(collection("product"),
+				require(queryTelemetry(plan(), textMatching(expandedTerms(5)), textRanking()))));
+			assertTrue(request.isQueryTelemetryRequested());
+			assertTrue(request.isQueryTelemetryPlanRequested());
+			assertEquals(5, request.getQueryTelemetryExpandedTermsLimit());
+			assertTrue(request.isQueryTelemetryRankingRequested());
+
+			final EvitaRequest derived = request.deriveCopyWith("category", null, null, null, Set.of(Scope.LIVE));
+			assertTrue(derived.isQueryTelemetryRequested());
+			assertTrue(derived.isQueryTelemetryPlanRequested());
+			assertNull(derived.getQueryTelemetryExpandedTermsLimit());
+			assertFalse(derived.isQueryTelemetryRankingRequested());
 		}
 
 		/**

@@ -36,6 +36,7 @@ import java.util.Map;
 
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -48,6 +49,7 @@ class AnalysisStepsTest {
 	/** Built-in factories and generic notation describe identical steps. */
 	@Test
 	@DisplayName("Factories use the public step and parameter names")
+	@Tag(FULLTEXT)
 	void shouldDescribeBuiltInStepsThroughGenericNotation() {
 		assertEquals(normalizingStep(LOWERCASE), lowercase());
 		assertEquals(wordsStep(ASCII_FOLDING), asciiFolding());
@@ -80,6 +82,7 @@ class AnalysisStepsTest {
 	/** Each factory states every place its step may take, and no other. */
 	@Test
 	@DisplayName("Factories return the types of the places their steps serve")
+	@Tag(FULLTEXT)
 	void shouldTypeBuiltInStepsByTheirPlaces() {
 		assertInstanceOf(NormalizingWordsAnalysisStep.class, lowercase());
 		assertInstanceOf(NormalizingWordsAnalysisStep.class, asciiFolding());
@@ -99,6 +102,7 @@ class AnalysisStepsTest {
 	/** A generic factory grants its step its own place and no other, so no editor of another place accepts it. */
 	@Test
 	@DisplayName("Generic factories return the type of their place only")
+	@Tag(FULLTEXT)
 	void shouldTypeGenericStepsByTheirPlaceOnly() {
 		final List<Class<? extends AnalysisStep>> places = List.of(
 			TextAnalysisStep.class, TokenizerAnalysisStep.class, WordsAnalysisStep.class, NormalizingAnalysisStep.class
@@ -121,6 +125,7 @@ class AnalysisStepsTest {
 	@Test
 	@DisplayName("Generic steps preserve supported parameter values")
 	@SuppressWarnings({"SimplifiableAssertion", "EqualsBetweenInconvertibleTypes"})
+	@Tag(FULLTEXT)
 	void shouldDescribeCustomStepsAndTypedParameters() {
 		final AnalysisStep step = wordsStep(
 			"custom", parameter("limit", 2), parameter("factor", new BigDecimal("1.5"))
@@ -167,6 +172,7 @@ class AnalysisStepsTest {
 	/** Invalid descriptions fail before they can enter any schema. */
 	@Test
 	@DisplayName("Names, values, parameter uniqueness and removal characters are validated")
+	@Tag(FULLTEXT)
 	void shouldRejectInvalidDescriptions() {
 		assertThrows(EvitaInvalidUsageException.class, () -> wordsStep(null));
 		assertThrows(EvitaInvalidUsageException.class, () -> textStep(" "));

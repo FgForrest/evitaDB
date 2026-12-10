@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.algebra.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.ReferencePartitions;
@@ -32,7 +33,6 @@ import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextIndex;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.MembershipForm;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.RowValues;

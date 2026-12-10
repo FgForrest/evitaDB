@@ -2429,6 +2429,42 @@ public interface EvitaQLListener extends ParseTreeListener {
 	 */
 	void exitQueryTelemetryPlanConstraint(EvitaQLParser.QueryTelemetryPlanConstraintContext ctx);
 	/**
+	 * Enter a parse tree produced by the {@code queryTelemetryTextMatchingConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 */
+	void enterQueryTelemetryTextMatchingConstraint(EvitaQLParser.QueryTelemetryTextMatchingConstraintContext ctx);
+	/**
+	 * Exit a parse tree produced by the {@code queryTelemetryTextMatchingConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 */
+	void exitQueryTelemetryTextMatchingConstraint(EvitaQLParser.QueryTelemetryTextMatchingConstraintContext ctx);
+	/**
+	 * Enter a parse tree produced by the {@code queryTelemetryExpandedTermsConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 */
+	void enterQueryTelemetryExpandedTermsConstraint(EvitaQLParser.QueryTelemetryExpandedTermsConstraintContext ctx);
+	/**
+	 * Exit a parse tree produced by the {@code queryTelemetryExpandedTermsConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 */
+	void exitQueryTelemetryExpandedTermsConstraint(EvitaQLParser.QueryTelemetryExpandedTermsConstraintContext ctx);
+	/**
+	 * Enter a parse tree produced by the {@code queryTelemetryTextRankingConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 */
+	void enterQueryTelemetryTextRankingConstraint(EvitaQLParser.QueryTelemetryTextRankingConstraintContext ctx);
+	/**
+	 * Exit a parse tree produced by the {@code queryTelemetryTextRankingConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 */
+	void exitQueryTelemetryTextRankingConstraint(EvitaQLParser.QueryTelemetryTextRankingConstraintContext ctx);
+	/**
 	 * Enter a parse tree produced by the {@code requireInScopeConstraint}
 	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
 	 * @param ctx the parse tree

@@ -28,6 +28,8 @@ import io.evitadb.api.configuration.FulltextOptions;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextIndex;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextTermReach.Kind;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.fulltext.typo.FulltextTypoParameters;
 import io.evitadb.test.fulltext.EditDistances;
 import org.junit.jupiter.api.*;
@@ -36,10 +38,14 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import static io.evitadb.core.query.filter.translator.fulltext.FulltextSurfaceTestSupport.*;
 
+import javax.annotation.Nonnull;
 import java.util.*;
 
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.*;
-import static io.evitadb.index.fulltext.FulltextTermExactness.FUZZY;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.EXACT;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.FUZZY;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.PREFIX;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.VariantLane.*;
 import static io.evitadb.core.query.filter.translator.fulltext.FulltextExpansionTestSupport.*;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
@@ -69,10 +75,294 @@ class TextMatchesExpansionTest {
 
 	/** Expands one word in the title field under the default policy, its fragment passed as the translator does. */
 	private ExpandedTerm[] expand(String fragment, boolean unfinished, String... variants) {
-		return new FulltextTermExpansion(DEFAULT_PARAMETERS)
-			.expand(this.index, new int[]{0}, unitWeights(this.index), variants, new String[0], new String[]{fragment},
-				unfinished)
-			.toArray(ExpandedTerm[]::new);
+		return expandWithEvidence(fragment, unfinished, variants).terms().toArray(ExpandedTerm[]::new);
+	}
+
+	/** Builds one global winner with a locally evicted field view and one cap loser. */
+	@Nonnull
+	private ExpansionResult expandWithEvictedFieldView() {
+		final FulltextFieldKey second = FulltextFieldKey.attribute("body");
+		final int secondId = registerExactField(this.index, second, 25.0);
+		final String[] competitors = new String[CAP];
+		for (int i = 0; i < competitors.length; i++) {
+			competitors[i] = "stemrank" + alphabeticSuffix(i);
+		}
+		for (int pk = 1; pk <= 3; pk++) {
+			add(pk, competitors);
+		}
+		add(4, "stemwinner");
+		for (int pk = 10; pk < 20; pk++) {
+			addWords(this.index, second, pk, "stemwinner");
+		}
+		return expandWithParity(DEFAULT_PARAMETERS, this.index, new int[]{0, secondId}, unitWeights(this.index),
+			new String[0], new String[0], new String[]{"stem"}, true);
+	}
+
+	/** Expands one word in the title field and checks parity. */
+	@Nonnull
+	private ExpansionResult expandWithEvidence(
+		@Nonnull String fragment, boolean unfinished, @Nonnull String... variants
+	) {
+		return expandWithParity(DEFAULT_PARAMETERS, this.index, new int[]{0}, unitWeights(this.index),
+			variants, new String[0], new String[]{fragment}, unfinished);
+	}
+
+	/** Fills a field heap with distance-two competitors visited after a weaker distance-two neighbor. */
+	private void addTypoCompetitors() {
+		final String[] competitors = new String[CAP];
+		for (int i = 0; i < CAP; i++) {
+			final char[] stem = "abaaaaaaaaaaaaaa".toCharArray();
+			final String suffix = alphabeticSuffix(i % 25 + i / 25 % 25 * 26);
+			stem[2 + i / 625 % 4] = (char) (suffix.charAt(2) + 1);
+			stem[6 + i / 2500] = (char) (suffix.charAt(3) + 1);
+			competitors[i] = new String(stem);
+		}
+		add(1, "abaaaaaaaaaaaabb");
+		add(2, competitors);
+		add(3, competitors);
+	}
+
+	/** Selection counts, winning witnesses and evidence retained after list edits. */
+	@Nested
+	@DisplayName("Expansion evidence")
+	class ExpansionEvidence {
+		/** A union of two field heaps loses one prefix at the final cap. */
+		@Test
+		@DisplayName("Counts final selection losses when the field union exceeds capacity")
+		void shouldCountKeptAndLostPerLegWhenFieldUnionOverflows() {
+			final FulltextExpansionEvidence evidence = expandWithEvictedFieldView().evidence();
+			assertTrue(evidence.ran(EXACT));
+			assertEquals(0, evidence.kept(EXACT));
+			assertEquals(0, evidence.droppedStems(EXACT));
+			assertTrue(evidence.ran(PREFIX));
+			assertEquals(CAP, evidence.kept(PREFIX));
+			assertEquals(1, evidence.droppedStems(PREFIX));
+			assertTrue(evidence.reaches("stemrank" + alphabeticSuffix(CAP - 1)).isEmpty());
+			assertFalse(evidence.ran(FUZZY));
+		}
+
+		/** The bounded leg counts stems dropped by its only field heap. */
+		@Test
+		@DisplayName("Counts a cap drop inside a single field heap")
+		void shouldCountOfferedStemsWhenOneFieldHeapOverflows() {
+			for (int i = 0; i <= CAP; i++) {
+				add(i + 1, "stem" + alphabeticSuffix(i));
+			}
+			final ExpansionResult result = expandWithEvidence("stem", true);
+			assertEquals(CAP, result.terms().size());
+			assertEquals(CAP, result.evidence().kept(PREFIX));
+			assertEquals(1, result.evidence().droppedStems(PREFIX));
+			assertTrue(result.evidence().reaches("stem" + alphabeticSuffix(CAP)).isEmpty());
+		}
+
+		/** Losing the prefix selection leaves a stem eligible for the typo selection. */
+		@Test
+		@DisplayName("Counts a prefix loser and typo winner in both legs")
+		void shouldCountLossInPrefixAndWinInTypoWhenStemLosesPrefixSelection() {
+			final FulltextFieldKey second = FulltextFieldKey.attribute("body");
+			final int secondId = registerExactField(TextMatchesExpansionTest.this.index, second, 25.0);
+			final String[] frequent = new String[CAP];
+			for (int i = 0; i < CAP; i++) {
+				frequent[i] = "happi" + alphabeticSuffix(i);
+			}
+			add(1, frequent);
+			add(2, frequent);
+			addWords(TextMatchesExpansionTest.this.index, second, 3, "happyzz");
+			final FulltextIndex index = TextMatchesExpansionTest.this.index;
+			final ExpansionResult result = expandWithParity(DEFAULT_PARAMETERS, index, new int[]{0, secondId},
+				unitWeights(index), new String[]{"happi"}, new String[0], new String[]{"happy"}, true);
+			final FulltextExpansionEvidence evidence = result.evidence();
+			assertEquals(CAP, evidence.kept(PREFIX));
+			assertEquals(1, evidence.droppedStems(PREFIX));
+			assertEquals(1, evidence.kept(FUZZY));
+			assertEquals(0, evidence.droppedStems(FUZZY));
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_TYPO, 0, 1)), evidence.reaches("happyzz"));
+		}
+
+		/** Typo survivors of two fields overflow the cap while the exact and skipped prefix legs keep their counts. */
+		@Test
+		@DisplayName("Counts a typo selection loss apart from the exact and prefix legs")
+		void shouldCountFuzzyLossWhenTypoSurvivorsOfTwoFieldsOverflow() {
+			final FulltextIndex index = TextMatchesExpansionTest.this.index;
+			final FulltextFieldKey second = FulltextFieldKey.attribute("body");
+			final int secondId = registerExactField(index, second, 25.0);
+			addTypoCompetitors();
+			add(4, "abaaaaaaaaaaaaaa");
+			addWords(index, second, 5, "abaaaaaaaaaaaazz");
+
+			final FulltextExpansionEvidence evidence = expandWithParity(DEFAULT_PARAMETERS, index,
+				new int[]{0, secondId}, unitWeights(index), new String[]{"abaaaaaaaaaaaaaa"}, new String[0],
+				new String[0], false).evidence();
+
+			assertTrue(evidence.ran(EXACT));
+			assertEquals(1, evidence.kept(EXACT));
+			assertEquals(0, evidence.droppedStems(EXACT));
+			assertFalse(evidence.ran(PREFIX));
+			assertTrue(evidence.ran(FUZZY));
+			assertEquals(CAP, evidence.kept(FUZZY));
+			assertEquals(2, evidence.droppedStems(FUZZY));
+			assertTrue(evidence.reaches("abaaaaaaaaaaaazz").isEmpty());
+		}
+
+		/** A rejected fuzzy offer cannot change the terms or field views selected by an unrecorded walk. */
+		@Test
+		@DisplayName("Keeps the same exact and fuzzy views when counting rejected stems")
+		void shouldSelectSameExpansionsWhenCountingRejectedStems() {
+			addTypoCompetitors();
+			final String exact = "abaaaaaaaaaaaaaa";
+			add(4, exact);
+			final ExpansionResult result = expandWithEvidence("", false, exact);
+			assertEquals(CAP + 1, result.terms().size());
+			assertEquals(exact, result.terms().getFirst().term());
+			assertEquals(1, result.evidence().droppedStems(FUZZY));
+		}
+
+		/** Skipped legs and legs that ran without finding a term have distinct evidence. */
+		@Test
+		@DisplayName("Distinguishes skipped legs from legs that ran with no winners")
+		void shouldMarkLegNotRunWhenWordIsFinishedOrTooShort() {
+			final FulltextExpansionEvidence skipped = expandWithEvidence("cat", false, "cat").evidence();
+			assertFalse(skipped.ran(PREFIX));
+			assertFalse(skipped.ran(FUZZY));
+			assertEquals(0, skipped.kept(PREFIX));
+			assertEquals(0, skipped.droppedStems(FUZZY));
+			final FulltextExpansionEvidence ran = expandWithEvidence("stem", true, "stem").evidence();
+			assertTrue(ran.ran(PREFIX));
+			assertTrue(ran.ran(FUZZY));
+			assertEquals(0, ran.kept(PREFIX));
+			assertEquals(0, ran.kept(FUZZY));
+		}
+
+		/** Duplicated prefix strings retain every positional input across both arrays. */
+		@Test
+		@DisplayName("Credits every input sharing the same stem prefix walk")
+		void shouldListEveryInputWhenPrefixSetCoalescesFragmentAndVariant() {
+			add(1, "stems");
+			final ExpansionResult result = expandWithEvidence("stem", true, "stem", "stem");
+			assertEquals(PREFIX, result.terms().getFirst().exactness());
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_PREFIX, 0, 0),
+				new FulltextTermReach(Kind.VARIANT_PREFIX, 1, 0), new FulltextTermReach(Kind.FRAGMENT_PREFIX, 0, 0),
+				new FulltextTermReach(Kind.FRAGMENT_SURFACE_PREFIX, 0, 0)), result.evidence().reaches("stems"));
+		}
+
+		/** A field heap's ignored duplicate still witnesses the selected distance. */
+		@Test
+		@DisplayName("Credits both variants at the same winning distance")
+		void shouldListBothVariantsWhenTheyTieOnDistance() {
+			add(1, "abcd");
+			final ExpansionResult result = expandWithEvidence("", false, "abxd", "abzd");
+			assertEquals(1, result.terms().getFirst().distance());
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_TYPO, 0, 1),
+				new FulltextTermReach(Kind.VARIANT_TYPO, 1, 1)), result.evidence().reaches("abcd"));
+		}
+
+		/** Distances are input-specific and dominate input order. */
+		@Test
+		@DisplayName("Orders variant reaches by distance before input index")
+		void shouldOrderReachesByDistanceWhenVariantsReachTermDifferently() {
+			add(1, "abxyefgh");
+			final ExpansionResult result = expandWithEvidence("", false, "abcdefgh", "abxdefgh");
+			assertEquals(1, result.terms().getFirst().distance());
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_TYPO, 1, 1),
+				new FulltextTermReach(Kind.VARIANT_TYPO, 0, 2)), result.evidence().reaches("abxyefgh"));
+		}
+
+		/** Both output fields read the reaches from the heap where the winning stem survived. */
+		@Test
+		@DisplayName("Uses the retaining field's reaches for both result views")
+		void shouldGiveReacquiredViewTheReachesOfTheRetainingField() {
+			final ExpansionResult result = expandWithEvictedFieldView();
+			final List<ExpandedTerm> views = result.terms().stream()
+				.filter(term -> "stemwinner".equals(term.term())).toList();
+			assertEquals(2, views.size());
+			for (final ExpandedTerm view : views) {
+				assertEquals(List.of(new FulltextTermReach(Kind.FRAGMENT_PREFIX, 0, 0),
+					new FulltextTermReach(Kind.FRAGMENT_SURFACE_PREFIX, 0, 0)), result.evidence().reaches(view.term()));
+			}
+		}
+
+		/** Earlier exact selection gives a later typo hit a cross-class reach. */
+		@Test
+		@DisplayName("Records the typo reach suppressed by an exact winner")
+		void shouldListCrossClassReachWhenTypoWalkMeetsExactTerm() {
+			add(1, "abcd");
+			final ExpansionResult result = expandWithEvidence("", false, "abcd", "abxd");
+			assertEquals(EXACT, result.terms().getFirst().exactness());
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_EXACT, 0, 0),
+				new FulltextTermReach(Kind.VARIANT_TYPO, 1, 1)), result.evidence().reaches("abcd"));
+		}
+
+		/** A stronger reach readmits a stem and witnesses its new winning distance. */
+		@Test
+		@DisplayName("Reports the winning input when a closer variant readmits an evicted stem")
+		void shouldListWinningReachWhenHeapReadmitsEvictedTerm() {
+			addTypoCompetitors();
+			final String stem = "abaaaaaaaaaaaabb";
+			assertTrue(expandWithEvidence("", false, "abaaaaaaaaaaaaaa").evidence().reaches(stem).isEmpty());
+			final ExpansionResult result = expandWithEvidence("", false, "abaaaaaaaaaaaaaa", "abaaaaaaaaaaaabc");
+			assertEquals(1, result.terms().getFirst().distance());
+			assertEquals(stem, result.terms().getFirst().term());
+			assertEquals(new FulltextTermReach(Kind.VARIANT_TYPO, 1, 1), result.evidence().reaches(stem).getFirst());
+		}
+
+		/** A replacement cannot inherit reaches from the previous occupant of its slot. */
+		@Test
+		@DisplayName("Starts with fresh reaches when a slot is reused for another stem")
+		void shouldStartOverWhenFieldHeapReusesSlotForAnotherTerm() {
+			addTypoCompetitors();
+			add(4, "zxyzyxzyxya");
+			final ExpansionResult result = expandWithEvidence("", false, "abaaaaaaaaaaaaaa", "zxyzyxzyxyz");
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_TYPO, 1, 1)),
+				result.evidence().reaches("zxyzyxzyxya"));
+		}
+
+		/** The caller can change its list after expansion without changing reaches or counts. */
+		@Test
+		@DisplayName("Keeps immutable reaches when the caller clears its result")
+		void shouldKeepEvidenceWhenCallerShortensReturnedList() {
+			add(1, "abcd");
+			final FulltextIndex index = TextMatchesExpansionTest.this.index;
+			final FulltextExpansionEvidence evidence = new FulltextExpansionEvidence();
+			final FulltextTermExpansion expansion = new FulltextTermExpansion(DEFAULT_PARAMETERS);
+			final String[] variants = {"abcd"};
+			final List<ExpandedTerm> terms = expansion.expand(index, new int[]{0}, unitWeights(index), variants,
+				new String[0], new String[0], false, evidence);
+			terms.clear();
+			assertEquals(1, evidence.kept(EXACT));
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_EXACT, 0, 0)), evidence.reaches("abcd"));
+			assertThrows(UnsupportedOperationException.class, () -> evidence.reaches("abcd").clear());
+		}
+
+		/** One evidence object describes one expansion, so a second expansion cannot mix into the first. */
+		@Test
+		@DisplayName("Rejects a second expansion recorded into the same evidence")
+		void shouldRejectSecondExpansionWhenEvidenceWasUsed() {
+			add(1, "abcd");
+			add(2, "abce");
+			final FulltextIndex index = TextMatchesExpansionTest.this.index;
+			final FulltextExpansionEvidence evidence = new FulltextExpansionEvidence();
+			final FulltextTermExpansion expansion = new FulltextTermExpansion(DEFAULT_PARAMETERS);
+			expansion.expand(index, new int[]{0}, unitWeights(index), new String[]{"abcd"}, new String[0],
+				new String[0], false, evidence);
+
+			assertThrows(GenericEvitaInternalError.class, () -> expansion.expand(index, new int[]{0},
+				unitWeights(index), new String[]{"abce"}, new String[0], new String[0], false, evidence));
+
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_EXACT, 0, 0)), evidence.reaches("abcd"));
+			assertEquals(List.of(new FulltextTermReach(Kind.VARIANT_TYPO, 0, 1)), evidence.reaches("abce"));
+		}
+
+		/** A reach kind identifies the original array and the class of its own walk. */
+		@Test
+		@DisplayName("Identifies the positional input array and walk class")
+		void shouldIdentifyInputAndClassWhenReachIsCrossClass() {
+			assertEquals(ANALYZED, Kind.VARIANT_EXACT.lane());
+			assertEquals(EXACT, Kind.VARIANT_EXACT.exactness());
+			assertEquals(FRAGMENT, Kind.FRAGMENT_SURFACE_PREFIX.lane());
+			assertEquals(PREFIX, Kind.FRAGMENT_SURFACE_PREFIX.exactness());
+			assertEquals(SURFACE_FORM, Kind.SURFACE_TYPO.lane());
+			assertEquals(FUZZY, Kind.SURFACE_TYPO.exactness());
+		}
 	}
 
 	/** Indexes the words as the entity's value of the title field. */
@@ -97,7 +387,7 @@ class TextMatchesExpansionTest {
 		add(1, "green", "greener", "greet");
 		final List<ExpandedTerm> terms = new FulltextTermExpansion(DEFAULT_PARAMETERS).expand(
 			this.index, new int[]{0}, new float[]{3f}, new String[]{"green"}, new String[0],
-			new String[]{"green"}, true);
+			new String[]{"green"}, true, null);
 		assertFalse(terms.isEmpty());
 		assertTrue(terms.stream().anyMatch(t -> t.term().equals("green")));
 		assertTrue(terms.stream().anyMatch(t -> t.term().equals("greener")));
@@ -235,7 +525,7 @@ class TextMatchesExpansionTest {
 			final List<ExpandedTerm> actual = new FulltextTermExpansion(DEFAULT_PARAMETERS)
 				.expand(TextMatchesExpansionTest.this.index, new int[]{0, secondId},
 					unitWeights(TextMatchesExpansionTest.this.index), new String[0],
-					new String[0], new String[]{"stem"}, true);
+					new String[0], new String[]{"stem"}, true, null);
 			assertEquals(2 * CAP, actual.size());
 			final Set<String> terms = new TreeSet<>();
 			for (final ExpandedTerm term : actual) {
@@ -281,7 +571,7 @@ class TextMatchesExpansionTest {
 				TextMatchesExpansionTest.this.index, reverse ? new int[]{secondId, 0} : new int[]{0, secondId},
 					unitWeights(TextMatchesExpansionTest.this.index),
 				reverse ? new String[]{"sbem", "stam"} : new String[]{"stam", "sbem"},
-				new String[0], new String[]{"stam"}, true);
+				new String[0], new String[]{"stam"}, true, null);
 			assertEquals(2 * CAP, actual.size());
 			assertEquals(expected, actual.stream().map(ExpandedTerm::term).distinct().toList());
 			assertTrue(actual.stream().allMatch(term -> term.distance() == 1 &&
@@ -296,7 +586,7 @@ class TextMatchesExpansionTest {
 			final FulltextTermExpansion expansion = new FulltextTermExpansion(DEFAULT_PARAMETERS);
 			final List<ExpandedTerm> actual = expansion.expand(TextMatchesExpansionTest.this.index, new int[]{0},
 				unitWeights(TextMatchesExpansionTest.this.index),
-				new String[]{"zzzz", "aaaa"}, new String[0], new String[]{"aaaa"}, true);
+				new String[]{"zzzz", "aaaa"}, new String[0], new String[]{"aaaa"}, true, null);
 			final Map<String, String> expected = new TreeMap<>();
 			for (int i = 0; i < CAP - 1; i++) {
 				expected.put("zzzz" + String.format("%05d", i), "PREFIX:0");
@@ -371,7 +661,7 @@ class TextMatchesExpansionTest {
 			final List<ExpandedTerm> actual = new FulltextTermExpansion(DEFAULT_PARAMETERS).expand(
 				TextMatchesExpansionTest.this.index, new int[]{0, secondId},
 					unitWeights(TextMatchesExpansionTest.this.index), new String[0], new String[0],
-					new String[]{"stem"}, true);
+					new String[]{"stem"}, true, null);
 			final Set<String> actualTerms = new TreeSet<>();
 			for (final ExpandedTerm term : actual) {
 				actualTerms.add(term.term());
@@ -383,23 +673,7 @@ class TextMatchesExpansionTest {
 		@Test
 		@DisplayName("Reacquires the missing field view of a global survivor")
 		void shouldReacquireEvictedFieldView() {
-			final FulltextFieldKey second = FulltextFieldKey.attribute("body");
-			final int secondId = registerExactField(TextMatchesExpansionTest.this.index, second, 25.0);
-			final String[] competitors = new String[CAP];
-			for (int i = 0; i < competitors.length; i++) {
-				competitors[i] = "stemrank" + alphabeticSuffix(i);
-			}
-			for (int pk = 1; pk <= 3; pk++) {
-				add(pk, competitors);
-			}
-			add(4, "stemwinner");
-			for (int pk = 10; pk < 20; pk++) {
-				addWords(TextMatchesExpansionTest.this.index, second, pk, "stemwinner");
-			}
-			final List<ExpandedTerm> actual = new FulltextTermExpansion(DEFAULT_PARAMETERS).expand(
-				TextMatchesExpansionTest.this.index, new int[]{0, secondId},
-					unitWeights(TextMatchesExpansionTest.this.index), new String[0], new String[0],
-					new String[]{"stem"}, true);
+			final List<ExpandedTerm> actual = expandWithEvictedFieldView().terms();
 			assertEquals(CAP + 1, actual.size());
 			int fields = 0;
 			for (final ExpandedTerm term : actual) {
@@ -493,7 +767,7 @@ class TextMatchesExpansionTest {
 			return new FulltextTermExpansion(new FulltextTypoParameters(4, 8, 1, swaps, true,
 				prefix, minimum, openEnd)).expand(TextMatchesExpansionTest.this.index, new int[]{0},
 					unitWeights(TextMatchesExpansionTest.this.index),
-					new String[]{word}, new String[0], new String[]{word}, true);
+					new String[]{word}, new String[0], new String[]{word}, true, null);
 		}
 
 		/** A supplementary character is one letter of the fragment, and the longest fragment decides. */

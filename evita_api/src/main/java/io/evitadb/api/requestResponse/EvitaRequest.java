@@ -148,6 +148,14 @@ public class EvitaRequest {
 	@Nullable private Map<FacetGroupRelationKey, FacetFilterBy> facetGroupExclusivity;
 	@Nullable private Boolean queryTelemetryRequested;
 	@Nullable private Boolean queryTelemetryPlanRequested;
+	/**
+	 * Telemetry container cached for this request's own query when found or when the presence flag is already known.
+	 * Copies resolve their own container. A copy with a rebuilt query can cache an absent container even when it
+	 * inherited a true presence flag.
+	 */
+	@Nullable private QueryTelemetry queryTelemetryContainer;
+	/** Whether the container lookup result was cached, including absence when the presence flag was already known. */
+	private boolean queryTelemetryContainerExamined;
 	@Nullable private Boolean priceHistogramRequested;
 	@Nullable private EnumSet<DebugMode> debugModes;
 	/**
@@ -1527,11 +1535,12 @@ public class EvitaRequest {
 	 * Returns TRUE if requirement {@link QueryTelemetry} is present in
 	 * the query. Accessor method caches the found result so that
 	 * consecutive calls of this method are pretty fast.
+	 *
+	 * @return true when telemetry is enabled for this request
 	 */
 	public boolean isQueryTelemetryRequested() {
 		if (this.queryTelemetryRequested == null) {
-			this.queryTelemetryRequested =
-				QueryUtils.findRequire(this.query, QueryTelemetry.class) != null;
+			this.queryTelemetryRequested = getQueryTelemetryConstraint() != null;
 		}
 		return this.queryTelemetryRequested;
 	}
@@ -1543,13 +1552,65 @@ public class EvitaRequest {
 	 *
 	 * This is the single guard that keeps plan rendering off every query that did not ask for it - a plain
 	 * `queryTelemetry()` gets its timings and builds no plan structure whatsoever.
+	 *
+	 * @return true when the formula plan is requested
 	 */
 	public boolean isQueryTelemetryPlanRequested() {
 		if (this.queryTelemetryPlanRequested == null) {
-			final QueryTelemetry telemetry = QueryUtils.findRequire(this.query, QueryTelemetry.class);
+			final QueryTelemetry telemetry = getQueryTelemetryConstraint();
 			this.queryTelemetryPlanRequested = telemetry != null && telemetry.isPlanRequested();
 		}
 		return this.queryTelemetryPlanRequested;
+	}
+
+	/**
+	 * Returns the listing limit when the query asks for a text-matching record as a direct child of
+	 * `queryTelemetry`. The limit defaults to {@link QueryTelemetryTextMatching#DEFAULT_EXPANDED_TERMS_LIMIT}
+	 * when `expandedTerms` is omitted. Ordinary queries return immediately after the cached telemetry check.
+	 *
+	 * @return the listing limit, or null when the record was not requested
+	 */
+	@Nullable
+	public Integer getQueryTelemetryExpandedTermsLimit() {
+		if (!isQueryTelemetryRequested()) {
+			return null;
+		}
+		final QueryTelemetry telemetry = getQueryTelemetryConstraint();
+		final QueryTelemetryTextMatching textMatching = telemetry == null ? null : telemetry.getTextMatching();
+		return textMatching == null ? null : textMatching.getExpandedTermsLimit();
+	}
+
+	/**
+	 * Checks whether `textRanking()` is a direct child of `queryTelemetry` in this query.
+	 * Ordinary queries return immediately after the cached telemetry check.
+	 *
+	 * @return true when this query asks for ranking telemetry
+	 */
+	public boolean isQueryTelemetryRankingRequested() {
+		if (!isQueryTelemetryRequested()) {
+			return false;
+		}
+		final QueryTelemetry telemetry = getQueryTelemetryConstraint();
+		return telemetry != null && telemetry.isTextRankingRequested();
+	}
+
+	/**
+	 * Searches this request's query for the telemetry container and caches the result when it finds one or when
+	 * the presence flag is already known. The initial presence check for an ordinary query caches only that flag.
+	 *
+	 * @return this query's telemetry container, or null when absent
+	 */
+	@Nullable
+	private QueryTelemetry getQueryTelemetryConstraint() {
+		if (!this.queryTelemetryContainerExamined) {
+			final QueryTelemetry container = QueryUtils.findRequire(this.query, QueryTelemetry.class);
+			if (container != null || this.queryTelemetryRequested != null) {
+				this.queryTelemetryContainer = container;
+				this.queryTelemetryContainerExamined = true;
+			}
+			return container;
+		}
+		return this.queryTelemetryContainer;
 	}
 
 	/**

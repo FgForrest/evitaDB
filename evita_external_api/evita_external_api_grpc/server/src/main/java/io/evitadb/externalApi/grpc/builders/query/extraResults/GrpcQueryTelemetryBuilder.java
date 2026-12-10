@@ -26,11 +26,13 @@ package io.evitadb.externalApi.grpc.builders.query.extraResults;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.generated.GrpcFormulaPlan;
 import io.evitadb.externalApi.grpc.generated.GrpcQueryTelemetry;
 import io.evitadb.externalApi.grpc.generated.GrpcQueryTelemetryMetrics;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
+import io.evitadb.externalApi.grpc.requestResponse.TextMatchingExplanationConverter;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
@@ -125,6 +127,11 @@ public class GrpcQueryTelemetryBuilder {
 		final FormulaPlan plan = queryTelemetry.getPlan();
 		if (plan != null) {
 			builder.setPlan(buildPlan(plan));
+		}
+		// the root carries the requested record even when the query had no text searches
+		final TextMatchingExplanation textMatching = queryTelemetry.getTextMatching();
+		if (textMatching != null) {
+			builder.setTextMatching(TextMatchingExplanationConverter.toGrpcTextMatchingExplanation(textMatching));
 		}
 		return builder.build();
 	}

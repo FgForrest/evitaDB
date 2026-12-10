@@ -364,7 +364,16 @@ message GrpcSetReferenceSchemaConflictResolutionOverrideMutation {
 
 // Changes reference composition modes and their shared ranking weight independently.
 message GrpcSetReferenceSchemaSearchableThroughMutation {
+	// Name of the existing reference to update in the owning entity schema. Supply a non-empty name.
   string name = 1;
+	// Complete replacement of the scopes searched through this reference. Leave unset to keep the current
+	// declaration or send an empty message to disable composition in every scope.
   GrpcReferenceSearchModes searchableThroughInScopes = 2;
+	// Unitless multiplier for each target place's default ranking weight, shared by all scopes.
+	// Zero preserves matching and gives zero strength unless the ordering supplies a place override
+	// via `referenceWeight(..., entityWeight(...))`.
+	// Supply a non-negative decimal with at most 100 significant digits and a stripped scale in [-100, 100].
+	// A nonzero value must convert to a finite, nonzero float. Leave unset to keep the current weight,
+	// which defaults to 0.5 when the reference is created without a weight.
   GrpcBigDecimal weight = 3;
 }

@@ -46,6 +46,7 @@ import static io.evitadb.api.query.QueryConstraints.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.FILTER;
+import static io.evitadb.test.TestTags.FULLTEXT;
 
 /**
  * Tests for {@link UserFilter} verifying construction, forbidden children enforcement, applicability,
@@ -200,6 +201,7 @@ class UserFilterTest {
 
 		@Test
 		@DisplayName("should reject TextMatches inside userFilter")
+		@Tag(FULLTEXT)
 		void shouldRejectTextMatchesInsideUserFilter() {
 			// a fulltext search has no relaxation semantics facet or histogram computations could peel off,
 			// so it belongs to the mandatory part of the filter

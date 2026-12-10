@@ -62,6 +62,7 @@ import static graphql.schema.GraphQLArgument.newArgument;
 import static graphql.schema.GraphQLFieldDefinition.newFieldDefinition;
 import static graphql.schema.GraphQLTypeReference.typeRef;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.GRAPHQL;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static org.junit.jupiter.api.Assertions.*;
@@ -160,6 +161,7 @@ class AnalysisStepInputSchemaTest implements EvitaTestSupport {
 	/** A dual-purpose provider must retain normalization spelling and expose a distinct fulltext parameter type. */
 	@Test
 	@DisplayName("keeps dual-purpose provider parameter types distinct")
+	@Tag(FULLTEXT)
 	void shouldGenerateDistinctDualPurposeParameterTypes() {
 		final AnalysisStepRegistry registry = DualPurposeAnalysisStepTestSupport.registry("KeepOriginal");
 		final TestPaths paths = createTestPaths("DualPurposeGraphQLInput");
@@ -207,6 +209,7 @@ class AnalysisStepInputSchemaTest implements EvitaTestSupport {
 	 */
 	@Test
 	@DisplayName("refuses fulltext parameters whose camel-case input names collide")
+	@Tag(FULLTEXT)
 	void shouldRefuseFulltextParametersCollidingAfterCamelCase() {
 		final AnalysisStepRegistry registry =
 			DualPurposeAnalysisStepTestSupport.registry("keep-original", "keepOriginal");
@@ -221,6 +224,7 @@ class AnalysisStepInputSchemaTest implements EvitaTestSupport {
 	 */
 	@Test
 	@DisplayName("generates and parses camel-case fulltext input for a hyphenated dual-purpose provider key")
+	@Tag(FULLTEXT)
 	void shouldGenerateHyphenatedDualPurposeFulltextInput() {
 		final AnalysisStepRegistry registry = DualPurposeAnalysisStepTestSupport.registry("keep-original");
 		final StepInput normalization = AnalysisStepInputDescriptors.getSteps(registry).stream()

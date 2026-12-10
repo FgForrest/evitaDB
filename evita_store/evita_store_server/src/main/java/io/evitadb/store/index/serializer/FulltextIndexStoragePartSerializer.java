@@ -28,8 +28,8 @@ import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.Serializer;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.index.fulltext.FulltextFieldKey;
-import io.evitadb.index.fulltext.FulltextFieldKey.FieldKind;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.ChildKind;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.ChildStream;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.ValueManifest;
@@ -37,6 +37,7 @@ import io.evitadb.spi.store.catalog.persistence.storageParts.KeyCompressor;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FulltextIndexStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FulltextIndexStoragePart.FieldEntry;
 import io.evitadb.store.index.serializer.PagedStreamMetadataSerializer.PagedStreamMetadata;
+import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 
 import javax.annotation.Nonnull;
@@ -133,7 +134,7 @@ public class FulltextIndexStoragePartSerializer extends Serializer<FulltextIndex
 
 		final FieldEntry[] fields = new FieldEntry[input.readVarInt(true)];
 		for (int i = 0; i < fields.length; i++) {
-			final FieldKind kind = FieldKind.valueOf(input.readString());
+			final FulltextFieldKind kind = FulltextFieldKind.valueOf(input.readString());
 			final String referenceName = input.readString();
 			final FulltextFieldKey key = new FulltextFieldKey(kind, referenceName, input.readString());
 			final String analyzerName = input.readString();
@@ -164,7 +165,10 @@ public class FulltextIndexStoragePartSerializer extends Serializer<FulltextIndex
 		final int phaseCount = input.readVarInt(true);
 		final Map<Long, Integer> phases = CollectionUtils.createHashMap(phaseCount);
 		for (int i = 0; i < phaseCount; i++) {
-			phases.put(input.readLong(), input.readVarInt(true));
+			final long fingerprint = input.readLong();
+			final Integer previous = phases.putIfAbsent(fingerprint, input.readVarInt(true));
+			Assert.isPremiseValid(previous == null, () -> "Fulltext index " + entityIndexPrimaryKey +
+				", locale " + locale + " contains duplicate word-phase fingerprint " + fingerprint + ".");
 		}
 		final PagedStreamMetadata surface = PagedStreamMetadataSerializer.readBody(input);
 		return new FulltextIndexStoragePart(

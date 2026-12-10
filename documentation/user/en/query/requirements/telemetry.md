@@ -28,6 +28,8 @@ queryTelemetry(
 		`plan()` additionally returns the formula plan the query engine built — see
 		<LS to="j,e,r">[the formula plan](#the-formula-plan)</LS><LS to="c">the formula plan</LS> below. The parts
 		are constraints of their own so that later parts can carry parameters and parts can be combined.
+		<LS to="e,j,r">The `textMatching` part adds the [text-matching record](#text-matching).</LS>
+		<LS to="e,j">`textRanking()` adds the [ranking record](#text-ranking).</LS>
 	</dd>
 </dl>
 
@@ -43,14 +45,15 @@ an optional argument:
 		Optional additional parts of the profile, as an object keyed by the name of the part. Without the argument —
 		or with an empty object — the profile carries the phase timings and the root metrics.
 		`requirements: { plan: true }` additionally returns the formula plan the query engine built — see the formula
-		plan below. The object has the same shape as the value of `queryTelemetry` in the other APIs, so later parts
-		that take parameters will appear in it as well.
+		plan below. `requirements: { textMatching: {} }` asks for the text-matching record with the default listing
+		limit. `requirements: { textMatching: { expandedTerms: 5 } }` lists up to five expanded terms per word and
+		execution group. See Text matching below.
 	</dd>
 </dl>
 
-The argument, not the selection set, decides what the engine computes: selecting the `plan` field without asking
-for it in `requirements` returns `null` on every step. The field can be selected several times under different
-aliases, but all of its occurrences in a query must ask for the same parts — a query computes a single profile.
+The `requirements` argument decides what the engine computes. Selecting the `plan` field without asking for it
+in `requirements` returns `null` on every step. A query computes a single profile, so all occurrences of
+`queryTelemetry` must ask for the same parts with the same options.
 
 </LS>
 
@@ -144,6 +147,17 @@ the following data:
 		<LS to="r">REST omits this field on other nodes.</LS>
 	</dd>
 	</LS>
+	<LS to="j,e,g,r">
+	<dt>textMatching</dt>
+	<dd>
+		The <LS to="j,e,r">[text-matching record](#text-matching)</LS><LS to="g">text-matching record</LS>,
+		present only on the root step when requested.
+		<LS to="g">The root step has `level` 1. The field returns `null` on every other step and when the query
+		did not request the record.</LS>
+		<LS to="r">Other steps omit this property. The root omits it when the query did not request the
+		record.</LS>
+	</dd>
+	</LS>
 </dl>
 
 <LS to="j,e,g,r">
@@ -217,6 +231,10 @@ object keyed by the additional parts of the profile:
 
 `true` is the form `queryTelemetry` was always written in and keeps working; `false` leaves the requirement out,
 exactly as it always did. An empty object `{}` is the same as `true`.
+
+Within the `queryTelemetry` object, `"textMatching": true` and `"textMatching": {}` both request the record
+with the default listing limit of 20. Use `"textMatching": {"expandedTerms": 5}` to set the limit or
+`"textMatching": false` to leave the part out.
 
 </Note>
 
@@ -329,6 +347,115 @@ and some products (which we omitted here for brevity):
 </LS>
 
 </Note>
+
+</LS>
+
+<LS to="e,j,r,g">
+
+## Text matching
+
+<LS to="e,j">
+
+```evitaql-syntax
+textMatching(requireConstraint:expandedTerms?)
+```
+
+<dl>
+	<dt>requireConstraint:expandedTerms?</dt>
+	<dd>
+		Optional limit on the expanded terms listed per word and execution group. The default is 20.
+	</dd>
+</dl>
+
+</LS>
+
+<LS to="e,j,r">The
+<SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryTextMatching.java</SourceClass>
+requirement adds a record to the telemetry root.</LS>
+The record shows how each `textMatches` search was prepared, including
+the searched places, words, expansions and their fates. Each bounded expansion leg reports the number of stems
+it kept and dropped across all its fields. Each search also reports its postings budget passes. Composed rows
+count postings in the target index and report the lifted owner count and budget charge when available. Budget
+passes for composed searches report lifting work, including how many lifts reused earlier results.
+Each expanded word lists every input its expansion used, including the analyzed variants, the surface forms and,
+for an unfinished last word, the unstemmed fragments. Each expanded term names the input that reached it. An input
+can lack an origin when its analyzer emits no origin metadata. Telemetry replays only built-in analysis
+operations. When an input's replay would run an extension, its origin and stem comparison are unavailable, and
+the report still lists the input used by the search. An extension used only during the original word split leaves
+the per-word replay eligible. A search can lack preparation detail when it exits before preparation or reuses
+a formula cached without evidence. If a built-in replay disagrees with the search inputs or the requested
+diagnostic record cannot be built, the query fails.
+<LS to="e,j,r">Use it as a direct child of `queryTelemetry`.</LS>
+
+<LS to="e,j">
+
+```evitaql-syntax
+expandedTerms(argument:int!)
+```
+
+<dl>
+	<dt>argument:int!</dt>
+	<dd>
+		A non-negative listing limit. Zero lists only exact terms. Exact terms are always listed, and omitted
+		expanded terms are counted by fate.
+	</dd>
+</dl>
+
+</LS>
+
+<LS to="e,j">The
+<SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryExpandedTerms.java</SourceClass>
+requirement sets the listing limit.</LS> The listing limit has no effect on the terms the search uses.
+
+<LS to="g">
+
+Use `queryTelemetry(requirements: { textMatching: {} })` for the default limit of 20 expanded terms per word and
+execution group. Set `expandedTerms: 0` to list only exact terms, or use `expandedTerms: null` for the default.
+Set `textMatching: null` to leave the record out. Select `textMatching` on `queryTelemetry` and read the record
+on the root step at `level` 1. The record stays nested because its depth is fixed. The profile steps and the
+formula plan are flattened to support any depth. Fields of type `Long` arrive as strings. Selecting
+`textMatching` without asking for it in `requirements` returns `null`. For aliases of `queryTelemetry`, use
+the same `textMatching` options in each occurrence, including whether the default limit is written explicitly.
+
+</LS>
+
+<LS to="r">
+
+Put `textMatching` inside `require.queryTelemetry` in the REST query body. This example lists up to five expanded
+terms per word and execution group.
+
+```json
+{
+	"require": {
+		"queryTelemetry": {
+			"textMatching": {"expandedTerms": 5}
+		}
+	}
+}
+```
+
+The root telemetry step carries the record at `extraResults.queryTelemetry.textMatching`. An empty `searches`
+array means the query requested the record and searched no text. Within the record, REST leaves out every
+property that has no value instead of writing `null`. For example, a composed term row omits `owners` when some
+field views were never lifted. An `owners` value of `0` means the row cannot match.
+
+</LS>
+
+</LS>
+
+<LS to="e,j">
+
+## Text ranking
+
+```evitaql-syntax
+textRanking()
+```
+
+The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryTextRanking.java</SourceClass>
+requirement adds the ranking record to the query telemetry. It explains how the query's `relevanceText` orderings
+ranked the entities they placed on the page. Only queries that ask for it pay the cost. If the engine finds
+inconsistent data while assembling the requested record, the query fails. Use `textRanking()` as a direct child of
+`queryTelemetry`, where it can be combined with `textMatching()`. Elsewhere it is ignored.
 
 </LS>
 

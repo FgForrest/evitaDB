@@ -32,22 +32,42 @@ public interface GrpcScopedReferenceSearchModeOrBuilder extends
     com.google.protobuf.MessageOrBuilder {
 
   /**
+   * <pre>
+   * Scope of the owner's reference, defaulting to SCOPE_LIVE when omitted. The reference must index
+   * the referenced entity component in this scope and the target must be managed by evitaDB.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityScope scope = 1;</code>
    * @return The enum numeric value on the wire for scope.
    */
   int getScopeValue();
   /**
+   * <pre>
+   * Scope of the owner's reference, defaulting to SCOPE_LIVE when omitted. The reference must index
+   * the referenced entity component in this scope and the target must be managed by evitaDB.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcEntityScope scope = 1;</code>
    * @return The scope.
    */
   io.evitadb.externalApi.grpc.generated.GrpcEntityScope getScope();
 
   /**
+   * <pre>
+   * How the target's searchable text participates in the owner's search in this scope.
+   * Omission in a declared entry defaults to REFERENCE_SEARCH_COMPOSITION.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode mode = 2;</code>
    * @return The enum numeric value on the wire for mode.
    */
   int getModeValue();
   /**
+   * <pre>
+   * How the target's searchable text participates in the owner's search in this scope.
+   * Omission in a declared entry defaults to REFERENCE_SEARCH_COMPOSITION.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode mode = 2;</code>
    * @return The mode.
    */

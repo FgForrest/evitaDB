@@ -87,6 +87,7 @@ import static io.evitadb.api.query.QueryConstraints.referenceProperty;
 import static io.evitadb.api.query.QueryConstraints.require;
 import static io.evitadb.api.query.QueryConstraints.traverseByEntityProperty;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
+import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TREES;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.REQUIRE;
@@ -244,6 +245,28 @@ class QueryTelemetryRootFunctionalTest implements EvitaTestSupport {
 	@Nested
 	@DisplayName("Alternative plan verification")
 	class AlternativePlanVerification {
+
+		/**
+		 * Checks the delivered telemetry when both verification modes run together.
+		 */
+		@UseDataSet(TELEMETRY_DATA)
+		@Test
+		@DisplayName("both verification modes together still leave one live execution")
+		void shouldKeepOneExecutionStepWhenBothVerificationModesAreEnabled(@Nonnull Evita evita) {
+			try (final EvitaSessionContract session = evita.createReadOnlySession(TEST_CATALOG)) {
+				final QueryTelemetry telemetry = session.query(
+					Query.query(
+						collection(Entities.PRODUCT),
+						filterBy(attributeStartsWith(ATTRIBUTE_CODE, "garmin")),
+						require(
+							queryTelemetry(), debug(VERIFY_ALTERNATIVE_INDEX_RESULTS, VERIFY_POSSIBLE_CACHING_TREES)
+						)
+					),
+					EntityReference.class
+				).getExtraResult(QueryTelemetry.class);
+				assertSingleExecution(telemetry, "verified in both modes");
+			}
+		}
 
 		/**
 		 * Checks that only the live execution and its sort tally appear in the telemetry tree.

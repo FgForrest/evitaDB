@@ -23,12 +23,14 @@
 
 package io.evitadb.index.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.index.bPlusTree.ImpactView;
+import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree;
 import io.evitadb.index.fulltext.FieldLengthTable.LengthBlock;
 import io.evitadb.index.fulltext.FieldLengthTable.LengthBlockEmission;
-import io.evitadb.index.fulltext.FulltextFieldKey.FieldKind;
 import io.evitadb.index.fulltext.FulltextIndex.DictionaryPage;
 import io.evitadb.index.fulltext.FulltextIndex.Field;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Expansion;
@@ -38,6 +40,7 @@ import io.evitadb.index.fulltext.analysis.CompiledFulltextAnalyzer;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzer;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
 import io.evitadb.index.invertedIndex.ValueToRecord;
+import io.evitadb.index.invertedIndex.ValueToRecordPrimitive;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.FulltextFieldLengthBlockPart;
 import io.evitadb.test.fulltext.AnalyzedTerm;
 import org.junit.jupiter.api.AfterAll;
@@ -62,6 +65,7 @@ import java.util.Random;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
+import static io.evitadb.index.IndexHeapSizeAssertions.readField;
 import static io.evitadb.index.fulltext.FulltextFieldKey.associatedData;
 import static io.evitadb.index.fulltext.FulltextFieldKey.attribute;
 import static io.evitadb.index.fulltext.FulltextFieldKey.referenceAttribute;
@@ -389,13 +393,16 @@ class FulltextIndexTest {
 		@DisplayName("A reference name is required for a reference attribute and refused for every other kind")
 		void shouldRefuseMisplacedReferenceName() {
 			assertThrows(
-				GenericEvitaInternalError.class, () -> new FulltextFieldKey(FieldKind.REFERENCE_ATTRIBUTE, null, "name")
+				GenericEvitaInternalError.class,
+				() -> new FulltextFieldKey(FulltextFieldKind.REFERENCE_ATTRIBUTE, null, "name")
 			);
 			assertThrows(
-				GenericEvitaInternalError.class, () -> new FulltextFieldKey(FieldKind.ATTRIBUTE, "brand", "name")
+				GenericEvitaInternalError.class,
+				() -> new FulltextFieldKey(FulltextFieldKind.ATTRIBUTE, "brand", "name")
 			);
 			assertThrows(
-				GenericEvitaInternalError.class, () -> new FulltextFieldKey(FieldKind.ASSOCIATED_DATA, "brand", "name")
+				GenericEvitaInternalError.class,
+				() -> new FulltextFieldKey(FulltextFieldKind.ASSOCIATED_DATA, "brand", "name")
 			);
 			assertEquals("brand", referenceAttribute("brand", "name").referenceName());
 			assertNull(associatedData("name").referenceName());
@@ -493,6 +500,64 @@ class FulltextIndexTest {
 					new FulltextIndex.SurfaceFormPage[]{
 						new FulltextIndex.SurfaceFormPage(0, new String[0], new long[0])}, 0)
 			);
+		}
+
+		@Test
+		@DisplayName("Rejects removal of a value whose length exists but its term posting is missing")
+		@SuppressWarnings("unchecked")
+		void shouldRejectMissingPostingOnRemoval() {
+			final FulltextIndex index = new FulltextIndex();
+			final FulltextFieldKey key = attribute("name");
+			index.addValue(key, 1, exactAnalyzer(), 25, null, "amber");
+			final TransactionalBucketBPlusTree<String> dictionary =
+				(TransactionalBucketBPlusTree<String>) readField(index, "dictionary");
+			dictionary.removeRecord(FulltextTermKeys.encode(0, "amber"), 1);
+
+			assertEquals("Fulltext field 0, term amber is missing the posting for indexed entity 1.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> index.removeValue(key, 1, exactAnalyzer(), 25, "amber")).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects retirement of a current field whose phase was already lost")
+		void shouldRejectMissingWordPhaseOnRetirement() {
+			final FulltextIndex index = new FulltextIndex();
+			final FulltextFieldKey key = attribute("name");
+			registerExactField(index, key, 25);
+			final long phase = index.getWordPhaseId(0);
+			forgetWordPhase(index, phase);
+
+			assertEquals("Retired fulltext field 0 had no surface dictionary prefix for word phase " + phase + ".",
+				assertThrows(GenericEvitaInternalError.class, () -> index.retireField(key)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects an empty dictionary page with a different sequence than the manifest")
+		void shouldRejectMismatchedEmptyDictionaryPage() {
+			final DictionaryPage[] pages = {new DictionaryPage(1, new ValueToRecord[0], new byte[0][])};
+			assertEquals("Empty fulltext dictionary page 1 is listed as page 0.",
+				assertThrows(GenericEvitaInternalError.class, () -> restoreDictionary(pages)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects a persisted key for an unknown field")
+		void shouldRejectUnknownFieldInPersistedDictionary() {
+			final DictionaryPage[] pages = {new DictionaryPage(
+				0, new ValueToRecord[]{new ValueToRecordPrimitive("0001amber", 1)}, new byte[][]{{1}}
+			)};
+			assertEquals("Fulltext dictionary page 0 contains term key 0001amber for unknown or malformed field 1.",
+				assertThrows(GenericEvitaInternalError.class, () -> restoreDictionary(pages)).getMessage());
+		}
+
+		@Nonnull
+		private FulltextIndex restoreDictionary(@Nonnull DictionaryPage[] pages) {
+			return FulltextIndex.fromPersistedPages(List.of(new Field(
+				attribute("name"), "text", testAnalyzer().fingerprint().index(),
+				testAnalyzer().fingerprint().wordPhase(), 25.0, null, false, new FieldLengthTable()
+			)), new int[]{0}, pages, 1, Map.of(testAnalyzer().fingerprint().wordPhase(), 0), new int[]{0},
+				new FulltextIndex.SurfaceFormPage[]{
+					new FulltextIndex.SurfaceFormPage(0, new String[0], new long[0])
+				}, 0);
 		}
 
 		@Test

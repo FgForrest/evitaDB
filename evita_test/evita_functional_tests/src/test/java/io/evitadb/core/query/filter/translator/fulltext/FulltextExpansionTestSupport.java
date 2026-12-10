@@ -23,6 +23,15 @@
 
 package io.evitadb.core.query.filter.translator.fulltext;
 
+import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
+import io.evitadb.index.fulltext.FulltextIndex;
+import io.evitadb.index.fulltext.typo.FulltextTypoParameters;
+
+import javax.annotation.Nonnull;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
 /** Shared production cap resolution and alphabetic fixtures for expansion tests. */
 public final class FulltextExpansionTestSupport {
 	/** Utility class. */
@@ -42,4 +51,44 @@ public final class FulltextExpansionTestSupport {
 		}
 		return new String(suffix);
 	}
+
+	/** Runs fresh expanders with and without evidence and checks full result parity. */
+	@Nonnull
+	static ExpansionResult expandWithParity(
+		@Nonnull FulltextTypoParameters parameters, @Nonnull FulltextIndex index, @Nonnull int[] fields,
+		@Nonnull float[] weights, @Nonnull String[] variants, @Nonnull String[] surfaces, @Nonnull String[] fragments,
+		boolean unfinished
+	) {
+		final List<ExpandedTerm> plain = new FulltextTermExpansion(parameters)
+			.expand(index, fields, weights, variants, surfaces, fragments, unfinished, null);
+		final FulltextExpansionEvidence evidence = new FulltextExpansionEvidence();
+		final List<ExpandedTerm> recorded = new FulltextTermExpansion(parameters)
+			.expand(index, fields, weights, variants, surfaces, fragments, unfinished, evidence);
+		assertViews(plain, recorded);
+		return new ExpansionResult(plain, evidence);
+	}
+
+	/** Compares metadata, scoring places and borrowed content by result position. */
+	static void assertViews(@Nonnull List<ExpandedTerm> expected, @Nonnull List<ExpandedTerm> actual) {
+		assertEquals(expected.size(), actual.size(), "Expansion view count");
+		for (int i = 0; i < expected.size(); i++) {
+			final ExpandedTerm left = expected.get(i);
+			final ExpandedTerm right = actual.get(i);
+			assertEquals(left.term(), right.term(), "Stem order at view " + i);
+			assertEquals(left.fieldId(), right.fieldId(), "Field order at view " + i);
+			assertEquals(left.placeId(), right.placeId(), "Place at view " + i);
+			assertEquals(left.distance(), right.distance(), "Distance at view " + i);
+			assertEquals(left.exactness(), right.exactness(), "Exactness at view " + i);
+			assertEquals(left.weight(), right.weight(), "Weight at view " + i);
+			assertArrayEquals(left.postings().getArray(), right.postings().getArray(), "Postings at view " + i);
+			assertArrayEquals(left.impacts().toArray(), right.impacts().toArray(), "Impacts at view " + i);
+		}
+	}
+
+	/**
+	 * Outputs from an expansion whose two modes had identical field views.
+	 * @param terms result with no evidence supplied
+	 * @param evidence results of the recorded path
+	 */
+	record ExpansionResult(@Nonnull List<ExpandedTerm> terms, @Nonnull FulltextExpansionEvidence evidence) { }
 }

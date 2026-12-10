@@ -84,6 +84,7 @@ import java.util.stream.Stream;
 import static java.math.BigDecimal.valueOf;
 import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSITION;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static org.junit.jupiter.api.Assertions.*;
@@ -93,6 +94,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(CONTRACT)
 @Tag(SCHEMA)
 @Tag(REFERENCE)
+@Tag(FULLTEXT)
 class ReferenceSearchableThroughTest {
 	private static final String PRODUCT = "Product";
 	private static final String BLOCK = "ContentBlock";

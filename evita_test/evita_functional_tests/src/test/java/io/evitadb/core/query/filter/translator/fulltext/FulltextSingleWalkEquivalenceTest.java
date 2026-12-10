@@ -24,9 +24,11 @@
 package io.evitadb.core.query.filter.translator.fulltext;
 
 import io.evitadb.api.configuration.FulltextOptions;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.builder.InternalCatalogSchemaBuilder;
 import io.evitadb.core.query.algebra.fulltext.FulltextFormula.ExpandedTerm;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextTermReach.Kind;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.index.bPlusTree.ImpactView;
@@ -34,7 +36,6 @@ import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextIndex;
 import io.evitadb.index.fulltext.FulltextIndex.SurfaceFormCursor;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import io.evitadb.index.fulltext.analysis.*;
 import io.evitadb.index.fulltext.typo.FulltextDictionaryWalker;
 import io.evitadb.index.fulltext.typo.FulltextTypoParameters;
@@ -125,7 +126,7 @@ class FulltextSingleWalkEquivalenceTest {
 				final int[] fields = fields(index, registry, 3, false);
 				final String[] words = {"abcdefgh", "ijklmnop", "abcd", "ab12", "abc"};
 				new FulltextTermExpansion(PARAMETERS).expand(index, fields, unitWeights(index), words, words,
-					new String[0], false);
+					new String[0], false, null);
 				assertEquals(9, index.stemWalks);
 				assertEquals(6, index.laneWalks);
 				assertEquals(3, index.walkers.size());
@@ -215,9 +216,9 @@ class FulltextSingleWalkEquivalenceTest {
 							final CascadeExpansion cascade = new CascadeExpansion(PARAMETERS);
 							final List<ExpandedTerm> expected = cascade.expand(index, fieldIds, variants, surfaces,
 								new String[]{query}, unfinished);
-							final List<ExpandedTerm> actual = new FulltextTermExpansion(PARAMETERS).expand(
+							final List<ExpandedTerm> actual = expandWithParity(PARAMETERS,
 								index, fieldIds, unitWeights(index), variants, surfaces, new String[]{query},
-									unfinished);
+								unfinished).terms();
 							assertViews(expected, actual);
 							if (cascade.bandOneUnion == CAP && cascade.bandOneMaximumField < CAP) {
 								boundaries[0]++;
@@ -242,6 +243,137 @@ class FulltextSingleWalkEquivalenceTest {
 			System.out.println("Fulltext single-walk property seed=" + SEED + ", boundaries=" +
 				Arrays.toString(boundaries) + ", twoEditBoundaries=" + Arrays.toString(twoEditBoundaries) +
 				", accentedPairs=" + accentedPairs);
+		}
+	}
+
+	/**
+	 * No field holds more terms than the cap, so no field heap evicts and every reach of an output term must be
+	 * listed, while several fields still let a leg's union exceed the cap. Expected reaches come from string equality,
+	 * `startsWith` and an independent edit distance under the submitted policy alone. The ASCII fixture words make
+	 * every surface form its own stem.
+	 */
+	@Nested
+	@DisplayName("Seeded expansion evidence below the field cap")
+	class EvidenceOracle {
+		/** Coverage counters fail the test when the seeded fixtures stop reaching the cases the oracle exists for. */
+		@Test
+		@DisplayName("Lists every reach and counts every final-selection loss in 240 seeded expansions")
+		void shouldListEveryReachAndCountLossesWhenNoFieldExceedsCap() {
+			assertEquals(1, PARAMETERS.nonFuzzyPrefix(), "Fixture words share exactly their frozen first letter.");
+			assertTrue(PARAMETERS.transpositions(), "The oracle distance counts an adjacent swap as one edit.");
+			final Random random = new Random(SEED);
+			int prefixLosses = 0;
+			int typoLosses = 0;
+			int crossClassReaches = 0;
+			int worseDistanceReaches = 0;
+			try (final FulltextAnalyzerRegistry registry = registry()) {
+				for (int caseIndex = 0; caseIndex < 240; caseIndex++) {
+					try {
+						final String query = fold(WORDS[caseIndex % WORDS.length]);
+						final List<String> pool = evidencePool(query, caseIndex % 3, random);
+						final FulltextIndex index = new FulltextIndex();
+						final int fieldCount = 1 + random.nextInt(3);
+						final int[] fieldIds = fields(index, registry, fieldCount, false);
+						final Set<String> dictionary = CollectionUtils.createHashSet(pool.size());
+						int primaryKey = 1;
+						for (int f = 0; f < fieldCount; f++) {
+							final CompiledFulltextAnalyzer analyzer = analyzer(registry, f, false);
+							final List<String> held = new ArrayList<>(pool);
+							Collections.shuffle(held, random);
+							for (final String term : held.subList(0, Math.min(CAP, held.size()))) {
+								dictionary.add(term);
+								for (int n = 0, frequency = 1 + random.nextInt(3); n < frequency; n++) {
+									index.addValue(FulltextFieldKey.attribute("field" + f), primaryKey++, analyzer,
+										25 + f * 5, null, term);
+								}
+							}
+						}
+						final List<String> inputs = List.of(query, mutations(query, 1, 1, random).getFirst(),
+							mutations(query, 2, 1, random).getFirst(), query.substring(0, Math.min(4, query.length())),
+							query.substring(0, Math.min(5, query.length())), pool.get(random.nextInt(pool.size())));
+						final String[] variants = pick(inputs, 1 + random.nextInt(3), random);
+						final String[] surfaces = pick(inputs, random.nextInt(3), random);
+						final String[] fragments = pick(inputs, 1 + random.nextInt(2), random);
+						final boolean unfinished = random.nextBoolean();
+
+						final ExpansionResult result = expandWithParity(PARAMETERS, index, fieldIds,
+							unitWeights(index), variants, surfaces, fragments, unfinished);
+
+						final FulltextExpansionEvidence evidence = result.evidence();
+						final Map<String, ExpandedTerm> outputs = CollectionUtils.createHashMap(result.terms().size());
+						for (final ExpandedTerm term : result.terms()) {
+							outputs.putIfAbsent(term.term(), term);
+						}
+						assertTrue(dictionary.containsAll(outputs.keySet()), "Output terms come from the fields.");
+						// the policy guards of the unfinished-word legs, stated over the submitted parameters
+						final int fragmentLength = longest(fragments);
+						final boolean prefixAllowed = unfinished && PARAMETERS.prefixLeg() &&
+							fragmentLength >= PARAMETERS.minFragmentLength();
+						final boolean openEnd = prefixAllowed && fragmentLength >= PARAMETERS.openEndedStartLength();
+						final Map<String, List<FulltextTermReach>> walked = CollectionUtils.createHashMap(
+							dictionary.size());
+						for (final String term : dictionary) {
+							walked.put(term,
+								oracleReaches(term, variants, surfaces, fragments, prefixAllowed, openEnd));
+						}
+
+						final Set<String> exact = CollectionUtils.createHashSet(variants.length + surfaces.length);
+						for (final String term : dictionary) {
+							if (Arrays.asList(variants).contains(term) || Arrays.asList(surfaces).contains(term)) {
+								exact.add(term);
+							}
+						}
+						assertEquals(exact, selected(outputs, FulltextTermExactness.EXACT), "Exact terms");
+						assertTrue(evidence.ran(FulltextTermExactness.EXACT));
+						assertEquals(exact.size(), evidence.kept(FulltextTermExactness.EXACT));
+						assertEquals(0, evidence.droppedStems(FulltextTermExactness.EXACT));
+						final Set<String> prefixUnion = union(walked, FulltextTermExactness.PREFIX, exact);
+						final Set<String> prefix = selected(outputs, FulltextTermExactness.PREFIX);
+						assertEquals(prefixAllowed, evidence.ran(FulltextTermExactness.PREFIX), "Prefix leg ran");
+						assertLeg(evidence, FulltextTermExactness.PREFIX, prefixUnion, prefix);
+						final Set<String> excluded = new HashSet<>(exact);
+						excluded.addAll(prefix);
+						final Set<String> typoUnion = union(walked, FulltextTermExactness.FUZZY, excluded);
+						assertEquals(anyAllowsEdits(variants) || anyAllowsEdits(surfaces),
+							evidence.ran(FulltextTermExactness.FUZZY), "Typo leg ran");
+						assertLeg(evidence, FulltextTermExactness.FUZZY, typoUnion,
+							selected(outputs, FulltextTermExactness.FUZZY));
+						for (final String term : dictionary) {
+							final ExpandedTerm output = outputs.get(term);
+							final List<FulltextTermReach> expected = new ArrayList<>(walked.get(term).size());
+							if (output != null) {
+								for (final FulltextTermReach reach : walked.get(term)) {
+									if (recordedIn(reach.kind().exactness(), output.exactness())) {
+										expected.add(reach);
+										if (reach.kind().exactness() != output.exactness()) {
+											crossClassReaches++;
+										} else if (reach.distance() > output.distance()) {
+											worseDistanceReaches++;
+										}
+									}
+								}
+							}
+							expected.sort(Comparator.comparingInt(FulltextTermReach::distance)
+								.thenComparing(FulltextTermReach::kind).thenComparingInt(FulltextTermReach::input));
+							assertEquals(expected, evidence.reaches(term), "Reaches of " + term);
+						}
+						if (evidence.droppedStems(FulltextTermExactness.PREFIX) > 0) {
+							prefixLosses++;
+						}
+						if (evidence.droppedStems(FulltextTermExactness.FUZZY) > 0) {
+							typoLosses++;
+						}
+					} catch (final RuntimeException | AssertionError failure) {
+						throw new AssertionError("Evidence oracle seed=" + SEED + ", index=" + caseIndex, failure);
+					}
+				}
+			}
+			final String coverage = "seed=" + SEED + ", prefixLosses=" + prefixLosses + ", typoLosses=" + typoLosses +
+				", crossClassReaches=" + crossClassReaches + ", worseDistanceReaches=" + worseDistanceReaches;
+			assertTrue(prefixLosses >= 10, coverage);
+			assertTrue(typoLosses >= 5, coverage);
+			assertTrue(crossClassReaches >= 1_000, coverage);
+			assertTrue(worseDistanceReaches >= 500, coverage);
 		}
 	}
 
@@ -277,7 +409,7 @@ class FulltextSingleWalkEquivalenceTest {
 				assertEquals(CAP + 1, visited.size());
 				final List<ExpandedTerm> actual = new FulltextTermExpansion(PARAMETERS).expand(index, new int[]{0},
 					unitWeights(index),
-					new String[]{query}, new String[0], new String[]{query}, unfinished);
+					new String[]{query}, new String[0], new String[]{query}, unfinished, null);
 				assertEquals(CAP, actual.size());
 				assertTrue(actual.stream().anyMatch(term -> term.term().equals("abcde\uD800gh")));
 				for (final ExpandedTerm term : cascade) { assertTrue(visited.contains(term.term())); }
@@ -338,7 +470,7 @@ class FulltextSingleWalkEquivalenceTest {
 					new String[]{query}, new String[0], new String[]{query}, unfinished);
 				final List<ExpandedTerm> actual = new FulltextTermExpansion(PARAMETERS).expand(index, new int[]{0},
 					unitWeights(index),
-					new String[]{query}, new String[0], new String[]{query}, unfinished);
+					new String[]{query}, new String[0], new String[]{query}, unfinished, null);
 				assertEquals(1, expected.size());
 				assertEquals(2, actual.size());
 				assertViews(expected, actual.subList(1, 2));
@@ -369,29 +501,14 @@ class FulltextSingleWalkEquivalenceTest {
 		return distance;
 	}
 
-	/** Compares every result position, including the order of a stem's retained and reacquired field views. */
-	private static void assertViews(List<ExpandedTerm> expected, List<ExpandedTerm> actual) {
-		assertEquals(expected.size(), actual.size(), "Expansion view count");
-		for (int i = 0; i < expected.size(); i++) {
-			final ExpandedTerm left = expected.get(i);
-			final ExpandedTerm right = actual.get(i);
-			assertTrue(left.term().equals(right.term()), "Stem order at view " + i);
-			assertEquals(left.fieldId(), right.fieldId(), "Field order at view " + i);
-			assertEquals(left.distance(), right.distance(), "Distance at view " + i);
-			assertEquals(left.exactness(), right.exactness(), "Exactness at view " + i);
-			assertArrayEquals(left.postings().getArray(), right.postings().getArray(), "Postings at view " + i);
-			assertArrayEquals(left.impacts().toArray(), right.impacts().toArray(), "Impacts at view " + i);
-		}
-	}
-
 	/** Executes the current production path and the frozen baseline with identical inputs. */
 	private static List<ExpandedTerm> compare(
 		FulltextIndex index, int[] fields, String[] variants, String[] surfaces, boolean unfinished
 	) {
 		final List<ExpandedTerm> expected = new CascadeExpansion(PARAMETERS).expand(
 			index, fields, variants, surfaces, variants, unfinished);
-		final List<ExpandedTerm> actual = new FulltextTermExpansion(PARAMETERS).expand(
-			index, fields, unitWeights(index), variants, surfaces, variants, unfinished);
+		final List<ExpandedTerm> actual = expandWithParity(PARAMETERS,
+			index, fields, unitWeights(index), variants, surfaces, variants, unfinished).terms();
 		assertViews(expected, actual);
 		return actual;
 	}
@@ -482,6 +599,159 @@ class FulltextSingleWalkEquivalenceTest {
 		return new String(result);
 	}
 
+	/**
+	 * Builds the distinct words of one evidence fixture around the query: prefix extensions, typo mutations and far
+	 * words. Emphasis 0 favors extensions and 1 favors mutations, so several fields can overflow that leg's cap;
+	 * emphasis 2 balances both.
+	 */
+	private static List<String> evidencePool(String query, int emphasis, Random random) {
+		final int many = CAP + CAP / 2 + random.nextInt(CAP / 2 + 1);
+		final int few = CAP / 10 + 1;
+		final int balanced = CAP / 3 + 1;
+		final int extensions = switch (emphasis) {
+			case 0 -> many;
+			case 1 -> few;
+			default -> balanced;
+		};
+		final int typos = switch (emphasis) {
+			case 0 -> few;
+			case 1 -> many;
+			default -> balanced;
+		};
+		final Set<String> pool = CollectionUtils.createLinkedHashSet(extensions + typos + 4);
+		if (random.nextBoolean()) {
+			pool.add(query);
+		}
+		for (int i = 0; i < extensions; i++) {
+			pool.add(query.substring(0, query.length() - i % 2) + alphabeticSuffix(i));
+		}
+		final int oneEdit = typos / 3 + 1;
+		pool.addAll(mutations(query, 1, oneEdit, random));
+		pool.addAll(mutations(query, 2, typos - oneEdit + 1, random));
+		pool.addAll(mutations(query, 3, 3, random));
+		final List<String> words = new ArrayList<>(pool);
+		Collections.shuffle(words, random);
+		return words;
+	}
+
+	/** Draws input words with repetition, so duplicated and coalesced inputs occur. */
+	private static String[] pick(List<String> words, int count, Random random) {
+		final String[] picked = new String[count];
+		for (int i = 0; i < count; i++) {
+			picked[i] = words.get(random.nextInt(words.size()));
+		}
+		return picked;
+	}
+
+	/** Measures the longest fragment in code points. */
+	private static int longest(String[] fragments) {
+		int length = 0;
+		for (final String fragment : fragments) {
+			length = Math.max(length, fragment.codePointCount(0, fragment.length()));
+		}
+		return length;
+	}
+
+	/** Tells whether the policy grants an edit to any of the words. */
+	private static boolean anyAllowsEdits(String[] words) {
+		for (final String word : words) {
+			if (PARAMETERS.maxEdits(word) > 0) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Lists every walk reaching the term with the distance from each input, before any cap or exclusion: exact walks
+	 * by equality, prefix walks by `startsWith`, typo walks by the reference distance within the policy's edits.
+	 */
+	private static List<FulltextTermReach> oracleReaches(
+		String term, String[] variants, String[] surfaces, String[] fragments, boolean prefixAllowed, boolean openEnd
+	) {
+		final List<FulltextTermReach> reaches = new ArrayList<>(8);
+		for (final Kind kind : Kind.values()) {
+			final String[] inputs = switch (kind) {
+				case VARIANT_EXACT, VARIANT_PREFIX, VARIANT_TYPO -> variants;
+				case SURFACE_EXACT, SURFACE_TYPO -> surfaces;
+				case FRAGMENT_PREFIX, FRAGMENT_SURFACE_PREFIX -> fragments;
+			};
+			for (int i = 0; i < inputs.length; i++) {
+				final String input = inputs[i];
+				final int distance = switch (kind) {
+					case VARIANT_EXACT, SURFACE_EXACT -> term.equals(input) ? 0 : -1;
+					case VARIANT_PREFIX, FRAGMENT_PREFIX, FRAGMENT_SURFACE_PREFIX ->
+						prefixAllowed && !input.isEmpty() && term.startsWith(input) ? 0 : -1;
+					case VARIANT_TYPO -> typoDistance(input, term, openEnd);
+					case SURFACE_TYPO -> typoDistance(input, term,
+						openEnd && input.codePointCount(0, input.length()) >= PARAMETERS.openEndedStartLength());
+				};
+				if (distance >= 0) {
+					reaches.add(new FulltextTermReach(kind, i, distance));
+				}
+			}
+		}
+		return reaches;
+	}
+
+	/** Distance of a typo walk from the input, or -1 when the policy grants no edit or the walk misses the term. */
+	private static int typoDistance(String input, String term, boolean openEnd) {
+		final int edits = PARAMETERS.maxEdits(input);
+		if (edits == 0) {
+			return -1;
+		}
+		final int distance = referenceDistance(input, term, openEnd);
+		return distance > 0 && distance <= edits ? distance : -1;
+	}
+
+	/**
+	 * Tells whether a walk of one class leaves its reach on a term a leg output: an exact term collects every later
+	 * walk, a prefix term every typo walk, and a typo term only the walks of its own leg.
+	 */
+	private static boolean recordedIn(FulltextTermExactness walk, FulltextTermExactness leg) {
+		return switch (leg) {
+			case EXACT -> true;
+			case PREFIX -> walk != FulltextTermExactness.EXACT;
+			case FUZZY -> walk == FulltextTermExactness.FUZZY;
+		};
+	}
+
+	/** Collects a leg's field survivors: every term one of the leg's own walks reached, less the excluded ones. */
+	private static Set<String> union(
+		Map<String, List<FulltextTermReach>> walked, FulltextTermExactness leg, Set<String> excluded
+	) {
+		final Set<String> union = new HashSet<>();
+		for (final Map.Entry<String, List<FulltextTermReach>> entry : walked.entrySet()) {
+			if (!excluded.contains(entry.getKey()) &&
+				entry.getValue().stream().anyMatch(reach -> reach.kind().exactness() == leg)) {
+				union.add(entry.getKey());
+			}
+		}
+		return union;
+	}
+
+	/** Collects the distinct output terms of one leg. */
+	private static Set<String> selected(Map<String, ExpandedTerm> outputs, FulltextTermExactness leg) {
+		final Set<String> selected = new HashSet<>();
+		for (final ExpandedTerm output : outputs.values()) {
+			if (output.exactness() == leg) {
+				selected.add(output.term());
+			}
+		}
+		return selected;
+	}
+
+	/** The leg keeps up to the cap and counts the remainder of the offered stems as dropped. */
+	private static void assertLeg(
+		FulltextExpansionEvidence evidence, FulltextTermExactness leg, Set<String> union, Set<String> selected
+	) {
+		final int kept = Math.min(CAP, union.size());
+		assertEquals(kept, evidence.kept(leg), leg + " kept");
+		assertEquals(union.size() - kept, evidence.droppedStems(leg), leg + " dropped");
+		assertEquals(kept, selected.size(), leg + " output terms");
+		assertTrue(union.containsAll(selected), leg + " output terms come from the field survivors");
+	}
+
 	/** Captures the pre-stem lane using real analysis wrappers while preserving controlled mutation stems. */
 	private static final class IdentityLaneStem implements FulltextWordsAnalysisStepFactory {
 		@Nonnull
@@ -537,9 +807,11 @@ class FulltextSingleWalkEquivalenceTest {
 		}
 		@Nonnull
 		@Override
-		public SurfaceFormCursor surfaceFormCursor(long phase, @Nonnull String prefix) {
-			this.laneWalks++;
-			return super.surfaceFormCursor(phase, prefix);
+		public SurfaceFormCursor requiredSurfaceFormCursor(long phase, @Nonnull String folded, boolean exact) {
+			if (!exact) {
+				this.laneWalks++;
+			}
+			return super.requiredSurfaceFormCursor(phase, folded, exact);
 		}
 	}
 

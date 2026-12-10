@@ -61,6 +61,7 @@ import io.evitadb.api.requestResponse.data.EntityClassifier;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
+import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityDecorator;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
@@ -84,6 +85,7 @@ import io.evitadb.core.session.task.SessionKiller;
 import io.evitadb.core.session.task.SessionKillerTestSupport.HeldInvocation;
 import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.PaginatedList;
+import io.evitadb.exception.InvalidClassifierFormatException;
 import io.evitadb.export.file.configuration.FileSystemExportOptions;
 import io.evitadb.externalApi.configuration.ApiOptions;
 import io.evitadb.externalApi.configuration.CertificateOptions;
@@ -106,6 +108,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -1501,6 +1504,98 @@ class EvitaTest implements EvitaTestSupport {
 
 		// the original file was immediately removed from the file system (we're in warm-up mode)
 		assertFalse(theCollectionFile.exists());
+	}
+
+	/** Tests how catalog API type names affect collections and external references. */
+	@Nested
+	@DisplayName("Collection name reservations")
+	class CollectionNameReservation {
+
+		/**
+		 * Verifies that a rename validates the destination collection name before applying the mutation.
+		 *
+		 * @param destination name reserved by the catalog APIs
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {
+			"schema", "price", "textMatchingSearchGroup", "textMatchingTermFate", "wrapperObject273176de57a3dc7b"
+		})
+		@DisplayName("Rejects a reserved collection name when renaming")
+		void shouldRefuseRenameToReservedCollectionName(@Nonnull String destination) {
+			setupCatalogWithProductAndCategory();
+
+			EvitaTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				assertThrows(InvalidClassifierFormatException.class,
+					() -> session.renameCollection(Entities.PRODUCT, destination));
+				assertEquals(Entities.PRODUCT, session.getEntitySchemaOrThrowException(Entities.PRODUCT).getName());
+			});
+		}
+
+		/**
+		 * Verifies that normalizing a built-in object or enum name still reserves the collection name.
+		 *
+		 * @param collectionName name to try through the normal collection creation API
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {
+			"currency", "Text_Matching_Search_Group", "TEXT-MATCHING-TERM-FATE", "wrapperObject273176de57a3dc7b",
+			"u_u_i_d"
+		})
+		@DisplayName("Rejects collection names reserved for API objects and enums")
+		void shouldRefuseCollectionNamesReservedForApiTypes(@Nonnull String collectionName) {
+			EvitaTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				assertThrows(InvalidClassifierFormatException.class,
+					() -> session.defineEntitySchema(collectionName).updateVia(session));
+			});
+		}
+
+		/**
+		 * Stores an external reference and group whose target types match built-in catalog API types, restarts the
+		 * engine and reads the schema and the reference back: the collection reservation does not reach reference
+		 * target and group types.
+		 */
+		@Test
+		@DisplayName("Reads external references with reserved target names after an engine restart")
+		void shouldReadExternalReferenceWithReservedTypeNamesAfterRestart() {
+			final String referenceName = "externalCurrency";
+			EvitaTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema(Entities.PRODUCT)
+					.withReferenceTo(
+						referenceName, "currency", Cardinality.ZERO_OR_ONE,
+						reference -> reference.withGroupType("price")
+					)
+					.updateVia(session);
+				session.createNewEntity(Entities.PRODUCT, 1)
+					.setReference(referenceName, 2, reference -> reference.setGroup(3))
+					.upsertVia(session);
+				session.goLiveAndClose();
+			});
+
+			EvitaTest.this.evita.close();
+			EvitaTest.this.evita = new Evita(getEvitaConfiguration());
+			EvitaTest.this.evita.waitUntilFullyInitialized();
+
+			EvitaTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+				assertEquals(Set.of(Entities.PRODUCT), session.getAllEntityTypes());
+				final ReferenceSchemaContract schema = session.getEntitySchemaOrThrowException(Entities.PRODUCT)
+					.getReference(referenceName)
+					.orElseThrow();
+				assertEquals("currency", schema.getReferencedEntityType());
+				assertEquals("price", schema.getReferencedGroupType());
+				assertFalse(schema.isReferencedEntityTypeManaged());
+				assertFalse(schema.isReferencedGroupTypeManaged());
+
+				final ReferenceContract reference = session.queryOneSealedEntity(
+					query(
+						collection(Entities.PRODUCT),
+						filterBy(entityPrimaryKeyInSet(1)),
+						require(entityFetch(referenceContent(referenceName)))
+					)
+				).orElseThrow().getReference(referenceName, 2).orElseThrow();
+				assertEquals("currency", reference.getReferencedEntityType());
+				assertEquals(3, reference.getGroup().orElseThrow().primaryKey());
+			});
+		}
 	}
 
 	/**

@@ -66,6 +66,7 @@ import static java.math.BigDecimal.valueOf;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.test.TestTags.ATTRIBUTE;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -1045,6 +1046,7 @@ class AttributeSchemaTest {
 
 	/** Ranking weight participates in the value contract, with a canonical representation for zero. */
 	@Test
+	@Tag(FULLTEXT)
 	void shouldIncludeSearchWeightInValueSemantics() {
 		final AttributeSchema zero = schemaWithSearchWeight(valueOf(0));
 		final AttributeSchema weighted = schemaWithSearchWeight(valueOf(2.5));

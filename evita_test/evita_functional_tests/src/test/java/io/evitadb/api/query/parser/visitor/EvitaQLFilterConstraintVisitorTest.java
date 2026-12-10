@@ -75,6 +75,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.FILTER;
 
@@ -2453,6 +2454,7 @@ class EvitaQLFilterConstraintVisitorTest {
 
 	@Nested
 	@DisplayName("Fulltext constraints")
+	@Tag(FULLTEXT)
 	class FulltextConstraints {
 
 		@Test

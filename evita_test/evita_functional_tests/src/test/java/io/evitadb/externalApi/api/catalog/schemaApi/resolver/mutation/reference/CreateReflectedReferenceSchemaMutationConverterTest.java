@@ -66,6 +66,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.REFERENCE;
@@ -637,6 +638,7 @@ class CreateReflectedReferenceSchemaMutationConverterTest {
 	/** Scoped composition modes reflect as scope/mode objects; a present weight is a decimal. */
 	@Test
 	@DisplayName("should serialize searchable-through modes and weight")
+	@Tag(FULLTEXT)
 	void shouldSerializeSearchableThroughModesAndWeight() {
 		final CreateReflectedReferenceSchemaMutation mutation = new CreateReflectedReferenceSchemaMutation(
 			"products", null, null, Cardinality.ZERO_OR_MORE, "Product", "tags",

@@ -28,6 +28,7 @@ import io.evitadb.core.transaction.memory.Snapshotable;
 import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.core.transaction.memory.TransactionalLayerProducer;
 import io.evitadb.core.transaction.memory.TransactionalObjectVersion;
+import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.IndexHeapSize;
 import io.evitadb.index.bPlusTree.OverflowRecords;
@@ -101,7 +102,7 @@ public final class ReferenceFulltextValueIndex
 	@Nonnull final TransactionalBucketBPlusTree<Long> subsetForms;
 	/** EXCEPT or HOLDERS owners according to subsetForms. */
 	@Nonnull final TransactionalBucketBPlusTree<Long> ownerSubsets;
-	/** Enrolled owners grouped into bounded 65,536-PK blocks. */
+	/** Enrolled owners grouped by the unsigned high 16 bits of their primary keys. */
 	@Nonnull final TransactionalBucketBPlusTree<Integer> enrolledOwners;
 	/** Mints the stable value ids; its high-water is persisted as {@link ValueManifest#nextValueId()}. */
 	@Nonnull final ValueIdAllocator allocator;
@@ -255,18 +256,29 @@ public final class ReferenceFulltextValueIndex
 	}
 
 	/**
+	 * Returns the owner's Roaring container key. The block keys are non-negative, so the tree's natural
+	 * integer order follows the unsigned order of owner primary keys.
+	 *
+	 * @param ownerPK owner primary key
+	 * @return the unsigned high 16 bits, from 0 to 65,535
+	 */
+	private static int ownerBlock(int ownerPK) {
+		return ownerPK >>> 16;
+	}
+
+	/**
 	 * Tests enrollment independently of analyzed length, including owners with no values or only stop words.
 	 * @param ownerPK owner to test
 	 * @return whether this generation already contains the owner's complete rows
 	 */
 	public boolean isEnrolled(int ownerPK) {
-		return this.enrolledOwners.getRecordsEqualTo(ownerPK >>> 16).contains(ownerPK);
+		return this.enrolledOwners.getRecordsEqualTo(ownerBlock(ownerPK)).contains(ownerPK);
 	}
 
 	/**
 	 * Reconciles one owner's complete pre/post image. Fresh generations ignore the pre-image. Membership is set
 	 * from final per-target multiplicities after the whole batch, so a later holder cannot remain in EXCEPT.
-	 * @param ownerPK positive owner primary key
+	 * @param ownerPK nonzero owner primary key
 	 * @param before live rows immediately before this mutation
 	 * @param after live rows immediately after this mutation
 	 * @param enroll whether to retain enrollment, false on scope leave/entity removal
@@ -277,7 +289,8 @@ public final class ReferenceFulltextValueIndex
 		int ownerPK, @Nonnull Collection<RowValues> before, @Nonnull Collection<RowValues> after,
 		boolean enroll, @Nonnull CompiledFulltextAnalyzer analyzer
 	) {
-		Assert.isPremiseValid(ownerPK > 0, "Reference fulltext owners must have positive primary keys!");
+		Assert.isPremiseValid(ownerPK != EvitaDataTypes.RESERVED_PRIMARY_KEY,
+			"Reference fulltext owners must have nonzero primary keys!");
 		final boolean enrolled = isEnrolled(ownerPK);
 		if (!enrolled && !enroll) {
 			return false;
@@ -306,9 +319,9 @@ public final class ReferenceFulltextValueIndex
 			}
 		}
 		if (enroll && !enrolled) {
-			this.enrolledOwners.addRecord(ownerPK >>> 16, ownerPK);
+			this.enrolledOwners.addRecord(ownerBlock(ownerPK), ownerPK);
 		} else if (!enroll && enrolled) {
-			this.enrolledOwners.removeRecord(ownerPK >>> 16, ownerPK);
+			this.enrolledOwners.removeRecord(ownerBlock(ownerPK), ownerPK);
 		}
 		return true;
 	}
@@ -326,9 +339,16 @@ public final class ReferenceFulltextValueIndex
 		}
 		final List<ValueMatch> result = new ArrayList<>();
 		for (final int value : matching.getArray()) {
-			for (final int target : this.valueTargets.getRecordsEqualTo(value).getArray()) {
-				final long pair = NumberUtils.pack(value, target);
-				final MembershipForm form = decodeForm(this.subsetForms.getLongRecordEqualTo(pair).orElse(FORM_ALL));
+			final Bitmap targets = this.valueTargets.getRecordsEqualTo(value);
+			if (targets.isEmpty()) {
+				throw new GenericEvitaInternalError(
+					"Reference fulltext term reached value " + value + " without any target adjacency."
+				);
+			}
+			for (final int target : targets.getArray()) {
+				final Long pair = NumberUtils.pack(value, target);
+				final long tag = this.subsetForms.getLongRecordEqualTo(pair, FORM_ALL);
+				final MembershipForm form = decodeForm(tag);
 				result.add(new ValueMatch(value, target, form, this.ownerSubsets.getRecordsEqualTo(pair)));
 			}
 		}
@@ -344,9 +364,12 @@ public final class ReferenceFulltextValueIndex
 	public Bitmap getEnrolledOwners(@Nonnull Bitmap partitionOwners) {
 		final PersistentRoaringBitmap partition = RoaringBitmapBackedBitmap.getRoaringBitmap(partitionOwners);
 		final PersistentRoaringBitmap result = new PersistentRoaringBitmap();
-		if (!partitionOwners.isEmpty()) {
-			final int lastBlock = partitionOwners.getLast() >>> 16;
-			final BucketCursor<Integer> blocks = this.enrolledOwners.cursor(partitionOwners.getFirst() >>> 16);
+		if (!partition.isEmpty()) {
+			// The blocks ascend in unsigned owner order, so a negative owner's block lies past every non-negative one's
+			// and the scan is bounded by the blocks of the unsigned first and last owner. Those come from the roaring
+			// form: the input's own first and last may follow a signed order, which would invert the range.
+			final int lastBlock = ownerBlock(partition.last());
+			final BucketCursor<Integer> blocks = this.enrolledOwners.cursor(ownerBlock(partition.first()));
 			while (blocks.next() && blocks.value() <= lastBlock) {
 				result.or(PersistentRoaringBitmap.and(
 					partition, RoaringBitmapBackedBitmap.getRoaringBitmap(blocks.records())));
@@ -386,7 +409,8 @@ public final class ReferenceFulltextValueIndex
 		if (before.equals(after)) {
 			return;
 		}
-		final long oldRows = this.targetCounts.getLongRecordEqualTo(target).orElse(0L);
+		final Integer targetKey = target;
+		final long oldRows = this.targetCounts.getLongRecordEqualTo(targetKey, 0L);
 		final long rows = Math.addExact(Math.subtractExact(oldRows, before.rows()), after.rows());
 		Assert.isPremiseValid(rows >= 0L, "Reference fulltext row count underflow!");
 		final Set<String> changed = CollectionUtils.createHashSet(before.counts().size() + after.counts().size());
@@ -395,7 +419,14 @@ public final class ReferenceFulltextValueIndex
 		final Map<Integer, String> rawValues = CollectionUtils.createHashMap(changed.size());
 		final Set<Integer> affected = CollectionUtils.createHashSet(changed.size());
 		for (final String raw : changed) {
-			int value = (int) this.values.getLongRecordEqualTo(raw).orElse(0L);
+			final long existing = this.values.getLongRecordEqualTo(raw, 0L);
+			if (existing < 0L || existing > Integer.MAX_VALUE || (existing == 0L && before.counts().containsKey(raw))) {
+				throw new GenericEvitaInternalError(
+					"Enrolled owner " + owner + ", target " + target +
+						" references missing raw fulltext value " + raw + "."
+				);
+			}
+			int value = (int) existing;
 			if (value == 0 && after.counts().containsKey(raw)) {
 				value = this.allocator.allocate();
 				this.values.addLongRecord(raw, value);
@@ -409,46 +440,71 @@ public final class ReferenceFulltextValueIndex
 		}
 		if (before.rows() != after.rows()) {
 			// Copy ids before changing reverse adjacency, whose live views would otherwise be invalidated.
-			for (final int value : this.targetValues.getRecordsEqualTo(target).getArray()) {
+			for (final int value : this.targetValues.getRecordsEqualTo(targetKey).getArray()) {
 				affected.add(value);
 			}
 		}
-		for (final int value : affected) {
-			final String raw = rawValues.get(value);
+		for (final Integer valueKey : affected) {
+			final int value = valueKey;
+			final String raw = rawValues.get(valueKey);
 			final long beforeCount = raw == null ? 0L : before.counts().getOrDefault(raw, 0L);
 			final long afterCount = raw == null ? 0L : after.counts().getOrDefault(raw, 0L);
-			final long pair = NumberUtils.pack(value, target);
-			final long oldCount = this.holderCounts.getLongRecordEqualTo(pair).orElse(0L);
+			final Long pair = NumberUtils.pack(value, target);
+			final long oldCount = this.holderCounts.getLongRecordEqualTo(pair, 0L);
+			if (oldCount < beforeCount || oldCount > oldRows || (raw == null && oldCount == 0L)) {
+				throw inconsistentAdjacency(value, target);
+			}
+			final boolean wasPartial = oldCount > 0L && oldCount < oldRows;
 			final long count = Math.addExact(Math.subtractExact(oldCount, beforeCount), afterCount);
 			Assert.isPremiseValid(count >= 0L && count <= rows, "Invalid reference fulltext holder count!");
 			if (count == 0L) {
 				this.holderCounts.removeLongRecord(pair);
-				clearSubset(pair);
-				this.valueTargets.removeRecord(value, target);
-				this.targetValues.removeRecord(target, value);
-				if (this.valueTargets.getRecordsEqualTo(value).isEmpty()) {
+				clearSubset(pair, wasPartial);
+				if (!this.valueTargets.removeRecordIfPresent(valueKey, target) ||
+					!this.targetValues.removeRecordIfPresent(targetKey, value)) {
+					throw inconsistentAdjacency(value, target);
+				}
+				if (this.valueTargets.getRecordsEqualTo(valueKey).isEmpty()) {
 					Assert.isPremiseValid(raw != null, "A dying reference value must have its raw text!");
 					dying.put(value, raw);
 				}
 			} else {
 				setScalar(this.holderCounts, pair, count);
-				if (oldCount == 0L) {
-					this.valueTargets.addRecord(value, target);
-					this.targetValues.addRecord(target, value);
+				if (oldCount == 0L && (!this.valueTargets.addRecordIfAbsent(valueKey, target) ||
+					!this.targetValues.addRecordIfAbsent(targetKey, value))) {
+					throw inconsistentAdjacency(value, target);
 				}
 				if (count == rows) {
 					// every row of the target carries the value: ALL keeps neither a tag nor a set
-					clearSubset(pair);
+					clearSubset(pair, wasPartial);
 				} else {
 					// a link born partial starts as HOLDERS; an existing one keeps its tag, and untagged ALL demotes
 					// to EXCEPT
-					final long form = oldCount == 0L ? FORM_HOLDERS :
-						this.subsetForms.getLongRecordEqualTo(pair).orElse(FORM_EXCEPT);
-					setScalar(this.subsetForms, pair, form);
+					final long oldTag = this.subsetForms.getLongRecordEqualTo(pair, FORM_ALL);
+					if (wasPartial) {
+						assertPartialMembershipForm(pair, oldTag);
+					} else if (oldTag != FORM_ALL) {
+						throw invalidPriorMembershipForm(pair);
+					}
+					final Bitmap owners = this.ownerSubsets.getRecordsEqualTo(pair);
+					if (!wasPartial && !owners.isEmpty()) {
+						throw unexpectedOwnerSubset(pair);
+					}
+					final long form;
+					if (wasPartial) {
+						form = oldTag;
+					} else if (oldCount == 0L) {
+						form = FORM_HOLDERS;
+					} else {
+						form = FORM_EXCEPT;
+					}
+					if (!wasPartial) {
+						this.subsetForms.addLongRecord(pair, form);
+					}
 					// EXCEPT lists owners with rows to the target but none carrying the value, HOLDERS lists carriers
 					final boolean member = form == FORM_EXCEPT ?
 						after.rows() > 0L && afterCount == 0L : afterCount > 0L;
-					if (member != this.ownerSubsets.getRecordsEqualTo(pair).contains(owner)) {
+					if (member != owners.contains(owner)) {
 						if (member) {
 							this.ownerSubsets.addRecord(pair, owner);
 						} else {
@@ -459,22 +515,58 @@ public final class ReferenceFulltextValueIndex
 			}
 		}
 		if (rows == 0L) {
-			this.targetCounts.removeLongRecord(target);
+			this.targetCounts.removeLongRecord(targetKey);
 		} else {
-			setScalar(this.targetCounts, target, rows);
+			setScalar(this.targetCounts, targetKey, rows);
 		}
 	}
 
 	/**
 	 * Drops both the tag and any set, including the legal empty EXCEPT representation.
 	 * @param pair packed value/target identity
+	 * @param wasPartial whether the previous coverage required a stored membership form
 	 */
-	private void clearSubset(long pair) {
-		this.subsetForms.removeLongRecord(pair);
-		final int[] owners = this.ownerSubsets.getRecordsEqualTo(pair).getArray();
-		if (owners.length > 0) {
-			this.ownerSubsets.removeRecord(pair, owners);
+	private void clearSubset(@Nonnull Long pair, boolean wasPartial) {
+		if (this.subsetForms.removeLongRecord(
+			pair, wasPartial ? ReferenceFulltextValueIndex::assertPartialMembershipForm : null
+		) != wasPartial) {
+			throw invalidPriorMembershipForm(pair);
 		}
+		final Bitmap owners = this.ownerSubsets.getRecordsEqualTo(pair);
+		if (!owners.isEmpty()) {
+			if (!wasPartial) {
+				throw unexpectedOwnerSubset(pair);
+			}
+			this.ownerSubsets.removeRecord(pair, owners.getArray());
+		}
+	}
+
+	/** Reports owner records on a pair with no prior partial membership form. */
+	@Nonnull
+	private static GenericEvitaInternalError unexpectedOwnerSubset(long pair) {
+		return new GenericEvitaInternalError("Reference fulltext value " + NumberUtils.unpackHigh(pair) +
+			", target " + NumberUtils.unpackLow(pair) + " has owners without a prior partial membership form.");
+	}
+
+	/** Reports a broken link using identifiers already available to the caller. */
+	@Nonnull
+	private static GenericEvitaInternalError inconsistentAdjacency(int value, int target) {
+		return new GenericEvitaInternalError("Reference fulltext value " + value + ", target " + target +
+			" has inconsistent holder count and adjacency.");
+	}
+
+	/** Verifies the two stored forms allowed for a partially covered target. */
+	private static void assertPartialMembershipForm(long pair, long tag) {
+		if (tag != FORM_EXCEPT && tag != FORM_HOLDERS) {
+			throw invalidPriorMembershipForm(pair);
+		}
+	}
+
+	/** Reports a form whose stored representation disagrees with the previous coverage. */
+	@Nonnull
+	private static GenericEvitaInternalError invalidPriorMembershipForm(long pair) {
+		return new GenericEvitaInternalError("Reference fulltext value " + NumberUtils.unpackHigh(pair) +
+			", target " + NumberUtils.unpackLow(pair) + " has an invalid prior membership form.");
 	}
 
 	/**
@@ -487,7 +579,7 @@ public final class ReferenceFulltextValueIndex
 	private static <K extends Comparable<K>> void setScalar(
 		@Nonnull TransactionalBucketBPlusTree<K> tree, @Nonnull K key, long value
 	) {
-		if (tree.getLongRecordEqualTo(key).orElse(0L) != value) {
+		if (tree.getLongRecordEqualTo(key, 0L) != value) {
 			tree.removeLongRecord(key);
 			tree.addLongRecord(key, value);
 		}
@@ -750,10 +842,20 @@ public final class ReferenceFulltextValueIndex
 					payloads[slot] = page.scalars()[slot];
 				} else {
 					final Bitmap records = page.records()[slot];
-					// value ids and owners are positive, reference targets may be zero or negative
-					Assert.isPremiseValid(!records.isEmpty() &&
-							(kind == ChildKind.VALUE_TARGETS || records.getFirst() > 0),
-						"Reference dictionary buckets must contain positive ids!");
+					Assert.isPremiseValid(!records.isEmpty(), "Reference dictionary buckets must not be empty!");
+					switch (kind) {
+						case OWNER_SETS, ENROLLED_OWNER_BLOCKS -> Assert.isPremiseValid(
+							!records.contains(EvitaDataTypes.RESERVED_PRIMARY_KEY),
+							"Reference dictionary owner keys must be nonzero!"
+						);
+						case TERM_VALUE_IDS, TARGET_VALUES -> Assert.isPremiseValid(
+							records.getFirst() > 0, "Reference dictionary value ids must be positive!"
+						);
+						case VALUE_TARGETS -> { /* Target primary keys may be any int. */ }
+						default -> throw new GenericEvitaInternalError(
+							"Unsupported reference fulltext bitmap child " + kind + "."
+						);
+					}
 					if (records.size() == 1) {
 						payloads[slot] = records.getFirst();
 					} else {
@@ -790,7 +892,7 @@ public final class ReferenceFulltextValueIndex
 		final BucketCursor<Integer> enrollment = this.enrolledOwners.cursor();
 		while (enrollment.next()) {
 			for (final int owner : enrollment.records().getArray()) {
-				Assert.isPremiseValid((owner >>> 16) == enrollment.value(), "Invalid reference enrollment block!");
+				Assert.isPremiseValid(ownerBlock(owner) == enrollment.value(), "Invalid reference enrollment block!");
 			}
 		}
 		final BucketCursor<Integer> forward = this.valueTargets.cursor();

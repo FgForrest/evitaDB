@@ -640,6 +640,12 @@ public class ResponseConverter {
 		if (grpcQueryTelemetry.hasPlan()) {
 			result.recordPlan(restorePlan(grpcQueryTelemetry.getPlan()));
 		}
+		// restore the measured record so the driver sees the same text preparation as an embedded caller
+		if (grpcQueryTelemetry.hasTextMatching()) {
+			result.recordTextMatching(
+				TextMatchingExplanationConverter.toTextMatchingExplanation(grpcQueryTelemetry.getTextMatching())
+			);
+		}
 		return result;
 	}
 

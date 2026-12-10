@@ -27,11 +27,13 @@ import io.evitadb.core.transaction.memory.WarmUpSavepoint;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree;
 import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree.BucketCursor;
+import io.evitadb.index.bitmap.ArrayBitmap;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.ChildKind;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.MembershipForm;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.RowValues;
+import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.ValueManifest;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.ValueMatch;
 import io.evitadb.index.fulltext.ReferenceFulltextValueIndex.ValuePage;
 import io.evitadb.index.fulltext.analysis.CompiledFulltextAnalyzer;
@@ -46,6 +48,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import javax.annotation.Nonnull;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -55,6 +58,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.IntStream;
 
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.exactAnalyzer;
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.registerExactField;
@@ -89,6 +93,153 @@ class ReferenceFulltextValueIndexTest {
 			final GenericEvitaInternalError error =
 				assertThrows(GenericEvitaInternalError.class, () -> dictionary.lookup(Set.of("red")));
 			assertTrue(error.getMessage().contains("Unknown reference membership form: 3"), error.getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects a posted raw value with no target adjacency")
+		void shouldRejectDanglingTermValue() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			dictionary.valueTargets.removeRecord(value, 10);
+
+			assertEquals("Reference fulltext term reached value " + value + " without any target adjacency.",
+				assertThrows(GenericEvitaInternalError.class, () -> dictionary.lookup(Set.of("red"))).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects a stale owner subset when demoting ALL to EXCEPT")
+		void shouldRejectStaleOwnerSubsetWhenDemotingAll() {
+			final FulltextIndex index = indexWithStaleOwnerSubset();
+
+			assertEquals("Reference fulltext value 1, target 10 has owners without a prior partial membership form.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 2, List.of(), List.of(row(10)), true)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects a stale owner subset when the pair stays ALL")
+		void shouldRejectStaleOwnerSubsetWhenKeepingAll() {
+			final FulltextIndex index = indexWithStaleOwnerSubset();
+
+			assertEquals("Reference fulltext value 1, target 10 has owners without a prior partial membership form.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 2, List.of(), List.of(row(10, "red")), true)).getMessage());
+		}
+
+		private FulltextIndex indexWithStaleOwnerSubset() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			change(index, 3, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			dictionary.ownerSubsets.addRecord(NumberUtils.pack(match(dictionary, "red").valueId(), 10), 3);
+			return index;
+		}
+
+		@Test
+		@DisplayName("Rejects a missing prior form when repricing a partial pair")
+		void shouldRejectMissingPriorMembershipForm() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			change(index, 2, List.of(), List.of(row(10)), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			dictionary.subsetForms.removeLongRecord(NumberUtils.pack(value, 10));
+
+			assertEquals("Reference fulltext value " + value + ", target 10 has an invalid prior membership form.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 3, List.of(), List.of(row(10)), true)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects a row-only change whose live adjacency has lost its holder count")
+		void shouldRejectAdjacencyWithoutHolderCount() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			dictionary.holderCounts.removeLongRecord(NumberUtils.pack(value, 10));
+
+			assertEquals("Reference fulltext value " + value +
+					", target 10 has inconsistent holder count and adjacency.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 2, List.of(), List.of(row(10)), true)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects duplicate adjacency when adding a pair")
+		void shouldRejectExistingAdjacencyDuringInsertion() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			dictionary.valueTargets.addRecord(value, 20);
+
+			assertEquals("Reference fulltext value " + value +
+					", target 20 has inconsistent holder count and adjacency.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 2, List.of(), List.of(row(20, "red")), true)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects the removal of a last holder whose value-to-target adjacency is already gone")
+		void shouldRejectMissingValueAdjacencyWhenRemovingLastHolder() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			dictionary.valueTargets.removeRecord(value, 10);
+
+			assertEquals("Reference fulltext value " + value +
+					", target 10 has inconsistent holder count and adjacency.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 1, List.of(row(10, "red")), List.of(), false)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects the removal of a last holder whose target-to-value adjacency is already gone")
+		void shouldRejectMissingTargetAdjacencyWhenRemovingLastHolder() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			dictionary.targetValues.removeRecord(10, value);
+
+			assertEquals("Reference fulltext value " + value +
+					", target 10 has inconsistent holder count and adjacency.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 1, List.of(row(10, "red")), List.of(), false)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects an invalid prior form when clearing a partial pair")
+		void shouldRejectInvalidPriorFormDuringRemoval() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			change(index, 2, List.of(), List.of(row(10)), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final int value = match(dictionary, "red").valueId();
+			final long pair = NumberUtils.pack(value, 10);
+			dictionary.subsetForms.removeLongRecord(pair);
+			dictionary.subsetForms.addLongRecord(pair, 3L);
+
+			assertEquals("Reference fulltext value " + value + ", target 10 has an invalid prior membership form.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 1, List.of(row(10, "red")), List.of(), false)).getMessage());
+		}
+
+		@Test
+		@DisplayName("Rejects a changed pre-image whose raw value id is missing")
+		void shouldRejectMissingRawValueId() {
+			final FulltextIndex index = createIndex();
+			final List<RowValues> oldRows = List.of(row(10, "red"));
+			change(index, 1, List.of(), oldRows, true);
+			index.getReferenceValues(0).values.removeLongRecord("red");
+
+			assertEquals("Enrolled owner 1, target 10 references missing raw fulltext value red.",
+				assertThrows(GenericEvitaInternalError.class,
+					() -> change(index, 1, oldRows, List.of(row(10, "red"), row(10)), true)).getMessage());
 		}
 
 		/** Resolution intersects enrollment across distant blocks and returns independent owned results. */
@@ -286,6 +437,242 @@ class ReferenceFulltextValueIndexTest {
 			assertEquals(1L, fresh.targetCounts.getLongRecordEqualTo(10).orElseThrow());
 		}
 
+	}
+
+	/** Cold loading is tested independently of reconciliation's write-side checks. */
+	@Nested
+	@DisplayName("Owner keys in persisted pages")
+	class OwnerPages {
+
+		/** A negative-only enrollment bucket must remain readable and work in a mixed partition. */
+		@Test
+		@DisplayName("Reloads a negative-only enrollment block and scans mixed-sign partitions")
+		void shouldLoadNegativeEnrollmentBlock() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(0, "red")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			// a block is keyed by the unsigned high 16 bits of its owners' keys
+			final int minValueBlock = 0x8000;
+			final int minusOneBlock = 0xFFFF;
+			dictionary.enrolledOwners.addRecord(minValueBlock, Integer.MIN_VALUE);
+			dictionary.enrolledOwners.addRecord(minusOneBlock, -2, -1);
+
+			final ReferenceFulltextValueIndex loaded = reload(dictionary);
+			assertArrayEquals(new int[]{-2, -1}, loaded.enrolledOwners.getRecordsEqualTo(minusOneBlock).getArray());
+			assertTrue(loaded.isEnrolled(Integer.MIN_VALUE));
+			assertArrayEquals(new int[]{-1}, loaded.getEnrolledOwners(new BaseBitmap(-3, -1)).getArray());
+			assertArrayEquals(new int[]{Integer.MIN_VALUE, -2, 1},
+				loaded.getEnrolledOwners(new BaseBitmap(Integer.MIN_VALUE, -2, 1, 2)).getArray());
+			assertArrayEquals(new int[]{-2, 1},
+				loaded.getEnrolledOwners(new ArrayBitmap(-3, -2, 1, 2)).getArray());
+		}
+
+		/** A negative owner can appear in both an exception and a mixed holder set across different targets. */
+		@Test
+		@DisplayName("Reloads negative exceptions and mixed-sign holders with their counts")
+		void shouldLoadNegativeOwnersInOwnerSets() {
+			final FulltextIndex index = createIndex();
+			change(index, 1, List.of(), List.of(row(0, "red"), row(-10)), true);
+			change(index, 2, List.of(), List.of(row(0), row(-10, "blue")), true);
+			change(index, 3, List.of(), List.of(row(-10, "blue")), true);
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final long red = NumberUtils.pack(match(dictionary, "red").valueId(), 0);
+			final long blue = NumberUtils.pack(match(dictionary, "blue").valueId(), -10);
+			// Substitute owner -1 for owner 2 in the persisted fixture, leaving row multiplicities intact.
+			dictionary.enrolledOwners.removeRecord(0, 2);
+			dictionary.enrolledOwners.addRecord(0xFFFF, -1);
+			for (final long pair : new long[]{red, blue}) {
+				dictionary.ownerSubsets.removeRecord(pair, 2);
+				dictionary.ownerSubsets.addRecord(pair, -1);
+			}
+
+			final ReferenceFulltextValueIndex loaded = reload(dictionary);
+			final ValueMatch redMatch = match(loaded, "red");
+			final ValueMatch blueMatch = match(loaded, "blue");
+			assertEquals(MembershipForm.EXCEPT, redMatch.form());
+			assertArrayEquals(new int[]{-1}, redMatch.owners().getArray());
+			assertArrayEquals(new int[]{1}, resolve(loaded, redMatch, new BaseBitmap(-1, 1)).getArray());
+			assertEquals(MembershipForm.HOLDERS, blueMatch.form());
+			assertArrayEquals(new int[]{-1, 3}, blueMatch.owners().getArray());
+			assertArrayEquals(new int[]{-1, 3}, resolve(loaded, blueMatch, new BaseBitmap(-1, 1, 3)).getArray());
+			assertEquals(3L, loaded.targetCounts.getLongRecordEqualTo(-10).orElseThrow());
+			assertEquals(2L, loaded.holderCounts.getLongRecordEqualTo(blue).orElseThrow());
+		}
+
+		/** A holder set too large for a bucket's array tier is a roaring bitmap, keeping owners of both signs. */
+		@Test
+		@DisplayName("Reloads a mixed-sign holder set too large for a bucket's array tier")
+		void shouldLoadMixedSignHolderSetAboveArrayTier() {
+			final FulltextIndex index = createIndex();
+			// every odd owner from -149 to 149 carries the value and every even one has a bare row at the same target:
+			// 150 holders, more than a bucket's array tier keeps
+			for (int owner = -150; owner <= 150; owner++) {
+				if (owner != 0) {
+					change(index, owner, List.of(), List.of(owner % 2 == 0 ? row(10) : row(10, "red")), true);
+				}
+			}
+			final int[] holders = IntStream.rangeClosed(-150, 150).filter(owner -> owner % 2 != 0).toArray();
+			final int[] owners = IntStream.rangeClosed(-150, 150).filter(owner -> owner != 0).toArray();
+
+			final ReferenceFulltextValueIndex loaded = reload(index.getReferenceValues(0));
+
+			final ValueMatch red = match(loaded, "red");
+			assertEquals(MembershipForm.HOLDERS, red.form());
+			assertArrayEquals(holders, red.owners().getArray());
+			assertArrayEquals(holders, resolve(loaded, red, new BaseBitmap(owners)).getArray());
+			assertEquals(300L, loaded.targetCounts.getLongRecordEqualTo(10).orElseThrow());
+		}
+
+		/** Emptying a negative-only block drops its key and re-enrolling restores it, each persisted by its flush. */
+		@Test
+		@DisplayName("Reloads a negative-only enrollment block emptied and re-enrolled between incremental flushes")
+		void shouldLoadNegativeBlockEmptiedAndReenrolledBetweenFlushes() {
+			final FulltextIndex index = createIndex();
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			final PageStore store = new PageStore();
+			// owner -1 is alone in its block, keyed by the unsigned high 16 bits of its key
+			final int minusOneBlock = 0xFFFF;
+			final BaseBitmap partition = new BaseBitmap(-1, 1);
+			change(index, 1, List.of(), List.of(row(10, "red")), true);
+			change(index, -1, List.of(), List.of(row(10, "red")), true);
+			assertTrue(store.flushAndLoad(dictionary).isEnrolled(-1));
+
+			change(index, -1, List.of(row(10, "red")), List.of(), false);
+			final ReferenceFulltextValueIndex emptied = store.flushAndLoad(dictionary);
+
+			assertTrue(emptied.enrolledOwners.getRecordsEqualTo(minusOneBlock).isEmpty());
+			assertArrayEquals(new int[]{1}, resolve(emptied, match(emptied, "red"), partition).getArray());
+
+			change(index, -1, List.of(), List.of(row(10, "red")), true);
+			final ReferenceFulltextValueIndex reenrolled = store.flushAndLoad(dictionary);
+
+			assertArrayEquals(new int[]{-1}, reenrolled.enrolledOwners.getRecordsEqualTo(minusOneBlock).getArray());
+			assertArrayEquals(new int[]{-1, 1}, resolve(reenrolled, match(reenrolled, "red"), partition).getArray());
+		}
+
+		/** Owner zero is the reserved primary key, refused before anything is written. */
+		@Test
+		@DisplayName("Refuses to reconcile owner zero and leaves the dictionary empty")
+		void shouldRefuseToReconcileOwnerZero() {
+			final FulltextIndex index = createIndex();
+
+			final GenericEvitaInternalError error = assertThrows(GenericEvitaInternalError.class,
+				() -> change(index, 0, List.of(), List.of(row(10, "red")), true));
+
+			assertTrue(error.getMessage().contains("nonzero primary keys"), error.getMessage());
+			final ReferenceFulltextValueIndex dictionary = index.getReferenceValues(0);
+			assertEquals(0, dictionary.enrolledOwners.size());
+			assertEquals(0, dictionary.values.size());
+		}
+
+		/** Enrollment blocks and owner sets take owners of either sign, but never the reserved owner zero. */
+		@Test
+		@DisplayName("Refuses to load owner zero from an enrollment block or an owner set")
+		void shouldRefuseToLoadOwnerZero() {
+			final FulltextIndex enrollment = createIndex();
+			change(enrollment, 1, List.of(), List.of(row(10, "red")), true);
+			// block 0 then holds the owners 0 and 1
+			enrollment.getReferenceValues(0).enrolledOwners.addRecord(0, 0);
+			assertRefusedOnLoad(enrollment.getReferenceValues(0), "owner keys must be nonzero");
+
+			final FulltextIndex subsets = createIndex();
+			change(subsets, 1, List.of(), List.of(row(10, "red")), true);
+			change(subsets, 2, List.of(), List.of(row(10)), true);
+			final ReferenceFulltextValueIndex dictionary = subsets.getReferenceValues(0);
+			final long red = NumberUtils.pack(match(dictionary, "red").valueId(), 10);
+			// owner 2 is the only exception to red, and owner 0 takes its place
+			dictionary.ownerSubsets.removeRecord(red, 2);
+			dictionary.ownerSubsets.addRecord(red, 0);
+			assertRefusedOnLoad(dictionary, "owner keys must be nonzero");
+		}
+
+		/** Value ids stay positive in the term and reverse adjacency buckets; the forward one takes any target. */
+		@Test
+		@DisplayName("Refuses to load a value id that is not positive, and loads the targets 0 and MIN_VALUE")
+		void shouldRefuseNonPositiveValueIdsAndLoadAnyTarget() {
+			final FulltextIndex terms = createIndex();
+			change(terms, 1, List.of(), List.of(row(10, "red")), true);
+			terms.getReferenceValues(0).terms.addRecord("blue", 0);
+			assertRefusedOnLoad(terms.getReferenceValues(0), "value ids must be positive");
+
+			final FulltextIndex targets = createIndex();
+			change(targets, 1, List.of(), List.of(row(10, "red")), true);
+			targets.getReferenceValues(0).targetValues.addRecord(20, -5);
+			assertRefusedOnLoad(targets.getReferenceValues(0), "value ids must be positive");
+
+			final FulltextIndex extremes = createIndex();
+			change(extremes, 1, List.of(), List.of(row(0, "red"), row(Integer.MIN_VALUE, "red")), true);
+			final Set<Integer> loadedTargets = new TreeSet<>();
+			for (final ValueMatch match : reload(extremes.getReferenceValues(0)).lookup(Set.of("red"))) {
+				loadedTargets.add(match.targetPK());
+			}
+			assertEquals(Set.of(Integer.MIN_VALUE, 0), loadedTargets);
+		}
+
+		/**
+		 * Reassembles the emitted manifest and leaves without going through the catalog or the write guard.
+		 *
+		 * @param dictionary source of the persisted pages
+		 * @return the reconstructed dictionary
+		 */
+		@Nonnull
+		private static ReferenceFulltextValueIndex reload(@Nonnull ReferenceFulltextValueIndex dictionary) {
+			final PageStreamRegistry registry = new PageStreamRegistry();
+			final List<List<ValuePage>> pages = dictionary.collectChangedPages(0, registry).stream()
+				.map(PageEmission::changedPages).toList();
+			return ReferenceFulltextValueIndex.fromPersistedPages(dictionary.manifest(0, registry), pages);
+		}
+
+		/**
+		 * Expects the cold load of the dictionary's pages to be refused.
+		 *
+		 * @param dictionary source of the persisted pages
+		 * @param reason     a fragment of the expected refusal message
+		 */
+		private static void assertRefusedOnLoad(
+			@Nonnull ReferenceFulltextValueIndex dictionary, @Nonnull String reason
+		) {
+			final GenericEvitaInternalError error =
+				assertThrows(GenericEvitaInternalError.class, () -> reload(dictionary));
+			assertTrue(error.getMessage().contains(reason), error.getMessage());
+		}
+
+		/** Keeps what each flush writes, as the catalog's page store does, so a cold load sees what flushes left. */
+		private static final class PageStore {
+			/** Assigns the page sequences and tells the changed and freed pages of each flush. */
+			private final PageStreamRegistry registry = new PageStreamRegistry();
+			/** The stored pages of each child kind, by page sequence. */
+			private final List<Map<Integer, ValuePage>> pages = new ArrayList<>();
+
+			/**
+			 * Stores the pages a flush of the dictionary changes, drops those it frees, publishes the flush and loads a
+			 * new dictionary from the stored pages alone.
+			 *
+			 * @param dictionary the dictionary to flush
+			 * @return the dictionary loaded from the store
+			 */
+			@Nonnull
+			ReferenceFulltextValueIndex flushAndLoad(@Nonnull ReferenceFulltextValueIndex dictionary) {
+				final List<PageEmission<ValuePage>> emissions = dictionary.collectChangedPages(0, this.registry);
+				final ValueManifest manifest = dictionary.manifest(0, this.registry);
+				this.registry.publishStaged();
+				final List<List<ValuePage>> live = new ArrayList<>(emissions.size());
+				for (int kind = 0; kind < emissions.size(); kind++) {
+					if (this.pages.size() == kind) {
+						this.pages.add(new HashMap<>());
+					}
+					final Map<Integer, ValuePage> stored = this.pages.get(kind);
+					for (final int freed : emissions.get(kind).freedPageSequences()) {
+						stored.remove(freed);
+					}
+					for (final ValuePage page : emissions.get(kind).changedPages()) {
+						stored.put(page.pageSequence(), page);
+					}
+					live.add(Arrays.stream(manifest.streams()[kind].sequences()).mapToObj(stored::get).toList());
+				}
+				return ReferenceFulltextValueIndex.fromPersistedPages(manifest, live);
+			}
+		}
 	}
 
 	@Nested

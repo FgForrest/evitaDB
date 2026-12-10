@@ -26,10 +26,13 @@ package io.evitadb.externalApi.grpc.builders.query.extraResults;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanationSamples;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.generated.GrpcFormulaPlan;
 import io.evitadb.externalApi.grpc.generated.GrpcQueryTelemetry;
 import io.evitadb.externalApi.grpc.testUtils.GrpcAssertions;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
@@ -41,6 +44,7 @@ import java.util.Random;
 import java.util.UUID;
 import org.junit.jupiter.api.Tag;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
@@ -227,5 +231,41 @@ class GrpcQueryTelemetryBuilderTest {
 	@Nonnull
 	private QueryPhase getRandomQueryPhase() {
 		return QueryPhase.values()[random.nextInt(queryPhaseCount)];
+	}
+
+	/** Keeps an empty record present on the root while leaving each child without a record. */
+	@Test
+	@DisplayName("Carries a present empty text-matching record on the root only")
+	@Tag(FULLTEXT)
+	void shouldKeepTextMatchingOnTheRootWhenNoTextWasSearched() {
+		final QueryTelemetry telemetry = createDeepQueryTelemetry()
+			.recordTextMatching(new TextMatchingExplanation(List.of()));
+		final GrpcQueryTelemetry grpc = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
+		assertTrue(grpc.hasTextMatching());
+		assertEquals(0, grpc.getTextMatching().getSearchesCount());
+		GrpcAssertions.assertQueryTelemetry(telemetry, grpc);
+	}
+
+	/** Keeps the field absent when the telemetry root did not receive a record. */
+	@Test
+	@DisplayName("Omits the text-matching field when no record was measured")
+	@Tag(FULLTEXT)
+	void shouldOmitTextMatchingWhenNoRecordWasMeasured() {
+		final QueryTelemetry telemetry = createDeepQueryTelemetry();
+		final GrpcQueryTelemetry grpc = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
+		assertFalse(grpc.hasTextMatching());
+		GrpcAssertions.assertQueryTelemetry(telemetry, grpc);
+	}
+
+	/** Verifies the builder sends the complete record through the new field. */
+	@Test
+	@DisplayName("Carries the complete text-matching record on the root")
+	@Tag(FULLTEXT)
+	void shouldCarryAllTextMatchingDetails() {
+		final QueryTelemetry telemetry = createDeepQueryTelemetry()
+			.recordTextMatching(TextMatchingExplanationSamples.complete());
+		final GrpcQueryTelemetry grpc = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
+		assertTrue(grpc.hasTextMatching());
+		GrpcAssertions.assertQueryTelemetry(telemetry, grpc);
 	}
 }

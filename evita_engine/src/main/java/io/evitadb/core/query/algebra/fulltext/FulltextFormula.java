@@ -23,21 +23,27 @@
 
 package io.evitadb.core.query.algebra.fulltext;
 
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.WeightOrigin;
 import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.NonCacheableFormula;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.FormulaScores;
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.PlaceWeight;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.bPlusTree.ImpactView;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
+import io.evitadb.index.fulltext.FulltextFieldKey;
 import io.evitadb.index.fulltext.FulltextIndex;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Expansion;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
+import io.evitadb.index.fulltext.FulltextScoreBreakdown;
 import io.evitadb.index.fulltext.FulltextScoringPolicy;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
-import io.evitadb.index.fulltext.FulltextTermExactness;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
@@ -45,8 +51,14 @@ import net.openhft.hashing.LongHashFunction;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.IntFunction;
+import java.util.function.IntUnaryOperator;
 
 /**
  * The formula a fulltext condition translates into: it computes the entities matching every token of the query, and
@@ -108,6 +120,8 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 	 * words back to 1.00). A retune should stay inside the plateau; the fulltext ADR records the measurement.
 	 */
 	static final long NARROWING_MATCHING_LIMIT = 10_000;
+	/** Maximum number of non-exact expansions shown for one token in the formula plan. */
+	private static final int PLAN_CARD_INEXACT_TERMS = 10;
 	/**
 	 * The query tokens, each as the terms it expanded into.
 	 */
@@ -277,6 +291,77 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 		return FulltextPhaseOneScorer.scoreAll(candidates, expansions, this.partEnds, this.scoringPolicy);
 	}
 
+	/**
+	 * Explains the formula's production scores and replays the place and word fold over the same expansions.
+	 *
+	 * @param keys ascending, distinct keys to explain
+	 * @param weights overrides of the requesting relevance ordering
+	 * @return scores and breakdown aligned with the explained keys
+	 * @throws GenericEvitaInternalError when a formula with a query origin lacks the logical place of an expansion
+	 */
+	@Nonnull
+	@Override
+	public FormulaScores explainFulltextScores(@Nonnull int[] keys, @Nonnull Map<Place, Float> weights) {
+		final Map<Place, Float> overrides = Map.copyOf(weights);
+		final Expansion[][] memoized = this.memoizedExpansions.get(overrides);
+		final Expansion[][] expansions = memoized == null ? toExpansions(this.tokens, overrides) : memoized;
+		final long[] composites = FulltextPhaseOneScorer.scoreAll(
+			keys, expansions, this.partEnds, this.scoringPolicy
+		).composites();
+		final FulltextScoreBreakdown breakdown = FulltextScoreBreakdown.compute(
+			keys, expansions, this.partEnds, this.scoringPolicy
+		);
+		final int[] placeIds = breakdown.placeIds();
+		final Place[] alignedPlaces = new Place[placeIds.length];
+		for (int i = 0; i < placeIds.length; i++) {
+			alignedPlaces[i] = logicalPlace(placeIds[i], "explained");
+		}
+		return new FormulaScores(this, keys, composites, breakdown, alignedPlaces);
+	}
+
+	/**
+	 * Describes the ordering's effective weights for all searched places. As in the scorer, the first expansion
+	 * of each place in token order determines the weight for that place.
+	 *
+	 * @param weights overrides of the requesting relevance ordering
+	 * @return place weights in ascending place id, including places without retained terms
+	 * @throws GenericEvitaInternalError when a formula with a query origin lacks the logical place of a retained term
+	 */
+	@Nonnull
+	public List<PlaceWeight> describePlaces(@Nonnull Map<Place, Float> weights) {
+		final Map<Integer, Float> retainedWeights = new TreeMap<>();
+		for (final ExpandedTerm[] token : this.tokens) {
+			for (final ExpandedTerm term : token) {
+				final Place place = logicalPlace(term.placeId(), "retained");
+				final float weight = place == null ? term.weight() : weights.getOrDefault(place, term.weight());
+				retainedWeights.putIfAbsent(term.placeId(), weight);
+			}
+		}
+		for (final int placeId : this.places.keySet()) {
+			retainedWeights.putIfAbsent(placeId, null);
+		}
+		final List<PlaceWeight> result = new ArrayList<>(retainedWeights.size());
+		for (final Map.Entry<Integer, Float> entry : retainedWeights.entrySet()) {
+			final Place place = this.places.get(entry.getKey());
+			final boolean overridden = place != null && weights.containsKey(place);
+			// a null value marks a place without retained expansions
+			final Float retainedWeight = entry.getValue();
+			final boolean retained = retainedWeight != null;
+			final Float weight;
+			if (retained) {
+				weight = retainedWeight;
+			} else if (overridden) {
+				weight = weights.get(place);
+			} else {
+				weight = null;
+			}
+			result.add(new PlaceWeight(
+				place, weight, overridden ? WeightOrigin.QUERY : WeightOrigin.SCHEMA, retained
+			));
+		}
+		return List.copyOf(result);
+	}
+
 	@Nonnull
 	@Override
 	public Formula getCloneWithInnerFormulas(@Nonnull Formula... innerFormulas) {
@@ -312,6 +397,120 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 			sb.append(' ').append(Arrays.toString(token));
 		}
 		return sb.toString();
+	}
+
+	/**
+	 * Describes retained terms and their places for the formula plan without evaluating the formula or impacts.
+	 * Token and word labels are one-based, matching the text-matching record's word labels. Every exact term of a
+	 * token is listed, in formula order; at most `PLAN_CARD_INEXACT_TERMS` (ten) inexact terms follow, those with
+	 * the most postings first and ties in term order, and any further ones are only counted as `+k more`.
+	 *
+	 * @param sources ids of the text searches bound to this formula in ascending order, empty when none is known
+	 * @param wordId maps a zero-based formula token index to its zero-based word id in the shared query split, which
+	 *               the card prints plus one; null when no preparation evidence is available, which omits word labels
+	 * @return the single-line description stored in the plan node
+	 */
+	@Nonnull
+	public String describeForPlan(@Nonnull List<Integer> sources, @Nullable IntUnaryOperator wordId) {
+		final StringBuilder card = new StringBuilder(32 + this.tokens.length * 64);
+		card.append("FULLTEXT MATCH OF ").append(this.tokens.length).append(" TOKENS");
+		if (!sources.isEmpty()) {
+			card.append(" · sources ").append(sources.getFirst());
+			for (int i = 1; i < sources.size(); i++) {
+				card.append(", ").append(sources.get(i));
+			}
+		}
+		appendPlanTokens(token -> {
+			card.append(" · token ").append(token + 1);
+			if (wordId != null) {
+				card.append(" = word ").append(wordId.applyAsInt(token) + 1);
+			}
+			return card.append(": ");
+		});
+		return card.toString();
+	}
+
+	/**
+	 * Renders the plan payload of every retained token, in query order, into the builder the caller supplies for it.
+	 * It is the only token renderer: {@link #describeForPlan} supplies its card builder after appending the token
+	 * heading, so no payload needs a builder or a string of its own, while a caller comparing payloads can supply a
+	 * separate builder per token and keep the token boundaries independent of headings and word links.
+	 *
+	 * @param tokenTarget called once per token with its zero-based index; returns the builder that receives the
+	 *                    token's payload, after appending anything that must precede it
+	 */
+	public void appendPlanTokens(@Nonnull IntFunction<StringBuilder> tokenTarget) {
+		for (int i = 0; i < this.tokens.length; i++) {
+			appendPlanCardToken(tokenTarget.apply(i), this.tokens[i]);
+		}
+	}
+
+	/**
+	 * Appends all exact terms in formula order, then selects the most frequent inexact terms of the token.
+	 *
+	 * @param card builder receiving the token payload after its current end
+	 * @param terms retained expansions of the original word and any split parts
+	 */
+	private void appendPlanCardToken(@Nonnull StringBuilder card, @Nonnull ExpandedTerm[] terms) {
+		if (terms.length == 0) {
+			card.append("no terms");
+			return;
+		}
+		final int start = card.length();
+		final List<ExpandedTerm> inexact = new ArrayList<>();
+		for (final ExpandedTerm term : terms) {
+			if (term.exactness() == FulltextTermExactness.EXACT) {
+				appendPlanCardTerm(card, term, start);
+			} else {
+				inexact.add(term);
+			}
+		}
+		if (!inexact.isEmpty()) {
+			inexact.sort(
+				Comparator.comparingInt((ExpandedTerm term) -> term.postings().size()).reversed()
+					.thenComparing(ExpandedTerm::term)
+			);
+			final int shown = Math.min(PLAN_CARD_INEXACT_TERMS, inexact.size());
+			for (int i = 0; i < shown; i++) {
+				appendPlanCardTerm(card, inexact.get(i), start);
+			}
+			if (shown < inexact.size()) {
+				card.append(", +").append(inexact.size() - shown).append(" more");
+			}
+		}
+	}
+
+	/**
+	 * Appends one expansion with its matching kind, optional distance, field label and posting count.
+	 *
+	 * @param card description being built
+	 * @param term retained expansion whose posting count is already available
+	 * @param start character offset of the term list, used to delimit successive terms
+	 */
+	private void appendPlanCardTerm(@Nonnull StringBuilder card, @Nonnull ExpandedTerm term, int start) {
+		if (card.length() > start) {
+			card.append(", ");
+		}
+		card.append(term.term().replace("\r", "\\r").replace("\n", "\\n")).append(' ').append(term.exactness());
+		if (term.distance() > 0) {
+			card.append(" d").append(term.distance());
+		}
+		card.append(' ');
+		final Place place = logicalPlace(term.placeId(), "retained");
+		if (place == null) {
+			card.append("place ").append(term.placeId());
+		} else {
+			final FulltextFieldKey key = place.key();
+			card.append(switch (key.kind()) {
+				case ATTRIBUTE -> key.name();
+				case ASSOCIATED_DATA -> key.name() + " (associated data)";
+				case REFERENCE_ATTRIBUTE -> key.referenceName() + "." + key.name();
+			});
+			if (place.composingReference() != null) {
+				card.append(" through ").append(place.composingReference());
+			}
+		}
+		card.append(' ').append(term.postings().size());
 	}
 
 	@Override
@@ -558,7 +757,7 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 			final Expansion[] tokenExpansions = new Expansion[token.length];
 			for (int j = 0; j < token.length; j++) {
 				final ExpandedTerm term = token[j];
-				final Place place = this.places.get(term.placeId());
+				final Place place = logicalPlace(term.placeId(), "scoring");
 				final float weight = place == null ? term.weight() : weights.getOrDefault(place, term.weight());
 				tokenExpansions[j] = new Expansion(term.postings(), term.impacts(), term.distance(), term.exactness(),
 					term.placeId(), weight);
@@ -568,4 +767,23 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 		return expansions;
 	}
 
+	/**
+	 * Resolves the logical place of an expansion. Every place id of a formula built for a query occurrence must have
+	 * one; a standalone formula without a source identity may lack it.
+	 *
+	 * @param id place id carried by the expansion
+	 * @param usage what the place is resolved for, named in the failure message
+	 * @return the logical place, null only for a formula without a source identity
+	 * @throws GenericEvitaInternalError when a formula with a source identity lacks the place
+	 */
+	@Nullable
+	private Place logicalPlace(int id, @Nonnull String usage) {
+		final Place place = this.places.get(id);
+		if (place == null && this.sourceIdentity != null) {
+			throw new GenericEvitaInternalError("Fulltext formula for " + this.sourceIdentity.collection() +
+				", locale " + this.sourceIdentity.locale() + ", search " + this.sourceIdentity.origin().getText() +
+				" has no logical place for " + usage + " place id " + id + ".");
+		}
+		return place;
+	}
 }

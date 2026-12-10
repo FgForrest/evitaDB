@@ -403,6 +403,82 @@ class GlobalEntityIndexFulltextPersistenceTest {
 	@DisplayName("Reload")
 	class Reload {
 
+		@Test
+		@DisplayName("Rejects a fulltext root returned with a different locale from its manifest")
+		void shouldRejectMismatchedFulltextRoot() {
+			final GlobalEntityIndex index = newGlobalIndex();
+			index.getOrCreateFulltextIndex(ENGLISH)
+				.addValue(attribute("name"), 1, exactAnalyzer(), 25, null, "amber");
+			try (final Disk disk = new Disk()) {
+				disk.write(flush(index));
+				assertEquals("Fulltext root identity does not match entity index " + ENTITY_INDEX_PK + ", locale en.",
+					assertThrows(GenericEvitaInternalError.class, () -> disk.reload(part ->
+						part instanceof FulltextIndexStoragePart root ? new FulltextIndexStoragePart(
+							root.getEntityIndexPrimaryKey(), CZECH, root.getFields(),
+							root.getDictionaryHighWaterPageSequence(), root.getDictionaryPageSequences(),
+							root.getWordPhaseIds(), root.getSurfaceFormHighWaterPageSequence(),
+							root.getSurfaceFormPageSequences(), root.getStoragePartPK()
+						) : part)).getMessage());
+			}
+		}
+
+		@Test
+		@DisplayName("Rejects a fulltext dictionary leaf returned from a different stream")
+		void shouldRejectMismatchedFulltextDictionaryStream() {
+			final List<StoragePart> parts = storedFulltextParts();
+			try (final Disk disk = new Disk()) {
+				disk.write(parts);
+				final FulltextDictionaryLeafPagePart dictionary = partsOf(parts, FulltextDictionaryLeafPagePart.class)
+					.getFirst();
+				assertEquals("Fulltext dictionary stream " + dictionary.getStreamId() + " page " +
+						dictionary.getPageSequence() + " has mismatched stored identity.",
+					assertThrows(GenericEvitaInternalError.class, () -> disk.reload(part ->
+						part instanceof FulltextDictionaryLeafPagePart page ?
+							new FulltextDictionaryLeafPagePart(page.getStreamId() + 1, page.getPageSequence(),
+								page.getBuckets(), page.getImpacts(), page.getStoragePartPK()) : part)).getMessage());
+			}
+		}
+
+		@Test
+		@DisplayName("Rejects a fulltext surface leaf returned from a different stream")
+		void shouldRejectMismatchedFulltextSurfaceStream() {
+			final List<StoragePart> parts = storedFulltextParts();
+			try (final Disk disk = new Disk()) {
+				disk.write(parts);
+				final FulltextSurfaceFormLeafPagePart surface = partsOf(parts, FulltextSurfaceFormLeafPagePart.class)
+					.getFirst();
+				assertEquals("Fulltext surface stream " + surface.getStreamId() + " page " +
+						surface.getPageSequence() + " has mismatched stored identity.",
+					assertThrows(GenericEvitaInternalError.class, () -> disk.reload(part ->
+						part instanceof FulltextSurfaceFormLeafPagePart page ?
+							new FulltextSurfaceFormLeafPagePart(page.getStreamId() + 1, page.getPage()) : part))
+						.getMessage());
+			}
+		}
+
+		@Test
+		@DisplayName("Rejects a fulltext length block returned with a different sequence")
+		void shouldRejectMismatchedFulltextLengthBlock() {
+			try (final Disk disk = new Disk()) {
+				disk.write(storedFulltextParts());
+				assertEquals("Fulltext length block 0 for field 0, entity index " + ENTITY_INDEX_PK +
+						", locale en has mismatched stored identity.",
+					assertThrows(GenericEvitaInternalError.class, () -> disk.reload(part ->
+						part instanceof FulltextFieldLengthBlockPart block ? new FulltextFieldLengthBlockPart(
+							block.getStreamId(), block.getPageSequence() + 1, block.getBlock().lows(),
+							block.getBlock().lengths(), block.getStoragePartPK()
+						) : part)).getMessage());
+			}
+		}
+
+		@Nonnull
+		private List<StoragePart> storedFulltextParts() {
+			final GlobalEntityIndex index = newGlobalIndex();
+			index.getOrCreateFulltextIndex(ENGLISH)
+				.addValue(attribute("name"), 1, exactAnalyzer(), 25, null, "amber");
+			return flush(index);
+		}
+
 		/** Distinct word-phase ids survive reload and an emptied retired phase releases its short id. */
 		@Test
 		@DisplayName("should reload multiple surface word phases and free an unused phase")
@@ -1274,7 +1350,12 @@ class GlobalEntityIndexFulltextPersistenceTest {
 		 */
 		@Nonnull
 		GlobalEntityIndex reload(@Nonnull FulltextAnalyzerRegistry analyzerRegistry) {
-			final OffsetIndexReadService service = new OffsetIndexReadService(reopen());
+			return reload(Function.identity());
+		}
+
+		@Nonnull
+		GlobalEntityIndex reload(@Nonnull Function<StoragePart, StoragePart> substitute) {
+			final OffsetIndexReadService service = new OffsetIndexReadService(reopen(), substitute);
 			for (final Map.Entry<Long, String[]> expected : this.surfaceKeys.entrySet()) {
 				final FulltextSurfaceFormLeafPagePart stored = service.getStoragePart(
 					this.version, expected.getKey(), FulltextSurfaceFormLeafPagePart.class);
@@ -1387,9 +1468,10 @@ class GlobalEntityIndexFulltextPersistenceTest {
 	 * the loaders call and fails loudly on everything else.
 	 *
 	 * @param offsetIndex the real store to read from
+	 * @param substitute optionally replaces a loaded payload to exercise identity checks
 	 */
 	private record OffsetIndexReadService(
-		@Nonnull OffsetIndex offsetIndex
+		@Nonnull OffsetIndex offsetIndex, @Nonnull Function<StoragePart, StoragePart> substitute
 	) implements StoragePartPersistenceService<StorageDescriptor> {
 
 		@Nullable
@@ -1397,7 +1479,8 @@ class GlobalEntityIndexFulltextPersistenceTest {
 		public <T extends StoragePart> T getStoragePart(
 			long catalogVersion, long storagePartPk, @Nonnull Class<T> containerType
 		) {
-			return this.offsetIndex.get(catalogVersion, storagePartPk, containerType);
+			final T part = this.offsetIndex.get(catalogVersion, storagePartPk, containerType);
+			return part == null ? null : containerType.cast(this.substitute.apply(part));
 		}
 
 		@Nonnull

@@ -59,6 +59,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 import static io.evitadb.test.TestTags.TRANSACTION;
@@ -88,6 +89,7 @@ import static org.mockito.Mockito.when;
 @DisplayName("GlobalEntityIndex generational proof")
 @Tag(INDEXING)
 @Tag(MANAGEMENT)
+@Tag(FULLTEXT)
 class LongRunningGlobalEntityIndexTest implements TimeBoundedTestSupport {
 
 	private static final String ENTITY_TYPE = "Product";

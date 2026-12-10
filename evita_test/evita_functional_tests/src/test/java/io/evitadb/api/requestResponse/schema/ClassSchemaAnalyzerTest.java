@@ -111,6 +111,7 @@ import static java.math.BigDecimal.valueOf;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.test.TestTags.ATTRIBUTE;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.HISTOGRAM;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.SCHEMA;
@@ -5212,6 +5213,7 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 
 		@DisplayName("searchable and acceleratedFor reach the entity, global and reference attribute schemas")
 		@Test
+		@Tag(FULLTEXT)
 		void shouldSetupSearchableAndAcceleratedAttributes() {
 			ClassSchemaAnalyzerTest.this.evita.updateCatalog(
 				TEST_CATALOG,
@@ -5262,6 +5264,7 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 
 		@DisplayName("re-analyzing an unchanged model produces no mutations")
 		@Test
+		@Tag(FULLTEXT)
 		void shouldProduceNoMutationsWhenReanalyzedUnchanged() {
 			ClassSchemaAnalyzerTest.this.evita.updateCatalog(
 				TEST_CATALOG,
@@ -5279,6 +5282,7 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 
 		@DisplayName("dropping searchable and acceleratedFor from the model withdraws them from the schema")
 		@Test
+		@Tag(FULLTEXT)
 		void shouldWithdrawSearchableAndAcceleratorsDroppedFromModel() {
 			ClassSchemaAnalyzerTest.this.evita.updateCatalog(
 				TEST_CATALOG,
@@ -5329,6 +5333,7 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 
 		@DisplayName("the general searchable next to per-scope settings is refused")
 		@Test
+		@Tag(FULLTEXT)
 		void shouldRefuseGeneralSearchableNextToScopeSettings() {
 			assertRefusedWith(
 				EntityWithSearchableAndScopeSettings.class,
@@ -5347,6 +5352,7 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 
 		@DisplayName("a searchable attribute that is not localized is refused")
 		@Test
+		@Tag(FULLTEXT)
 		void shouldRefuseSearchableAttributeThatIsNotLocalized() {
 			assertRefusedWith(
 				EntityWithNonLocalizedSearchableAttribute.class, "is searchable, but it is not localized"
@@ -5390,6 +5396,7 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 	 */
 	@Nested
 	@DisplayName("Fulltext analyzer and length pivot declared by annotation")
+	@Tag(FULLTEXT)
 	class FulltextFieldSettings {
 
 		@DisplayName("the analyzer and the length pivot reach every kind of field schema, defaults where left out")
@@ -5547,6 +5554,7 @@ class ClassSchemaAnalyzerTest implements EvitaTestSupport {
 	/** Verifies both annotation shapes, replacement scopes and the shared composition weight. */
 	@Nested
 	@DisplayName("Reference searchableThrough annotations")
+	@Tag(FULLTEXT)
 	class SearchableThroughAnnotations {
 
 		/** Without scope entries the general mode lands in LIVE and carries the general weight. */

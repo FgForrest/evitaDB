@@ -41,6 +41,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.stream.Stream;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.TEST_HARNESS;
 import static org.junit.jupiter.api.Assertions.*;
@@ -49,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @DisplayName("Fulltext benchmark census queries and result identities")
 @Tag(TEST_HARNESS)
 @Tag(QUERY)
+@Tag(FULLTEXT)
 class FulltextQueryFileTest {
 
 	@Nested

@@ -270,4 +270,37 @@ public interface GrpcQueryTelemetryOrBuilder extends
    * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcFormulaPlan plan = 9;</code>
    */
   io.evitadb.externalApi.grpc.generated.GrpcFormulaPlanOrBuilder getPlanOrBuilder();
+
+  /**
+   * <pre>
+   * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+   * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+   * query asked for the record but searched no text.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+   * @return Whether the textMatching field is set.
+   */
+  boolean hasTextMatching();
+  /**
+   * <pre>
+   * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+   * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+   * query asked for the record but searched no text.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+   * @return The textMatching.
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation getTextMatching();
+  /**
+   * <pre>
+   * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+   * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+   * query asked for the record but searched no text.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanationOrBuilder getTextMatchingOrBuilder();
 }

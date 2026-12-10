@@ -70,6 +70,7 @@ import java.util.List;
  *                           is the case for every node but the root today
  * @param plan               structure of the formula this phase built or ran, or `null` when the query did not ask
  *                           for it - which is every phase of every query that used a plain `queryTelemetry()`
+ * @param textMatching       recorded text searches on the root when requested, omitted from JSON otherwise
  * @param startedAt          wall-clock instant the query began in ISO-8601 offset date-time form, carried by the
  *                           root step only and `null` on every other node
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
@@ -85,6 +86,7 @@ public record QueryTelemetryDto(@Nonnull String operation,
 								@Nonnull String formattedSelfTime,
 								@Nullable QueryTelemetryMetricsDto metrics,
 								@Nullable FormulaPlanDto plan,
+								@Nullable TextMatchingExplanationDto textMatching,
                                 @Nullable String startedAt) {
 
 	/**
@@ -128,6 +130,8 @@ public record QueryTelemetryDto(@Nonnull String operation,
 			// null unless the query asked for the plan with `queryTelemetry(plan())`, and then only on the phases
 			// that own a formula - the filter alternatives and the root
 			FormulaPlanDto.from(queryTelemetry.getPlan()),
+			// null unless the query requested the text-matching record, and then only on the root step
+			TextMatchingExplanationDto.from(queryTelemetry.getTextMatching()),
 			// only the root step carries the wall-clock stamp that anchors the whole tree in time
 			queryTelemetry.getStartedAt() == null ?
 				null : DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(queryTelemetry.getStartedAt())

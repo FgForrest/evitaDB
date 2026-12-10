@@ -64,6 +64,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.ORDER;
 
@@ -449,6 +450,7 @@ class EvitaQLOrderConstraintVisitorTest {
 
     @Test
     @DisplayName("Should parse relevanceText constraint")
+	@Tag(FULLTEXT)
     void shouldParseRelevanceTextConstraint() {
         final OrderConstraint constraint1 = parseOrderConstraint("relevanceText()");
         assertEquals(relevanceText(), constraint1);
@@ -466,6 +468,7 @@ class EvitaQLOrderConstraintVisitorTest {
 
     @Test
     @DisplayName("Should not parse invalid relevanceText constraint")
+	@Tag(FULLTEXT)
     void shouldNotParseRelevanceTextConstraint() {
         assertThrows(EvitaSyntaxException.class, () -> parseOrderConstraintUnsafe("relevanceText"));
         assertThrows(EvitaSyntaxException.class, () -> parseOrderConstraintUnsafe("relevanceText('a')"));

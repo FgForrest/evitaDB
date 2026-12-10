@@ -61,6 +61,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.ATTRIBUTE;
@@ -406,6 +407,7 @@ class CreateGlobalAttributeSchemaMutationConverterTest {
 	@ParameterizedTest
 	@NullSource
 	@ValueSource(strings = {"0", "0.0000001", "12345678.5", "0.123456789012345678901234567891"})
+	@Tag(FULLTEXT)
 	void shouldSerializeSearchWeightToOutput(@Nullable BigDecimal weight) {
 		final CreateGlobalAttributeSchemaMutation mutation = new CreateGlobalAttributeSchemaMutation(
 			"code", null, null, null, null, null, null, new Scope[] { Scope.LIVE }, null,

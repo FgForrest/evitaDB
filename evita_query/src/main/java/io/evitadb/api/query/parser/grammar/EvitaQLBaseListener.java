@@ -2454,6 +2454,42 @@ public class EvitaQLBaseListener implements EvitaQLListener {
 	 *
 	 * <p>The default implementation does nothing.</p>
 	 */
+	@Override public void enterQueryTelemetryTextMatchingConstraint(EvitaQLParser.QueryTelemetryTextMatchingConstraintContext ctx) { }
+	/**
+	 * {@inheritDoc}
+	 *
+	 * <p>The default implementation does nothing.</p>
+	 */
+	@Override public void exitQueryTelemetryTextMatchingConstraint(EvitaQLParser.QueryTelemetryTextMatchingConstraintContext ctx) { }
+	/**
+	 * {@inheritDoc}
+	 *
+	 * <p>The default implementation does nothing.</p>
+	 */
+	@Override public void enterQueryTelemetryExpandedTermsConstraint(EvitaQLParser.QueryTelemetryExpandedTermsConstraintContext ctx) { }
+	/**
+	 * {@inheritDoc}
+	 *
+	 * <p>The default implementation does nothing.</p>
+	 */
+	@Override public void exitQueryTelemetryExpandedTermsConstraint(EvitaQLParser.QueryTelemetryExpandedTermsConstraintContext ctx) { }
+	/**
+	 * {@inheritDoc}
+	 *
+	 * <p>The default implementation does nothing.</p>
+	 */
+	@Override public void enterQueryTelemetryTextRankingConstraint(EvitaQLParser.QueryTelemetryTextRankingConstraintContext ctx) { }
+	/**
+	 * {@inheritDoc}
+	 *
+	 * <p>The default implementation does nothing.</p>
+	 */
+	@Override public void exitQueryTelemetryTextRankingConstraint(EvitaQLParser.QueryTelemetryTextRankingConstraintContext ctx) { }
+	/**
+	 * {@inheritDoc}
+	 *
+	 * <p>The default implementation does nothing.</p>
+	 */
 	@Override public void enterRequireInScopeConstraint(EvitaQLParser.RequireInScopeConstraintContext ctx) { }
 	/**
 	 * {@inheritDoc}

@@ -31,10 +31,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.io.Serial;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.PrimitiveIterator.OfInt;
 import java.util.Random;
 
@@ -840,6 +844,58 @@ class BaseBitmapTest {
 			final BaseBitmap bitmap = seedAndHash(hashFunction);
 			bitmap.removeAll(new BaseBitmap(1, 2));
 			assertHashRecomputedAndCorrect(bitmap, hashFunction);
+		}
+
+		/** Lifting evidence counts the owner ids a cold hash reads, so a miss reports them and warms the same memo. */
+		@Test
+		@DisplayName("should report every id read on a memo miss and share the memo with the ordinary hash")
+		void shouldReportReadOnMissAndShareMemoWithOrdinaryHash() {
+			final BaseBitmap bitmap = new BaseBitmap(1, 2, 3, 4, 5);
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final List<Integer> reads = new ArrayList<>(2);
+
+			final long reported = bitmap.getContentHashWithReadCount(hashFunction, reads::add);
+			final long ordinary = bitmap.getContentHash(hashFunction);
+
+			assertEquals(hashFunction.hashIntsUncounted(new int[]{1, 2, 3, 4, 5}), reported);
+			assertEquals(reported, ordinary);
+			assertEquals(List.of(5), reads, "a miss reads every id once");
+			assertEquals(1, hashFunction.getHashIntsCallCount(), "the ordinary hash must answer from the shared memo");
+		}
+
+		/** Whichever method computed the hash first, a later reporting call reads nothing and reports nothing. */
+		@ParameterizedTest(name = "memo warmed with read count: {0}")
+		@ValueSource(booleans = {false, true})
+		@DisplayName("should report no read when either hash method already memoized the function")
+		void shouldReportNoReadWhenHashIsMemoized(boolean warmedWithReadCount) {
+			final BaseBitmap bitmap = new BaseBitmap(1, 2, 3);
+			final CountingHashFunction hashFunction = new CountingHashFunction();
+			final long warmed = warmedWithReadCount ?
+				bitmap.getContentHashWithReadCount(hashFunction, read -> { }) : bitmap.getContentHash(hashFunction);
+			final List<Integer> reads = new ArrayList<>(1);
+
+			final long memoized = bitmap.getContentHashWithReadCount(hashFunction, reads::add);
+
+			assertEquals(warmed, memoized);
+			assertEquals(List.of(), reads, "a memo hit reads no id");
+			assertEquals(1, hashFunction.getHashIntsCallCount());
+		}
+
+		/** The memo is keyed by function identity, so a different function pays and reports the walk again. */
+		@Test
+		@DisplayName("should report the read again for a hash function it has not memoized")
+		void shouldReportReadAgainForForeignHashFunction() {
+			final BaseBitmap bitmap = new BaseBitmap(7, 9, 11);
+			final CountingHashFunction functionA = new CountingHashFunction(LongHashFunction.xx3(1L));
+			final CountingHashFunction functionB = new CountingHashFunction(LongHashFunction.xx3(2L));
+			final List<Integer> reads = new ArrayList<>(2);
+
+			final long hashA = bitmap.getContentHashWithReadCount(functionA, reads::add);
+			final long hashB = bitmap.getContentHashWithReadCount(functionB, reads::add);
+
+			assertEquals(functionA.hashIntsUncounted(bitmap.getArray()), hashA);
+			assertEquals(functionB.hashIntsUncounted(bitmap.getArray()), hashB);
+			assertEquals(List.of(3, 3), reads, "each function walks the ids once");
 		}
 
 		/**

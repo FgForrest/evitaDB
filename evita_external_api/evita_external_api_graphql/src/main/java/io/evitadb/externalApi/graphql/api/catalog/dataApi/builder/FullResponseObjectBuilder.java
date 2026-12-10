@@ -72,6 +72,9 @@ import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSum
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.FacetStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.HistogramStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.ReferenceGroupStatisticsDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.TextMatchingExplanationDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.TextMatchingExplanationDescriptor.*;
+import io.evitadb.externalApi.api.model.ObjectDescriptor;
 import io.evitadb.externalApi.graphql.api.builder.BuiltFieldDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.builder.CatalogGraphQLSchemaBuildingContext;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.builder.constraint.FilterConstraintSchemaBuilder;
@@ -169,6 +172,7 @@ public class FullResponseObjectBuilder {
 		);
 	}
 
+	/** Registers response types shared by the catalog collections. */
 	public void buildCommonTypes() {
 		final GraphQLInterfaceType recordPageInterface = RecordPageDescriptor.THIS_INTERFACE.to(this.interfaceBuilderTransformer)
 			.build();
@@ -205,6 +209,26 @@ public class FullResponseObjectBuilder {
 		this.buildingContext.registerType(
 			FormulaPlanNodeDescriptor.THIS.to(this.objectBuilderTransformer).build()
 		);
+		for (final ObjectDescriptor descriptor : List.of(
+			SearchGroupDescriptor.THIS,
+			SearchPlaceDescriptor.THIS,
+			WordPartDescriptor.THIS,
+			WordVariantDescriptor.THIS,
+			TermLiftDescriptor.THIS,
+			TermExpansionDescriptor.THIS,
+			OmittedTermsDescriptor.THIS,
+			CapOutcomeDescriptor.THIS,
+			FirstCutDescriptor.THIS,
+			LiftingWorkDescriptor.THIS,
+			BudgetPassDescriptor.THIS,
+			WordInGroupDescriptor.THIS,
+			QueryWordDescriptor.THIS,
+			SearchPreparationDescriptor.THIS,
+			TextSearchDescriptor.THIS,
+			TextMatchingExplanationDescriptor.THIS
+		)) {
+			this.buildingContext.registerType(descriptor.to(this.objectBuilderTransformer).build());
+		}
 		this.buildingContext.registerType(
 			QueryTelemetryNodeDescriptor.THIS.to(this.objectBuilderTransformer).build()
 		);

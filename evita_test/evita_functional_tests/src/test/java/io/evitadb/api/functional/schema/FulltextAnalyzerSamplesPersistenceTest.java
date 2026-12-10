@@ -44,6 +44,7 @@ import java.util.stream.Stream;
 import static io.evitadb.externalApi.FulltextMutationTestSupport.analyzerSamples;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.STORAGE;
 import static io.evitadb.test.TestTags.WAL;
@@ -55,6 +56,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(SCHEMA)
 @Tag(WAL)
 @DisplayName("Analyzer samples after catalog recovery")
+@Tag(FULLTEXT)
 class FulltextAnalyzerSamplesPersistenceTest implements EvitaTestSupport {
 	/**
 	 * Prevents a checkpoint from hiding the WAL mutations that the recovery must replay.

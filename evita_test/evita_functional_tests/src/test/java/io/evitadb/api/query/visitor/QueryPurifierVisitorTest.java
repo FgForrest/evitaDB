@@ -34,6 +34,7 @@ import org.junit.jupiter.api.Tag;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 
 /**
@@ -137,6 +138,39 @@ class QueryPurifierVisitorTest {
 					)""",
 				PrettyPrintingVisitor.toString(purified, "\t")
 			);
+		}
+	}
+
+	/** Checks purification of the optional text-matching part. */
+	@Nested
+	@DisplayName("Text-matching telemetry")
+	@Tag(FULLTEXT)
+	class TextMatchingTelemetry {
+
+		/** A bare part still requests a record, and a part with a child retains its limit. */
+		@Test
+		@DisplayName("Preserves text matching with or without a listing option")
+		void shouldKeepTextMatchingWhenTelemetryIsPurified() {
+			assertEquals(queryTelemetry(textMatching()),
+				QueryPurifierVisitor.purify(queryTelemetry(textMatching())));
+			assertEquals(queryTelemetry(textMatching(expandedTerms(5))),
+				QueryPurifierVisitor.purify(queryTelemetry(textMatching(expandedTerms(5)))));
+		}
+	}
+
+	/** Checks purification of the no-argument ranking part. */
+	@Nested
+	@DisplayName("Text-ranking telemetry")
+	@Tag(FULLTEXT)
+	class TextRankingTelemetry {
+
+		/** The leaf remains applicable by itself and alongside text matching. */
+		@Test
+		@DisplayName("Keeps ranking alone and beside text matching")
+		void shouldPreserveRankingWhenTelemetryIsPurified() {
+			assertEquals(queryTelemetry(textRanking()), QueryPurifierVisitor.purify(queryTelemetry(textRanking())));
+			assertEquals(queryTelemetry(textMatching(), textRanking()),
+				QueryPurifierVisitor.purify(queryTelemetry(textMatching(), textRanking())));
 		}
 	}
 

@@ -191,6 +191,10 @@ message GrpcQueryTelemetry {
   // `queryTelemetry(plan())`, and then only on the phases that own a formula: each PLANNING_FILTER_ALTERNATIVE step
   // carries the candidate it costed - including the ones that lost - and the root carries the plan that ran.
   optional GrpcFormulaPlan plan = 9;
+  // How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+  // the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+  // query asked for the record but searched no text.
+  optional GrpcTextMatchingExplanation textMatching = 10;
 }
 
 // One node of the formula plan a query phase was carried out with - the structural counterpart of the timings.
@@ -260,6 +264,332 @@ message GrpcQueryTelemetryMetrics {
   // the shape of the rest of the profile rather than measuring anything: a prefetched query spends its time in
   // EXECUTION_PREFETCH and barely touches the index phases.
   optional bool prefetched = 8;
+}
+
+// How the executed plan prepared the text searches in the main query filter.
+message GrpcTextMatchingExplanation {
+  // Searches in source and scope declaration order. Empty when no text was searched.
+  repeated GrpcTextSearch searches = 1;
+
+  // One text occurrence in an owner scope, or one scopeless entry when translation did not take place.
+  message GrpcTextSearch {
+    // Zero-based occurrence id in filter order. Searches of the same occurrence share it.
+    int32 source = 1;
+    // Constraint names from the filter root, separated by ` › `. Repeated sibling names carry a zero-based `[n]`.
+    string path = 2;
+    // Original text supplied to the search.
+    string text = 3;
+    // Main query locale, shared by every search. Absent when the query has no locale.
+    optional GrpcLocale locale = 4;
+    // Owner scope being prepared. Absent for the single entry of a NO_DATA or NOT_TRANSLATED occurrence.
+    optional GrpcEntityScope scope = 5;
+    // Whether an odd number of `not` constraints enclose the occurrence. Own text can still score under negation,
+    // while text under odd negation inside a reference filter gives owners no positive row score.
+    bool negated = 6;
+    // State reached while preparing this occurrence.
+    GrpcSearchOutcome outcome = 7;
+    // Reason that translation produced an empty formula. Absent for outcomes other than MATCHES_NOTHING.
+    optional GrpcEmptyReason emptyReason = 8;
+    // Absent when no preparation detail was recorded, including NOT_TRANSLATED, NO_DATA, DETAIL_UNAVAILABLE,
+    // and exits before preparation.
+    optional GrpcSearchPreparation preparation = 9;
+  }
+
+  // Execution sources, analysis and retention work recorded for one search.
+  message GrpcSearchPreparation {
+    // Execution groups in preparation order.
+    repeated GrpcSearchGroup groups = 1;
+    // Searched and skipped place views in group and field order.
+    repeated GrpcSearchPlace places = 2;
+    // Words from the shared split in original text order, including dropped words.
+    repeated GrpcQueryWord words = 3;
+    // Retention passes in execution order.
+    repeated GrpcBudgetPass budget = 4;
+  }
+
+  // Places that share one expansion and cap per word. Each composed target scope has its own execution group.
+  message GrpcSearchGroup {
+    // Zero-based group id within the search.
+    int32 group = 1;
+    // Distinct analyzer names in field order.
+    repeated string analyzers = 2;
+    // Composing reference name. Absent for a group searching the owner's own fields.
+    optional string through = 3;
+    // Scope of the composing reference's target. Absent for a group searching the owner's own fields.
+    optional GrpcEntityScope targetScope = 4;
+  }
+
+  // One field view admitted to or considered for a group's expansion.
+  message GrpcSearchPlace {
+    // Zero-based id within the source occurrence. Views of the same logical place share it.
+    int32 place = 1;
+    // Zero-based group id within the search.
+    int32 group = 2;
+    // Kind of entity data that holds the indexed text.
+    GrpcFulltextFieldKind kind = 3;
+    // Reference owning a reference attribute. Absent for the other field kinds.
+    optional string reference = 4;
+    // Schema name of the searched or skipped field.
+    string name = 5;
+    // Reason this view was skipped. Absent when it was searched.
+    optional GrpcSkipReason skipped = 6;
+  }
+
+  // One word of the shared split, including words dropped during preparation.
+  message GrpcQueryWord {
+    // Zero-based position in the shared split, counting dropped words.
+    int32 word = 1;
+    // Original spelling in the NFC text.
+    string text = 2;
+    // Inclusive UTF-16 offset in the NFC text.
+    int32 startOffset = 3;
+    // Exclusive UTF-16 offset in the NFC text.
+    int32 endOffset = 4;
+    // Whether the search applied its unfinished-word policy to this word.
+    bool unfinished = 5;
+    // Pieces of a split word in text order.
+    repeated GrpcWordPart parts = 6;
+    // Outcomes for groups with current places, in group order.
+    repeated GrpcWordInGroup groups = 7;
+  }
+
+  // One piece of an original word that the analysis split.
+  message GrpcWordPart {
+    // Original spelling of the part in the NFC text.
+    string text = 1;
+    // Inclusive UTF-16 offset in the NFC text.
+    int32 startOffset = 2;
+    // Exclusive UTF-16 offset in the NFC text.
+    int32 endOffset = 3;
+  }
+
+  // The original word and its parts as prepared in one group that had a current place.
+  message GrpcWordInGroup {
+    // Zero-based group id within the search.
+    int32 group = 1;
+    // Outcome of the original word at index zero, followed by the outcome of part k at index k.
+    repeated GrpcWordOutcome outcomes = 2;
+    // Inputs to expansion in part order and then lane order.
+    repeated GrpcWordVariant variants = 3;
+    // Exact rows followed by the listed inexact rows. Each row points to its witness in `variants`.
+    repeated GrpcTermExpansion expansions = 4;
+    // Counts of unlisted inexact rows by fate, in fate declaration order.
+    repeated GrpcOmittedTerms omitted = 5;
+    // Counts for the bounded legs that ran, in part and leg order.
+    repeated GrpcCapOutcome cap = 6;
+  }
+
+  // One query-side input to the expansion of a typed word or part.
+  message GrpcWordVariant {
+    // Zero for the original word, or k for its kth part.
+    int32 part = 1;
+    // Analysis lane that supplied the input to expansion.
+    GrpcVariantLane lane = 2;
+    // Query-side term passed to the expansion walk.
+    string term = 3;
+    // How the input was produced. Absent when its origin is unavailable.
+    optional GrpcFulltextVariantOrigin from = 4;
+    // Whether a stem equals its normalized input. Absent when inapplicable or unavailable.
+    optional bool unchanged = 5;
+    // Spellings marked when the synonym was emitted. Empty outside analyzed variants.
+    repeated string synonymSpellings = 6;
+  }
+
+  // One expanded stem and its field views in a part of a word.
+  message GrpcTermExpansion {
+    // Zero for the original word, or k for its kth part.
+    int32 part = 1;
+    // Dictionary stem selected by an expansion leg.
+    string term = 2;
+    // Whether the stem was selected as an exact, prefix or fuzzy match.
+    GrpcFulltextTermExactness kind = 3;
+    // Edit distance from the input that witnessed this match (edits).
+    int32 distance = 4;
+    // Sum of the views' posting counts (postings), an upper bound on distinct documents in the searched index.
+    // For a composed row this counts postings in the target index.
+    int64 documents = 5;
+    // Source-local place ids of the field views.
+    repeated int32 places = 6;
+    // Outcome of the stem. It is kept if any field view reached the formula.
+    GrpcTermFate fate = 7;
+    // Owner cardinality and charge of a composed row, present even if no numbers were recorded. Absent for an
+    // own row.
+    optional GrpcTermLift lift = 8;
+    // Zero-based index into this group's `variants` of the input witnessing the row's class and distance.
+    int32 variant = 9;
+  }
+
+  // Lifted cardinality and charge of a composed row, using each view's latest pass.
+  message GrpcTermLift {
+    // Sum of the distinct owners within each view (owners). Absent unless every view was lifted.
+    // Zero means the row cannot witness a match.
+    optional int64 owners = 1;
+    // Costs charged for lifting, including memoized cost and cost reached at refusal (target-plus-owner postings).
+    // Absent if no view was handed to the lifter.
+    optional int64 charge = 2;
+  }
+
+  // Number of inexact rows of a given fate beyond the listing limit.
+  message GrpcOmittedTerms {
+    // Outcome shared by the unlisted stems in this count.
+    GrpcTermFate fate = 1;
+    // Positive count of unlisted stems with that fate (stems).
+    int32 count = 2;
+  }
+
+  // Counts from a bounded expansion leg for one part of a word.
+  message GrpcCapOutcome {
+    // Zero for the original word, or k for its kth part.
+    int32 part = 1;
+    // Bounded expansion leg that supplied these counts (prefix or fuzzy).
+    GrpcFulltextTermExactness leg = 2;
+    // Number of distinct stems selected by this leg (stems).
+    int32 kept = 3;
+    // Distinct stems offered to a field heap of this leg that the leg did not select (stems).
+    int32 dropped = 4;
+    // Configured maximum number of distinct stems for this leg (stems).
+    int32 limit = 5;
+  }
+
+  // Summary of one retention pass, including the pass with lifting for composed searches.
+  message GrpcBudgetPass {
+    // Unit of work priced by this pass.
+    GrpcBudgetUnit unit = 1;
+    // Inclusive work allowance (in the work unit of this pass).
+    int64 limit = 2;
+    // Work reserved for exact terms before pricing any inexact terms (in the work unit of this pass).
+    int64 reserved = 3;
+    // Whether all inexact stems fit and, if they did not, what stopped admission.
+    GrpcBudgetStop stop = 4;
+    // First stem the pass cut. Absent when the pass cut none.
+    optional GrpcFirstCut firstCut = 5;
+    // Work performed lifting views during this pass. Absent for a postings-only pass.
+    optional GrpcLiftingWork lifting = 6;
+  }
+
+  // Work performed lifting field views in one retention pass, including refused attempts.
+  message GrpcLiftingWork {
+    // Field views handed to the lifter (attempts).
+    int32 attempts = 1;
+    // Attempts that reused a memoized lift and performed no reads (attempts).
+    int32 reused = 2;
+    // Target ids read, including targets whose owners were cached (reads).
+    int64 targetsRead = 3;
+    // Targets whose owners had to be looked up (lookups).
+    int64 ownerLookups = 4;
+    // Owner ids read while combining partitions, hashing and projecting postings (reads).
+    int64 ownerPostings = 5;
+  }
+
+  // Position and identity of the first stem cut by a retention pass.
+  message GrpcFirstCut {
+    // Zero-based original word position in the shared split.
+    int32 word = 1;
+    // Zero-based execution group id within the search.
+    int32 group = 2;
+    // Zero for the original word, or k for its kth part.
+    int32 part = 3;
+    // Dictionary stem that the pass cut first.
+    string term = 4;
+  }
+
+  // What preparing one text occurrence in a scope produced.
+  enum GrpcSearchOutcome {
+    // Preparation exists, regardless of whether it matched any entities.
+    SEARCH_OUTCOME_PREPARED = 0;
+    // Translation in this scope produced an empty formula.
+    SEARCH_OUTCOME_MATCHES_NOTHING = 1;
+    // The executed plan never translated the occurrence.
+    SEARCH_OUTCOME_NOT_TRANSLATED = 2;
+    // Index selection proved the query empty before translation.
+    SEARCH_OUTCOME_NO_DATA = 3;
+    // A nested entity or group filter has no preparation details in this record.
+    SEARCH_OUTCOME_DETAIL_UNAVAILABLE = 4;
+  }
+
+  // Why preparation stopped with an empty formula.
+  enum GrpcEmptyReason {
+    // The owner schema does not declare the query locale.
+    EMPTY_REASON_LOCALE_NOT_IN_SCHEMA = 0;
+    // No places supplied an analyzer for the search.
+    EMPTY_REASON_NO_SEARCHABLE_PLACE = 1;
+    // The owner scope has no global entity index.
+    EMPTY_REASON_NO_ENTITIES_IN_SCOPE = 2;
+    // The owner scope has no fulltext index for the locale and the search has no composed sources.
+    EMPTY_REASON_NO_TEXT_IN_LOCALE = 3;
+    // The shared split emitted no words.
+    EMPTY_REASON_NO_WORDS = 4;
+    // Every place in the preparation failed the field gate.
+    EMPTY_REASON_NO_CURRENT_PLACE = 5;
+    // The analysis and completion gates admitted no words.
+    EMPTY_REASON_ALL_WORDS_DROPPED = 6;
+    // The postings budget cut every completion of the sole remaining word.
+    EMPTY_REASON_FINAL_WORD_WITHDRAWN = 7;
+  }
+
+  // Why a field view did not participate in preparation.
+  enum GrpcSkipReason {
+    // The place's collection has no fulltext index for this locale and scope.
+    SKIP_REASON_NO_INDEX = 0;
+    // The index never saw the field or has retired it.
+    SKIP_REASON_UNKNOWN_FIELD = 1;
+    // The indexed field no longer matches the current fingerprint or field-length pivot.
+    SKIP_REASON_OUTDATED = 2;
+  }
+
+  // What preparing one original word or part in one group did.
+  enum GrpcWordOutcome {
+    // The word participated in the search, even if it had no expansions.
+    WORD_OUTCOME_SEARCHED = 0;
+    // The analysis chain emitted no terms for the word.
+    WORD_OUTCOME_CHAIN_EMPTY = 1;
+    // The folded spelling was a stop word and no indexed term collided with it.
+    WORD_OUTCOME_STOP_WORD = 2;
+    // A dropped word stayed in the search for its completions.
+    WORD_OUTCOME_KEPT_FOR_COMPLETION = 3;
+    // The postings budget cut the last completion of a completion-only word or part.
+    WORD_OUTCOME_WITHDRAWN = 4;
+  }
+
+  // The analysis lane from which the search took an expansion input.
+  enum GrpcVariantLane {
+    // A term from the query word chain.
+    VARIANT_LANE_ANALYZED = 0;
+    // A query surface form used to search the surface-form lane.
+    VARIANT_LANE_SURFACE_FORM = 1;
+    // An unstemmed fragment of the unfinished word or part.
+    VARIANT_LANE_FRAGMENT = 2;
+  }
+
+  // What happened to a stem after its expansion leg selected it.
+  enum GrpcTermFate {
+    // A view of the stem is present in the final formula.
+    TERM_FATE_KEPT = 0;
+    // The last budget pass to price the word cut the stem.
+    TERM_FATE_CUT_BY_BUDGET = 1;
+    // The batch was removed because it had no qualifying completion.
+    TERM_FATE_COMPLETION_WITHDRAWN = 2;
+    // Every view of the inexact original was matched exactly by a part in the same field.
+    TERM_FATE_EXACT_PART_DROP = 3;
+  }
+
+  // Unit of work priced by a retention pass.
+  enum GrpcBudgetUnit {
+    // Sum of the posting counts of the field views.
+    BUDGET_UNIT_POSTINGS = 0;
+    // Target reads and owner fan-out for lifted terms, plus posting counts for own terms.
+    BUDGET_UNIT_TARGET_AND_OWNER_POSTINGS = 1;
+  }
+
+  // How a retention pass finished admitting inexact stems.
+  enum GrpcBudgetStop {
+    // All priced inexact stems fit the remaining allowance.
+    BUDGET_STOP_WITHIN_LIMIT = 0;
+    // The first unaffordable inexact stem and subsequent inexact stems were cut.
+    BUDGET_STOP_LIMIT_REACHED = 1;
+    // Exact work alone exceeded the allowance, leaving no room for inexact stems.
+    BUDGET_STOP_RESERVATION_OVER_LIMIT = 2;
+  }
 }
 
 // This DTO contains extra results that are computed based on the query results.

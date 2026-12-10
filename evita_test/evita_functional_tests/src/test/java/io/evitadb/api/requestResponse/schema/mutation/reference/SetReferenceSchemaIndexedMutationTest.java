@@ -69,6 +69,7 @@ import static io.evitadb.api.requestResponse.schema.mutation.reference.CreateRef
 import static io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutationTest.createExistingReferenceSchema;
 import static io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutationTest.createExistingReflectedReferenceSchema;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static java.util.Optional.of;
@@ -568,6 +569,7 @@ class SetReferenceSchemaIndexedMutationTest {
 
 		@Test
 		@DisplayName("should throw when mutation changes indexed scope to NONE with searchable attribute")
+		@Tag(FULLTEXT)
 		void shouldThrowWhenMutationChangesIndexedScopeToNoneWithSearchableAttribute() {
 			// a reference indexed in LIVE with a searchable attribute there - a valid state, like the filterable one
 			final ReferenceSchemaContract indexedReferenceWithSearchable =

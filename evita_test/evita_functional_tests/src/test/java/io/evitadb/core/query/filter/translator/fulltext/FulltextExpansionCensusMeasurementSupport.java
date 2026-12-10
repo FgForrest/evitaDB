@@ -30,6 +30,7 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.*;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.*;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.schema.*;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
@@ -373,7 +374,7 @@ public class FulltextExpansionCensusMeasurementSupport implements EvitaTestSuppo
 					final long start = System.nanoTime();
 					List<ExpandedTerm> expanded = dropped && !expansion.expandsUnfinishedWord(fragments, last)
 						? List.of() : expansion.expand(index, group.ids(), unitWeights(index), variants, surfaces,
-							fragments, last);
+							fragments, last, null);
 					final long nanos = System.nanoTime() - start;
 					if (dropped && expanded.stream().noneMatch(t -> t.exactness() == FulltextTermExactness.PREFIX)) {
 						expanded = List.of();
@@ -402,7 +403,7 @@ public class FulltextExpansionCensusMeasurementSupport implements EvitaTestSuppo
 						parts.get(item.part()).addAll(item.expanded());
 					}
 				}
-				invoke("dropTermsPartsMatchExactly", new Class<?>[]{List.class}, parts);
+				invoke("dropTermsPartsMatchExactly", new Class<?>[]{List.class, Set.class}, parts, null);
 				for (int i = 0; i < pending.size(); i++) {
 					final Pending item = pending.get(i);
 					if (item.word() == w) {

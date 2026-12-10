@@ -306,7 +306,18 @@ public final class GrpcEnums {
       "TEXT_INDEX\020\017\022\035\n\031STORAGE_PART_GROUP_SCHEM" +
       "A\020\r\022\035\n\031STORAGE_PART_GROUP_HEADER\020\016*;\n\027Gr" +
       "pcReferenceSearchMode\022 \n\034REFERENCE_SEARC" +
-      "H_COMPOSITION\020\000B\014P\001\252\002\007EvitaDBb\006proto3"
+      "H_COMPOSITION\020\000*\220\001\n\025GrpcFulltextFieldKin" +
+      "d\022!\n\035FULLTEXT_FIELD_KIND_ATTRIBUTE\020\000\022\'\n#" +
+      "FULLTEXT_FIELD_KIND_ASSOCIATED_DATA\020\001\022+\n" +
+      "\'FULLTEXT_FIELD_KIND_REFERENCE_ATTRIBUTE" +
+      "\020\002*\205\001\n\031GrpcFulltextTermExactness\022!\n\035FULL" +
+      "TEXT_TERM_EXACTNESS_EXACT\020\000\022\"\n\036FULLTEXT_" +
+      "TERM_EXACTNESS_PREFIX\020\001\022!\n\035FULLTEXT_TERM" +
+      "_EXACTNESS_FUZZY\020\002*\204\001\n\031GrpcFulltextVaria" +
+      "ntOrigin\022 \n\034FULLTEXT_VARIANT_ORIGIN_WORD" +
+      "\020\000\022 \n\034FULLTEXT_VARIANT_ORIGIN_STEM\020\001\022#\n\037" +
+      "FULLTEXT_VARIANT_ORIGIN_SYNONYM\020\002B\014P\001\252\002\007" +
+      "EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,

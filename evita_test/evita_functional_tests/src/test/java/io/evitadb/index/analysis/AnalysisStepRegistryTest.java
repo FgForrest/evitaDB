@@ -48,6 +48,7 @@ import java.util.function.UnaryOperator;
 
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -75,6 +76,7 @@ class AnalysisStepRegistryTest {
 	/** The production discovery path must find the fulltext built-ins, each as a provider of its step's phase. */
 	@Test
 	@DisplayName("should discover the built-in fulltext providers")
+	@Tag(FULLTEXT)
 	void shouldDiscoverBuiltInFulltextProviders() {
 		final AnalysisStepRegistry registry = new AnalysisStepRegistry();
 
@@ -101,6 +103,7 @@ class AnalysisStepRegistryTest {
 	 */
 	@Test
 	@DisplayName("enumerates immutable fulltext providers in name order")
+	@Tag(FULLTEXT)
 	void shouldEnumerateFulltextFactories() {
 		final List<FulltextAnalysisStepFactory> installed = new AnalysisStepRegistry().getFulltextFactories();
 		final FulltextAnalysisStepFactory first = installed.get(0);
@@ -228,6 +231,7 @@ class AnalysisStepRegistryTest {
 	/** Fulltext declarations are refused with the same distinctions as normalization ones. */
 	@Nested
 	@DisplayName("Fulltext resolution")
+	@Tag(FULLTEXT)
 	class FulltextResolution {
 		/** The registry used by every test of this group. */
 		private final AnalysisStepRegistry registry = new AnalysisStepRegistry();

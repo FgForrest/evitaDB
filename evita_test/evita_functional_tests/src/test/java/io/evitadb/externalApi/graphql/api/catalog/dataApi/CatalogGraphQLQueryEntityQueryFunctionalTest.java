@@ -139,6 +139,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.GRAPHQL;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.PRICE;
 import static io.evitadb.test.TestTags.QUERY;
 
@@ -151,6 +152,7 @@ import static io.evitadb.test.TestTags.QUERY;
 @Tag(GRAPHQL)
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
+@DisplayName("GraphQL catalog entity queries")
 public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQLDataEndpointFunctionalTest {
 
 	private static final String PRODUCT_QUERY_PATH = "data.queryProduct";
@@ -10895,6 +10897,7 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 
 	@Test
 	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@Tag(FULLTEXT)
 	@DisplayName("Should return query telemetry with typed metrics")
 	void shouldReturnQueryTelemetry(GraphQLTester tester) {
 		// GraphQL publishes the telemetry tree flattened into a pre-order list of typed nodes carrying `level`,
@@ -10925,6 +10928,11 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 								formattedSelfTime
 								stepsCount
 								startedAt
+								textMatching {
+									searches {
+										text
+									}
+								}
 								metrics {
 									recordsReturned
 									actualCardinality
@@ -10974,7 +10982,36 @@ public class CatalogGraphQLQueryEntityQueryFunctionalTest extends CatalogGraphQL
 			// the node right after the root is its first child, which is what makes the pre-order claim testable
 			.body(telemetryPath(1, QueryTelemetryNodeDescriptor.LEVEL), equalTo(2))
 			// metrics describe the query as a whole and belong to the root alone
-			.body(telemetryPath(1, QueryTelemetryDescriptor.METRICS), nullValue());
+			.body(telemetryPath(1, QueryTelemetryDescriptor.METRICS), nullValue())
+			.body(telemetryPath() + ".textMatching", everyItem(nullValue()));
+	}
+
+	/**
+	 * Checks that requesting text matching for a query without a text filter produces an empty record on the root.
+	 *
+	 * @param tester running GraphQL endpoint
+	 */
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS)
+	@Tag(FULLTEXT)
+	@DisplayName("Returns an empty text-matching record when the query searches no text")
+	void shouldReturnEmptyTextMatchingForQueryWithoutSearch(@Nonnull GraphQLTester tester) {
+		tester.test(TEST_CATALOG)
+			.document("""
+				{
+					queryProduct {
+						extraResults {
+							queryTelemetry(requirements: {textMatching: {}}) {
+								level
+								textMatching { searches { text } }
+							}
+						}
+					}
+				}
+				""")
+			.executeAndExpectOkAndThen()
+			.body(telemetryPath(0, QueryTelemetryNodeDescriptor.LEVEL), equalTo(1))
+			.body(telemetryPath(0, QueryTelemetryDescriptor.TEXT_MATCHING, "searches"), hasSize(0));
 	}
 
 	@Test

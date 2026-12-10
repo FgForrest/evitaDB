@@ -155,8 +155,8 @@ class SortedArrayBitmapTest {
 		@Test
 		@DisplayName("indexOf answers the exact insertion point of every gap")
 		void shouldReturnTheExactInsertionPoint() {
-			// the insertion point is not decoration - OverflowRecords.add uses `-position - 1` directly as the index
-			// it inserts the new record id at, so an off-by-one here corrupts a bucket's ordering
+			// the insertion point is not decoration - OverflowRecords.addIfAbsent uses `-position - 1` directly as the
+			// index it inserts the new record id at, so an off-by-one here corrupts a bucket's ordering
 			final SortedArrayBitmap bitmap = new SortedArrayBitmap(2, 4, 6);
 
 			assertEquals(0, bitmap.indexOf(2));

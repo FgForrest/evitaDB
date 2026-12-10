@@ -39,6 +39,7 @@ import java.util.Locale;
 import java.util.Random;
 
 import static io.evitadb.test.TestTags.DATA_TYPE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.TRANSACTION;
 
@@ -67,6 +68,7 @@ import static io.evitadb.test.TestTags.TRANSACTION;
 @Tag(INDEXING)
 @Tag(DATA_TYPE)
 @Tag(TRANSACTION)
+@Tag(FULLTEXT)
 class LongRunningSavepointFulltextIndexTest extends AbstractSavepointFuzzTest<String> {
 	/**
 	 * The key of the marker field, which the random steps never draw.

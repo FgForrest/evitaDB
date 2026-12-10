@@ -14966,6 +14966,61 @@ public interface QueryConstraints {
 	}
 
 	/**
+	 * Requests the text-matching record as a part of query telemetry.
+	 *
+	 * ```evitaql
+	 * queryTelemetry(textMatching())
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#text-matching)
+	 *
+	 * @param requirements options for the record, or null for the defaults
+	 * @return the text-matching telemetry part
+	 * @see QueryTelemetryTextMatching
+	 */
+	@Nonnull
+	static QueryTelemetryTextMatching textMatching(
+		@Nullable QueryTelemetryTextMatchingRequireConstraint... requirements
+	) {
+		return new QueryTelemetryTextMatching(requirements);
+	}
+
+	/**
+	 * Sets how many expanded terms the text-matching record lists per word and execution group.
+	 *
+	 * ```evitaql
+	 * queryTelemetry(textMatching(expandedTerms(100)))
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#text-matching)
+	 *
+	 * @param limit non-negative listing limit, or null to omit this option
+	 * @return the listing limit option, or null when omitted
+	 * @see QueryTelemetryExpandedTerms
+	 */
+	@Nullable
+	static QueryTelemetryExpandedTerms expandedTerms(@Nullable Integer limit) {
+		return limit == null ? null : new QueryTelemetryExpandedTerms(limit);
+	}
+
+	/**
+	 * Requests the ranking record as a part of query telemetry.
+	 *
+	 * ```evitaql
+	 * queryTelemetry(textRanking())
+	 * ```
+	 *
+	 * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#text-ranking)
+	 *
+	 * @return the ranking telemetry part
+	 * @see QueryTelemetryTextRanking
+	 */
+	@Nonnull
+	static QueryTelemetryTextRanking textRanking() {
+		return new QueryTelemetryTextRanking();
+	}
+
+	/**
 	 * This `debug` require is targeted for internal purposes only and is not exposed in public evitaDB API.
 	*/
 	@Nullable

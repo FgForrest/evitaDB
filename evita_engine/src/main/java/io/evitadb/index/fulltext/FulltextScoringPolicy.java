@@ -61,6 +61,12 @@ public final class FulltextScoringPolicy {
 	public static final int STRENGTH_SHIFT = 24;
 	/** Mask selecting only the quality lanes. */
 	public static final long QUALITY_MASK = 0xFFFFFF0000000000L;
+	/**
+	 * Engine factor of a reference place's collapsed target strength. {@link #weightReferenceStrength(int)} applies it
+	 * in fixed point as `(strength + 1) >>> 1`, the half-up rounding of strength × 0.5, without reading this constant,
+	 * so the two must change together.
+	 */
+	public static final float REFERENCE_TARGET_FACTOR = 0.5f;
 	/** Resolved place weights keyed by full place identity, including kind and reference context. */
 	@Nonnull private final Map<FulltextFieldKey, Float> weights;
 	/** Resolved composition weights, converted when the query policy is built. */
@@ -229,6 +235,15 @@ public final class FulltextScoringPolicy {
 	}
 
 	/**
+	 * Returns the fraction of the other strengths added to the best strength.
+	 *
+	 * @return the effective tie breaker
+	 */
+	public float getOtherPlacesShare() {
+		return this.tieBreaker;
+	}
+
+	/**
 	 * Combines collapsed place strengths by best + t × others, then saturates once.
 	 * The sum remains wide: saturating it before applying t would lose bonuses even below the output ceiling.
 	 * @param best largest weighted place in fixed-point units
@@ -239,24 +254,45 @@ public final class FulltextScoringPolicy {
 		if (best == MAX_STRENGTH || this.numerator == 0 || sum == best) {
 			return best;
 		}
-		final long others = sum - best;
-		final long bonus;
-		if (this.denominatorShift < 63 && others <= (Long.MAX_VALUE >>> 1) / this.numerator) {
-			final long product = others * this.numerator;
-			bonus = (product + (1L << (this.denominatorShift - 1))) >>> this.denominatorShift;
-		} else {
-			// Tiny coefficients or enormous place counts are valid, but never require lossy floating point fallback.
-			bonus = BigInteger.valueOf(others).multiply(BigInteger.valueOf(this.numerator))
-				.add(BigInteger.ONE.shiftLeft(this.denominatorShift - 1))
-				.shiftRight(this.denominatorShift).longValueExact();
-		}
-		return (int) Math.min(MAX_STRENGTH, best + bonus);
+		return (int) Math.min(MAX_STRENGTH, best + roundBonus(sum - best));
 	}
 
 	/**
-	 * Applies the engine reference-type weight after collapsing target strengths.
+	 * Computes the unsaturated bonus from all strengths outside the best strength.
+	 *
+	 * @param others sum of the other strengths in fixed-point units, nonnegative
+	 * @return the tie breaker's share of those strengths, rounded half up
+	 */
+	public long bonus(long others) {
+		if (this.numerator == 0 || others == 0) {
+			return 0;
+		}
+		return roundBonus(others);
+	}
+
+	/**
+	 * Rounds the positive coefficient's share of a positive sum of other strengths exactly.
+	 *
+	 * @param others positive sum of the other strengths in fixed-point units
+	 * @return the coefficient times the other strengths, rounded half up
+	 */
+	private long roundBonus(long others) {
+		if (this.denominatorShift < 63 && others <= (Long.MAX_VALUE >>> 1) / this.numerator) {
+			final long product = others * this.numerator;
+			return (product + (1L << (this.denominatorShift - 1))) >>> this.denominatorShift;
+		} else {
+			// Tiny coefficients or enormous place counts are valid, but never require lossy floating point fallback.
+			return BigInteger.valueOf(others).multiply(BigInteger.valueOf(this.numerator))
+				.add(BigInteger.ONE.shiftLeft(this.denominatorShift - 1))
+				.shiftRight(this.denominatorShift).longValueExact();
+		}
+	}
+
+	/**
+	 * Applies the engine reference-type weight after collapsing target strengths. The shift is the fixed-point form of
+	 * {@link #REFERENCE_TARGET_FACTOR} and must stay in step with it.
 	 * @param strength best target strength in fixed-point units
-	 * @return strength multiplied by 0.5, rounded half up
+	 * @return strength multiplied by {@link #REFERENCE_TARGET_FACTOR}, rounded half up
 	 */
 	public static int weightReferenceStrength(int strength) {
 		return (strength + 1) >>> 1;
@@ -269,6 +305,36 @@ public final class FulltextScoringPolicy {
 	 */
 	public static int strength(long composite) {
 		return (int) ((composite >>> STRENGTH_SHIFT) & MAX_STRENGTH);
+	}
+
+	/**
+	 * Decodes the saturated count of matched units. Test for a zero composite before decoding: zero means unscored.
+	 *
+	 * @param composite packed score of a matched candidate
+	 * @return matched units compared by the sorter
+	 */
+	public static int decodeMatchedUnits(long composite) {
+		return (int) (composite >>> 56);
+	}
+
+	/**
+	 * Decodes the typo-distance penalty. Test for a zero composite before decoding: zero means unscored.
+	 *
+	 * @param composite packed score of a matched candidate
+	 * @return saturated summed edit distance compared by the sorter
+	 */
+	public static int decodeTypoPenalty(long composite) {
+		return 255 - (int) ((composite >>> 48) & 255L);
+	}
+
+	/**
+	 * Decodes the inexact-word penalty. Test for a zero composite before decoding: zero means unscored.
+	 *
+	 * @param composite packed score of a matched candidate
+	 * @return inexact words compared by the sorter
+	 */
+	public static int decodeExactnessPenalty(long composite) {
+		return 255 - (int) ((composite >>> 40) & 255L);
 	}
 
 	/**

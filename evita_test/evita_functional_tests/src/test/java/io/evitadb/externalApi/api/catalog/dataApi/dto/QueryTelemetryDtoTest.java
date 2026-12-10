@@ -29,6 +29,8 @@ import com.fasterxml.jackson.databind.node.BooleanNode;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanationSamples;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -41,6 +43,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -322,6 +325,49 @@ class QueryTelemetryDtoTest {
 		assertNull(childAt(converted, 0).metrics());
 		assertNotNull(childAt(converted, 1).metrics());
 		assertEquals(3L, childAt(converted, 1).metrics().ioFetchCount());
+	}
+
+	/** Verifies that every step of a tree with no record converts with a null text-matching component. */
+	@Test
+	@DisplayName("Leaves text matching null throughout a tree without a record")
+	@Tag(FULLTEXT)
+	void shouldKeepTextMatchingAbsentOnTelemetrySteps() {
+		final QueryTelemetryDto root = QueryTelemetryDto.from(createDeepTelemetryTree());
+		final QueryTelemetryDto planning = childAt(root, 0);
+		final QueryTelemetryDto filtering = childAt(planning, 0);
+		assertNull(root.textMatching());
+		assertNull(planning.textMatching());
+		assertNull(filtering.textMatching());
+		assertNull(childAt(filtering, 0).textMatching());
+		assertNull(childAt(root, 1).textMatching());
+	}
+
+	/** Verifies that the request remains visible even when the query searched no text. */
+	@Test
+	@DisplayName("Keeps a requested record with no searches")
+	@Tag(FULLTEXT)
+	void shouldConvertPresentEmptyTextMatching() {
+		final TextMatchingExplanation empty = new TextMatchingExplanation(List.of());
+		final QueryTelemetry root = createDeepTelemetryTree().recordTextMatching(empty);
+		final TextMatchingExplanationDto record = QueryTelemetryDto.from(root).textMatching();
+		assertNotNull(record);
+		assertTrue(record.searches().isEmpty());
+	}
+
+	/** Preserves the populated record on its owning step without copying it to any descendant. */
+	@Test
+	@DisplayName("Keeps a complete text-matching record on the root step alone")
+	@Tag(FULLTEXT)
+	void shouldConvertTextMatchingOnTheRootOnly() {
+		final TextMatchingExplanation example = TextMatchingExplanationSamples.complete();
+		final QueryTelemetryDto root = QueryTelemetryDto.from(createDeepTelemetryTree().recordTextMatching(example));
+		final QueryTelemetryDto planning = childAt(root, 0);
+		final QueryTelemetryDto filtering = childAt(planning, 0);
+		assertEquals(TextMatchingExplanationDto.from(example), root.textMatching());
+		assertNull(planning.textMatching());
+		assertNull(filtering.textMatching());
+		assertNull(childAt(filtering, 0).textMatching());
+		assertNull(childAt(root, 1).textMatching());
 	}
 
 	/**

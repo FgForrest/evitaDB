@@ -27,6 +27,7 @@ import io.evitadb.core.query.algebra.AbstractFormula;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.NonCacheableFormula;
 import io.evitadb.core.query.algebra.fulltext.FulltextScoreAccessor.SourceIdentity;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.utils.Assert;
 import net.openhft.hashing.LongHashFunction;
@@ -49,18 +50,24 @@ public final class ScoredFilterFormula extends AbstractFormula implements NonCac
 	/** Structurally distinct formula-tree sources in the predicate's owner space. */
 	@Nonnull private final Map<SourceIdentity, FulltextScoreAccessor> accessors;
 
+	/** Relative-path bindings of this predicate, or the shared empty value when collection was disabled. */
+	@Nonnull private final TextMatchesOccurrences textMatchesOccurrences;
+
 	/**
 	 * Captures score sources before the predicate visitor is discarded, without evaluating any score.
 	 *
 	 * @param membership the translated predicate, whose formula-tree sources are found and grouped here
 	 * @param additionalSources reference sources the predicate's visitor registered outside the formula tree, keyed
 	 *                          by their opaque structural place keys
+	 * @param textMatchesOccurrences local bindings retained across memo hits
 	 */
 	public ScoredFilterFormula(
-		@Nonnull Formula membership, @Nonnull Map<?, FulltextScoreAccessor> additionalSources
+		@Nonnull Formula membership, @Nonnull Map<?, FulltextScoreAccessor> additionalSources,
+		@Nonnull TextMatchesOccurrences textMatchesOccurrences
 	) {
 		this.additionalSources = Collections.unmodifiableMap(new LinkedHashMap<>(additionalSources));
 		this.accessors = Collections.unmodifiableMap(FulltextScoreCombiner.findSources(membership));
+		this.textMatchesOccurrences = textMatchesOccurrences;
 		initFields(membership);
 	}
 
@@ -84,12 +91,27 @@ public final class ScoredFilterFormula extends AbstractFormula implements NonCac
 		return this.additionalSources;
 	}
 
-	/** Preserves additional score sources when an optimizer clones the membership subtree. */
+	/**
+	 * Returns the predicate's bindings in its local id space.
+	 *
+	 * @return immutable bindings relative to the synthetic filter root
+	 */
+	@Nonnull
+	public TextMatchesOccurrences getTextMatchesOccurrences() {
+		return this.textMatchesOccurrences;
+	}
+
+	/**
+	 * Preserves additional score sources and bindings when an optimizer clones the membership subtree.
+	 *
+	 * @param innerFormulas replacement membership formula, supplied as the only child
+	 * @return scored predicate over the replacement membership and the original additional sources and bindings
+	 */
 	@Nonnull
 	@Override
 	public Formula getCloneWithInnerFormulas(@Nonnull Formula... innerFormulas) {
 		Assert.isPremiseValid(innerFormulas.length == 1, "A scored filter needs one membership formula!");
-		return new ScoredFilterFormula(innerFormulas[0], this.additionalSources);
+		return new ScoredFilterFormula(innerFormulas[0], this.additionalSources, this.textMatchesOccurrences);
 	}
 
 	/** Delegates the membership estimate without evaluating scores. */

@@ -39,6 +39,7 @@ import org.junit.jupiter.api.Tag;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 import static io.evitadb.test.TestTags.FILTER;
 
@@ -368,6 +369,7 @@ class FilterConstraintToJsonConverterTest extends AbstractConstraintToJsonConver
 	 */
 	@Test
 	@DisplayName("Multi-name fulltext selectors convert to one key per name")
+	@Tag(FULLTEXT)
 	void shouldSplitMultiNameTextSelectors() {
 		final ObjectNode in = jsonNodeFactory.objectNode();
 		in.putIfAbsent("attributeCodeIn", jsonNodeFactory.booleanNode(true));

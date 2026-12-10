@@ -56,6 +56,7 @@ import io.evitadb.core.query.algebra.deferred.DeferredFormula;
 import io.evitadb.core.query.algebra.deferred.FormulaWrapper;
 import io.evitadb.core.query.algebra.reference.ReferencedOwnerExistenceFormula;
 import io.evitadb.core.query.algebra.utils.FormulaFactory;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceBinder;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
 import io.evitadb.core.query.filter.VirtualPartitionRows;
@@ -948,12 +949,18 @@ public class BidirectionalReferenceRewriter {
 				EmptyFormula.INSTANCE : FormulaFactory.or(allInScope.toArray(Formula[]::new));
 		}
 		final String nestedQueryDescription = "counterpart rewrite of reference `" + ownerReference.getName() + "`";
+		final TextMatchesOccurrenceBinder binder = filterByVisitor.getTextMatchesOccurrenceBinder();
 		final List<GlobalIndexAndFormula> nestedResults = HavingTranslatorHelper.planNestedQuery(
 			targetEntityType,
 			entityHavingChild,
 			filterByVisitor,
-			() -> nestedQueryDescription
+			() -> nestedQueryDescription,
+			binder != null && binder.tracksRankingScorers()
 		);
+		final EntityHaving having = Objects.requireNonNull(origin);
+		if (binder != null) {
+			HavingTranslatorHelper.bindNestedTextOccurrences(binder, having, scopes, targetEntityType, nestedResults);
+		}
 		final Formula[] nestedFormulas = new Formula[nestedResults.size()];
 		for (int i = 0; i < nestedResults.size(); i++) {
 			nestedFormulas[i] = nestedResults.get(i).filter();
@@ -961,7 +968,7 @@ public class BidirectionalReferenceRewriter {
 			// on the owner-side path the rewrite replaces
 			HavingTranslatorHelper.registerReferencedFulltextScores(
 				filterByVisitor, ownerEntitySchema, ownerReference, EntityIndexType.REFERENCED_ENTITY_TYPE,
-				Objects.requireNonNull(origin), nestedResults.get(i)
+				having, entityHavingChild, nestedResults.get(i)
 			);
 		}
 		final Formula nestedFormula = FormulaFactory.or(nestedFormulas);

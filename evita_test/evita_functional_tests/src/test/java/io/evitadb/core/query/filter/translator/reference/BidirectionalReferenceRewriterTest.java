@@ -70,6 +70,7 @@ import static io.evitadb.api.query.QueryConstraints.or;
 import static io.evitadb.api.query.QueryConstraints.referenceHaving;
 import static io.evitadb.api.query.QueryConstraints.textMatches;
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -152,6 +153,7 @@ class BidirectionalReferenceRewriterTest {
 	/** Direct reference text cannot move to the counterpart, including disjunction and negation shapes. */
 	@Test
 	@DisplayName("Should decline direct body text without moving its field identity or score place")
+	@Tag(FULLTEXT)
 	void shouldDeclineDirectReferenceText() {
 		final RewriteFixture fixture = RewriteFixture.baseline(Set.of(Scope.LIVE));
 		assertTrue(fixture.isApplicable(), "The baseline must otherwise qualify for rewriting");
@@ -164,6 +166,7 @@ class BidirectionalReferenceRewriterTest {
 	/** Place selectors must reach their placement guard rather than be rewritten as attribute predicates. */
 	@Test
 	@DisplayName("Should decline attribute place selectors including wildcard and disjunction forms")
+	@Tag(FULLTEXT)
 	void shouldDeclineAttributePlaceSelectors() {
 		final RewriteFixture fixture = RewriteFixture.baseline(Set.of(Scope.LIVE));
 		assertTrue(fixture.isApplicable(), "The baseline must otherwise qualify for rewriting");

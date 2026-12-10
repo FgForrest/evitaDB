@@ -23,6 +23,7 @@
 
 package io.evitadb.core.query.algebra.fulltext;
 
+import io.evitadb.core.query.algebra.fulltext.FulltextScoreExplanation.MaskedReferenceScores;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
@@ -63,7 +64,7 @@ public final class ReferenceFulltextScoreAccessor implements FulltextScoreAccess
 
 	/**
 	 * Accumulates one virtual owner's positive match without a temporary bitmap.
-	 * @param owner positive matched owner
+	 * @param owner owner matched by a positive occurrence
 	 */
 	public void include(int owner) {
 		this.matches.add(owner);
@@ -101,5 +102,20 @@ public final class ReferenceFulltextScoreAccessor implements FulltextScoreAccess
 			}
 		}
 		return new Result(candidates, masked, matched, scores.postingsWalked());
+	}
+
+	@Nonnull
+	@Override
+	public MaskedReferenceScores explainFulltextScores(@Nonnull int[] keys, @Nonnull Map<Place, Float> weights) {
+		final FulltextScoreExplanation unionExplanation = this.union.explainFulltextScores(keys, weights);
+		final long[] composites = unionExplanation.composites().clone();
+		final boolean[] maskedOut = new boolean[keys.length];
+		for (int i = 0; i < keys.length; i++) {
+			if (composites[i] != 0 && !this.matches.contains(keys[i])) {
+				composites[i] = 0;
+				maskedOut[i] = true;
+			}
+		}
+		return new MaskedReferenceScores(this, keys, composites, unionExplanation, maskedOut);
 	}
 }

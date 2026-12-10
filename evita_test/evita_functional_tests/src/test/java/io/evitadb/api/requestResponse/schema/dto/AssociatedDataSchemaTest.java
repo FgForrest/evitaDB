@@ -40,6 +40,7 @@ import org.junit.jupiter.api.Tag;
 import static java.math.BigDecimal.valueOf;
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SCHEMA;
 
 /**
@@ -261,6 +262,7 @@ class AssociatedDataSchemaTest {
 
 	/** Ranking weight participates in the value contract, with a canonical representation for zero. */
 	@Test
+	@Tag(FULLTEXT)
 	void shouldIncludeSearchWeightInValueSemantics() {
 		final AssociatedDataSchema zero = schemaWithSearchWeight(valueOf(0));
 		final AssociatedDataSchema weighted = schemaWithSearchWeight(valueOf(2.5));

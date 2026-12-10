@@ -37,6 +37,8 @@ import io.evitadb.externalApi.api.catalog.dataApi.constraint.HierarchyDataLocato
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ManagedEntityTypePointer;
 import io.evitadb.test.Entities;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
@@ -47,6 +49,7 @@ import org.junit.jupiter.api.Tag;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 
 /**
@@ -125,6 +128,50 @@ class RequireConstraintToJsonConverterTest extends AbstractConstraintToJsonConve
 			new JsonConstraint("queryTelemetry", parts),
 			this.baseConverter.convert(dataLocator, queryTelemetry(plan())).get()
 		);
+	}
+
+	/** Checks JSON request shapes produced by the query converter. */
+	@Nested
+	@DisplayName("Text-matching telemetry")
+	@Tag(FULLTEXT)
+	class TextMatchingTelemetry {
+
+		/** A bare part becomes true and a part with a child is represented as an object. */
+		@Test
+		@DisplayName("Converts bare and limited text matching into their corresponding JSON forms")
+		void shouldConvertTextMatchingWhenTelemetryIsSerializedToJson() {
+			final GenericDataLocator locator = new GenericDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT));
+			final ObjectNode bare = jsonNodeFactory.objectNode().put("textMatching", true);
+			final ObjectNode limited = jsonNodeFactory.objectNode();
+			limited.putObject("textMatching").put("expandedTerms", 5);
+			assertEquals(new JsonConstraint("queryTelemetry", bare),
+				RequireConstraintToJsonConverterTest.this.baseConverter.convert(
+					locator, queryTelemetry(textMatching())
+				).orElseThrow());
+			assertEquals(new JsonConstraint("queryTelemetry", limited),
+				RequireConstraintToJsonConverterTest.this.baseConverter.convert(
+					locator, queryTelemetry(textMatching(expandedTerms(5)))
+				).orElseThrow());
+		}
+	}
+
+	/** Checks the JSON request generated for the ranking leaf. */
+	@Nested
+	@DisplayName("Text-ranking telemetry")
+	@Tag(FULLTEXT)
+	class TextRankingTelemetry {
+
+		/** The request uses a Boolean value inside the telemetry object. */
+		@Test
+		@DisplayName("Serializes the ranking part as Boolean true")
+		void shouldConvertRankingWhenTelemetryIsSerializedToJson() {
+			final GenericDataLocator locator = new GenericDataLocator(new ManagedEntityTypePointer(Entities.PRODUCT));
+			final ObjectNode expected = jsonNodeFactory.objectNode().put("textRanking", true);
+			assertEquals(new JsonConstraint("queryTelemetry", expected),
+				RequireConstraintToJsonConverterTest.this.baseConverter.convert(
+					locator, queryTelemetry(textRanking())
+				).orElseThrow());
+		}
 	}
 
 	@Test

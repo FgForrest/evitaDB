@@ -143,6 +143,18 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 	 */
 	@Nullable @Getter private FormulaPlan plan;
 	/**
+	 * Text matching record, stored on the telemetry root only. Null unless the query asked for
+	 * {@link io.evitadb.api.query.require.QueryTelemetryTextMatching}, in which case it may contain no searches.
+	 */
+	@Nullable @Getter private TextMatchingExplanation textMatching;
+	/**
+	 * Ranking record on the `EXECUTION_SORT_AND_SLICE` node. Null unless the query asked for
+	 * `queryTelemetry(textRanking())`.
+	 */
+	@Nullable @Getter private RankingExplanation ranking;
+	/** Existence, filter and page record stored only on the telemetry root when requested and computed. */
+	@Nullable private EntityExplanation explainedEntities;
+	/**
 	 * Duration of this phase in nanoseconds, covering the phase itself and everything nested below it. It stays `0`
 	 * until the step is closed through {@link #finish()} / {@link #finish(String...)}, so an unfinished step is
 	 * indistinguishable from one that genuinely took no time.
@@ -396,6 +408,52 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 	}
 
 	/**
+	 * Attaches the executed plan's text matching record to this node.
+	 *
+	 * @param textMatching text searches reported by the executed plan
+	 * @return this node, so recordings can be chained
+	 */
+	@Nonnull
+	public QueryTelemetry recordTextMatching(@Nonnull TextMatchingExplanation textMatching) {
+		this.textMatching = textMatching;
+		return this;
+	}
+
+	/**
+	 * Attaches the executed plan's ranking record to this node.
+	 *
+	 * @param ranking rankings and page placements reported by the executed plan
+	 * @return this node, so recordings can be chained
+	 */
+	@Nonnull
+	public QueryTelemetry recordRanking(@Nonnull RankingExplanation ranking) {
+		this.ranking = ranking;
+		return this;
+	}
+
+	/**
+	 * Attaches the executed plan's explanations for the requested keys to the telemetry root.
+	 *
+	 * @param explainedEntities explanations produced for the returned response
+	 * @return this node, so recordings can be chained
+	 */
+	@Nonnull
+	public QueryTelemetry recordExplainedEntities(@Nonnull EntityExplanation explainedEntities) {
+		this.explainedEntities = explainedEntities;
+		return this;
+	}
+
+	/**
+	 * Returns the named-key record attached to this node.
+	 *
+	 * @return explanations at the root, or null when the record was not collected
+	 */
+	@Nullable
+	public EntityExplanation getExplainedEntities() {
+		return this.explainedEntities;
+	}
+
+	/**
 	 * Opens a new internal step of query processing nested in this phase - this is the measuring path, so the child
 	 * starts ticking the moment it is created and the caller is responsible for closing it through
 	 * {@link #finish()} / {@link #finish(String...)}. A step that is never finished reports a `spentTime` of `0`,
@@ -438,9 +496,9 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 	}
 
 	/**
-	 * Renders the whole telemetry tree rooted at this step as an indented, multi line profile - one line per phase
-	 * with its arguments and its {@link #getSpentTime()} in human readable form. Intended for logs and debugging;
-	 * the remote APIs render the tree from their own DTOs instead.
+	 * Renders the telemetry tree rooted at this step as an indented profile, with a timing line for each phase.
+	 * A phase carrying a text matching record also shows its available metrics and formula plan. A phase with
+	 * ranking evidence shows its ranking block. The remote APIs render the tree from their own DTOs.
 	 *
 	 * @return a string representation of this step and everything nested below it
 	 */
@@ -450,12 +508,15 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 	}
 
 	/**
-	 * Returns a string representation of the QueryTelemetry object with an indentation level. Each nesting level is
-	 * indented by five more spaces than its parent, so the depth of a phase is readable at a glance.
+	 * Renders the step and its children, with five spaces for each telemetry level. A step carrying a text matching
+	 * record also renders its available metrics and formula plan before the record. The ranking block and the
+	 * explained keys follow the text matching block, if any.
 	 *
 	 * @param indent the number of spaces to indent the string
 	 * @return a string representation of the QueryTelemetry object
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when a ranking record in the tree contradicts itself
 	 */
+	@Nonnull
 	public String toString(int indent) {
 		final StringBuilder sb = new StringBuilder(128 + indent);
 		sb.append(" ".repeat(indent));
@@ -471,12 +532,86 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 			sb.append(") ");
 		}
 		sb.append(": ").append(StringUtils.formatNano(this.spentTime)).append("\n");
+		final TextMatchingExplanation explanation = this.textMatching;
+		if (explanation != null) {
+			final String detailIndent = " ".repeat(indent + 3);
+			appendMetrics(sb, detailIndent);
+			if (this.plan != null) {
+				sb.append(detailIndent).append("· plan:\n");
+				appendFormulaPlan(sb, this.plan, indent + 5);
+			}
+			sb.append(detailIndent).append("· textMatching:\n");
+			sb.append(explanation.toString().indent(indent + 5));
+		}
+		if (this.ranking != null) {
+			sb.append(" ".repeat(indent + 3)).append("· ranking:\n");
+			sb.append(this.ranking.toString().indent(indent + 5));
+		}
+		if (this.explainedEntities != null) {
+			sb.append(" ".repeat(indent + 3)).append("· explainedEntities:\n");
+			sb.append(this.explainedEntities.toString().indent(indent + 5));
+		}
 		if (!this.steps.isEmpty()) {
 			for (final QueryTelemetry step : this.steps) {
 				sb.append(step.toString(indent + 5));
 			}
 		}
 		return sb.toString();
+	}
+
+	/**
+	 * Appends the recorded metrics in declaration order.
+	 *
+	 * @param target destination for the metrics line
+	 * @param indent indentation preceding the metrics label
+	 */
+	private void appendMetrics(@Nonnull StringBuilder target, @Nonnull String indent) {
+		if (this.metrics == null) {
+			return;
+		}
+		boolean first = true;
+		for (final StepMetric metric : StepMetric.values()) {
+			final long value = this.metrics[metric.ordinal()];
+			if (value != UNSET) {
+				target.append(first ? indent + "· metrics: " : ", ").append(metric).append('=');
+				if (metric == StepMetric.PREFETCHED) {
+					target.append(value != 0);
+				} else {
+					target.append(value);
+				}
+				first = false;
+			}
+		}
+		if (!first) {
+			target.append('\n');
+		}
+	}
+
+	/**
+	 * Appends a formula and its children, with two more spaces per level.
+	 *
+	 * @param target destination for the formula lines
+	 * @param node formula or reference at the current level
+	 * @param indent number of spaces preceding the current node
+	 */
+	private static void appendFormulaPlan(@Nonnull StringBuilder target, @Nonnull FormulaPlan node, int indent) {
+		target.append(" ".repeat(indent));
+		if (node.isReference()) {
+			target.append("→ #").append(node.refTo()).append('\n');
+		} else {
+			target.append('#').append(node.id()).append(' ').append(node.description())
+				.append(" · estimated ").append(node.estimatedCost());
+			if (node.actualCost() != null) {
+				target.append(" · actual ").append(node.actualCost());
+			}
+			if (node.resultCount() != null) {
+				target.append(" · result ").append(node.resultCount());
+			}
+			target.append('\n');
+			for (final FormulaPlan child : node.children()) {
+				appendFormulaPlan(target, child, indent + 2);
+			}
+		}
 	}
 
 	/**

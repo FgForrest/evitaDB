@@ -65,6 +65,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -73,6 +74,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
 @DisplayName("Bounded fulltext schema places")
+@Tag(FULLTEXT)
 class FulltextSearchablePlacesSchemaTest {
 	/** Shared real catalogs; no server is needed to inspect the production schema builders. */
 	private static final String DATA_SET = "BoundedFulltextPlaces";

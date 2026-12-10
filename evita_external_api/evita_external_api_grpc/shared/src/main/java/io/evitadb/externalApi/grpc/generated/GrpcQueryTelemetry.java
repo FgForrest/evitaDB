@@ -395,6 +395,50 @@ private static final long serialVersionUID = 0L;
     return plan_ == null ? io.evitadb.externalApi.grpc.generated.GrpcFormulaPlan.getDefaultInstance() : plan_;
   }
 
+  public static final int TEXTMATCHING_FIELD_NUMBER = 10;
+  private io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching_;
+  /**
+   * <pre>
+   * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+   * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+   * query asked for the record but searched no text.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+   * @return Whether the textMatching field is set.
+   */
+  @java.lang.Override
+  public boolean hasTextMatching() {
+    return ((bitField0_ & 0x00000008) != 0);
+  }
+  /**
+   * <pre>
+   * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+   * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+   * query asked for the record but searched no text.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+   * @return The textMatching.
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation getTextMatching() {
+    return textMatching_ == null ? io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.getDefaultInstance() : textMatching_;
+  }
+  /**
+   * <pre>
+   * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+   * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+   * query asked for the record but searched no text.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanationOrBuilder getTextMatchingOrBuilder() {
+    return textMatching_ == null ? io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.getDefaultInstance() : textMatching_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -435,6 +479,9 @@ private static final long serialVersionUID = 0L;
     }
     if (((bitField0_ & 0x00000004) != 0)) {
       output.writeMessage(9, getPlan());
+    }
+    if (((bitField0_ & 0x00000008) != 0)) {
+      output.writeMessage(10, getTextMatching());
     }
     getUnknownFields().writeTo(output);
   }
@@ -485,6 +532,10 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(9, getPlan());
     }
+    if (((bitField0_ & 0x00000008) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(10, getTextMatching());
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -525,6 +576,11 @@ private static final long serialVersionUID = 0L;
     if (hasPlan()) {
       if (!getPlan()
           .equals(other.getPlan())) return false;
+    }
+    if (hasTextMatching() != other.hasTextMatching()) return false;
+    if (hasTextMatching()) {
+      if (!getTextMatching()
+          .equals(other.getTextMatching())) return false;
     }
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
@@ -567,6 +623,10 @@ private static final long serialVersionUID = 0L;
     if (hasPlan()) {
       hash = (37 * hash) + PLAN_FIELD_NUMBER;
       hash = (53 * hash) + getPlan().hashCode();
+    }
+    if (hasTextMatching()) {
+      hash = (37 * hash) + TEXTMATCHING_FIELD_NUMBER;
+      hash = (53 * hash) + getTextMatching().hashCode();
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -706,6 +766,7 @@ private static final long serialVersionUID = 0L;
         getStartedAtFieldBuilder();
         getMetricsFieldBuilder();
         getPlanFieldBuilder();
+        getTextMatchingFieldBuilder();
       }
     }
     @java.lang.Override
@@ -739,6 +800,11 @@ private static final long serialVersionUID = 0L;
       if (planBuilder_ != null) {
         planBuilder_.dispose();
         planBuilder_ = null;
+      }
+      textMatching_ = null;
+      if (textMatchingBuilder_ != null) {
+        textMatchingBuilder_.dispose();
+        textMatchingBuilder_ = null;
       }
       return this;
     }
@@ -820,6 +886,12 @@ private static final long serialVersionUID = 0L;
             ? plan_
             : planBuilder_.build();
         to_bitField0_ |= 0x00000004;
+      }
+      if (((from_bitField0_ & 0x00000200) != 0)) {
+        result.textMatching_ = textMatchingBuilder_ == null
+            ? textMatching_
+            : textMatchingBuilder_.build();
+        to_bitField0_ |= 0x00000008;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -925,6 +997,9 @@ private static final long serialVersionUID = 0L;
       if (other.hasPlan()) {
         mergePlan(other.getPlan());
       }
+      if (other.hasTextMatching()) {
+        mergeTextMatching(other.getTextMatching());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -1011,6 +1086,13 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000100;
               break;
             } // case 74
+            case 82: {
+              input.readMessage(
+                  getTextMatchingFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x00000200;
+              break;
+            } // case 82
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -2236,6 +2318,181 @@ private static final long serialVersionUID = 0L;
         plan_ = null;
       }
       return planBuilder_;
+    }
+
+    private io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation, io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanationOrBuilder> textMatchingBuilder_;
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     * @return Whether the textMatching field is set.
+     */
+    public boolean hasTextMatching() {
+      return ((bitField0_ & 0x00000200) != 0);
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     * @return The textMatching.
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation getTextMatching() {
+      if (textMatchingBuilder_ == null) {
+        return textMatching_ == null ? io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.getDefaultInstance() : textMatching_;
+      } else {
+        return textMatchingBuilder_.getMessage();
+      }
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    public Builder setTextMatching(io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation value) {
+      if (textMatchingBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        textMatching_ = value;
+      } else {
+        textMatchingBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x00000200;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    public Builder setTextMatching(
+        io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.Builder builderForValue) {
+      if (textMatchingBuilder_ == null) {
+        textMatching_ = builderForValue.build();
+      } else {
+        textMatchingBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x00000200;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    public Builder mergeTextMatching(io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation value) {
+      if (textMatchingBuilder_ == null) {
+        if (((bitField0_ & 0x00000200) != 0) &&
+          textMatching_ != null &&
+          textMatching_ != io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.getDefaultInstance()) {
+          getTextMatchingBuilder().mergeFrom(value);
+        } else {
+          textMatching_ = value;
+        }
+      } else {
+        textMatchingBuilder_.mergeFrom(value);
+      }
+      if (textMatching_ != null) {
+        bitField0_ |= 0x00000200;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    public Builder clearTextMatching() {
+      bitField0_ = (bitField0_ & ~0x00000200);
+      textMatching_ = null;
+      if (textMatchingBuilder_ != null) {
+        textMatchingBuilder_.dispose();
+        textMatchingBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.Builder getTextMatchingBuilder() {
+      bitField0_ |= 0x00000200;
+      onChanged();
+      return getTextMatchingFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanationOrBuilder getTextMatchingOrBuilder() {
+      if (textMatchingBuilder_ != null) {
+        return textMatchingBuilder_.getMessageOrBuilder();
+      } else {
+        return textMatching_ == null ?
+            io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.getDefaultInstance() : textMatching_;
+      }
+    }
+    /**
+     * <pre>
+     * How the executed plan prepared the main filter's text searches. Present only on the root step and only when
+     * the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
+     * query asked for the record but searched no text.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation textMatching = 10;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation, io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanationOrBuilder> 
+        getTextMatchingFieldBuilder() {
+      if (textMatchingBuilder_ == null) {
+        textMatchingBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation, io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanationOrBuilder>(
+                getTextMatching(),
+                getParentForChildren(),
+                isClean());
+        textMatching_ = null;
+      }
+      return textMatchingBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

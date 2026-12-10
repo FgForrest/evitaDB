@@ -34,6 +34,7 @@ import javax.annotation.concurrent.NotThreadSafe;
 import java.io.Serial;
 import java.util.NoSuchElementException;
 import java.util.PrimitiveIterator.OfInt;
+import java.util.function.IntConsumer;
 import java.util.stream.Collectors;
 
 /**
@@ -272,6 +273,26 @@ public class BaseBitmap implements RoaringBitmapBackedBitmap {
 		final long contentHash = hashFunction.hashInts(getArray());
 		// one reference write publishes the hash and its function together - see the field for why they must not
 		// be assigned separately
+		this.memoizedContentHash = new ContentHash(hashFunction, contentHash);
+		return contentHash;
+	}
+
+	/**
+	 * Shares the ordinary content-hash memo and reports posting reads only when computing the hash.
+	 * @param hashFunction function used to hash the record ids
+	 * @param postingsRead receives the number of ids read on a memo miss
+	 * @return the same hash as the ordinary content hash
+	 */
+	@Override
+	public long getContentHashWithReadCount(
+		@Nonnull LongHashFunction hashFunction, @Nonnull IntConsumer postingsRead
+	) {
+		final ContentHash memoized = this.memoizedContentHash;
+		if (memoized != null && memoized.function() == hashFunction) {
+			return memoized.hash();
+		}
+		final long contentHash =
+			RoaringBitmapBackedBitmap.super.getContentHashWithReadCount(hashFunction, postingsRead);
 		this.memoizedContentHash = new ContentHash(hashFunction, contentHash);
 		return contentHash;
 	}

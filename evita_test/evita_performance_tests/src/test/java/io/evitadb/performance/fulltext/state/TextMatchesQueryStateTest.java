@@ -61,6 +61,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.TEST_HARNESS;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.*;
@@ -70,6 +71,7 @@ import static org.mockito.Mockito.*;
 @Tag(TEST_HARNESS)
 @Tag(QUERY)
 @DisplayName("Fulltext query-file trial privacy")
+@Tag(FULLTEXT)
 class TextMatchesQueryStateTest implements EvitaTestSupport {
 	@Nested
 	@DisplayName("Internal failures")

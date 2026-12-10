@@ -54,6 +54,7 @@ import java.util.stream.Stream;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.ORDER;
 import static io.evitadb.test.TestTags.QUERY;
 import static java.math.BigDecimal.valueOf;
@@ -64,6 +65,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(ORDER)
 @Tag(QUERY)
 @DisplayName("Fulltext place weights")
+@Tag(FULLTEXT)
 class TextPlaceWeightsTest {
 	/** Supplies every leaf and container shape, including empty containers retained for planning validation. */
 	@Nonnull

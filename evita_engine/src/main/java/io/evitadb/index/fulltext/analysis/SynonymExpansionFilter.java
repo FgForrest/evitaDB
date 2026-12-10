@@ -44,6 +44,10 @@ import java.io.IOException;
  * stems the synonyms. A token already standing at the position of another (a synonym of an earlier step, a variant)
  * is expanded the same way and stays at that position.
  *
+ * Diagnostic state records the spelling at this emission, including when expanding an earlier synonym. The mark
+ * clears the source word's capture. A synonym emitted before stemming gets its own capture at the boundary, while
+ * one emitted after stemming stays unstemmed. The token type still identifies synonyms.
+ *
  * Lucene's `SynonymGraphFilter` is not used: it moves a word it matches after a gap to the next position, and it
  * cannot consume tokens stacked at one position, so a second synonyms step would spread the alternatives over several
  * positions. Multi-word synonyms, which are what it is for, are not supported here.
@@ -69,6 +73,8 @@ final class SynonymExpansionFilter extends TokenFilter {
 	 * The keyword mark, cleared on an emitted synonym.
 	 */
 	@Nonnull private final KeywordAttribute keyword = addAttribute(KeywordAttribute.class);
+	/** Diagnostic attribute, resolved only once when building the filter. */
+	@Nullable private final FulltextVariantOriginAttribute variantOrigin;
 	/**
 	 * The synonyms of the word last read still to be emitted, `null` when there are none.
 	 */
@@ -91,13 +97,23 @@ final class SynonymExpansionFilter extends TokenFilter {
 	SynonymExpansionFilter(@Nonnull TokenStream input, @Nonnull CharArrayMap<String[]> synonyms) {
 		super(input);
 		this.synonyms = synonyms;
+		this.variantOrigin = hasAttribute(FulltextVariantOriginAttribute.class)
+			? getAttribute(FulltextVariantOriginAttribute.class) : null;
 	}
 
+	/**
+	 * Emits the current word or one of its pending synonyms.
+	 * @return whether the stream emitted another token
+	 * @throws IOException when reading the input fails
+	 */
 	@Override
 	public boolean incrementToken() throws IOException {
 		if (this.pending != null) {
 			restoreState(this.word);
 			this.term.setEmpty().append(this.pending[this.next++]);
+			if (this.variantOrigin != null) {
+				this.variantOrigin.markSynonym(this.term);
+			}
 			this.increment.setPositionIncrement(0);
 			this.type.setType(SynonymGraphFilter.TYPE_SYNONYM);
 			this.keyword.setKeyword(false);

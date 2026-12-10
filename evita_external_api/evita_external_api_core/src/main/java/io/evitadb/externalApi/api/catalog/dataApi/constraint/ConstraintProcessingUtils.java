@@ -155,13 +155,12 @@ public class ConstraintProcessingUtils {
 	}
 
 	/**
-	 * Recognizes the telemetry container that supports the legacy Boolean form in REST. The OpenAPI schema
-	 * offers it alongside the object form, and the shared constraint resolver reads `true` as a container
-	 * without children and `false` as an omitted constraint. The telemetry child domain keeps fulltext
-	 * container types independent of this compatibility behavior.
+	 * Recognizes query-telemetry containers that are complete without children. REST offers both Boolean and
+	 * object forms for `queryTelemetry` (which shipped with the Boolean form) and `textMatching`. The resolver
+	 * reads `true` as a container without children and `false` as an omitted constraint.
 	 *
 	 * @param creator creator of the constraint to examine
-	 * @return true when the telemetry container supports the legacy Boolean form
+	 * @return true when the query-telemetry container supports the Boolean form
 	 */
 	public static boolean isContainerWithOptionalChildren(@Nonnull ConstraintCreator creator) {
 		return creator.valueStructure() == ConstraintValueStructure.CONTAINER &&

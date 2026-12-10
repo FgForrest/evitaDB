@@ -28,6 +28,7 @@ import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import javax.annotation.concurrent.NotThreadSafe;
 import java.util.Objects;
 
@@ -78,8 +79,12 @@ final class FulltextTermHeap {
 	 * @param impacts aligned borrowed impacts
 	 * @param distance classified edit distance
 	 * @param frequency document frequency in this field
+	 * @return the holding entry, even when a repeated offer left it unchanged, or null when the hit is noncompetitive;
+	 *         the entry is borrowed: a later offer can reuse its slot for another stem, so a caller that keeps it
+	 *         must check its `term()`
 	 */
-	void offer(@Nonnull String term, @Nonnull Bitmap postings, @Nonnull ImpactView impacts,
+	@Nullable
+	Entry offer(@Nonnull String term, @Nonnull Bitmap postings, @Nonnull ImpactView impacts,
 		int distance, int frequency) {
 		final int hash = term.hashCode();
 		// Only retained slots are scanned: cached hashes avoid equals for almost every nonduplicate.
@@ -90,17 +95,18 @@ final class FulltextTermHeap {
 					existing.distance = distance;
 					siftDown(i);
 				}
-				return;
+				return existing;
 			}
 		}
 		if (this.size < this.heap.length) {
 			final Entry entry = new Entry(term, postings, impacts, distance, frequency);
 			this.heap[this.size] = entry;
 			siftUp(this.size++);
+			return entry;
 		} else {
 			final Entry worst = this.heap[0];
 			if (compare(distance, frequency, term, worst.distance, worst.frequency, worst.term) >= 0) {
-				return;
+				return null;
 			}
 			worst.term = term;
 			worst.termHash = hash;
@@ -109,6 +115,7 @@ final class FulltextTermHeap {
 			worst.distance = distance;
 			worst.frequency = frequency;
 			siftDown(0);
+			return worst;
 		}
 	}
 
@@ -136,6 +143,22 @@ final class FulltextTermHeap {
 		final int byFrequency = Integer.compare(worst.frequency, frequency);
 		return byDistance < 0 || byDistance == 0 && (byFrequency < 0 ||
 			byFrequency == 0 && CharSequence.compare(term, worst.term) < 0);
+	}
+
+	/**
+	 * Finds a retained stem without freezing its characters or changing heap order.
+	 * @param term borrowed stem to look up
+	 * @return holding entry, borrowed until the next offer, or null if the stem is absent
+	 */
+	@Nullable
+	Entry find(@Nonnull CharSequence term) {
+		for (int i = 0; i < this.size; i++) {
+			final Entry entry = this.heap[i];
+			if (CharSequence.compare(term, entry.term) == 0) {
+				return entry;
+			}
+		}
+		return null;
 	}
 
 	/**

@@ -37,6 +37,11 @@ package io.evitadb.externalApi.grpc.generated;
 public enum GrpcReferenceSearchMode
     implements com.google.protobuf.ProtocolMessageEnum {
   /**
+   * <pre>
+   * Counts the searchable text of the referenced entity as the owner's own text at query time.
+   * This is the default mode for a declared scope and does not rebuild the index.
+   * </pre>
+   *
    * <code>REFERENCE_SEARCH_COMPOSITION = 0;</code>
    */
   REFERENCE_SEARCH_COMPOSITION(0),
@@ -44,6 +49,11 @@ public enum GrpcReferenceSearchMode
   ;
 
   /**
+   * <pre>
+   * Counts the searchable text of the referenced entity as the owner's own text at query time.
+   * This is the default mode for a declared scope and does not rebuild the index.
+   * </pre>
+   *
    * <code>REFERENCE_SEARCH_COMPOSITION = 0;</code>
    */
   public static final int REFERENCE_SEARCH_COMPOSITION_VALUE = 0;

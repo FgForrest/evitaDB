@@ -30,7 +30,10 @@ import io.evitadb.api.query.descriptor.ConstraintDomain;
 import io.evitadb.api.query.descriptor.ConstraintPropertyType;
 import io.evitadb.api.query.descriptor.ConstraintValueStructure;
 import io.evitadb.api.query.require.QueryTelemetry;
+import io.evitadb.api.query.require.QueryTelemetryExpandedTerms;
 import io.evitadb.api.query.require.QueryTelemetryPlan;
+import io.evitadb.api.query.require.QueryTelemetryTextMatching;
+import io.evitadb.api.query.require.QueryTelemetryTextRanking;
 import io.evitadb.api.query.require.Require;
 import io.evitadb.externalApi.exception.ExternalApiInternalError;
 import org.junit.jupiter.api.DisplayName;
@@ -47,6 +50,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -156,11 +160,13 @@ class ConstraintProcessingUtilsTest {
 			assertTrue(ConstraintProcessingUtils.isContainerWithOptionalChildren(creator));
 		}
 
+		/** The Boolean form is reserved for query-telemetry containers that are complete without children. */
 		@Test
-		@DisplayName("only query telemetry supports the legacy Boolean form for an optional-child container")
-		void shouldOnlyRecognizeQueryTelemetry() {
+		@DisplayName("Recognizes only query-telemetry containers with optional children")
+		@Tag(FULLTEXT)
+		void shouldRecognizeOnlyQueryTelemetryContainersWhenChildrenAreOptional() {
 			assertEquals(
-				Set.of(QueryTelemetry.class),
+				Set.of(QueryTelemetry.class, QueryTelemetryTextMatching.class),
 				ConstraintDescriptorProvider.getAllConstraints().stream()
 					.filter(descriptor -> ConstraintProcessingUtils.isContainerWithOptionalChildren(descriptor.creator()))
 					.map(ConstraintDescriptor::constraintClass)
@@ -179,13 +185,21 @@ class ConstraintProcessingUtilsTest {
 			assertFalse(ConstraintProcessingUtils.isContainerWithOptionalChildren(creator));
 		}
 
+		/** Leaf parts and options never use the optional-child container form. */
 		@Test
-		@DisplayName("should not recognize a constraint that is not a container")
-		void shouldNotRecognizeConstraintThatIsNotContainer() {
+		@DisplayName("Excludes telemetry leaves from the optional-child container form")
+		@Tag(FULLTEXT)
+		void shouldExcludeTelemetryConstraintsWhenTheyAreLeaves() {
 			final ConstraintCreator creator =
 				ConstraintDescriptorProvider.getConstraint(QueryTelemetryPlan.class).creator();
+			final ConstraintCreator expandedTerms =
+				ConstraintDescriptorProvider.getConstraint(QueryTelemetryExpandedTerms.class).creator();
 
 			assertFalse(ConstraintProcessingUtils.isContainerWithOptionalChildren(creator));
+			assertFalse(ConstraintProcessingUtils.isContainerWithOptionalChildren(expandedTerms));
+			assertFalse(ConstraintProcessingUtils.isContainerWithOptionalChildren(
+				ConstraintDescriptorProvider.getConstraint(QueryTelemetryTextRanking.class).creator()
+			));
 		}
 	}
 

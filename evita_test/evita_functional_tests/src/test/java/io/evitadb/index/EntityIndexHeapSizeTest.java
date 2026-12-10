@@ -81,6 +81,7 @@ import static io.evitadb.index.IndexHeapSizeAssertions.excluded;
 import static io.evitadb.index.IndexHeapSizeAssertions.measuredHeapOf;
 import static io.evitadb.index.IndexHeapSizeAssertions.readField;
 import static io.evitadb.index.fulltext.FulltextIndexTestSupport.*;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -591,6 +592,7 @@ class EntityIndexHeapSizeTest {
 
 		@Test
 		@DisplayName("a global index charges its fulltext map for the index it holds, and nothing for the locale")
+		@Tag(FULLTEXT)
 		void shouldMatchAGlobalIndexCarryingFulltextIndexes() {
 			// as for the trigram map above: two entries, so that taking one out leaves the map's table in place and the
 			// difference is one map node plus the index the entry points at - which FulltextIndexHeapSizeTest measures
