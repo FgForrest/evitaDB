@@ -37,6 +37,7 @@ import io.evitadb.api.requestResponse.data.mutation.reference.InsertReferenceMut
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceAttributeMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceMutation;
+import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
@@ -62,13 +63,22 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
 import java.io.Serializable;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 
+import static io.evitadb.api.query.Query.query;
+import static io.evitadb.api.query.QueryConstraints.and;
+import static io.evitadb.api.query.QueryConstraints.collection;
 import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
+import static io.evitadb.api.query.QueryConstraints.entityLocaleEquals;
+import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
+import static io.evitadb.api.query.QueryConstraints.filterBy;
+import static io.evitadb.api.query.QueryConstraints.referenceHaving;
+import static io.evitadb.api.query.QueryConstraints.textMatches;
 import static io.evitadb.index.IndexHeapSizeAssertions.readField;
 import static io.evitadb.index.fulltext.FulltextFieldKey.attribute;
 import static io.evitadb.index.fulltext.FulltextFieldKey.referenceAttribute;
@@ -1201,6 +1211,42 @@ class FulltextWritePathTest implements EvitaTestSupport {
 	@DisplayName("Persistence")
 	class Persistence {
 
+		/** A legacy searchable target-zero row survives publication and reload and can be edited and removed. */
+		@Test
+		@DisplayName("Reloads and updates fulltext postings for a legacy zero-target reference")
+		void shouldMaintainLegacyZeroTargetPostings() {
+			write(session -> {
+				final Catalog catalog = catalog();
+				// Zero-target references can reach the catalog through replay of mutations written by older versions.
+				catalog.applyMutation(evita, session.createNewEntity(PRODUCT, 3)
+					.setReference(REFERENCE_CATEGORIES, 0).toMutation().orElseThrow());
+				session.createNewEntity(PRODUCT, 2)
+					.setReference(REFERENCE_CATEGORIES, 7, labelled("beverages")).upsertVia(session);
+				catalog.applyMutation(evita, session.createNewEntity(PRODUCT, 1)
+					.setReference(REFERENCE_CATEGORIES, 0, labelled("beverages")).toMutation().orElseThrow());
+			});
+			goLive();
+			assertEquals(List.of(1), matchTextAtZeroTarget("beverages"));
+
+			restart();
+			assertEquals(List.of(1), matchTextAtZeroTarget("beverages"));
+			final ReferenceFulltextValueIndex dictionary = referenceDictionary(Scope.LIVE, labelField());
+			assertEquals(1L, dictionary.targetCounts.getLongRecordEqualTo(0).orElseThrow());
+			assertFalse(dictionary.isEnrolled(3));
+
+			write(session -> session.getEntity(PRODUCT, 1, entityFetchAllContent()).orElseThrow()
+				.openForWrite().updateReference(REFERENCE_CATEGORIES, 0, labelled("sandals")).upsertVia(session));
+			assertTrue(referenceOwners(Scope.LIVE, labelField(), "beverages", 0, 1).isEmpty());
+			assertEquals(List.of(), matchTextAtZeroTarget("beverages"));
+			assertEquals(List.of(1), matchTextAtZeroTarget("sandals"));
+
+			write(session -> session.getEntity(PRODUCT, 1, entityFetchAllContent()).orElseThrow()
+				.openForWrite().removeReference(REFERENCE_CATEGORIES, 0).upsertVia(session));
+			assertTrue(referenceOwners(Scope.LIVE, labelField(), "sandals", 0, 1).isEmpty());
+			assertTrue(referenceDictionary(Scope.LIVE, labelField()).targetCounts.getLongRecordEqualTo(0).isEmpty());
+			assertEquals(List.of(), matchTextAtZeroTarget("sandals"));
+		}
+
 		@Test
 		@DisplayName("values written in bulk load are read back after a restart")
 		void shouldReloadValuesWrittenInBulkLoad() {
@@ -1232,6 +1278,18 @@ class FulltextWritePathTest implements EvitaTestSupport {
 			assertIndexed(Scope.LIVE, Locale.ENGLISH, attribute(ATTRIBUTE_NAME), 2, "green apple");
 		}
 
+	}
+
+	/** Returns owners with a matching reference row whose target primary key is zero. */
+	@Nonnull
+	private List<Integer> matchTextAtZeroTarget(@Nonnull String text) {
+		return this.evita.queryCatalog(CATALOG, session -> {
+			return session.query(
+				query(collection(PRODUCT), filterBy(entityLocaleEquals(Locale.ENGLISH),
+					referenceHaving(REFERENCE_CATEGORIES, and(entityPrimaryKeyInSet(0), textMatches(text))))),
+				EntityReference.class
+			).getRecordData().stream().map(EntityReference::getPrimaryKey).toList();
+		});
 	}
 
 	/**

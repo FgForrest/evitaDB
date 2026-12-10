@@ -122,6 +122,7 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -243,6 +244,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * When the future is non-null any calls after {@link #close()} method has been called.
 	 */
 	private volatile CompletionStage<CommitVersions> closedFuture;
+	/**
+	 * Terminal failure of a refused go-live that already executed termination itself.
+	 */
+	@Nullable private volatile Throwable goLiveCloseFailure;
 	/**
 	 * What the logic `Evita#updateCatalogAsync` ran in this session of a warming-up catalog threw, once it has. From
 	 * then on every completion of the warm-up close ends {@link #commitProgress} with it rather than with the outcome
@@ -408,9 +413,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		this.commitBehaviour = commitBehaviour;
 		this.sessionTraits = sessionTraits;
 		this.terminationCallback = terminationCallback;
-		this.commitProgress = new CommitProgressRecord(
-			(commitVersions, throwable) -> executeTerminationSteps(throwable, catalog)
-		);
+		this.commitProgress = new CommitProgressRecord((commitVersions, throwable) -> {
+			if (this.goLiveCloseFailure == null) {
+				executeTerminationSteps(throwable, catalog);
+			}
+		});
 		this.catalogConsumerControl = catalogConsumerControl;
 		// when the transaction is controlled by an external client (e.g. the gRPC driver), pin the base nesting level
 		// to 1 so that every individual operation runs as a nested call — a recoverable per-operation failure is then
@@ -512,22 +519,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			// client whose session vanished. The operator lifts this suspension on success and on failure alike.
 			if (isActive()) {
 				try {
+					theCatalog.validateWarmUpReflectionChains();
 					theCatalog.validateFinalSchema(this.analyzerChecks);
 				} catch (Throwable refusal) {
-					markInvalidGoLiveSchema(theCatalog, refusal);
-					try {
-						closeReturnedStreams();
-					} catch (Throwable streamFailure) {
-						refusal.addSuppressed(streamFailure);
-					}
-					try {
-						executeTerminationSteps(null, theCatalog);
-					} catch (Throwable terminationFailure) {
-						terminationFailure.addSuppressed(refusal);
-						throw terminationFailure;
-					} finally {
-						closeWithoutGoingLive(theCatalog);
-					}
+					closeAfterGoLiveRefusal(theCatalog, refusal);
 					throw refusal;
 				}
 				try {
@@ -575,6 +570,17 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				throw ex;
 			}
 		}
+	}
+
+	/**
+	 * Identifies the failure saved by a refused go-live for subsequent closes of this session.
+	 *
+	 * @param failure the exception the synchronous close produced
+	 * @return whether the close is reporting the go-live failure
+	 */
+	boolean isGoLiveCloseFailure(@Nonnull CompletionException failure) {
+		final Throwable storedFailure = this.goLiveCloseFailure;
+		return storedFailure != null && (storedFailure == failure || storedFailure == failure.getCause());
 	}
 
 	@Nonnull
@@ -2185,6 +2191,45 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			);
 		}
 		this.commitProgress.completeExceptionally(failure);
+	}
+
+	/**
+	 * Claims the close sequence before raising the barrier and releasing the warm-up slot. Every close then shares
+	 * the same progress, which is failed after teardown with the final outcome of go-live.
+	 *
+	 * @param theCatalog the warming-up catalog whose final schema was refused
+	 * @param refusal the failure that prevented schema validation
+	 */
+	private void closeAfterGoLiveRefusal(@Nonnull Catalog theCatalog, @Nonnull Throwable refusal) {
+		final CompletableFuture<CompletionStage<CommitVersions>> sequence = new CompletableFuture<>();
+		final boolean ownsClose = this.closingSequenceFuture.compareAndSet(null, sequence);
+		markInvalidGoLiveSchema(theCatalog, refusal);
+		if (!ownsClose) {
+			// A close already in progress owns termination and settlement.
+			return;
+		}
+		try {
+			closeReturnedStreams();
+		} catch (Throwable streamFailure) {
+			if (streamFailure != refusal) {
+				refusal.addSuppressed(streamFailure);
+			}
+		}
+		Throwable failure = refusal;
+		try {
+			executeTerminationSteps(null, theCatalog);
+		} catch (Throwable terminationFailure) {
+			failure = terminationFailure;
+			if (terminationFailure != refusal) {
+				terminationFailure.addSuppressed(refusal);
+			}
+			throw terminationFailure;
+		} finally {
+			this.goLiveCloseFailure = failure;
+			this.closedFuture = this.commitProgress.on(this.commitBehaviour);
+			sequence.complete(this.closedFuture);
+			this.commitProgress.completeExceptionally(failure);
+		}
 	}
 
 	/**

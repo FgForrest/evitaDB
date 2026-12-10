@@ -36,6 +36,7 @@ import io.evitadb.api.configuration.TransactionOptions;
 import io.evitadb.api.exception.EntityTypeAlreadyPresentInCatalogSchemaException;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.exception.RollbackException;
+import io.evitadb.api.exception.TransactionException;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaEditor.CatalogSchemaBuilder;
@@ -93,7 +94,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1214,18 +1217,68 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 			assertTrue(catalog().getSchema().getFulltextAnalyzer("plain").isEmpty());
 		}
 
-		/** Session-driven go-live bypasses ordinary close, but must use the same session-start baseline. */
-		@Test
-		@DisplayName("Session go-live refuses a touched failing analyzer and releases the session")
-		void shouldRefuseGoLivePublication() {
+		/** Refused go-live and subsequent closes report one terminal failure and leave the bootstrap unchanged. */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Session go-live refuses a touched failing analyzer and terminates the author once")
+		void shouldRefuseGoLivePublication(boolean failCallback) throws IOException {
+			final AtomicReference<UUID> writerId = new AtomicReference<>();
+			final AtomicInteger terminations = new AtomicInteger();
+			final IllegalStateException callbackFailure = new IllegalStateException("Termination callback failed");
+			engine.close();
+			engine = new Evita(configuration(paths), null, session -> {
+				if (session.getId().equals(writerId.get())) {
+					terminations.incrementAndGet();
+					if (failCallback) {
+						throw callbackFailure;
+					}
+				}
+			});
+			engine.waitUntilFullyInitialized();
 			final Catalog catalog = catalog();
+			final Path bootstrap;
+			try (final Stream<Path> files = Files.walk(paths.storage())) {
+				bootstrap = files.filter(path -> path.getFileName().toString().equals(TEST_CATALOG + ".boot"))
+					.findFirst().orElseThrow();
+			}
+			final byte[] published = Files.readAllBytes(bootstrap);
 			final EvitaSessionContract session = engine.createReadWriteSession(TEST_CATALOG);
-			session.getCatalogSchema().openForWrite().withFulltextAnalyzer("plain",
-				a -> a.words().samples("Upper")).updateVia(session);
-			assertThrows(InvalidSchemaMutationException.class, session::goLiveAndClose);
+			writerId.set(session.getId());
+			final Class<? extends RuntimeException> expectedFailure = failCallback
+				? TransactionException.class : InvalidSchemaMutationException.class;
+			final AtomicReference<Throwable> closeNowFailure = new AtomicReference<>();
+			final RuntimeException failure = assertThrows(expectedFailure, () -> {
+				try (session) {
+					declareFailingAnalyzer(session);
+					try {
+						session.goLiveAndClose();
+					} catch (RuntimeException refusal) {
+						closeNowFailure.set(session.closeNow(session.getCommitBehavior()).toCompletableFuture()
+							.handle((versions, closeFailure) -> closeFailure).join());
+						throw refusal;
+					}
+				}
+			});
+			assertAll(
+				() -> assertEquals(1, terminations.get(), "The writer must terminate once"),
+				() -> assertSame(failure, closeNowFailure.get(), "closeNow must report the go-live failure"),
+				() -> {
+					final Throwable[] suppressed = failure.getSuppressed();
+					assertEquals(failCallback ? 2 : 1, suppressed.length);
+					final CompletionException closeFailure = assertInstanceOf(
+						CompletionException.class, suppressed[suppressed.length - 1]
+					);
+					assertSame(failure, closeFailure.getCause());
+				}
+			);
+			if (failCallback) {
+				assertSame(callbackFailure, failure.getCause());
+				assertInstanceOf(InvalidSchemaMutationException.class, failure.getSuppressed()[0]);
+			}
 			assertFalse(session.isActive());
 			assertFalse(catalog.isPublishable());
 			reopen();
+			assertArrayEquals(published, Files.readAllBytes(bootstrap));
 			assertTrue(catalog().getSchema().getFulltextAnalyzer("plain").isEmpty());
 		}
 

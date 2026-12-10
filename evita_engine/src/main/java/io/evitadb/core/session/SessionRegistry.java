@@ -664,7 +664,12 @@ public final class SessionRegistry {
 				if (incumbent.hasNext()) {
 					throw new ConcurrentInitializationException(incumbent.next());
 				}
-				return registerNewSession(sessionFactory);
+				return registerNewSession(catalog -> {
+					// A refused go-live raises the barrier before releasing the slot. Deactivation may
+					// still be queued when the next session attempts to take it.
+					catalog.assertPublishable();
+					return sessionFactory.apply(catalog);
+				});
 			} finally {
 				this.exclusiveAdmissionLock.unlock();
 			}

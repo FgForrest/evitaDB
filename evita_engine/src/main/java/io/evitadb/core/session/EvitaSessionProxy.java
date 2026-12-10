@@ -302,6 +302,13 @@ final class EvitaSessionProxy implements InvocationHandler {
 		@Nonnull Method method,
 		@Nullable Object[] args
 	) {
+		if (ex.getTargetException() instanceof CompletionException closeFailure &&
+			("close".equals(method.getName()) || "closeWhen".equals(method.getName())) &&
+			this.evitaSession.isGoLiveCloseFailure(closeFailure)) {
+			// A try-with-resources close can run while the original go-live failure is unwinding.
+			// Keep the wrapper so Java can suppress the close failure without self-suppression.
+			return closeFailure;
+		}
 		final Throwable cause = unwrapException(ex);
 
 		// Dispatch based on exception type

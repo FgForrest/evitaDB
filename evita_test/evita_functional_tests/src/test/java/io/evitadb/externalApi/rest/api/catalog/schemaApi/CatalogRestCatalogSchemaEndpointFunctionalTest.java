@@ -25,6 +25,8 @@ package io.evitadb.externalApi.rest.api.catalog.schemaApi;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.evitadb.api.CatalogState;
+import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.requestResponse.schema.EvolutionMode;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
@@ -32,6 +34,7 @@ import io.evitadb.api.requestResponse.mutation.conflict.GranularConflictPolicy;
 import io.evitadb.api.requestResponse.schema.AttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeUniquenessType;
 import io.evitadb.core.Evita;
+import io.evitadb.core.catalog.Catalog;
 import io.evitadb.dataType.Scope;
 import io.evitadb.externalApi.api.catalog.model.VersionedDescriptor;
 import io.evitadb.externalApi.api.catalog.schemaApi.model.AttributeSchemaDescriptor;
@@ -45,7 +48,15 @@ import io.evitadb.externalApi.api.catalog.schemaApi.model.NamedSchemaDescriptor;
 import io.evitadb.externalApi.api.catalog.schemaApi.model.NamedSchemaWithDeprecationDescriptor;
 import io.evitadb.externalApi.api.catalog.schemaApi.model.SortableAttributeCompoundsSchemaProviderDescriptor;
 import io.evitadb.externalApi.rest.RestProvider;
+import io.evitadb.index.analysis.AnalysisStepRegistry;
+import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
 import io.evitadb.server.EvitaServer;
+import io.evitadb.spi.analysis.AnalysisStepFactory;
+import io.evitadb.spi.analysis.AnalysisStepParameterDescriptor;
+import io.evitadb.spi.analysis.FulltextAnalysisContext;
+import io.evitadb.spi.analysis.FulltextAnalysisSide;
+import io.evitadb.spi.analysis.FulltextWordsAnalysisOperation;
+import io.evitadb.spi.analysis.FulltextWordsAnalysisStepFactory;
 import io.evitadb.test.Entities;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
@@ -58,20 +69,28 @@ import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
 import java.io.IOException;
+import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.ServiceLoader;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Tag;
 
+import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.parameter;
+import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.wordsStep;
 import static io.evitadb.externalApi.rest.api.testSuite.TestDataGenerator.REST_THOUSAND_PRODUCTS;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.REST;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.generator.DataGenerator.ATTRIBUTE_CODE;
+import static io.evitadb.test.utils.ReflectionUtils.setFieldValue;
 import static io.evitadb.utils.ListBuilder.list;
 import static io.evitadb.utils.MapBuilder.map;
 import static org.hamcrest.Matchers.equalTo;
@@ -91,10 +110,109 @@ class CatalogRestCatalogSchemaEndpointFunctionalTest extends CatalogRestSchemaEn
 
 	private static final String REST_THOUSAND_PRODUCTS_FOR_SCHEMA_UPDATE = REST_THOUSAND_PRODUCTS + "forCatalogSchemaUpdate";
 
+	/** Catalog with an analyzer whose step accepts scalar and array 64-bit integers. */
+	private static final String FULLTEXT_LONG_PARAMETERS = "restFulltextLongParameters";
+	/** First integer above the safe JavaScript number range that cannot be represented exactly. */
+	private static final long LARGE_LONG = 9_007_199_254_740_993L;
+
 	@Override
 	@DataSet(value = REST_THOUSAND_PRODUCTS_FOR_SCHEMA_UPDATE, openWebApi = RestProvider.CODE, readOnly = false, destroyAfterClass = true)
 	protected DataCarrier setUp(Evita evita, EvitaServer evitaServer) {
 		return super.setUpData(evita, evitaServer, 20, false);
+	}
+
+	/** Installs a test provider in the fixture catalog and declares its parameters through the schema API. */
+	@DataSet(
+		value = FULLTEXT_LONG_PARAMETERS, openWebApi = RestProvider.CODE,
+		destroyAfterClass = true, expectedCatalogState = CatalogState.WARMING_UP
+	)
+	void setUpFulltextLongParameters(@Nonnull Evita evita, @Nonnull EvitaSessionContract session) {
+		final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+		final List<AnalysisStepFactory> factories = new ArrayList<>();
+		ServiceLoader.load(AnalysisStepFactory.class).forEach(factories::add);
+		final LongParametersStep provider = new LongParametersStep();
+		factories.add(provider);
+		final AnalysisStepRegistry registry = new AnalysisStepRegistry(factories);
+		setFieldValue(catalog, "analysisStepRegistry", registry);
+		setFieldValue(catalog, "fulltextAnalyzerRegistry", new FulltextAnalyzerRegistry(registry));
+		session.getCatalogSchema().openForWrite()
+			.withFulltextAnalyzer("longParameters", analyzer -> analyzer.words(wordsStep(
+				provider.getName(),
+				parameter("scalar", LARGE_LONG),
+				parameter("boxed", new Long[]{LARGE_LONG, -LARGE_LONG}),
+				parameter("primitive", new long[]{LARGE_LONG, -LARGE_LONG})
+			)))
+			.updateVia(session);
+	}
+
+	/** Verifies the JSON types and full precision for each parameter shape in an actual REST response. */
+	@Test
+	@Tag(FULLTEXT)
+	@UseDataSet(FULLTEXT_LONG_PARAMETERS)
+	@DisplayName("Returns fulltext scalar, boxed array and primitive array longs as strings")
+	void shouldReturnFulltextLongParametersAsStrings(@Nonnull RestTester tester) {
+		final String parameters = "fulltextAnalyzers[0].allLanguages.words[0].parameters";
+		final List<String> expected = List.of(Long.toString(LARGE_LONG), Long.toString(-LARGE_LONG));
+		tester.test(TEST_CATALOG).urlPathSuffix("/schema").httpMethod(Request.METHOD_GET)
+			.executeAndExpectOkAndThen()
+			.body(parameters + ".scalar", equalTo(Long.toString(LARGE_LONG)))
+			.body(parameters + ".boxed", equalTo(expected))
+			.body(parameters + ".primitive", equalTo(expected));
+	}
+
+	/** A query-side identity operation with 64-bit parameters in three Java representations. */
+	private static final class LongParametersStep implements FulltextWordsAnalysisStepFactory {
+		/** Returns the name used in the analyzer declaration. */
+		@Nonnull
+		@Override
+		public String getName() {
+			return "test-long-parameters";
+		}
+
+		/** Describes all three required parameters. */
+		@Nonnull
+		@Override
+		public List<AnalysisStepParameterDescriptor> getParameters() {
+			return List.of(
+				new AnalysisStepParameterDescriptor("scalar", Long.class, true, "Scalar long."),
+				new AnalysisStepParameterDescriptor("boxed", Long[].class, true, "Boxed long array."),
+				new AnalysisStepParameterDescriptor("primitive", long[].class, true, "Primitive long array.")
+			);
+		}
+
+		/** Relies on the registry to validate each parameter against its descriptor. */
+		@Override
+		public void validate(@Nonnull Map<String, Serializable> parameters) {
+		}
+
+		/** The operation leaves index terms untouched. */
+		@Nonnull
+		@Override
+		public Set<String> getIndexSideParameters() {
+			return Set.of();
+		}
+
+		/** Gives the operation a stable behavior version. */
+		@Override
+		public int getBehaviourVersion() {
+			return 1;
+		}
+
+		/** The identity operation runs only for query analysis. */
+		@Nonnull
+		@Override
+		public Set<FulltextAnalysisSide> getSides() {
+			return Set.of(FulltextAnalysisSide.QUERY);
+		}
+
+		/** Keeps the input words intact. */
+		@Nonnull
+		@Override
+		public FulltextWordsAnalysisOperation create(
+			@Nonnull Map<String, Serializable> parameters, @Nonnull FulltextAnalysisContext context
+		) {
+			return (words, side) -> words;
+		}
 	}
 
 	@Test
