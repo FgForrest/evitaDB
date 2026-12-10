@@ -123,6 +123,7 @@ public interface QueryTelemetryNodeDescriptor {
 				QueryTelemetryDescriptor.METRICS,
 				PLAN,
 				QueryTelemetryDescriptor.TEXT_MATCHING,
+				QueryTelemetryDescriptor.TEXT_RANKING,
 				QueryTelemetryDescriptor.STARTED_AT
 			)
 		)

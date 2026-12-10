@@ -66,6 +66,8 @@ import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.HierarchyDes
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.HistogramDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.HistogramDescriptor.BucketDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryMetricsDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.RankingExplanationDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.RankingExplanationDescriptor.*;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.EntityFacetStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.FacetRequestImpactDescriptor;
@@ -226,6 +228,25 @@ public class FullResponseObjectBuilder {
 			SearchPreparationDescriptor.THIS,
 			TextSearchDescriptor.THIS,
 			TextMatchingExplanationDescriptor.THIS
+		)) {
+			this.buildingContext.registerType(descriptor.to(this.objectBuilderTransformer).build());
+		}
+		for (final ObjectDescriptor descriptor : List.of(
+			RankingSegmentDescriptor.THIS,
+			PolicyPlaceDescriptor.THIS,
+			TextPolicyDescriptor.THIS,
+			RankingStepDescriptor.THIS,
+			RankingOrderingDescriptor.THIS,
+			AttributePositionDescriptor.THIS,
+			WordMatchDescriptor.THIS,
+			TextQualityDescriptor.THIS,
+			PlaceTermDescriptor.THIS,
+			PlaceStrengthDescriptor.THIS,
+			SourceStrengthDescriptor.THIS,
+			TextStrengthDescriptor.THIS,
+			TextRankDescriptor.THIS,
+			RankingEntityDescriptor.THIS,
+			RankingExplanationDescriptor.THIS
 		)) {
 			this.buildingContext.registerType(descriptor.to(this.objectBuilderTransformer).build());
 		}

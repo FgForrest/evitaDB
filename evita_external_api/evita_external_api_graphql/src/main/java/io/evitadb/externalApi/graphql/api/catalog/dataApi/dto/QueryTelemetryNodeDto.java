@@ -25,6 +25,7 @@ package io.evitadb.externalApi.graphql.api.catalog.dataApi.dto;
 
 import io.evitadb.externalApi.api.catalog.dataApi.dto.QueryTelemetryDto;
 import io.evitadb.externalApi.api.catalog.dataApi.dto.QueryTelemetryMetricsDto;
+import io.evitadb.externalApi.api.catalog.dataApi.dto.RankingExplanationDto;
 import io.evitadb.externalApi.api.catalog.dataApi.dto.TextMatchingExplanationDto;
 
 import javax.annotation.Nonnull;
@@ -57,6 +58,7 @@ import java.util.List;
  * @param plan               the formula plan for this step, itself flattened into a pre-order list, or `null` when
  *                           the query did not ask for a plan or this step owns no formula
  * @param textMatching       recorded text searches, present on the root step when requested
+ * @param textRanking        ranking record, present on the sort-and-slice step when collected
  * @param startedAt          wall-clock instant the query began, carried by the root step only
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2025
  */
@@ -73,6 +75,7 @@ public record QueryTelemetryNodeDto(
 	@Nullable QueryTelemetryMetricsDto metrics,
 	@Nullable List<FormulaPlanNodeDto> plan,
 	@Nullable TextMatchingExplanationDto textMatching,
+	@Nullable RankingExplanationDto textRanking,
 	@Nullable String startedAt
 ) {
 
@@ -114,6 +117,7 @@ public record QueryTelemetryNodeDto(
 				node.metrics(),
 				FormulaPlanNodeDto.flatten(node.plan()),
 				node.textMatching(),
+				node.textRanking(),
 				node.startedAt()
 			)
 		);

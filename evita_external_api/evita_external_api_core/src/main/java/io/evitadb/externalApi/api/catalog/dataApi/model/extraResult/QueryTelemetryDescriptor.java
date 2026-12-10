@@ -195,8 +195,7 @@ public interface QueryTelemetryDescriptor {
 		.name("textRanking")
 		.description("""
 			How the executed query ranked and placed the entities on the returned page. Present on the
-			`EXECUTION_SORT_AND_SLICE` step when it carries the record and null on every other step.
-			REST omits the property when it is null.
+			`EXECUTION_SORT_AND_SLICE` step when it carries the record, absent otherwise.
 			""")
 		.type(nullableRef(RankingExplanationDescriptor.THIS))
 		.build();

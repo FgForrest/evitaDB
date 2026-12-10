@@ -48,7 +48,8 @@ an optional argument:
 		`requirements: { plan: true }` additionally returns the formula plan the query engine built — see the formula
 		plan below. `requirements: { textMatching: {} }` asks for the text-matching record with the default listing
 		limit. `requirements: { textMatching: { expandedTerms: 5 } }` lists up to five expanded terms per word and
-		execution group. See Text matching below.
+		execution group. See Text matching below. `requirements: { textRanking: true }` asks for the ranking
+		record described in Text ranking below.
 	</dd>
 </dl>
 
@@ -159,11 +160,13 @@ the following data:
 		record.</LS>
 	</dd>
 	</LS>
-	<LS to="r">
+	<LS to="r,g">
 	<dt>textRanking</dt>
 	<dd>
-		The [ranking record](#text-ranking) appears on the <code>EXECUTION_SORT_AND_SLICE</code> step when
-		that step carries the record. REST omits it on every other step and when the query did not request it.
+		The <LS to="r">[ranking record](#text-ranking)</LS><LS to="g">ranking record</LS> appears on the
+		<code>EXECUTION_SORT_AND_SLICE</code> step when it carries the requested record.
+		<LS to="g">A selected field returns <code>null</code> on every step that has no record.</LS>
+		<LS to="r">REST omits the property on every step that has no record.</LS>
 	</dd>
 	</LS>
 </dl>
@@ -451,7 +454,7 @@ field views were never lifted. An `owners` value of `0` means the row cannot mat
 
 </LS>
 
-<LS to="e,j,r">
+<LS to="e,j,r,g">
 
 ## Text ranking
 
@@ -518,6 +521,68 @@ that carries `textRanking`. This response excerpt shows where to find the rank o
 Result positions and ranks start at 1. Segment, ordering, source, place, and word IDs start at 0. Place and word
 IDs refer to the first enclosing source's text-matching record. Scores, weights, and shares are decimal strings.
 An attribute position's `value` uses that attribute's usual REST encoding. REST omits properties that have no value.
+
+</LS>
+
+<LS to="g">
+
+Set `textRanking: true` in the `requirements` argument of `queryTelemetry` and select the fields you need within
+`textRanking`. Add `textMatching: {}` to the same argument and select `textMatching` to read both records.
+Select `recordPage` or `recordStrip` to request result rows and their placements.
+
+```graphql
+{
+  queryProduct(
+    filterBy: { entityLocaleEquals: en, textMatches: { text: "quartz " } }
+    orderBy: [{ relevanceText: [] }]
+  ) {
+    recordPage { data { primaryKey } }
+    extraResults {
+      queryTelemetry(requirements: { textRanking: true }) {
+        operation
+        textRanking {
+          entities {
+            primaryKey
+            position
+            ordering
+            text { rank }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+In the flat `queryTelemetry` list, read the nested ranking record on the `EXECUTION_SORT_AND_SLICE` step.
+This response excerpt shows the root and the sort step.
+
+```json
+{
+  "data": {
+    "queryProduct": {
+      "extraResults": {
+        "queryTelemetry": [
+          {"operation": "OVERALL", "textRanking": null},
+          {
+            "operation": "EXECUTION_SORT_AND_SLICE",
+            "textRanking": {
+              "entities": [
+                {"primaryKey": 1, "position": 1, "ordering": 0, "text": {"rank": 1}}
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+Result positions and ranks start at 1. Segment, ordering, source, place, and word IDs start at 0. Place and word
+IDs refer to the first enclosing source's text-matching record. Scores, weights, and shares use `BigDecimal` and
+arrive as strings. An attribute position's `value` uses `Any` and follows the scalar encoding for its type, with
+`Long` values sent as strings and dates in ISO format.
 
 </LS>
 

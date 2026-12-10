@@ -32,6 +32,7 @@ import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ExtraResults
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FormulaPlanDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryMetricsDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.RankingExplanationDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.TextMatchingExplanationDescriptor;
 import io.evitadb.externalApi.api.model.ObjectDescriptor;
 import io.evitadb.externalApi.api.model.PropertyDescriptor;
@@ -135,7 +136,13 @@ public class QueryTelemetryConverter extends RequireConverter {
 				if (queryTelemetry.getTextMatching() != null) {
 					telemetryBuilder.addObjectField(
 						QueryTelemetryDescriptor.TEXT_MATCHING,
-						recordBuilder -> selectTextMatchingFields(recordBuilder, TextMatchingExplanationDescriptor.THIS)
+						recordBuilder -> selectRecordFields(recordBuilder, TextMatchingExplanationDescriptor.THIS)
+					);
+				}
+				if (queryTelemetry.isTextRankingRequested()) {
+					telemetryBuilder.addObjectField(
+						QueryTelemetryDescriptor.TEXT_RANKING,
+						recordBuilder -> selectRecordFields(recordBuilder, RankingExplanationDescriptor.THIS)
 					);
 				}
 			},
@@ -146,17 +153,17 @@ public class QueryTelemetryConverter extends RequireConverter {
 	/**
 	 * Selects every property of this fixed-depth record, following its shared object descriptors.
 	 *
-	 * @param fields builder for the current text-matching object
+	 * @param fields builder for the current record object
 	 * @param descriptor describes the fields of the object being selected
 	 */
-	private static void selectTextMatchingFields(
+	private static void selectRecordFields(
 		@Nonnull GraphQLOutputFieldsBuilder fields, @Nonnull ObjectDescriptor descriptor
 	) {
 		for (final PropertyDescriptor property : descriptor.staticProperties()) {
 			if (property.type() instanceof TypePropertyDataTypeDescriptor reference) {
 				fields.addObjectField(
 					property,
-					nested -> selectTextMatchingFields(nested, (ObjectDescriptor) reference.typeReference())
+					nested -> selectRecordFields(nested, (ObjectDescriptor) reference.typeReference())
 				);
 			} else {
 				fields.addPrimitiveField(property);
