@@ -226,6 +226,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 */
 	private final AtomicReference<CompletableFuture<CompletionStage<CommitVersions>>> closingSequenceFuture = new AtomicReference<>();
 	/**
+	 * Claims the termination steps once across go-live and commit progress completion.
+	 */
+	private final AtomicBoolean terminationStarted = new AtomicBoolean(false);
+	/**
 	 * Flag is set to true, when the session is being closed and only termination callback is executing. The session
 	 * should still be operative until the termination callback is finished.
 	 */
@@ -2204,6 +2208,12 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		@Nullable Throwable throwable,
 		@Nonnull Catalog theCatalog
 	) {
+		// Keep the claim even if termination throws. The callback can fail after removing the session from
+		// the registry, and the first attempt owns the cleanup in the finally block below.
+		if (!this.terminationStarted.compareAndSet(false, true)) {
+			return;
+		}
+
 		// then apply termination callbacks
 		String finishedWithError = null;
 		try {
