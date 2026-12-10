@@ -58,8 +58,8 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 
 	/**
 	 * Builds the currency filter unless a more specific price constraint handles the same conjunction.
-	 * A collection query can use the prefetched alternative when prefetch is possible, the decorators carry
-	 * the request's price predicate, and the request has no selling-price context or validity moment.
+	 * A collection query can use the prefetched alternative when prefetch is possible, and the request has
+	 * no selling-price context or validity moment.
 	 * The alternative checks for an existing, indexed, visible price in the constraint's currency. It applies
 	 * no list or validity restriction of its own and supplies only entity membership. Queries that request a
 	 * price histogram or order by price or discount in this query scope keep the index formula for its records.
@@ -92,8 +92,9 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 				if (isCurrencyPrefetchPossible(filterByVisitor, request)) {
 					return new SelectionFormula(
 						filteringFormula,
-						new SellingPriceAvailableBitmapFilter(
-							request.getFetchesAdditionalPriceLists(), null, currency, null, ALL_CONTRACT_FILTER
+						SellingPriceAvailableBitmapFilter.forLocalCriteria(
+							request, filterByVisitor.getSchema().getIndexedPricePlaces(),
+							null, currency, null, ALL_CONTRACT_FILTER
 						)
 					);
 				} else {
@@ -102,8 +103,8 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 			} else {
 				return new EntityFilteringFormula(
 					"price in currency filter",
-					new SellingPriceAvailableBitmapFilter(
-						filterByVisitor.getEvitaRequest().getFetchesAdditionalPriceLists()
+					createCatalogWidePriceFilter(
+						filterByVisitor, null, currency, null, ALL_CONTRACT_FILTER
 					)
 				);
 			}
@@ -159,8 +160,8 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 	/**
 	 * Checks whether the currency filter can offer the prefetched alternative. The alternative tests the prices
 	 * visible on the prefetched decorator, which a request-wide selling-price context or validity moment narrows,
-	 * so it is offered only when the request has neither. The decorators must also carry the request's price
-	 * predicate, and neither a price histogram nor price ordering may need the index formula's price records.
+	 * so it is offered only when the request has neither. A price histogram or price ordering needs the index
+	 * formula's price records.
 	 *
 	 * @param filterByVisitor the visitor translating the currency filter
 	 * @param request         the request the visitor translates
@@ -173,7 +174,6 @@ public class PriceInCurrencyTranslator extends AbstractPriceRelatedConstraintTra
 		// request-wide price lists and validity can come from another branch
 		return filterByVisitor.isPrefetchPossible() && !request.isSellingPriceContextAvailable() &&
 			request.matchesRequiredPriceValidity(null) &&
-			prefetchedDecoratorsCarryRequestPricePredicate(filterByVisitor) &&
 			!requiresFilteredPriceRecords(request);
 	}
 

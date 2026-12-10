@@ -128,7 +128,6 @@ import io.evitadb.core.query.AttributeSchemaAccessor;
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
-import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.sequence.SequenceService;
 import io.evitadb.core.sequence.SequenceType;
 import io.evitadb.core.session.SessionRegistry;
@@ -329,11 +328,7 @@ public final class Catalog
 	 */
 	private final AtomicBoolean goingLive = new AtomicBoolean();
 	/**
-	 * Formula supervisor is an entry point to the Evita cache. The idea is that each {@link Formula} can be identified by
-	 * its {@link Formula#getHash()} method and when the supervisor identifies that certain formula
-	 * is frequently used in query formulas it moves its memoized results to the cache. The non-computed formula
-	 * of the same hash will be exchanged in next query that contains it with the cached formula that already contains
-	 * memoized result.
+	 * Supervisor that analyses the formula trees and extra-result computers of each query for reuse.
 	 */
 	private final CacheSupervisor cacheSupervisor;
 	/**
@@ -3581,7 +3576,7 @@ public final class Catalog
 	 * catalog keeps refusing every write and every flush either way.
 	 */
 	private void scheduleDeactivation() {
-		if (!this.evita.isActive()) {
+		if (!this.evita.isActive() || isTerminated()) {
 			return;
 		}
 		final String catalogName = getName();
@@ -3602,6 +3597,16 @@ public final class Catalog
 	 * @param retryDelayMillis delay before the next attempt if deactivation must wait
 	 */
 	private void attemptDeactivation(@Nonnull String catalogName, int attemptsUntilWarning, long retryDelayMillis) {
+		if (!this.evita.isActive()) {
+			return;
+		}
+		if (isTerminated()) {
+			log.debug(
+				"Stopping deactivation of catalog `{}`: the catalog instance that raised the barrier has ended.",
+				catalogName
+			);
+			return;
+		}
 		try {
 			final CatalogContract binding = getDeactivationBinding(catalogName);
 			if (binding == null) {
@@ -3644,7 +3649,22 @@ public final class Catalog
 	private void handleFailedDeactivation(
 		@Nonnull String catalogName, @Nonnull Throwable failure, int attemptsUntilWarning, long retryDelayMillis
 	) {
+		if (!this.evita.isActive()) {
+			return;
+		}
 		if (isTransientDeactivationFailure(failure)) {
+			log.debug(
+				"Deactivation of catalog `{}` met an admission conflict or engine state lock timeout. " +
+					"Retry delay: {} ms.", catalogName, retryDelayMillis
+			);
+			if (isTerminated()) {
+				// Keep this diagnostic stable: a regression test synchronizes on deactivation stopping.
+				log.debug(
+					"Stopping deactivation of catalog `{}`: the catalog instance that raised the barrier has ended.",
+					catalogName
+				);
+				return;
+			}
 			try {
 				if (getDeactivationBinding(catalogName) != null) {
 					scheduleDeactivationRetry(catalogName, attemptsUntilWarning, retryDelayMillis);

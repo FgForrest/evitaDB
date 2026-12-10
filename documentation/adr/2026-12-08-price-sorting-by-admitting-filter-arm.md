@@ -1,7 +1,7 @@
 ---
 title: Price sorting takes prices from the admitting `or` arm where executed filters prove it
 date: 2026-12-08
-updated: 2026-12-09 23:00
+updated: 2026-12-10 13:31
 status: accepted
 kind: fix
 issues: [2228, 2224]
@@ -11,7 +11,7 @@ areas:
   - evita_engine/src/main/java/io/evitadb/core/query/filter/FilterByVisitor.java
 supersedes: []
 superseded-by: []
-relates: [2026-08-24-price-histogram-per-accessor-granularity, 2026-12-04-price-selection-at-indexed-precision]
+relates: [2026-08-24-price-histogram-per-accessor-granularity, 2026-12-04-price-selection-at-indexed-precision, 2026-11-14-formula-cache-redesign]
 ---
 
 # Price sorting takes prices from the admitting `or` arm where executed filters prove it
@@ -112,9 +112,11 @@ all fallback invocations with their original window, counters, callback and scop
 - **`PriceSortingSources`** (`core/query/sort/price`) walks the filter once, in filter-tree order, and collects the
   selling-price accessors, the price envelopes and, for each source, its chain of enclosing `or` arms. The
   natural sort uses the same single walk as before; discount sorting now uses one walk instead of two.
-- **Memoized results only.** `Source#hasComputedPriceFilter` and the arm walk read `Formula#getMemoizedResult()`
-  from the outer arm inward. An empty outer arm prunes its subtree. An arm or delegate whose result is not
-  available selects the flattened lookup for the whole sort, so sorting never computes a formula filtering skipped.
+- **Memoized results only.** On a formula cache hit, sorting first replays the child evaluation of each restored
+  ancestor that reaches an arm or source read. Each ancestor uses its own evaluation order and short circuits.
+  Sorting then reads the arm, source and selection delegate memos that filtering without the cache would have
+  populated for those reads. An empty outer arm prunes its subtree. A missing memo on a live path still selects
+  the existing fallback.
 - **Negation is recorded at translation time.** `FilterByVisitor#hasNegatedPriceConstraint` notes a price
   constraint under `not` before the planner can cancel a double negation, so `not(not(price...))` still falls
   back. Detecting it from the formula tree would miss that case.
@@ -196,6 +198,11 @@ all fallback invocations with their original window, counters, callback and scop
   An isolated run reproduced the same 33 errors. Both price ordering classes passed in the full run.
 
 ## Consequences & open follow-ups
+
+- **Cache hits retain admitting-arm order.** Restored ancestors of the arms and selling sources re-evaluate their
+  children when sorting needs admission. Eligible price sources and off-path subtrees still come from the cache.
+  A restored selling source already holds the bitmap and record state needed by the lookup, so replay ends there.
+  See [formula cache redesign](2026-11-14-formula-cache-redesign.md).
 
 - **Outside the fence the old order remains.** Negated price paths (including a cancelled double negation) and
   price constraints in an enclosing conjunction use flattened lookup order. Fixing them needs provenance carried

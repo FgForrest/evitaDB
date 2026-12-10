@@ -951,16 +951,20 @@ public class PriceDiscountTranslator implements OrderingConstraintTranslator<Pri
 			@Nonnull Formula formula,
 			@Nonnull PriceRecordContract[] sellingPrices
 		) {
+			// the terminations get a predicate factory rather than one predicate, because the predicate advances a
+			// cursor over the selling prices and every clone of a termination must start from the beginning; the
+			// factories capture the records from this lookup for all of its clones
+			final ToIntFunction<PriceRecordContract> priceExtractor = this.priceExtractor;
 			final Formula referenceWithMatchingInnerRecords = Objects.requireNonNull(FormulaCloner.clone(
 				formula,
 				child -> {
 					if (child instanceof SumPriceTerminationFormula sum) {
-						return sum.withIndividualPricePredicate(
-							new InnerRecordInSellingPricesMatchingPredicate(sellingPrices, this.priceExtractor)
+						return sum.withIndividualPricePredicateFactory(
+							() -> new InnerRecordInSellingPricesMatchingPredicate(sellingPrices, priceExtractor)
 						);
 					} else if (child instanceof LowestPriceTerminationFormula lowest) {
-						return lowest.withIndividualPricePredicate(
-							new InnerRecordInSellingPricesMatchingPredicate(sellingPrices, this.priceExtractor)
+						return lowest.withIndividualPricePredicateFactory(
+							() -> new InnerRecordInSellingPricesMatchingPredicate(sellingPrices, priceExtractor)
 						);
 					}
 					return child;

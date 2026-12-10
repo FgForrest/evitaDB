@@ -23,7 +23,6 @@
 
 package io.evitadb.core.query.algebra.prefetch;
 
-import io.evitadb.api.query.require.EntityFetchRequire;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.core.query.QueryExecutionContext;
@@ -40,8 +39,6 @@ import io.evitadb.core.query.algebra.price.termination.LowestPriceTerminationFor
 import io.evitadb.core.query.algebra.price.termination.PriceEvaluationContext;
 import io.evitadb.core.query.algebra.price.translate.PriceIdToEntityIdTranslateFormula;
 import io.evitadb.index.bitmap.ArrayBitmap;
-import io.evitadb.index.bitmap.Bitmap;
-import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.price.model.PriceIndexKey;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -50,7 +47,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
+
 import java.util.Currency;
 import java.util.List;
 
@@ -90,7 +87,7 @@ class SelectionFormulaHistogramCapabilityTest {
 			final LowestPriceTerminationFormula leftLp = newLp(new ArrayBitmap(1, 2), true);
 			final LowestPriceTerminationFormula rightLp = newLp(new ArrayBitmap(3, 4), true);
 			final SelectionFormula selection = new SelectionFormula(
-				new AndFormula(leftLp, rightLp), new NoopBitmapFilter()
+				new AndFormula(leftLp, rightLp), new SelectionFormulaTest.NoOpEntityToBitmapFilter()
 			);
 
 			// every inner accessor opted in to histogram collection at construction time — the wrapper
@@ -104,7 +101,7 @@ class SelectionFormulaHistogramCapabilityTest {
 			final LowestPriceTerminationFormula withFlag = newLp(new ArrayBitmap(1, 2), true);
 			final LowestPriceTerminationFormula withoutFlag = newLp(new ArrayBitmap(3, 4), false);
 			final SelectionFormula selection = new SelectionFormula(
-				new AndFormula(withFlag, withoutFlag), new NoopBitmapFilter()
+				new AndFormula(withFlag, withoutFlag), new SelectionFormulaTest.NoOpEntityToBitmapFilter()
 			);
 
 			// "any-true" semantics: a single SelectionFormula wraps the whole price filter container, so in
@@ -119,7 +116,7 @@ class SelectionFormulaHistogramCapabilityTest {
 		@DisplayName("should not expose histogram capability when no inner accessors exist")
 		void shouldNotExposeHistogramCapabilityWhenNoInnerAccessorsExist() {
 			final SelectionFormula selection = new SelectionFormula(
-				new ConstantFormula(new ArrayBitmap(1, 2, 3)), new NoopBitmapFilter()
+				new ConstantFormula(new ArrayBitmap(1, 2, 3)), new SelectionFormulaTest.NoOpEntityToBitmapFilter()
 			);
 
 			// no FilteredPriceRecordAccessor in the delegate subtree — wrapping a non-price formula must
@@ -142,7 +139,8 @@ class SelectionFormulaHistogramCapabilityTest {
 			// histogram accessor returns a non-null value without needing executionContext setup
 			lp.compute();
 			final FilteredPriceRecords expected = lp.getFilteredPriceRecordsForHistogram(null);
-			final SelectionFormula selection = new SelectionFormula(lp, new NoopBitmapFilter());
+			final SelectionFormula selection =
+				new SelectionFormula(lp, new SelectionFormulaTest.NoOpEntityToBitmapFilter());
 
 			final FilteredPriceRecords actual = selection.getFilteredPriceRecordsForHistogram(null);
 
@@ -164,7 +162,8 @@ class SelectionFormulaHistogramCapabilityTest {
 			// while leaving `perInnerRecordPriceRecords` deliberately null — the fallback must therefore
 			// route to the per-entity records via the capability check rather than tripping the LP's guard
 			unflaggedLp.compute();
-			final SelectionFormula selection = new SelectionFormula(unflaggedLp, new NoopBitmapFilter());
+			final SelectionFormula selection =
+				new SelectionFormula(unflaggedLp, new SelectionFormulaTest.NoOpEntityToBitmapFilter());
 			// the per-entity fallback asserts a non-null execution context — the production planner always
 			// sets one via initialize() before any histogram fabrication
 			initializeForNonPrefetch(selection);
@@ -193,7 +192,7 @@ class SelectionFormulaHistogramCapabilityTest {
 			leftLp.compute();
 			rightLp.compute();
 			final SelectionFormula selection = new SelectionFormula(
-				new AndFormula(leftLp, rightLp), new NoopBitmapFilter()
+				new AndFormula(leftLp, rightLp), new SelectionFormulaTest.NoOpEntityToBitmapFilter()
 			);
 
 			final FilteredPriceRecords actual = selection.getFilteredPriceRecordsForHistogram(null);
@@ -218,7 +217,7 @@ class SelectionFormulaHistogramCapabilityTest {
 			leftLp.compute();
 			rightLp.compute();
 			final SelectionFormula selection = new SelectionFormula(
-				new AndFormula(leftLp, rightLp), new NoopBitmapFilter()
+				new AndFormula(leftLp, rightLp), new SelectionFormulaTest.NoOpEntityToBitmapFilter()
 			);
 
 			// the size>=2 branch must run the merge loop in mergePerInnerRecordHistogramRecords without
@@ -243,7 +242,8 @@ class SelectionFormulaHistogramCapabilityTest {
 		@DisplayName("should memoise capability probe across consecutive calls")
 		void shouldMemoiseCapabilityProbeAcrossCalls() {
 			final LowestPriceTerminationFormula lp = newLp(new ArrayBitmap(1, 2, 3), true);
-			final SelectionFormula selection = new SelectionFormula(lp, new NoopBitmapFilter());
+			final SelectionFormula selection =
+				new SelectionFormula(lp, new SelectionFormulaTest.NoOpEntityToBitmapFilter());
 
 			final boolean first = selection.exposesPerInnerRecordHistogramRecords();
 			final boolean second = selection.exposesPerInnerRecordHistogramRecords();
@@ -269,7 +269,7 @@ class SelectionFormulaHistogramCapabilityTest {
 			flagOn.compute();
 			flagOff.compute();
 			final SelectionFormula selection = new SelectionFormula(
-				new AndFormula(flagOn, flagOff), new NoopBitmapFilter()
+				new AndFormula(flagOn, flagOff), new SelectionFormulaTest.NoOpEntityToBitmapFilter()
 			);
 
 			assertTrue(selection.exposesPerInnerRecordHistogramRecords());
@@ -297,7 +297,7 @@ class SelectionFormulaHistogramCapabilityTest {
 		@DisplayName("should keep the exposing accessor when a price-free wrapper sits beside it")
 		void shouldKeepExposingAccessorBesidePriceFreeWrapper() {
 			final SelectionFormula priceFreeWrapper = new SelectionFormula(
-				new ConstantFormula(new ArrayBitmap(1, 2, 3)), new NoopBitmapFilter()
+				new ConstantFormula(new ArrayBitmap(1, 2, 3)), new SelectionFormulaTest.NoOpEntityToBitmapFilter()
 			);
 			final LowestPriceTerminationFormula flaggedLp = newLp(new ArrayBitmap(4, 5), true);
 			final List<FilteredPriceRecordAccessor> accessors = List.of(priceFreeWrapper, flaggedLp);
@@ -348,7 +348,7 @@ class SelectionFormulaHistogramCapabilityTest {
 	 * Initializes the formula with a real, non-prefetch {@link QueryExecutionContext}, so that it follows its
 	 * delegate path. A mocked execution would not do: it hands out an empty list of prefetched entities instead
 	 * of `null` and silently routes the formula to its prefetch branch. The planning context is a mock because
-	 * the formula never reads it.
+	 * the mock disables formula caching without creating a catalog.
 	 *
 	 * @param formula the {@link SelectionFormula} to initialise before exercising its fallback branches
 	 */
@@ -356,12 +356,12 @@ class SelectionFormulaHistogramCapabilityTest {
 		final QueryExecutionContext context = new QueryExecutionContext(
 			Mockito.mock(QueryPlanningContext.class),
 			false,
+			false,
 			null,
 			(aClass, sealedEntity) -> {
 				throw new UnsupportedOperationException();
-			},
-			false
-		) {};
+			}
+		);
 		// the formula takes its delegate path exactly when no entities were prefetched
 		assertNull(context.getPrefetchedEntities(), "A non-prefetch execution has no prefetched entities!");
 		formula.initialize(context);
@@ -400,23 +400,4 @@ class SelectionFormulaHistogramCapabilityTest {
 		return newLp(new ConstantFormula(delegateBitmap), collectPerInnerRecordPrices);
 	}
 
-	/**
-	 * Minimal {@link EntityToBitmapFilter} implementation used as the SelectionFormula's alternative
-	 * branch. None of the histogram-side tests exercise the prefetch path, so this filter is never invoked
-	 * — `filter` returns an empty bitmap and `getEntityRequire` returns `null`.
-	 */
-	private static final class NoopBitmapFilter implements EntityToBitmapFilter {
-
-		@Nullable
-		@Override
-		public EntityFetchRequire getEntityRequire() {
-			return null;
-		}
-
-		@Nonnull
-		@Override
-		public Bitmap filter(@Nonnull QueryExecutionContext context) {
-			return EmptyBitmap.INSTANCE;
-		}
-	}
 }

@@ -9,7 +9,7 @@ prs: [1385]
 areas: [evita_query/api/query/require, evita_api/api/requestResponse/extraResult, evita_engine/core/query, evita_engine/core/query/algebra, evita_store/evita_store_server/store/query, evita_external_api]
 supersedes: []
 superseded-by: [2026-12-01-query-telemetry-parts-as-child-constraints]
-relates: [2026-07-23-query-label-prometheus-metrics]
+relates: [2026-07-23-query-label-prometheus-metrics, 2026-11-14-formula-cache-redesign]
 ---
 
 # Turn query telemetry into an actionable profile, and render the formula plan without ever computing it

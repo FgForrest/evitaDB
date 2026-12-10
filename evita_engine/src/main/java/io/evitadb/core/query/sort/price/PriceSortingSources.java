@@ -24,9 +24,8 @@
 package io.evitadb.core.query.sort.price;
 
 import com.carrotsearch.hppc.IntIntMap;
-import io.evitadb.core.cache.payload.FlattenedFormulaWithFilteredPrices;
-import io.evitadb.core.cache.payload.FlattenedFormulaWithFilteredPricesAndFilteredOutRecords;
 import io.evitadb.core.query.QueryExecutionContext;
+import io.evitadb.core.query.algebra.AbstractCacheableFormula;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.AndFormula;
 import io.evitadb.core.query.algebra.base.OrFormula;
@@ -50,12 +49,14 @@ import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import static io.evitadb.index.bitmap.RoaringBitmapBackedBitmap.getRoaringBitmap;
 
@@ -76,6 +77,8 @@ public final class PriceSortingSources {
 	private static final int DIRECT_PRICE = 1;
 	/** A subtree contains a price context inside one of its own disjunctions. */
 	private static final int BRANCHED_PRICE = 2;
+	/** A subtree reaches a price source used for arm ordering. */
+	private static final int SORTER_READ = 4;
 
 	/** The flattened accessor order used when branch membership cannot determine price selection. */
 	private final LinkedHashSet<FilteredPriceRecordAccessor> accessors = new LinkedHashSet<>();
@@ -89,6 +92,8 @@ public final class PriceSortingSources {
 	 * unsupported or a price context lies outside every disjunction.
 	 */
 	@Nullable private List<Source> sources;
+	/** Cacheable ancestors of sorter reads, in child-first order from discovery. */
+	@Nullable private List<AbstractCacheableFormula> replayCandidates;
 	/** Whether a price context falls outside the supported Boolean shape. */
 	private boolean unsupportedShape;
 	/** Whether the supported discovery walk found more than one priced path. */
@@ -108,6 +113,10 @@ public final class PriceSortingSources {
 		final int placement = visit(filter, null, !negatedPriceConstraint);
 		if (this.unsupportedShape || (placement & DIRECT_PRICE) != 0) {
 			this.sources = null;
+			this.replayCandidates = null;
+		} else if (this.replayCandidates != null) {
+			final Set<AbstractCacheableFormula> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+			this.replayCandidates.removeIf(candidate -> !seen.add(candidate));
 		}
 	}
 
@@ -195,8 +204,8 @@ public final class PriceSortingSources {
 	}
 
 	/**
-	 * Supplies the flattened accessors or wraps them with the already available branch results. A missing result
-	 * for a live path requires flattened selection for the entire query.
+	 * Supplies the flattened accessors or wraps them with branch results after replaying restored ancestors.
+	 * A missing result for a live path requires flattened selection for the entire query.
 	 *
 	 * @param context context of the sorting invocation, including the selected execution route
 	 * @param sourceByEntity optional destination for the successful reference context of each entity
@@ -210,6 +219,7 @@ public final class PriceSortingSources {
 		if (this.sources == null || context.getPrefetchedEntities() != null) {
 			return this.accessors;
 		}
+		replayRestoredAncestors(context);
 		final List<FilteredPriceRecordAccessor> lookups = new ArrayList<>(this.sources.size());
 		// consecutive sources below one arm share its path, so the enclosing arms are intersected once for all of them
 		Branch lastBranch = null;
@@ -234,7 +244,7 @@ public final class PriceSortingSources {
 	}
 
 	/**
-	 * Proves admission for this scope or segment before any price cursor is opened. Every retained source
+	 * Replays restored ancestors and proves admission before any price cursor is opened. Every retained source
 	 * needs its enclosing arms' memoized results, including the non-price predicates, and ready selling records.
 	 *
 	 * @param context context of the sorting invocation with prefetched bodies
@@ -251,6 +261,7 @@ public final class PriceSortingSources {
 		if (this.sources == null || context.getPrefetchedEntities() == null) {
 			return null;
 		}
+		replayRestoredAncestors(context);
 		final List<FilteredPriceRecordAccessor> lookups = new ArrayList<>(this.sources.size());
 		final Map<Branch, Bitmap> admissionProofs = new IdentityHashMap<>();
 		for (final Source source : this.sources) {
@@ -270,20 +281,41 @@ public final class PriceSortingSources {
 	}
 
 	/**
-	 * Walks the Boolean filter, registering accessors, sources and reference contexts and marking an unsupported
-	 * shape as it goes. Price envelopes terminate Boolean discovery because their children implement price-list
-	 * priority and termination. Conjunctions detect a price context outside a deeper disjunction.
+	 * Runs restored ancestors before their descendants. A pass can expose another restored node through a
+	 * shared subtree, so replay continues until no candidate has pending child evaluation.
+	 *
+	 * @param context context shared by filtering and the current sort
+	 */
+	private void replayRestoredAncestors(@Nonnull QueryExecutionContext context) {
+		final List<AbstractCacheableFormula> candidates = this.replayCandidates;
+		if (candidates == null || !context.isFormulaCacheUsable()) {
+			return;
+		}
+		boolean replayed;
+		do {
+			replayed = false;
+			for (int i = candidates.size() - 1; i >= 0; i--) {
+				replayed |= candidates.get(i).replayCachedChildEvaluation();
+			}
+		} while (replayed);
+	}
+
+	/**
+	 * Walks the Boolean filter, registering sources, reference contexts and replay candidates. Price envelopes
+	 * terminate Boolean discovery because their children implement price-list priority and termination.
+	 * Conjunctions detect a price context outside a deeper disjunction.
 	 *
 	 * @param formula current formula in the filter tree
 	 * @param branch the enclosing disjunction arms, if any
 	 * @param traceable whether the path consists of supported Boolean nodes
 	 * @return {@link #DIRECT_PRICE} when the subtree holds a price context outside its own disjunctions and
-	 *         {@link #BRANCHED_PRICE} when it holds one inside them, combined; zero for a subtree without prices
+	 *         {@link #BRANCHED_PRICE} when it holds one inside them, plus {@link #SORTER_READ} when it reaches
+	 *         a source used for arm ordering
 	 */
 	private int visit(@Nonnull Formula formula, @Nullable Branch branch, boolean traceable) {
 		if (formula instanceof PriceFilteringEnvelopeContainer envelope) {
-			visitPriceAccessors(envelope, branch, traceable, addEnvelope(envelope));
-			return DIRECT_PRICE;
+			final boolean reachesSource = visitPriceAccessors(envelope, branch, traceable, addEnvelope(envelope));
+			return reachesSource ? DIRECT_PRICE | SORTER_READ : DIRECT_PRICE;
 		}
 		if (formula instanceof FilteredPriceRecordAccessor accessor) {
 			this.accessors.add(accessor);
@@ -293,7 +325,7 @@ public final class PriceSortingSources {
 					delegate instanceof PriceBetweenFormula ? delegate.getInnerFormulas()[0] : delegate;
 				if (priceFilter instanceof PriceFilteringEnvelopeContainer envelope) {
 					addSource(selection, branch, traceable, addEnvelope(envelope));
-					return DIRECT_PRICE;
+					return traceable && branch != null ? DIRECT_PRICE | SORTER_READ : DIRECT_PRICE;
 				}
 			}
 			// Accessor discovery stops here. Envelope discovery must still match the shallow envelope traversal.
@@ -313,31 +345,54 @@ public final class PriceSortingSources {
 			final Branch childBranch = disjunction ? new Branch(child, branch) : branch;
 			placement |= visit(child, childBranch, traceableChildren);
 		}
-		if (conjunction && placement == (DIRECT_PRICE | BRANCHED_PRICE)) {
+		if (conjunction && (placement & (DIRECT_PRICE | BRANCHED_PRICE)) == (DIRECT_PRICE | BRANCHED_PRICE)) {
 			this.unsupportedShape = true;
 		}
-		return disjunction && placement != 0 ? BRANCHED_PRICE : placement;
+		if ((placement & SORTER_READ) != 0) {
+			addReplayCandidate(formula);
+		}
+		return disjunction && placement != 0 ? BRANCHED_PRICE | (placement & SORTER_READ) : placement;
 	}
 
 	/**
-	 * Registers the topmost selling accessor on every path below the price envelope, in the same order as shallow
-	 * lookup.
+	 * Registers the topmost selling accessors in shallow lookup order and collects their cacheable ancestors.
+	 * Each accessor ends discovery because its own tuple supplies the selling records.
 	 *
 	 * @param formula current node within the price context
 	 * @param branch filter arms enclosing the price context
 	 * @param traceable whether the arms prove membership
 	 * @param envelopeIndex position of the price context in the reference lookup
+	 * @return whether the subtree reaches a price source used for arm ordering
 	 */
-	private void visitPriceAccessors(
+	private boolean visitPriceAccessors(
 		@Nonnull Formula formula, @Nullable Branch branch, boolean traceable, int envelopeIndex
 	) {
 		if (formula instanceof FilteredPriceRecordAccessor accessor) {
 			this.accessors.add(accessor);
 			addSource(formula, branch, traceable, envelopeIndex);
-		} else {
-			for (final Formula child : formula.getInnerFormulas()) {
-				visitPriceAccessors(child, branch, traceable, envelopeIndex);
+			return traceable && branch != null;
+		}
+		boolean found = false;
+		for (final Formula child : formula.getInnerFormulas()) {
+			found |= visitPriceAccessors(child, branch, traceable, envelopeIndex);
+		}
+		if (found) {
+			addReplayCandidate(formula);
+		}
+		return found;
+	}
+
+	/**
+	 * Records a cacheable ancestor after visiting its descendants.
+	 *
+	 * @param formula ancestor of a sorter memo read
+	 */
+	private void addReplayCandidate(@Nonnull Formula formula) {
+		if (formula instanceof AbstractCacheableFormula cacheable) {
+			if (this.replayCandidates == null) {
+				this.replayCandidates = new ArrayList<>();
 			}
+			this.replayCandidates.add(cacheable);
 		}
 	}
 
@@ -433,7 +488,7 @@ public final class PriceSortingSources {
 		/**
 		 * Checks that opening a selling lookup can read published body or index records. Resolved index
 		 * accessors publish records as part of computing their bitmap. A price-index container reads its
-		 * existing per-key holder, and a flattened accessor already carries its cached records.
+		 * existing per-key holder. Other supported index accessors expose the records on the live formula.
 		 *
 		 * @param context execution context indicating which branch of a selection ran
 		 * @return whether the lookup can open without computing a delegate
@@ -447,9 +502,7 @@ public final class PriceSortingSources {
 			}
 			return this.accessor instanceof PriceIndexContainerFormula ||
 				this.accessor instanceof PriceIdToEntityIdTranslateFormula ||
-				this.accessor instanceof PriceTerminationFormula ||
-				this.accessor instanceof FlattenedFormulaWithFilteredPrices ||
-				this.accessor instanceof FlattenedFormulaWithFilteredPricesAndFilteredOutRecords;
+				this.accessor instanceof PriceTerminationFormula;
 		}
 
 		/**

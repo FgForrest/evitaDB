@@ -59,6 +59,7 @@ import io.evitadb.core.query.extraResult.CacheableEvitaResponseExtraResultComput
 import io.evitadb.core.query.extraResult.EvitaResponseExtraResultComputer;
 import io.evitadb.core.query.fetch.ReferencedEntityFetcher;
 import io.evitadb.core.query.response.ServerEntityDecorator;
+import io.evitadb.core.transaction.Transaction;
 import io.evitadb.dataType.array.CompositeIntArray;
 import io.evitadb.function.TriFunction;
 import io.evitadb.index.attribute.EntityReferenceWithLocale;
@@ -68,9 +69,7 @@ import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.RandomUtils;
-import lombok.AccessLevel;
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -101,7 +100,6 @@ import static java.util.Optional.ofNullable;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
-@RequiredArgsConstructor(access = AccessLevel.PROTECTED)
 public class QueryExecutionContext implements Closeable {
 	/**
 	 * The original context that was used for planning the query.
@@ -115,12 +113,18 @@ public class QueryExecutionContext implements Closeable {
 	 */
 	@Getter private final boolean prefetchExecution;
 	/**
+	 * True when the planning root passed the formula cache gate, this is neither an eager planning evaluation nor a
+	 * prefetch execution, and no transaction was bound to the creating thread - decided once, at construction. The
+	 * suspension during a sampled recomputation is read separately, see {@link #isFormulaCacheUsable()}.
+	 */
+	private final boolean formulaCacheUsable;
+	/**
 	 * This field is used only for debugging purposes when we need to compute results for different variants of
 	 * query plan. In case random function is used in the evaluation process, the variants would ultimately produce
 	 * different results. Therefore, we "freeze" the {@link Random} using Java serialization process and restore it
 	 * along with its internal state for each query plan so that the random row, stays the same for all evaluations.
 	 */
-	private final byte[] frozenRandom;
+	@Nullable private final QueryPlanningContext.VerificationState verificationState;
 	/**
 	 * A function that converts a given {@link SealedEntity} into a specified type.
 	 * This BiFunction takes a {@link Class} object representing the desired type
@@ -167,13 +171,85 @@ public class QueryExecutionContext implements Closeable {
 	private int ioFetchedBytesAtScopeOpen;
 
 	/**
-	 * Returns whether plan verification owns this execution, directly or through an enclosing execution.
-	 * The execution skips telemetry steps and annotations in this mode.
+	 * Creates an execution context with an explicit verification seed or the query's shared execution state.
+	 * Executions without verification or caching keep a null state; shared checks never walk context ancestry.
+	 * An eager planning evaluation computes formulas while the plan is being built and never uses the formula
+	 * result cache.
+	 *
+	 * @param queryContext the planning context the execution belongs to
+	 * @param prefetchExecution true when the execution filters prefetched entities instead of indexes
+	 * @param planningEvaluation true for the eager evaluation of formulas while the plan is being built
+	 * @param frozenRandom serialized random state of a verification execution, null to use the query's shared state
+	 * @param converter converts a fetched entity to the type the caller requested
+	 */
+	public QueryExecutionContext(
+		@Nonnull QueryPlanningContext queryContext, boolean prefetchExecution, boolean planningEvaluation,
+		@Nullable byte[] frozenRandom,
+		@Nonnull BiFunction<Class<?>, SealedEntity, Object> converter
+	) {
+		this(queryContext, prefetchExecution, planningEvaluation, frozenRandom, converter, false);
+	}
+
+	/**
+	 * Creates an execution context, including a dry run explicitly inherited from another execution.
+	 *
+	 * @param queryContext the planning context the execution belongs to
+	 * @param prefetchExecution true when the execution filters prefetched entities instead of indexes
+	 * @param planningEvaluation true for the eager evaluation of formulas while the plan is being built
+	 * @param frozenRandom serialized verification seed, or null to use the query's shared state
+	 * @param converter converts a fetched entity to the type the caller requested
+	 * @param nestedDryRun whether an enclosing execution is verifying plans
+	 */
+	QueryExecutionContext(
+		@Nonnull QueryPlanningContext queryContext, boolean prefetchExecution, boolean planningEvaluation,
+		@Nullable byte[] frozenRandom, @Nonnull BiFunction<Class<?>, SealedEntity, Object> converter,
+		boolean nestedDryRun
+	) {
+		this.queryContext = queryContext;
+		this.prefetchExecution = prefetchExecution;
+		this.nestedDryRun = nestedDryRun || queryContext.isVerificationTelemetrySuppressed();
+		this.formulaCacheUsable = queryContext.isFormulaCacheEnabled() && !planningEvaluation &&
+			!prefetchExecution && !Transaction.isTransactionAvailable();
+		this.verificationState = frozenRandom == null ? queryContext.getVerificationState() :
+			new QueryPlanningContext.VerificationState(frozenRandom);
+		this.converter = converter;
+	}
+
+	/**
+	 * Returns execution eligibility, including suspension shared with every context of the query.
+	 *
+	 * @return whether this execution passed the cache gate and cache access is not suspended for its query
+	 */
+	public boolean isFormulaCacheUsable() {
+		return this.formulaCacheUsable && !this.queryContext.isFormulaCacheSuspended();
+	}
+
+	/**
+	 * Suspends formula cache access throughout a sampled recomputation and returns the preceding flag.
+	 *
+	 * @return the prior suspension flag to pass to {@link #resumeFormulaCache(boolean)}; `false` if no shared state
+	 *     exists
+	 */
+	public boolean suspendFormulaCache() {
+		return this.queryContext.exchangeFormulaCacheSuspension(true);
+	}
+
+	/**
+	 * Restores the suspension state in a sampled recomputation's finally block.
+	 *
+	 * @param previous the suspension flag returned by the matching {@link #suspendFormulaCache()} call
+	 */
+	public void resumeFormulaCache(boolean previous) {
+		this.queryContext.exchangeFormulaCacheSuspension(previous);
+	}
+
+	/**
+	 * Returns whether plan verification owns this execution through a seed or an enclosing verification scope.
 	 *
 	 * @return true during a verification dry run
 	 */
 	public boolean isDryRun() {
-		return this.frozenRandom != null || this.nestedDryRun;
+		return this.nestedDryRun || getVerificationRandom() != null;
 	}
 
 	/**
@@ -191,7 +267,7 @@ public class QueryExecutionContext implements Closeable {
 	public QueryExecutionContext createNestedDryRun(@Nonnull QueryExecutionContext parent) {
 		Assert.isPremiseValid(parent.isDryRun(), "A nested dry run requires a verification execution!");
 		return new QueryExecutionContext(
-			this.queryContext, this.prefetchExecution, parent.frozenRandom, this.converter, true
+			this.queryContext, this.prefetchExecution, false, parent.getVerificationRandom(), this.converter, true
 		);
 	}
 
@@ -206,13 +282,25 @@ public class QueryExecutionContext implements Closeable {
 	}
 
 	/**
+	 * Returns the active seed used to reproduce random choices in nested verification.
+	 *
+	 * @return serialized random state, or null when the execution has no frozen random source
+	 */
+	@Nullable
+	byte[] getVerificationRandom() {
+		return this.verificationState == null ? null : this.verificationState.frozenRandom;
+	}
+
+	/**
 	 * Returns random object to generate sequences from.
 	 *
-	 * @see #frozenRandom for more information
+	 * @return a fresh random generator restored from the verification state, or the current thread's shared generator
+	 *     when no verification state is active
+	 * @see #verificationState for more information
 	 */
 	@Nonnull
 	public Random getRandom() {
-		return RandomUtils.getRandom(this.frozenRandom);
+		return RandomUtils.getRandom(getVerificationRandom());
 	}
 
 	/**
@@ -232,7 +320,7 @@ public class QueryExecutionContext implements Closeable {
 	public Optional<SealedEntity> fetchEntity(@Nullable String entityType, int entityPrimaryKey, @Nonnull EntityFetchRequire requirements) {
 		final EntityCollection targetCollection = this.queryContext.getEntityCollectionOrThrowException(entityType, "fetch entity");
 		final EvitaRequest fetchRequest = this.queryContext.fabricateFetchRequest(entityType, requirements);
-		return targetCollection.fetchEntity(entityPrimaryKey, fetchRequest, this.queryContext.getEvitaSession());
+		return targetCollection.fetchEntity(entityPrimaryKey, fetchRequest, this.queryContext);
 	}
 
 	/**
@@ -251,7 +339,7 @@ public class QueryExecutionContext implements Closeable {
 	public List<SealedEntity> fetchEntities(@Nullable String entityType, @Nonnull int[] entityPrimaryKeys, @Nonnull EntityFetchRequire requirements) {
 		final EntityCollection entityCollection = this.queryContext.getEntityCollectionOrThrowException(entityType, "fetch entities");
 		final EvitaRequest fetchRequest = this.queryContext.fabricateFetchRequest(entityType, requirements);
-		return entityCollection.fetchEntities(entityPrimaryKeys, fetchRequest, this.queryContext.getEvitaSession());
+		return entityCollection.fetchEntities(entityPrimaryKeys, fetchRequest, this.queryContext);
 	}
 
 	/**
@@ -304,7 +392,7 @@ public class QueryExecutionContext implements Closeable {
 				entityPrimaryKey,
 				entityType,
 				(entityCollection, entityPrimaryKeys, requestToUse) ->
-					entityCollection.fetchEntities(entityPrimaryKeys, evitaRequest, evitaSession),
+					entityCollection.fetchEntities(entityPrimaryKeys, evitaRequest, this.queryContext),
 				(entityCollection, prefetchedEntities, requestToUse) ->
 					entityCollection.limitAndFetchExistingEntities(prefetchedEntities, requestToUse, entityFetcher)
 			);
@@ -352,11 +440,10 @@ public class QueryExecutionContext implements Closeable {
 			);
 		} else {
 			final String entityType = this.queryContext.getEntityType();
-			final EvitaSessionContract evitaSession = this.queryContext.getEvitaSession();
 			final EntityCollection entityCollection = this.queryContext.getEntityCollectionOrThrowException(entityType, "fetch entities");
 			final EvitaRequest fetchRequest = this.queryContext.fabricateFetchRequest(entityType, requirements);
 			this.prefetchedEntities = Arrays.stream(entitiesToPrefetch.getArray())
-				.mapToObj(it -> entityCollection.fetchEntityDecorator(it, fetchRequest, evitaSession))
+				.mapToObj(it -> entityCollection.fetchEntityDecorator(it, fetchRequest))
 				.filter(Optional::isPresent)
 				.map(Optional::get)
 				.toList();
@@ -379,13 +466,12 @@ public class QueryExecutionContext implements Closeable {
 			if (this.prefetchedEntities == null) {
 				this.prefetchedEntities = new ArrayList<>(entitiesToPrefetch.length);
 			}
-			final EvitaSessionContract evitaSession = this.queryContext.getEvitaSession();
 			if (entitiesToPrefetch.length == 1) {
 				final String entityType = entitiesToPrefetch[0].getType();
 				final EntityCollection targetCollection = this.queryContext.getEntityCollectionOrThrowException(entityType, "fetch entity");
 				final EvitaRequest fetchRequest = this.queryContext.fabricateFetchRequest(entityType, requirements);
 				final int pk = entitiesToPrefetch[0].getPrimaryKey();
-				targetCollection.fetchEntityDecorator(pk, fetchRequest, evitaSession)
+				targetCollection.fetchEntityDecorator(pk, fetchRequest)
 					.ifPresent(it -> this.prefetchedEntities.add(it));
 			} else {
 				final Map<String, CompositeIntArray> entitiesByType = CollectionUtils.createHashMap(16);
@@ -401,7 +487,7 @@ public class QueryExecutionContext implements Closeable {
 						final EvitaRequest fetchRequest = this.queryContext.fabricateFetchRequest(entityType, requirements);
 						final EntityCollection targetCollection = this.queryContext.getEntityCollectionOrThrowException(entityType, "fetch entity");
 						return Arrays.stream(it.getValue().toArray())
-							.mapToObj(pk -> targetCollection.fetchEntityDecorator(pk, fetchRequest, evitaSession))
+							.mapToObj(pk -> targetCollection.fetchEntityDecorator(pk, fetchRequest))
 							.filter(Optional::isPresent)
 							.map(Optional::get);
 					})
@@ -521,8 +607,8 @@ public class QueryExecutionContext implements Closeable {
 	 *
 	 * This wrapper exists solely to add the {@link #isDryRun()} guard to the identically named method on the planning
 	 * context: the telemetry tree belongs to the planning context and is shared by every execution of the query, so a
-	 * plan-verification run must not push its steps into it. Execution-time code must therefore always go through
-	 * this class and never reach for the {@link #queryContext} directly to push or pop a step.
+	 * plan-verification run must not push its steps into it. This guard also covers an explicit execution seed;
+	 * the planning context additionally suppresses direct runtime-planning steps during shared verification.
 	 *
 	 * @param phase the phase the pushed step measures
 	 */
@@ -587,7 +673,8 @@ public class QueryExecutionContext implements Closeable {
 	 * - **telemetry not requested** - empty, and nothing is attached to the response
 	 * - **telemetry requested** - the planning context's real root, still open at this point
 	 * - **dry run** - a freshly created throw-away root that is not this context's tree at all, so that the
-	 *   plan-verification runs produce a structurally valid response without touching the real telemetry
+	 *   alternative-index, prefetch-route and key-free baseline runs produce structurally valid responses while
+	 *   leaving the real execution's telemetry to the caller
 	 *
 	 * @return the telemetry root to attach to the response, or empty when telemetry was not requested
 	 */
@@ -608,9 +695,9 @@ public class QueryExecutionContext implements Closeable {
 	 * ask for a profile. The `pushStep` / `popStep` family already guards itself and needs nothing from callers; a
 	 * caller that has to *produce* the values does.
 	 *
-	 * Note a dry run answers `false` even for a query that did request telemetry: its measurements describe a
-	 * throw-away plan-comparison run rather than the query, which is also why {@link #getTelemetryRoot()} hands a
-	 * dry run a fresh root instead of the real one.
+	 * A dry run answers `false` even when the query requested telemetry. {@link #getTelemetryRoot()} supplies its
+	 * response with a fresh root. The planner records a completed prefetch route comparison on the caller's
+	 * open planning step.
 	 *
 	 * @return true when telemetry recorded through this context ends up in the response
 	 */
@@ -771,7 +858,7 @@ public class QueryExecutionContext implements Closeable {
 
 	@Nonnull
 	public <U, T extends CacheableEvitaResponseExtraResultComputer<U>> EvitaResponseExtraResultComputer<U> analyse(@Nonnull T computer) {
-		return this.queryContext.analyse(computer);
+		return this.queryContext.analyse(computer, this);
 	}
 
 	@Nonnull

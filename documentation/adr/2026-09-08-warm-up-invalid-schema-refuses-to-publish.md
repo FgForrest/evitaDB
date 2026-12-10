@@ -1,7 +1,7 @@
 ---
 title: A warm-up schema change refused by validation raises the unpublishable barrier, so the catalog deactivates and recovers by reload rather than by an undo
 date: 2026-09-08
-updated: 2026-12-01 09:02
+updated: 2026-12-10 10:28
 status: accepted
 kind: fix
 issues: [1466, 2014, 2032, 2033, 2040]
@@ -226,15 +226,15 @@ forbids partial replay.
   moment later; an activation issued in between is refused with `ConflictingEngineMutationException`. That is the
   engine's "another lifecycle operation is still in flight" signal, and a client reacting instantly to the
   deactivation has to retry. `WarmUpRefusedSchemaPersistenceTest#activateOnceTheDeactivationSettles` documents it.
-- **The conflict key can refuse the deactivation itself, so `scheduleDeactivation` now retries it.** The catalog
-  raises the barrier from inside `Catalog#flush`'s failure handler, which the go-live operator calls while its own
-  lifecycle mutation is still finalizing — so the deactivation the barrier schedules races the very mutation that
-  triggered it and is refused. It was previously logged and dropped, which left a catalog that refused everything
-  and could only be cleared by a restart: safe, but flatly contradicting the recovery this record promises. Five
-  attempts, 200 ms apart, wait out a key whose holder is already finalizing. Exhausting them keeps the old
-  behaviour and the old message, because the safety property never depended on the deactivation landing. The
-  returned `Progress` is now observed too — a deactivation accepted and then failing while being applied used to
-  leave the catalog refusing with nothing in the log to say why.
+- **Automatic deactivation retries transient refusals without an attempt limit.** An engine mutation can hold
+  the catalog conflict key while raising the barrier and until its own finalization completes. Retries start at
+  200 ms and double up to 3,200 ms. The fifth deferral logs a single warning. Admission conflicts and engine-state
+  lock timeouts reported at submission or by the returned progress are retried. The task waits while the name
+  resolves to a `GOING_ALIVE` placeholder that could restore the barred instance. It submits only when the name
+  resolves to that instance, and stops when the binding changes, the originating persistence service closes,
+  or the engine becomes inactive. Transient failures and the end of the originating instance have DEBUG
+  diagnostics. While the engine is active, terminal failures are logged at ERROR, including rejected scheduler
+  dispatches. The publication barrier still protects the last published state while recovery waits.
 
 ### Termination racing a running warm-up call (#2014)
 
@@ -284,8 +284,10 @@ both reached the disk.
   or with `CatalogUnpublishableException` caused by it when termination has already recorded its cause and the flush's
   first barrier check meets that. It counts itself out exactly once: still under the lock below at the end of a
   publication that succeeded; after the barrier stands when it failed, a synchronous failure after its pop included;
-  and on completion when it was cancelled - in the last two even when raising the barrier throws, as scheduling its
-  deactivation does on a shut-down scheduler. Counting out on completion alone was not enough: the dependents of the
+  and on completion when it was cancelled - in the last two in a `finally`, so no failure while raising the barrier
+  can leave the flush counted in. A scheduler that refuses the deactivation, as a shut-down one does, no longer throws
+  out of raising the barrier: `Catalog#handleFailedDeactivation` logs the refusal as an ERROR while the engine is
+  active and drops it once the engine is closing. Counting out on completion alone was not enough: the dependents of the
   flush future run before the one registered first, so the session close - and a termination right behind it - would
   still have found a flush that had already published. A session close whose flush cannot even be submitted - a full
   or shut-down transaction pool - settles the flush exceptionally, so the flush's own failure handler raises the
@@ -343,6 +345,21 @@ both reached the disk.
   and releases of sessions once per compaction.
 
 ## Verification
+
+`CatalogUnpublishableDeactivationRetryTest` holds the refusing mutation's 100% progress observer until six
+admission-conflict DEBUG records arrive, with the give-up ERROR as the alternative signal. Its four cases cover
+recovery after releasing the holder, stopping for a dropped originating instance inside the conflict handler,
+stopping a queued retry after the originating instance is dropped, and closing the engine while waiting without a
+deactivation ERROR. The queued-retry case holds the single service worker after the conflict handler returns,
+drops the catalog, and releases the worker so the pending attempt observes termination. Both drop cases keep
+their appenders attached until a fence task runs on the service worker. They check for further admission-conflict or
+ERROR records between the stop record and that fence. Both termination checks log the same stop record, so each
+drop case asserts the emitting `Catalog` method from the caller data. The first expects the conflict handler and the
+second expects the queued attempt. Removing the attempt's termination check makes the queued-retry case fail to
+observe its expected stop record. The original three cases were also run against the capped `Catalog`:
+**3 tests failed**, each observing zero retry records and the give-up ERROR; with the fix, **3 tests passed**.
+Latches and log events establish ordering; timeouts only bound hangs. Engine close cancels delayed work, so its
+case proves only the absence of a deactivation ERROR during close.
 
 The full functional suite runs green: **23,717 tests, 0 failures**, the only error being `ExportS3ServiceTest`,
 which needs a Docker environment this workstation does not provide.
@@ -449,11 +466,14 @@ has begun. One test per transition, each failing on its own counterfactual:
   does not load;
 - a session close whose flush cannot be submitted - the same pool held and its backlog full: before the change the
   catalog stayed publishable (`expected: <false> but was: <true>`) over the changes the stranded flush had popped;
-- raising the barrier when the scheduler is shut down - the state of an embedded engine whose close has shut its
-  service executor down - so scheduling the deactivation throws after the cause is recorded: a flush failing in its
-  last step, with a termination registered behind it the way the session close's completion is, and a cancelled
-  flush followed by a termination. Before the count-out moved into a `finally` in the failure handler and in the
-  cancellation backstop, both terminations still found the flush in progress and warned that its work was dropped;
+- raising the barrier while a shut-down scheduler is installed in the catalog of an active engine, so the
+  deactivation is refused after the cause is recorded: a flush failing in its last step, with a termination
+  registered behind it the way the session close's completion is, and a cancelled flush followed by a termination;
+  both terminations find the flush counted out. When this was added (`3c61c3fe20`) the refusal threw out of raising
+  the barrier, and before the count-out moved into a `finally` in the failure handler and in the cancellation
+  backstop both terminations still found the flush in progress and warned that its work was dropped.
+  `Catalog#scheduleDeactivation` now catches the refusal, so the two tests no longer tell the `finally` apart from a
+  count-out placed right after the mark;
 - a flush finishing before termination, the control, publishes the write whole.
 
 `CatalogWarmUpTerminationBesideHandoverTest` (5 tests) calls `Catalog#goLive()` and `Catalog#replace` directly and

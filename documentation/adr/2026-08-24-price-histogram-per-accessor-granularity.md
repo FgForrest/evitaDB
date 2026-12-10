@@ -11,6 +11,7 @@ supersedes: []
 superseded-by: []
 relates:
   - 2026-09-07-equalized-histogram-density-and-quantile-bucketing
+  - 2026-11-14-formula-cache-redesign
   - 2026-12-08-price-sorting-by-admitting-filter-arm
 ---
 
