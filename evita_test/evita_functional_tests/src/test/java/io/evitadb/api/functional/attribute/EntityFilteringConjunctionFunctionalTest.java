@@ -31,11 +31,13 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.Scope;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.utils.PlanPreference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.TestInstance;
 
@@ -50,10 +52,12 @@ import java.util.stream.Stream;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
+import static io.evitadb.api.query.order.OrderDirection.DESC;
 import static io.evitadb.test.TestTags.ATTRIBUTE;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FILTER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Pins the answers of a query that names no collection and combines several attribute constraints. Such a query finds
@@ -95,6 +99,9 @@ class EntityFilteringConjunctionFunctionalTest implements EvitaTestSupport {
 	private TestPaths paths;
 	private Evita evita;
 
+	/**
+	 * Creates the catalog-wide lookup keys and the product attributes used for body filtering.
+	 */
 	@BeforeAll
 	void setUp() {
 		this.paths = createTestPaths("EntityFilteringConjunctionFunctionalTest");
@@ -104,7 +111,7 @@ class EntityFilteringConjunctionFunctionalTest implements EvitaTestSupport {
 				.build()
 		);
 		this.evita.defineCatalog(TEST_CATALOG)
-			.withAttribute(CODE, String.class, thatIs -> thatIs.uniqueGloballyInScope(Scope.values()))
+			.withAttribute(CODE, String.class, thatIs -> thatIs.uniqueGloballyInScope(Scope.values()).sortable())
 			.updateViaNewSession(this.evita);
 		this.evita.updateCatalog(
 			TEST_CATALOG,
@@ -133,6 +140,26 @@ class EntityFilteringConjunctionFunctionalTest implements EvitaTestSupport {
 	void tearDown() {
 		this.evita.close();
 		cleanupTestPaths(this.paths);
+	}
+
+	/**
+	 * The catalog lookups supply every candidate body when no collection is specified.
+	 */
+	@Test
+	@DisplayName("Orders catalog lookup matches by their prefetched codes")
+	void shouldOrderByAttributeWhenCatalogLookupsSupplyAllBodies() {
+		final EvitaResponse<EntityReference> response = this.evita.queryCatalog(TEST_CATALOG, session -> {
+			return session.query(
+				query(
+					filterBy(attributeInSet(CODE, CODES), attributeEquals(A, "x")),
+					orderBy(attributeNatural(CODE, DESC)),
+					require(page(1, 100), queryTelemetry())
+				),
+				EntityReference.class
+			);
+		});
+		assertTrue(PlanPreference.prefetched(response));
+		assertEquals(List.of(5, 2, 1), response.getRecordData().stream().map(EntityReference::getPrimaryKey).toList());
 	}
 
 	@TestFactory

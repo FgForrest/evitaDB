@@ -221,7 +221,7 @@ public class FilteredPricesSorter implements Sorter {
 	}
 
 	/**
-	 * Collects already available arm records and prepares the comparator for this invocation.
+	 * Collects already available arm records and prepares the comparator when the plan can filter on bodies.
 	 *
 	 * @param sortingContext candidate entities and pagination window
 	 * @param comparatorFactory optional factory to classify discounts from the compacted winners
@@ -233,7 +233,7 @@ public class FilteredPricesSorter implements Sorter {
 		@Nullable PrefetchedPriceComparatorFactory comparatorFactory
 	) {
 		final QueryExecutionContext context = sortingContext.queryContext();
-		if (context.getPrefetchedEntities() == null) {
+		if (!context.hasPrefetchedEntitiesForSorting()) {
 			return Fallback.INSTANCE;
 		}
 		final PersistentRoaringBitmap keys = RoaringBitmapBackedBitmap.getRoaringBitmap(sortingContext.nonSortedKeys());
