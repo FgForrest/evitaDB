@@ -26,7 +26,6 @@ package io.evitadb.store.catalog;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.index.attribute.LegacyOwnerSortIndexCorrection;
 import io.evitadb.index.bitmap.BaseBitmap;
-import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.invertedIndex.ValueToRecord;
 import io.evitadb.index.invertedIndex.ValueToRecordBitmap;
 import io.evitadb.utils.Assert;
@@ -38,7 +37,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
@@ -71,30 +69,6 @@ final class LegacyInvertedIndexCorrection {
 	 * @return corrected pages and ids, or `null` when unchanged or when a paged order no release wrote stays as is
 	 */
 	@Nullable
-	static CorrectedBuckets correct(
-		@Nonnull Class<?> plainType,
-		int indexedDecimalPlaces,
-		@Nonnull ValueToRecord[][] pages,
-		@Nullable int[][] valueIds,
-		@Nonnull Comparator comparator,
-		boolean paged
-	) {
-		return correct(plainType, indexedDecimalPlaces, pages, valueIds, comparator, paged, Map.of());
-	}
-
-	/**
-	 * Corrects bucket keys and applies the verified replacement postings for a folded decimal range FILTER.
-	 *
-	 * @param plainType the non-array type of the stored value
-	 * @param indexedDecimalPlaces the frozen scale of the tree
-	 * @param pages the stored bucket pages in root order
-	 * @param valueIds the stored value ids, or null for a tree without ids
-	 * @param comparator the comparator used by the loader
-	 * @param paged whether the tree is paged
-	 * @param verifiedPostings replacement bitmaps keyed by the canonical range, empty when none is required
-	 * @return corrected pages and ids, or null when the normal rewrite would leave them unchanged
-	 */
-	@Nullable
 	@SuppressWarnings({"rawtypes", "unchecked", "NonShortCircuitBooleanExpression"})
 	static CorrectedBuckets correct(
 		@Nonnull Class<?> plainType,
@@ -102,8 +76,7 @@ final class LegacyInvertedIndexCorrection {
 		@Nonnull ValueToRecord[][] pages,
 		@Nullable int[][] valueIds,
 		@Nonnull Comparator comparator,
-		boolean paged,
-		@Nonnull Map<Serializable, Bitmap> verifiedPostings
+		boolean paged
 	) {
 		final Function<Object, Serializable> normalizer =
 			LegacyOwnerSortIndexCorrection.createClampingNormalizer(plainType, indexedDecimalPlaces);
@@ -116,7 +89,7 @@ final class LegacyInvertedIndexCorrection {
 			bucketCount += page.length;
 		}
 		final List<PersistedBucket> flattened = new ArrayList<>(bucketCount);
-		boolean changed = !verifiedPostings.isEmpty();
+		boolean changed = false;
 		boolean clampedTemporalKeys = false;
 		boolean inverted = false;
 		boolean storedOrderBroken = false;
@@ -149,9 +122,7 @@ final class LegacyInvertedIndexCorrection {
 				previousStored = bucket.getValue();
 			}
 		}
-		// Decimal range pages can also be reordered by the dedicated companion rewrite.
-		if ((inverted || storedOrderBroken) && paged && verifiedPostings.isEmpty() &&
-			!isSecondGranularityRangeOrder(flattened)) {
+		if ((inverted || storedOrderBroken) && paged && !isSecondGranularityRangeOrder(flattened)) {
 			return null;
 		}
 		if (!changed && !inverted) {
@@ -163,16 +134,11 @@ final class LegacyInvertedIndexCorrection {
 		}
 		final List<PersistedBucket> retained = new ArrayList<>(flattened.size());
 		for (final PersistedBucket bucket : flattened) {
-			final Bitmap verified = verifiedPostings.get(bucket.key());
-			final Bitmap postings = verified == null ? bucket.bucket().getRecordIds() : verified;
-			if (postings.isEmpty() && verified != null) {
-				continue;
-			}
 			final int last = retained.size() - 1;
 			if (last >= 0 && comparator.compare(retained.get(last).key(), bucket.key()) == 0) {
 				final PersistedBucket target = retained.get(last);
 				final BaseBitmap records = new BaseBitmap(target.bucket().getRecordIds());
-				records.addAll(postings);
+				records.addAll(bucket.bucket().getRecordIds());
 				// The merge target is the retained list itself. Page arrays are materialized only after every merge,
 				// so a trimmed page can never leave a cross-page merge writing through an abandoned pre-copy array.
 				retained.set(last, new PersistedBucket(
@@ -180,7 +146,7 @@ final class LegacyInvertedIndexCorrection {
 				));
 			} else {
 				retained.add(new PersistedBucket(
-					bucket.key(), new ValueToRecordBitmap(bucket.key(), postings),
+					bucket.key(), new ValueToRecordBitmap(bucket.key(), bucket.bucket().getRecordIds()),
 					bucket.valueId()
 				));
 			}
@@ -208,13 +174,6 @@ final class LegacyInvertedIndexCorrection {
 				correctedIds[count] = ids;
 			}
 			count++;
-		}
-		if (!paged && count == 0) {
-			corrected[0] = new ValueToRecord[0];
-			if (correctedIds != null) {
-				correctedIds[0] = new int[0];
-			}
-			count = 1;
 		}
 		return new CorrectedBuckets(
 			Arrays.copyOf(corrected, count), correctedIds == null ? null : Arrays.copyOf(correctedIds, count),

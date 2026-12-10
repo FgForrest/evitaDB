@@ -79,11 +79,9 @@ final class LegacyRepresentativeKeyPreflight {
 	 * @param bootstrapProtocol the protocol of the published catalog bootstrap
 	 * @param catalogParts the storage of the catalog file
 	 * @param factory      opens the storage of a collection
-	 * @return the verification results to reuse in the final migration step, by collection
 	 * @throws ObsoleteStorageProtocolException when partitions or unique range keys collide
 	 */
-	@Nonnull
-	static Map<String, Migration_2026_3.ReferenceRangePostingChecks> verifyBeforeMigrationChain(
+	static void verifyBeforeMigrationChain(
 		@Nonnull CatalogHeader<LogFileRecordReference, CollectionFileReference> header,
 		int bootstrapProtocol,
 		@Nonnull CatalogOffsetIndexStoragePartPersistenceService catalogParts,
@@ -110,7 +108,6 @@ final class LegacyRepresentativeKeyPreflight {
 			final Function<String, Optional<? extends EntitySchemaContract>> lookup =
 				name -> Optional.ofNullable(schemas.get(name));
 			final List<Collision> collisions = new ArrayList<>();
-			final Map<String, Migration_2026_3.ReferenceRangePostingChecks> rangePostingChecks = new HashMap<>();
 			final List<Migration_2026_3.UniqueKeyCollision> filterCollisions = new ArrayList<>();
 			for (final DefaultEntityCollectionPersistenceService service : opened) {
 				final EntityCollectionFileHeader collectionHeader = service.getEntityCollectionHeader();
@@ -125,12 +122,9 @@ final class LegacyRepresentativeKeyPreflight {
 					findCollisions(header.version(), collectionHeader.entityType(), schema, indexIds, parts)
 				);
 				// 4 → 5 rewrites only the WAL. 5 → 6 leaves range FILTER parts and manifest attribute keys intact.
-				final Migration_2026_3.ReferenceRangePostingChecks checks =
-					new Migration_2026_3.ReferenceRangePostingChecks();
 				Migration_2026_3.detectFoldedUniqueCollisions(
-					header.version(), schema, indexIds, parts, filterCollisions, true, checks
+					header.version(), schema, indexIds, parts, filterCollisions, true
 				);
-				rangePostingChecks.put(collectionHeader.entityType(), checks);
 			}
 			final int headerProtocol = header.storageProtocolVersion();
 			final boolean publishedIntermediate =
@@ -141,7 +135,6 @@ final class LegacyRepresentativeKeyPreflight {
 					header.catalogName(), headerProtocol, publishedIntermediate, filterCollisions
 				);
 			}
-			return rangePostingChecks;
 		} finally {
 			IOUtils.closeQuietly(opened.stream()
 				.map(service -> (ExceptionThrowingRunnable) service::close)
@@ -219,16 +212,9 @@ final class LegacyRepresentativeKeyPreflight {
 	record ManifestCollision(@Nonnull EntityIndexStoragePart first, @Nonnull EntityIndexStoragePart second) {
 	}
 
-	/**
-	 * Reads current membership first and falls back to the inline membership of pre-2026.2 manifests.
-	 *
-	 * @param version the published catalog version
-	 * @param manifest the index whose owner membership is requested
-	 * @param parts the collection's part reader
-	 * @return the stored membership, or null when neither format has membership
-	 */
+	/** Reads current membership first and falls back to the inline membership of pre-2026.2 manifests. */
 	@Nullable
-	static Bitmap membership(
+	private static Bitmap membership(
 		long version,
 		@Nonnull EntityIndexStoragePart manifest,
 		@Nonnull OffsetIndexStoragePartPersistenceService parts

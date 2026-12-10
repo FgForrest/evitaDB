@@ -33,18 +33,14 @@ import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
-import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
+import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.structure.Reference;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.core.Evita;
-import io.evitadb.core.catalog.Catalog;
-import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.executor.Scheduler;
-import io.evitadb.index.EntityIndex;
-import io.evitadb.index.EntityIndexKey;
 import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.Scope;
@@ -93,12 +89,10 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -116,18 +110,11 @@ import static io.evitadb.test.upgrade.ReleaseFixtureValues.BASE;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.FAR;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.U1;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.U2;
-import static org.junit.jupiter.api.Assertions.assertAll;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.spy;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
 
 /** Verifies range unique repairs and refusals through storage publication, reopen and subsequent writes. */
 @Tag(STORAGE)
@@ -353,72 +340,52 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 		}
 	}
 
-	/** A type-level collision requires live contributions from both partitions at the frozen scale. */
+	/** Either live or withdrawn spellings in different partitions can collide in the stored type-level FILTER. */
 	@ParameterizedTest(name = "protocol {0}, stale spelling: {1}")
 	@CsvSource({"4,false", "5,false", "6,false", "4,true", "5,true", "6,true"})
-	@DisplayName("Should refuse folded type-level decimal keys only when both partitions hold the key")
-	void shouldCheckLiveTypeLevelDecimalRangeCollisions(int protocol, boolean stale) {
+	@DisplayName("Should refuse folded type-level decimal keys from different partitions")
+	void shouldRefuseFoldedTypeLevelDecimalRangeCollisions(int protocol, boolean stale) {
 		final TestPaths paths = createTestPaths("TypeLevelDecimalRange_" + protocol + stale);
 		try {
-			final int liveTarget = stale ? 2 : 1;
-			final int otherTarget = stale ? 1 : 2;
-			final EvitaConfiguration configuration = writeTypeLevelRangeImage(paths,
-				stale ? List.of(List.of("2"), List.of("0.1")) : List.of(List.of("0.1"), List.of("0.104")),
-				new RangePosting("0.1", liveTarget), new RangePosting("0.104", otherTarget),
-				stale ? new RangePosting("2", otherTarget) : null
+			final RangePosting first = new RangePosting("0.1", stale ? 2 : 1);
+			final RangePosting second = new RangePosting("0.104", stale ? 1 : 2);
+			final RangePosting other = new RangePosting("2", 1);
+			final EvitaConfiguration configuration = writeTypeLevelRangeImage(
+				paths, stale ? List.of(List.of(other), List.of(first), List.of()) :
+					List.of(List.of(first), List.of(second), List.of()), 3, 2,
+				stale ? List.of(first, second, other) : List.of(first, second)
 			);
-			if (stale) {
-				OfflineCatalogImages.stamp(configuration, RANGE_CATALOG, protocol, protocol);
+			final String message = assertRefusalBeforePublication(configuration, protocol, () -> {
 				try (final Evita evita = this.harness.boot(paths)) {
-					ReleaseFixtureHarness.requireAlive(evita, RANGE_CATALOG);
-					final Catalog catalog = (Catalog) evita.getCatalogInstance(RANGE_CATALOG).orElseThrow();
-					final EntityCollection collection = catalog.getCollectionForEntityOrThrowException("product");
-					final EntityIndex index = collection.getIndexByKeyIfExists(
-						new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, Scope.LIVE, "brand"));
-					final AttributeIndexKey key = new AttributeIndexKey("brand", "range", null);
-					final int stalePartition = index.getFilterIndex(key).getRecordsEqualTo(decimal("2")).getFirst();
-					final int live = collection.getIndexByKeyIfExists(new EntityIndexKey(
-						EntityIndexType.REFERENCED_ENTITY, Scope.LIVE,
-						new RepresentativeReferenceKey(new ReferenceKey("brand", liveTarget), new Serializable[0])
-					)).getPrimaryKey();
-					assertTrue(stalePartition < live);
-					assertAll(
-						() -> assertArrayEquals(new int[]{live}, index.getFilterIndex(key)
-							.getRecordsEqualTo(decimal("0.1")).getArray()),
-						() -> assertEquals(live, index.getUniqueIndex(key).getRecordIdByUniqueValue(decimal("0.1")))
-					);
+					evita.waitUntilFullyInitialized();
 				}
-				assertEquals(PersistenceService.STORAGE_PROTOCOL_VERSION,
-					OfflineCatalogImages.lastBootstrap(configuration, RANGE_CATALOG).storageProtocolVersion());
-			} else {
-				final String message = assertRefusalBeforePublication(configuration, protocol, () -> {
-					try (final Evita evita = this.harness.boot(paths)) {
-						evita.waitUntilFullyInitialized();
-					}
-				});
-				for (final String detail : List.of("range", "product", "brand", "[0.1,0.1]", "[0.104,0.104]")) {
-					assertTrue(message.contains(detail), message);
-				}
+			});
+			for (final String detail : List.of("range", "product", "brand", "[0.1,0.1]", "[0.104,0.104]")) {
+				assertTrue(message.contains(detail), message);
 			}
+			assertStaleSpellingAdvice(message);
 		} finally {
 			cleanupTestPaths(paths);
 		}
 	}
 
-	/** Different live and persisted spellings still identify the same frozen key. */
+	/** The refusal reports the stored spelling when the live value uses a different spelling of the frozen key. */
 	@ParameterizedTest
 	@ValueSource(ints = {4, 5, 6})
-	@DisplayName("Should refuse live type-level twins with a different spelling before publication")
-	void shouldRefuseLiveTypeLevelTwinsWithAnAlternateSpelling(int protocol) {
+	@DisplayName("Should report the persisted spelling of a folded type-level twin")
+	void shouldRefuseTypeLevelTwinsWithAnAlternateSpelling(int protocol) {
 		final TestPaths paths = createTestPaths("AlternateTypeLevelRange_" + protocol);
 		try {
-			final EvitaConfiguration configuration = writeTypeLevelRangeImage(paths,
-				List.of(List.of("0.1"), List.of("0.104")),
-				new RangePosting("0.1", 1), new RangePosting("0.103", 2));
+			final RangePosting first = new RangePosting("0.1", 1);
+			final EvitaConfiguration configuration = writeTypeLevelRangeImage(
+				paths, List.of(List.of(first), List.of(new RangePosting("0.104", 2)), List.of()), 3, 2,
+				List.of(first, new RangePosting("0.103", 2))
+			);
 			final String message = assertRefusalBeforePublication(
 				configuration, protocol, () -> runInlineUpgrade(configuration));
-			assertTrue(message.contains("[0.104,0.104]"), message);
-			assertFalse(message.contains("[0.103,0.103]"), message);
+			assertTrue(message.contains("[0.103,0.103]"), message);
+			assertFalse(message.contains("[0.104,0.104]"), message);
+			assertStaleSpellingAdvice(message);
 		} finally {
 			cleanupTestPaths(paths);
 		}
@@ -437,15 +404,18 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 		}
 	}
 
-	/** The source-correction advice must name the two partitions still equal at the schema scale. */
+	/** The canonical check refuses three partition postings that fold together at the type-level scale. */
 	@Test
-	@DisplayName("Should report the type-level pair requiring correction before import")
-	void shouldReportTypeLevelTwinsAtTheSchemaScale() {
-		final TestPaths paths = createTestPaths("TypeLevelRangeSourceCorrection");
+	@DisplayName("Should refuse a folded type-level range shared by three partitions")
+	void shouldRefuseTypeLevelTwinsAcrossThreePartitions() {
+		final TestPaths paths = createTestPaths("TypeLevelRangeThreePartitions");
 		try {
-			final EvitaConfiguration configuration = writeTypeLevelRangeImage(paths,
-				List.of(List.of("0.1"), List.of("0.104"), List.of("0.103")),
-				new RangePosting("0.1", 1), new RangePosting("0.104", 2), new RangePosting("0.1040", 3));
+			final RangePosting first = new RangePosting("0.1", 1);
+			final RangePosting second = new RangePosting("0.104", 2);
+			final EvitaConfiguration configuration = writeTypeLevelRangeImage(
+				paths, List.of(List.of(first), List.of(second), List.of(new RangePosting("0.103", 3)), List.of()),
+				3, 2, List.of(first, second, new RangePosting("0.1040", 3))
+			);
 			// Write the historical spelling offline because the current writer rejects it at schema scale 3.
 			rewriteProductCollection(paths, (collection, version) -> {
 				final OffsetIndexStoragePartPersistenceService parts = collection.getStoragePartPersistenceService();
@@ -464,55 +434,60 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 				});
 			});
 			final String message = assertRefusalBeforePublication(configuration, 6);
-			final int correction = message.indexOf("Correct these pairs in the source first");
-			assertTrue(correction >= 0, message);
-			final String advice = message.substring(correction);
-			assertTrue(advice.contains("[0.104,0.104]") && advice.contains("[0.1040,0.1040]"), advice);
+			for (final String spelling : List.of("[0.1,0.1]", "[0.104,0.104]", "[0.1040,0.1040]")) {
+				assertTrue(message.contains(spelling), message);
+			}
+			assertStaleSpellingAdvice(message);
 		} finally {
 			cleanupTestPaths(paths);
 		}
 	}
 
-	/** Counts reference-part reads at the real storage reader with most owners in one target partition. */
+	/** A single owner can reference both targets while only one target still contributes the folded value. */
 	@ParameterizedTest
-	@ValueSource(booleans = {false, true})
-	@DisplayName("Should read only owners narrowed by the reduced partition FILTER")
-	void shouldReadOnlyNarrowedReferenceOwners(boolean crossPartition) {
-		final TestPaths paths = createTestPaths("TypeLevelRangeReadCount_" + crossPartition);
+	@ValueSource(ints = {4, 5, 6})
+	@DisplayName("Should refuse a stale type-level spelling when one owner references both targets")
+	void shouldRefuseStaleTypeLevelSpellingForOneOwnerWithTwoTargets(int protocol) {
+		final TestPaths paths = createTestPaths("TypeLevelRangeSingleOwner_" + protocol);
 		try {
-			final List<String> shared = List.of("1", "2", "3", "4", "5", "0.104");
-			final EvitaConfiguration configuration = writeTypeLevelRangeImage(paths,
-				crossPartition ? List.of(shared, List.of("20")) : List.of(shared),
-				new RangePosting("0.103", 1), new RangePosting("0.104", crossPartition ? 2 : 1));
-			OfflineCatalogImages.withOfflineCatalog(configuration, RANGE_CATALOG, service -> {
-				final long version = service.getLastCatalogVersion();
-				final CollectionFileReference reference = service.getStoragePartPersistenceService(version)
-					.getCatalogHeader(version).collectionFileIndex().get("product");
-				final DefaultEntityCollectionPersistenceService collection =
-					service.getOrCreateEntityCollectionPersistenceService(
-						version, "product", reference.entityTypePrimaryKey()
-					);
-				final OffsetIndexStoragePartPersistenceService parts =
-					spy(collection.getStoragePartPersistenceService());
-				final EntitySchema schema =
-					parts.getStoragePart(version, 1, EntitySchemaStoragePart.class).entitySchema();
-				final Set<Integer> indexes =
-					Set.copyOf(collection.getEntityCollectionHeader().usedEntityIndexPrimaryKeys());
-				final Migration_2026_3.ReferenceRangePostingChecks checks =
-					new Migration_2026_3.ReferenceRangePostingChecks();
-				final List<Migration_2026_3.UniqueKeyCollision> collisions = new ArrayList<>();
-				Migration_2026_3.detectFoldedUniqueCollisions(
-					version, schema, indexes, parts, collisions, true, checks);
-				Migration_2026_3.detectFoldedUniqueCollisions(
-					version, schema, indexes, parts, collisions, false, checks);
-				assertTrue(collisions.isEmpty());
-				verify(parts, times(crossPartition ? 1 : 0))
-					.getStoragePart(eq(version), anyLong(), eq(ReferencesStoragePart.class));
-				return Boolean.TRUE;
-			});
+			final RangePosting live = new RangePosting("0.1", 1);
+			final RangePosting other = new RangePosting("2", 2);
+			final EvitaConfiguration configuration = writeTypeLevelRangeImage(
+				paths, List.of(List.of(live, other)), 3, 2, List.of(live, new RangePosting("0.104", 2), other)
+			);
+			final String message = assertRefusalBeforePublication(
+				configuration, protocol, () -> runInlineUpgrade(configuration));
+			assertTrue(message.contains("[0.104,0.104]"), message);
+			assertStaleSpellingAdvice(message);
 		} finally {
 			cleanupTestPaths(paths);
 		}
+	}
+
+	/** A coarser reduced FILTER cannot establish whether a posting at the type-level scale is stale. */
+	@Test
+	@DisplayName("Should refuse a folded type-level range with coarser reduced FILTERs before publication")
+	void shouldRefuseTypeLevelTwinsWhenReducedFiltersUseACoarserScale() {
+		final TestPaths paths = createTestPaths("TypeLevelRangeMixedScale");
+		try {
+			final RangePosting live = new RangePosting("0.104", 1);
+			final RangePosting other = new RangePosting("2", 2);
+			final EvitaConfiguration configuration = writeTypeLevelRangeImage(
+				paths, List.of(List.of(live), List.of(other)), 2, 3,
+				List.of(live, new RangePosting("0.1041", 2), other)
+			);
+			final String message = assertRefusalBeforePublication(configuration, 6);
+			assertTrue(message.contains("[0.104,0.104]") && message.contains("[0.1041,0.1041]"), message);
+			assertStaleSpellingAdvice(message);
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** Checks that a type-level refusal explains how to recover from a retained stale spelling. */
+	private static void assertStaleSpellingAdvice(@Nonnull String message) {
+		assertTrue(message.contains("A withdrawn (stale) spelling retained in a type-level index"), message);
+		assertTrue(message.contains("republish the affected collection from source by rebuilding it"), message);
 	}
 
 	/**
@@ -1014,7 +989,11 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 	/** Seeds physical reference partitions and publishes legacy buckets in their type-level FILTER. */
 	@Nonnull
 	private EvitaConfiguration writeTypeLevelRangeImage(
-		@Nonnull TestPaths paths, @Nonnull List<List<String>> liveValues, @Nonnull RangePosting... postings
+		@Nonnull TestPaths paths,
+		@Nonnull List<List<RangePosting>> owners,
+		int reducedScale,
+		int typeScale,
+		@Nonnull List<RangePosting> postings
 	) {
 		try (final Evita evita = this.harness.boot(paths)) {
 			evita.defineCatalog(RANGE_CATALOG);
@@ -1025,20 +1004,18 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 						.indexedForFilteringAndPartitioning()
 						.indexedWithComponentsInScope(Scope.LIVE, ReferenceIndexedComponents.REFERENCED_ENTITY)
 						.withAttribute("range", BigDecimalNumberRange.class,
-							attribute -> attribute.unique().indexDecimalPlaces(3)))
+							attribute -> attribute.unique().indexDecimalPlaces(reducedScale)))
 					.updateVia(session);
+				owners.stream().flatMap(List::stream).mapToInt(RangePosting::target).distinct()
+					.forEach(target -> session.createNewEntity("brand", target).upsertVia(session));
 				int owner = 0;
-				for (int i = 0; i < liveValues.size(); i++) {
-					final int target = i + 1;
-					session.createNewEntity("brand", target).upsertVia(session);
-					for (final String value : liveValues.get(i)) {
-						session.createNewEntity("product", ++owner)
-							.setReference("brand", target, reference -> reference.setAttribute("range", decimal(value)))
-							.upsertVia(session);
+				for (final List<RangePosting> references : owners) {
+					final EntityBuilder product = session.createNewEntity("product", ++owner);
+					for (final RangePosting reference : references) {
+						product.setReference("brand", reference.target(),
+							builder -> builder.setAttribute("range", decimal(reference.value())));
 					}
-				}
-				if (liveValues.size() > 1) {
-					session.createNewEntity("product", owner + 1).upsertVia(session);
+					product.upsertVia(session);
 				}
 				session.goLiveAndClose();
 			}
@@ -1068,11 +1045,11 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 			final FilterIndexStoragePart old = Objects.requireNonNull(parts.getStoragePart(version,
 				AttributeIndexStoragePart.computeUniquePartId(index, AttributeIndexType.FILTER, key,
 					parts.getReadOnlyKeyCompressor()), FilterIndexStoragePart.class));
-			final ValueToRecordBitmap[] buckets = Arrays.stream(postings).filter(Objects::nonNull)
+			final ValueToRecordBitmap[] buckets = postings.stream()
 				.map(posting -> bucket(decimal(posting.value()), partitions.get(posting.target())))
 				.toArray(ValueToRecordBitmap[]::new);
 			parts.putStoragePart(version, new FilterIndexStoragePart(index, key, BigDecimalNumberRange.class,
-				buckets, old.getRangeIndex(), DECIMAL_PLACES, false, -1, new int[0],
+				buckets, old.getRangeIndex(), typeScale, false, -1, new int[0],
 				false, -1, new int[0], old.getStoragePartPK()));
 		});
 	}
