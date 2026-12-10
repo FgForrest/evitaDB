@@ -439,6 +439,50 @@ private static final long serialVersionUID = 0L;
     return textMatching_ == null ? io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.getDefaultInstance() : textMatching_;
   }
 
+  public static final int RANKING_FIELD_NUMBER = 11;
+  private io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking_;
+  /**
+   * <pre>
+   * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+   * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+   * Absent from all other steps, from queries that did not request ranking and from older server responses.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+   * @return Whether the ranking field is set.
+   */
+  @java.lang.Override
+  public boolean hasRanking() {
+    return ((bitField0_ & 0x00000010) != 0);
+  }
+  /**
+   * <pre>
+   * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+   * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+   * Absent from all other steps, from queries that did not request ranking and from older server responses.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+   * @return The ranking.
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation getRanking() {
+    return ranking_ == null ? io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.getDefaultInstance() : ranking_;
+  }
+  /**
+   * <pre>
+   * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+   * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+   * Absent from all other steps, from queries that did not request ranking and from older server responses.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcRankingExplanationOrBuilder getRankingOrBuilder() {
+    return ranking_ == null ? io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.getDefaultInstance() : ranking_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -482,6 +526,9 @@ private static final long serialVersionUID = 0L;
     }
     if (((bitField0_ & 0x00000008) != 0)) {
       output.writeMessage(10, getTextMatching());
+    }
+    if (((bitField0_ & 0x00000010) != 0)) {
+      output.writeMessage(11, getRanking());
     }
     getUnknownFields().writeTo(output);
   }
@@ -536,6 +583,10 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(10, getTextMatching());
     }
+    if (((bitField0_ & 0x00000010) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(11, getRanking());
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -582,6 +633,11 @@ private static final long serialVersionUID = 0L;
       if (!getTextMatching()
           .equals(other.getTextMatching())) return false;
     }
+    if (hasRanking() != other.hasRanking()) return false;
+    if (hasRanking()) {
+      if (!getRanking()
+          .equals(other.getRanking())) return false;
+    }
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -627,6 +683,10 @@ private static final long serialVersionUID = 0L;
     if (hasTextMatching()) {
       hash = (37 * hash) + TEXTMATCHING_FIELD_NUMBER;
       hash = (53 * hash) + getTextMatching().hashCode();
+    }
+    if (hasRanking()) {
+      hash = (37 * hash) + RANKING_FIELD_NUMBER;
+      hash = (53 * hash) + getRanking().hashCode();
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -767,6 +827,7 @@ private static final long serialVersionUID = 0L;
         getMetricsFieldBuilder();
         getPlanFieldBuilder();
         getTextMatchingFieldBuilder();
+        getRankingFieldBuilder();
       }
     }
     @java.lang.Override
@@ -805,6 +866,11 @@ private static final long serialVersionUID = 0L;
       if (textMatchingBuilder_ != null) {
         textMatchingBuilder_.dispose();
         textMatchingBuilder_ = null;
+      }
+      ranking_ = null;
+      if (rankingBuilder_ != null) {
+        rankingBuilder_.dispose();
+        rankingBuilder_ = null;
       }
       return this;
     }
@@ -892,6 +958,12 @@ private static final long serialVersionUID = 0L;
             ? textMatching_
             : textMatchingBuilder_.build();
         to_bitField0_ |= 0x00000008;
+      }
+      if (((from_bitField0_ & 0x00000400) != 0)) {
+        result.ranking_ = rankingBuilder_ == null
+            ? ranking_
+            : rankingBuilder_.build();
+        to_bitField0_ |= 0x00000010;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -1000,6 +1072,9 @@ private static final long serialVersionUID = 0L;
       if (other.hasTextMatching()) {
         mergeTextMatching(other.getTextMatching());
       }
+      if (other.hasRanking()) {
+        mergeRanking(other.getRanking());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -1093,6 +1168,13 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000200;
               break;
             } // case 82
+            case 90: {
+              input.readMessage(
+                  getRankingFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x00000400;
+              break;
+            } // case 90
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -2493,6 +2575,181 @@ private static final long serialVersionUID = 0L;
         textMatching_ = null;
       }
       return textMatchingBuilder_;
+    }
+
+    private io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation, io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcRankingExplanationOrBuilder> rankingBuilder_;
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     * @return Whether the ranking field is set.
+     */
+    public boolean hasRanking() {
+      return ((bitField0_ & 0x00000400) != 0);
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     * @return The ranking.
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation getRanking() {
+      if (rankingBuilder_ == null) {
+        return ranking_ == null ? io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.getDefaultInstance() : ranking_;
+      } else {
+        return rankingBuilder_.getMessage();
+      }
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    public Builder setRanking(io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation value) {
+      if (rankingBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        ranking_ = value;
+      } else {
+        rankingBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x00000400;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    public Builder setRanking(
+        io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.Builder builderForValue) {
+      if (rankingBuilder_ == null) {
+        ranking_ = builderForValue.build();
+      } else {
+        rankingBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x00000400;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    public Builder mergeRanking(io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation value) {
+      if (rankingBuilder_ == null) {
+        if (((bitField0_ & 0x00000400) != 0) &&
+          ranking_ != null &&
+          ranking_ != io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.getDefaultInstance()) {
+          getRankingBuilder().mergeFrom(value);
+        } else {
+          ranking_ = value;
+        }
+      } else {
+        rankingBuilder_.mergeFrom(value);
+      }
+      if (ranking_ != null) {
+        bitField0_ |= 0x00000400;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    public Builder clearRanking() {
+      bitField0_ = (bitField0_ & ~0x00000400);
+      ranking_ = null;
+      if (rankingBuilder_ != null) {
+        rankingBuilder_.dispose();
+        rankingBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.Builder getRankingBuilder() {
+      bitField0_ |= 0x00000400;
+      onChanged();
+      return getRankingFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcRankingExplanationOrBuilder getRankingOrBuilder() {
+      if (rankingBuilder_ != null) {
+        return rankingBuilder_.getMessageOrBuilder();
+      } else {
+        return ranking_ == null ?
+            io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.getDefaultInstance() : ranking_;
+      }
+    }
+    /**
+     * <pre>
+     * Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+     * `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+     * Absent from all other steps, from queries that did not request ranking and from older server responses.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation, io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcRankingExplanationOrBuilder> 
+        getRankingFieldBuilder() {
+      if (rankingBuilder_ == null) {
+        rankingBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation, io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcRankingExplanationOrBuilder>(
+                getRanking(),
+                getParentForChildren(),
+                isClean());
+        ranking_ = null;
+      }
+      return rankingBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

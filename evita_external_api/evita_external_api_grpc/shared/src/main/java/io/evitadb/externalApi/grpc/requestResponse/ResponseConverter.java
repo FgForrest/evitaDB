@@ -646,6 +646,10 @@ public class ResponseConverter {
 				TextMatchingExplanationConverter.toTextMatchingExplanation(grpcQueryTelemetry.getTextMatching())
 			);
 		}
+		// Restore ranking on the same step that reported the executed sort.
+		if (grpcQueryTelemetry.hasRanking()) {
+			result.recordRanking(RankingExplanationConverter.toRankingExplanation(grpcQueryTelemetry.getRanking()));
+		}
 		return result;
 	}
 

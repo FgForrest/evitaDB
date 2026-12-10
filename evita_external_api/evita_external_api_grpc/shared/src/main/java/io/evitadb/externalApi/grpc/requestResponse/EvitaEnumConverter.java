@@ -44,6 +44,9 @@ import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExisten
 import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.OrderingStatus;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.StepKind;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.WeightOrigin;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.*;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
@@ -85,6 +88,9 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.grpc.generated.*;
+import io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.GrpcRankingOrderingStatus;
+import io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.GrpcRankingStepKind;
+import io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.GrpcRankingWeightOrigin;
 import io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.*;
 import io.evitadb.utils.NamingConvention;
 import lombok.AccessLevel;
@@ -2616,4 +2622,104 @@ public class EvitaEnumConverter {
 			.toArray(ScopedReferenceSearchMode[]::new);
 	}
 
+	/**
+	 * Converts the ranking step kind to its protobuf representation.
+	 *
+	 * @param value step kind reported by the engine
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcRankingStepKind toGrpcRankingStepKind(@Nonnull StepKind value) {
+		return switch (value) {
+			case TEXT -> GrpcRankingStepKind.RANKING_STEP_KIND_TEXT;
+		};
+	}
+
+	/**
+	 * Restores the ranking step kind received from a peer.
+	 *
+	 * @param value step kind received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown step kind
+	 */
+	@Nonnull
+	public static StepKind toRankingStepKind(@Nonnull GrpcRankingStepKind value) {
+		return switch (value) {
+			case RANKING_STEP_KIND_TEXT -> StepKind.TEXT;
+			case RANKING_STEP_KIND_UNKNOWN, UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote ranking step kind: " + value);
+		};
+	}
+
+	/**
+	 * Converts the ranking ordering status to its protobuf representation.
+	 *
+	 * @param value ordering status reported by the engine
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcRankingOrderingStatus toGrpcRankingOrderingStatus(@Nonnull OrderingStatus value) {
+		return switch (value) {
+			case NO_TEXT_SOURCE -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_NO_TEXT_SOURCE;
+			case NOT_REACHED -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_NOT_REACHED;
+			case NO_WINDOW -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_NO_WINDOW;
+			case NO_CANDIDATES -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_NO_CANDIDATES;
+			case NOTHING_IN_SCOPE -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_NOTHING_IN_SCOPE;
+			case NONE_MATCHED -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_NONE_MATCHED;
+			case RANKED -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_RANKED;
+		};
+	}
+
+	/**
+	 * Restores the ranking ordering status received from a peer.
+	 *
+	 * @param value ordering status received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown ordering status
+	 */
+	@Nonnull
+	public static OrderingStatus toRankingOrderingStatus(@Nonnull GrpcRankingOrderingStatus value) {
+		return switch (value) {
+			case RANKING_ORDERING_STATUS_NO_TEXT_SOURCE -> OrderingStatus.NO_TEXT_SOURCE;
+			case RANKING_ORDERING_STATUS_NOT_REACHED -> OrderingStatus.NOT_REACHED;
+			case RANKING_ORDERING_STATUS_NO_WINDOW -> OrderingStatus.NO_WINDOW;
+			case RANKING_ORDERING_STATUS_NO_CANDIDATES -> OrderingStatus.NO_CANDIDATES;
+			case RANKING_ORDERING_STATUS_NOTHING_IN_SCOPE -> OrderingStatus.NOTHING_IN_SCOPE;
+			case RANKING_ORDERING_STATUS_NONE_MATCHED -> OrderingStatus.NONE_MATCHED;
+			case RANKING_ORDERING_STATUS_RANKED -> OrderingStatus.RANKED;
+			case RANKING_ORDERING_STATUS_UNKNOWN, UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote ranking ordering status: " + value);
+		};
+	}
+
+	/**
+	 * Converts the ranking weight origin to its protobuf representation.
+	 *
+	 * @param value weight origin reported by the engine
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcRankingWeightOrigin toGrpcRankingWeightOrigin(@Nonnull WeightOrigin value) {
+		return switch (value) {
+			case QUERY -> GrpcRankingWeightOrigin.RANKING_WEIGHT_ORIGIN_QUERY;
+			case SCHEMA -> GrpcRankingWeightOrigin.RANKING_WEIGHT_ORIGIN_SCHEMA;
+		};
+	}
+
+	/**
+	 * Restores the ranking weight origin received from a peer.
+	 *
+	 * @param value weight origin received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown weight origin
+	 */
+	@Nonnull
+	public static WeightOrigin toRankingWeightOrigin(@Nonnull GrpcRankingWeightOrigin value) {
+		return switch (value) {
+			case RANKING_WEIGHT_ORIGIN_QUERY -> WeightOrigin.QUERY;
+			case RANKING_WEIGHT_ORIGIN_SCHEMA -> WeightOrigin.SCHEMA;
+			case RANKING_WEIGHT_ORIGIN_UNKNOWN, UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote ranking weight origin: " + value);
+		};
+	}
 }

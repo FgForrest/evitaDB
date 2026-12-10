@@ -26,12 +26,14 @@ package io.evitadb.externalApi.grpc.builders.query.extraResults;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.generated.GrpcFormulaPlan;
 import io.evitadb.externalApi.grpc.generated.GrpcQueryTelemetry;
 import io.evitadb.externalApi.grpc.generated.GrpcQueryTelemetryMetrics;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
+import io.evitadb.externalApi.grpc.requestResponse.RankingExplanationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.TextMatchingExplanationConverter;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -132,6 +134,11 @@ public class GrpcQueryTelemetryBuilder {
 		final TextMatchingExplanation textMatching = queryTelemetry.getTextMatching();
 		if (textMatching != null) {
 			builder.setTextMatching(TextMatchingExplanationConverter.toGrpcTextMatchingExplanation(textMatching));
+		}
+		// The sort step carries the requested record even when there were no rankings or placements.
+		final RankingExplanation ranking = queryTelemetry.getRanking();
+		if (ranking != null) {
+			builder.setRanking(RankingExplanationConverter.toGrpcRankingExplanation(ranking));
 		}
 		return builder.build();
 	}

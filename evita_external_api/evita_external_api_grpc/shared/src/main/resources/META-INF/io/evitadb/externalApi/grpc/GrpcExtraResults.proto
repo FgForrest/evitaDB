@@ -195,6 +195,10 @@ message GrpcQueryTelemetry {
   // the query asked for text matching with `queryTelemetry(textMatching())`. Present with no searches when the
   // query asked for the record but searched no text.
   optional GrpcTextMatchingExplanation textMatching = 10;
+  // Ranking evidence for the executed sort. Present on the EXECUTION_SORT_AND_SLICE step when requested with
+  // `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
+  // Absent from all other steps, from queries that did not request ranking and from older server responses.
+  optional GrpcRankingExplanation ranking = 11;
 }
 
 // One node of the formula plan a query phase was carried out with - the structural counterpart of the timings.
@@ -636,4 +640,264 @@ message GrpcExtraResults {
   // Contains a collection of ReferenceGroupStatistics DTOs where each of them contains information about single reference group
   // (if they belong in one) and statistics of the references that relates to it.
   repeated GrpcReferenceGroupStatistics referenceGroupStatistics = 7;
+}
+
+// Ranking evidence for the executed sort, including segment outcomes, relevance orderings and page placements.
+message GrpcRankingExplanation {
+  // Segments in query order, empty when the query did not use segments.
+  repeated GrpcRankingSegment segments = 1;
+  // Planned relevance orderings in query order, including those that did not score.
+  repeated GrpcRankingOrdering orderings = 2;
+  // Evidence for the returned entities, in page order.
+  repeated GrpcRankingEntity entities = 3;
+
+  // Execution outcome of one segment in the ordering.
+  message GrpcRankingSegment {
+    // Zero-based id of the segment in query order.
+    int32 segment = 1;
+    // Rendered entity predicate. Absent when the segment has no predicate.
+    optional string filter = 2;
+    // Rendered ordering applied within this segment.
+    string orderBy = 3;
+    // Maximum number of entities the segment can take. Absent when the segment is unlimited.
+    optional int32 limit = 4;
+    // Whether execution entered the segment.
+    bool reached = 5;
+    // One-based global position of the first entity the segment took. Absent when it took none.
+    optional int32 firstPosition = 6;
+    // Number of entities taken, including those skipped before the page. Absent when the segment was not reached.
+    optional int32 entitiesTaken = 7;
+    // True when exhaustion or the limit was established, false when the page filled before that could be established.
+    // Absent when execution did not reach the segment.
+    optional bool complete = 8;
+    // Ids of the relevance orderings in this segment, in query order.
+    repeated int32 orderings = 9;
+  }
+
+  // A planned relevance ordering and its outcome during execution.
+  message GrpcRankingOrdering {
+    // Zero-based id of this relevance ordering in query order.
+    int32 ordering = 1;
+    // Path to the relevance ordering from the query ordering root.
+    string path = 2;
+    // Execution outcome for this relevance ordering.
+    GrpcRankingOrderingStatus status = 3;
+    // Id of the enclosing segment. Absent for a top-level relevance ordering.
+    optional int32 segment = 4;
+    // Ascending ids of the text sources feeding this ordering.
+    repeated int32 sources = 5;
+    // The scoring step of this ordering, currently a single text step.
+    repeated GrpcRankingStep steps = 6;
+  }
+
+  // Scoring performed by one step of a relevance ordering.
+  message GrpcRankingStep {
+    // Kind of scoring performed by this step.
+    GrpcRankingStepKind kind = 1;
+    // Number of rankable entities. Absent unless the ordering ranked.
+    optional int32 entitiesIn = 2;
+    // Number of entities that scored. Absent unless candidates were scored.
+    optional int32 entitiesOut = 3;
+    // Text scoring policy. Absent when there were no text sources.
+    optional GrpcRankingTextPolicy policy = 4;
+  }
+
+  // Weights and strength composition used by a text scoring step.
+  message GrpcRankingTextPolicy {
+    // Fraction of the other strengths added to the best strength.
+    GrpcBigDecimal otherPlacesShare = 1;
+    // Fraction of a reference target's strength credited to its owner.
+    GrpcBigDecimal referenceTargetFactor = 2;
+    // Identified places in scoring slot, copy and place order.
+    repeated GrpcRankingPolicyPlace places = 3;
+  }
+
+  // Effective weighting of a field searched by the relevance ordering.
+  message GrpcRankingPolicyPlace {
+    // Id of the text source that qualifies the place id.
+    int32 source = 1;
+    // Place id in the matching record. Absent when the matching record lists no such place.
+    optional int32 place = 2;
+    // Name of the composing reference. Absent when the field was searched directly.
+    optional string through = 3;
+    // Kind of field searched at this place.
+    GrpcFulltextFieldKind kind = 4;
+    // Name of the reference that owns the reference attribute. Absent for other field kinds.
+    optional string reference = 5;
+    // Name of the searchable field.
+    string name = 6;
+    // Effective weight. Absent without a retained expansion or a query override.
+    optional GrpcBigDecimal weight = 7;
+    // Origin of the effective weight.
+    GrpcRankingWeightOrigin weightFrom = 8;
+  }
+
+  // Global position and available sorter evidence for one entity on the returned page.
+  message GrpcRankingEntity {
+    // Primary key of the entity as returned in the query response.
+    int32 primaryKey = 1;
+    // One-based position across all segments and orderings, before slicing the page.
+    int32 position = 2;
+    // Id of the segment that placed the entity. Absent for a top-level placement.
+    optional int32 segment = 3;
+    // Id of the relevance ordering that placed the entity. Absent for other orders.
+    optional int32 ordering = 4;
+    // Local position in a natural entity attribute order. Absent for other placements.
+    optional GrpcRankingAttributePosition attribute = 5;
+    // Rank and score in the relevance ordering that placed the entity. Absent for other placements.
+    optional GrpcRankingTextRank text = 6;
+  }
+
+  // Position and comparison value in a natural entity attribute order.
+  message GrpcRankingAttributePosition {
+    // Name of the attribute or sortable attribute compound that ordered the entity.
+    string name = 1;
+    // One-based position within the sorter that placed the entity.
+    int32 position = 2;
+    // Stored comparison value. Absent when the sorter cannot report a value, for example when it uses a compound.
+    optional GrpcRankingAttributeValue value = 3;
+
+    // Typed comparison key from the attribute sorter.
+    message GrpcRankingAttributeValue {
+      // Exactly one representation is set for a reported comparison key.
+      oneof key {
+        // The standard evitaDB representation for comparison keys other than local dates.
+        GrpcEvitaValue evitaValue = 1;
+        // Local date as a signed count of days since 1970-01-01. Preserves dates outside the Timestamp range.
+        sint64 localDateEpochDay = 2;
+      }
+    }
+  }
+
+  // Local rank and score in the relevance ordering that placed an entity.
+  message GrpcRankingTextRank {
+    // One-based rank within the relevance sorter.
+    int32 rank = 1;
+    // Winning quality lanes compared ahead of strength.
+    GrpcRankingTextQuality quality = 2;
+    // Strength used to break quality ties, with the contributions that produced it.
+    GrpcRankingTextStrength strength = 3;
+  }
+
+  // Winning quality lanes used to compare results before comparing strength.
+  message GrpcRankingTextQuality {
+    // Saturated count of matchable units that matched.
+    int32 wordsMatched = 1;
+    // Number of matchable units requested. Absent for source-level evidence.
+    optional int32 wordsAsked = 2;
+    // Saturated sum of typo distances across the winning matches.
+    int32 typoDistance = 3;
+    // Number of words matched inexactly.
+    int32 inexactWords = 4;
+    // Ids of the text sources that supplied quality, with the qualifier of any word ids first.
+    repeated int32 sources = 5;
+    // Matches of retained query words, empty for source-level evidence.
+    repeated GrpcRankingWordMatch words = 6;
+  }
+
+  // How one retained query word matched the entity.
+  message GrpcRankingWordMatch {
+    // Id of the retained word in the matching record.
+    int32 word = 1;
+    // Original query word.
+    string text = 2;
+    // Best match class. Absent when the word had no hit.
+    optional GrpcFulltextTermExactness kind = 3;
+    // Distance for the best match class. Absent when the word had no hit.
+    optional int32 distance = 4;
+  }
+
+  // Strength used to break quality ties, with the inputs to its calculation.
+  message GrpcRankingTextStrength {
+    // Credited strength after applying the scoring policy and saturation (points).
+    GrpcBigDecimal total = 1;
+    // Greatest strength of any scoring slot (points).
+    GrpcBigDecimal best = 2;
+    // Sum of strengths of the other slots, before applying their share (points).
+    GrpcBigDecimal others = 3;
+    // Contributions in scoring slot order.
+    repeated GrpcRankingSourceStrength sources = 4;
+  }
+
+  // Strength contributed by one independent scoring slot.
+  message GrpcRankingSourceStrength {
+    // Ids of the text sources feeding this slot, with the qualifier of any place and word ids first.
+    repeated int32 sources = 1;
+    // Credited strength of this slot (points).
+    GrpcBigDecimal strength = 2;
+    // Whether this slot supplied the best strength.
+    bool best = 3;
+    // Reference target strength before applying its factor (points). Absent for an unmapped source.
+    optional GrpcBigDecimal beforeReferenceFactor = 4;
+    // Whether the union scored but no matching reference row admitted the score.
+    bool maskedOut = 5;
+    // Contributing places, empty for source-level evidence.
+    repeated GrpcRankingPlaceStrength places = 6;
+  }
+
+  // Strength and term hits at one searched place.
+  message GrpcRankingPlaceStrength {
+    // Place id in the matching record. Absent when the matching record lists no such place.
+    optional int32 place = 1;
+    // Sum of the winning unweighted posting impacts at this place (raw impact units).
+    int32 raw = 2;
+    // Effective place weight. Absent when unavailable.
+    optional GrpcBigDecimal weight = 3;
+    // Weighted strength after applying the place cap (points).
+    GrpcBigDecimal units = 4;
+    // Whether the weighted strength exceeded the place cap.
+    bool saturated = 5;
+    // Hit terms in query word and expansion order.
+    repeated GrpcRankingPlaceTerm terms = 6;
+  }
+
+  // A term that hit this place for one retained query word.
+  message GrpcRankingPlaceTerm {
+    // Id of the word in the matching record.
+    int32 word = 1;
+    // Indexed term that matched at this place.
+    string term = 2;
+    // Posting impact used to select the winning term (raw impact units).
+    int32 impact = 3;
+    // Whether this expansion supplied the word's impact at this place.
+    bool winner = 4;
+  }
+
+  // Kind of scoring performed by a ranking step.
+  enum GrpcRankingStepKind {
+    // Missing or unknown value. A ranking record must report a concrete value.
+    RANKING_STEP_KIND_UNKNOWN = 0;
+    // Relevance based on a text search.
+    RANKING_STEP_KIND_TEXT = 1;
+  }
+
+  // Outcome of one planned relevance ordering during execution.
+  enum GrpcRankingOrderingStatus {
+    // Missing or unknown value. A ranking record must report a concrete value.
+    RANKING_ORDERING_STATUS_UNKNOWN = 0;
+    // The ordering had no text source to score.
+    RANKING_ORDERING_STATUS_NO_TEXT_SOURCE = 1;
+    // An earlier sort filled the page, or the offset was past the last record.
+    RANKING_ORDERING_STATUS_NOT_REACHED = 2;
+    // The sorter ran after the ordering window was exhausted.
+    RANKING_ORDERING_STATUS_NO_WINDOW = 3;
+    // The window was open but the sorter received no candidate keys, including when a segment selected none.
+    RANKING_ORDERING_STATUS_NO_CANDIDATES = 4;
+    // The sorter received keys but none was in its ranked scopes.
+    RANKING_ORDERING_STATUS_NOTHING_IN_SCOPE = 5;
+    // The sorter evaluated candidates but none scored.
+    RANKING_ORDERING_STATUS_NONE_MATCHED = 6;
+    // At least one candidate scored.
+    RANKING_ORDERING_STATUS_RANKED = 7;
+  }
+
+  // Origin of the effective weight of a searched place.
+  enum GrpcRankingWeightOrigin {
+    // Missing or unknown value. A ranking record must report a concrete value.
+    RANKING_WEIGHT_ORIGIN_UNKNOWN = 0;
+    // The ordering supplied a weight override.
+    RANKING_WEIGHT_ORIGIN_QUERY = 1;
+    // The place uses its schema defaults.
+    RANKING_WEIGHT_ORIGIN_SCHEMA = 2;
+  }
 }
