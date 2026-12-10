@@ -182,6 +182,16 @@ public final class TextMatchesOccurrenceDemand {
 		return this != NONE && (contains(Output.TEXT_MATCHING) || contains(Output.RANKING));
 	}
 
+	/**
+	 * Enables planning and execution to capture ordering and segment evidence for ranking or named keys.
+	 * Each telemetry writer checks whether its own output was requested.
+	 *
+	 * @return true when ranking or explained entities were requested
+	 */
+	public boolean capturesRanking() {
+		return contains(Output.RANKING) || contains(Output.EXPLAINED_ENTITIES);
+	}
+
 	/** Data the engine can collect for a request. */
 	public enum Output {
 		/** Query occurrences and the formulas prepared in each candidate. */
@@ -194,8 +204,9 @@ public final class TextMatchesOccurrenceDemand {
 		 */
 		RANKING,
 		/**
-		 * Existence, filter and page record of the primary keys named for explanation through
-		 * {@link TextMatchesOccurrenceDemand#withExplainedPrimaryKeys(int...)}.
+		 * Existence, filter and page record of the primary keys named through
+		 * {@link TextMatchesOccurrenceDemand#withExplainedPrimaryKeys(int...)}, together with capture of how
+		 * the executed plan's relevance orderings and numbered segments treated them.
 		 */
 		EXPLAINED_ENTITIES
 	}

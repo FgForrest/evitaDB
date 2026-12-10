@@ -152,14 +152,20 @@ public class RelevanceTextSorter implements Sorter {
 		final int recomputedEndIndex = sortingContext.recomputedEndIndex();
 		if (nonSortedKeys.isEmpty() || recomputedEndIndex <= 0) {
 			if (this.orderingId >= 0) {
-				captureRanking(sortingContext, recomputedEndIndex, null, EMPTY_SELECTION, 0, 0);
+				captureRanking(sortingContext, nonSortedKeys, recomputedEndIndex, null, EMPTY_SELECTION, 0, 0);
 			}
 			return sortingContext.createResultContext(nonSortedKeys, 0, 0);
 		}
 
 		final Bitmap rankable = restrictToScopes(nonSortedKeys);
-		final Result selected = rankable.isEmpty() ?
-			EMPTY_SELECTION : rank(rankable.getArray(), recomputedEndIndex);
+		final Result selected;
+		if (rankable.isEmpty()) {
+			selected = EMPTY_SELECTION;
+		} else if (this.orderingId >= 0) {
+			selected = rankRecorded(sortingContext, rankable.getArray(), recomputedEndIndex);
+		} else {
+			selected = rank(rankable.getArray(), recomputedEndIndex);
+		}
 		final int[] ranked = selected.primaryKeys();
 		Assert.isPremiseValid(selected.matchedDocuments() >= ranked.length,
 			() -> "Relevance scorer returned " + ranked.length + " selected keys for only " +
@@ -196,7 +202,9 @@ public class RelevanceTextSorter implements Sorter {
 			);
 		}
 		if (this.orderingId >= 0) {
-			captureRanking(sortingContext, recomputedEndIndex, rankable, selected, skippedRecords, writtenRecords);
+			captureRanking(
+				sortingContext, nonSortedKeys, recomputedEndIndex, rankable, selected, skippedRecords, writtenRecords
+			);
 		}
 		return sortingContext.createResultContext(remainder, writtenRecords, skippedRecords);
 	}
@@ -211,7 +219,9 @@ public class RelevanceTextSorter implements Sorter {
 	 */
 	public void captureEmptySegment(@Nonnull SortingContext sortingContext) {
 		if (this.orderingId >= 0) {
-			captureRanking(sortingContext, sortingContext.recomputedEndIndex(), null, EMPTY_SELECTION, 0, 0);
+			captureRanking(
+				sortingContext, EmptyBitmap.INSTANCE, sortingContext.recomputedEndIndex(), null, EMPTY_SELECTION, 0, 0
+			);
 		}
 	}
 
@@ -233,11 +243,12 @@ public class RelevanceTextSorter implements Sorter {
 		@Nonnull SortingContext context, int windowEnd, @Nonnull Bitmap rankable, @Nonnull Result selected,
 		int localSkipped, int written
 	) {
+		final Bitmap input = context.nonSortedKeys();
 		final PersistentRoaringBitmap unranked = PersistentRoaringBitmap.andNot(
-			RoaringBitmapBackedBitmap.getRoaringBitmap(context.nonSortedKeys()),
+			RoaringBitmapBackedBitmap.getRoaringBitmap(input),
 			PersistentRoaringBitmap.bitmapOf(selected.primaryKeys())
 		);
-		captureRanking(context, windowEnd, rankable, selected, localSkipped, written);
+		captureRanking(context, input, windowEnd, rankable, selected, localSkipped, written);
 		return context.createResultContext(
 			unranked.isEmpty() ? EmptyBitmap.INSTANCE : new BaseBitmap(unranked), written, localSkipped
 		);
@@ -247,6 +258,7 @@ public class RelevanceTextSorter implements Sorter {
 	 * Hands the scorer's selected prefix and the incoming counters to the current execution, when it records ranking.
 	 *
 	 * @param context state received from the chain before any local skip or write
+	 * @param input keys actually received by the sorter, empty when its segment predicate selected nothing
 	 * @param windowEnd end of the ranking window relative to this invocation's input
 	 * @param rankable input after scope restriction, null when the sorter returned before narrowing it
 	 * @param selected scorer's best-first prefix, or the shared empty selection when scoring did not run
@@ -254,8 +266,8 @@ public class RelevanceTextSorter implements Sorter {
 	 * @param written number of selected keys written to the page
 	 */
 	private void captureRanking(
-		@Nonnull SortingContext context, int windowEnd, @Nullable Bitmap rankable, @Nonnull Result selected,
-		int localSkipped, int written
+		@Nonnull SortingContext context, @Nonnull Bitmap input, int windowEnd, @Nullable Bitmap rankable,
+		@Nonnull Result selected, int localSkipped, int written
 	) {
 		final RankingCollector collector = context.queryContext().getRankingCollector();
 		if (collector == null) {
@@ -272,6 +284,9 @@ public class RelevanceTextSorter implements Sorter {
 			status = OrderingStatus.NONE_MATCHED;
 		} else {
 			status = OrderingStatus.RANKED;
+		}
+		if (collector.hasNamedKeys()) {
+			collector.recordNamedKeyInput(this.orderingId, input);
 		}
 		collector.record(new OrderingInvocation(
 			this.orderingId, status, context.peak(), context.skipped(),
@@ -314,6 +329,28 @@ public class RelevanceTextSorter implements Sorter {
 		final Result combined = FulltextScoreCombiner.combine(
 			candidates, this.accessors, this.scoringPolicy, this.weights
 		);
+		return FulltextPhaseOneScorer.selectTopN(candidates, combined.composites(), topN, combined.postingsWalked());
+	}
+
+	/**
+	 * Captures named candidates' ranks from the combined vector before selecting the page prefix.
+	 *
+	 * @param context current execution and its optional ranking capture
+	 * @param candidates candidates in signed ascending order
+	 * @param topN number of keys needed through the end of the window
+	 * @return the same top selection as the ordinary ranking
+	 */
+	@Nonnull
+	private Result rankRecorded(@Nonnull SortingContext context, @Nonnull int[] candidates, int topN) {
+		final RankingCollector collector = context.queryContext().getRankingCollector();
+		if (collector == null || !collector.hasNamedKeys()) {
+			// Alternative-plan dry runs have no collector, and ordinary ranking capture names no keys.
+			return rank(candidates, topN);
+		}
+		final Result combined = FulltextScoreCombiner.combine(
+			candidates, this.accessors, this.scoringPolicy, this.weights
+		);
+		collector.recordNamedKeyScores(this.orderingId, candidates, combined.composites());
 		return FulltextPhaseOneScorer.selectTopN(candidates, combined.composites(), topN, combined.postingsWalked());
 	}
 

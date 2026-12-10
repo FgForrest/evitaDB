@@ -1973,9 +1973,11 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 */
 	@Nonnull
 	public OrderingOccurrences getOrderingOccurrenceEnumeration() {
+		final TextMatchesOccurrenceDemand demand =
+			this.parentContext == null ? getTextMatchesOccurrenceDemand() : TextMatchesOccurrenceDemand.NONE;
 		Assert.isPremiseValid(
-			this.parentContext == null && getTextMatchesOccurrenceDemand().contains(Output.RANKING),
-			"Only root planning with ranking demand enumerates relevance orderings!"
+			demand != TextMatchesOccurrenceDemand.NONE && demand.capturesRanking(),
+			"Only root planning with ranking capture enabled enumerates relevance orderings!"
 		);
 		if (this.orderingOccurrenceEnumeration == null) {
 			this.orderingOccurrenceEnumeration = OrderingOccurrences.enumerateOrderings(

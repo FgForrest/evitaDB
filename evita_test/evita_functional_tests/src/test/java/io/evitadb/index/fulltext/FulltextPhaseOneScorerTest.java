@@ -49,6 +49,7 @@ import io.evitadb.index.fulltext.FulltextPhaseOneScorer.MergeStrategy;
 import io.evitadb.index.fulltext.FulltextPhaseOneScorer.Result;
 import io.evitadb.index.fulltext.FulltextScoringPolicy.Place;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
+import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.CollectionUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -99,6 +100,50 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(FULLTEXT)
 @DisplayName("Fulltext phase-1 scorer")
 class FulltextPhaseOneScorerTest {
+
+	/** Checks listed ranks against a full selection across both signs of keys and composites. */
+	@Test
+	@DisplayName("Ranks listed candidates in top-N order across unsigned scores and signed primary-key ties")
+	void shouldRankListedCandidatesInTopNSelectionOrder() {
+		final int[] candidates = {Integer.MIN_VALUE, -2, -1, 0, 2, 5, Integer.MAX_VALUE};
+		final long[] composites = {0, Long.MIN_VALUE, 0, 0x7fL << 56, Long.MIN_VALUE, 0x81L << 56, 1};
+		final int[] selected = FulltextPhaseOneScorer.selectTopN(candidates, composites, candidates.length, 0)
+			.primaryKeys();
+		final int[] listed = {4, 0, 1, 6, 3};
+		final int[] expected = Arrays.stream(listed)
+			.map(index -> ArrayUtils.indexOf(candidates[index], selected) + 1)
+			.toArray();
+		assertArrayEquals(new int[]{3, 0, 2, 5, 4}, expected);
+		assertArrayEquals(expected, FulltextPhaseOneScorer.localRanks(candidates, composites, listed));
+		assertArrayEquals(new int[]{0, 0},
+			FulltextPhaseOneScorer.localRanks(candidates, composites, new int[]{0, 2}));
+		assertArrayEquals(ArrayUtils.EMPTY_INT_ARRAY,
+			FulltextPhaseOneScorer.localRanks(candidates, composites, ArrayUtils.EMPTY_INT_ARRAY));
+	}
+
+	/** Seeded vectors with many ties and composites on both sides of the sign bit cross-check every listed rank. */
+	@Test
+	@DisplayName("Ranks random listed candidates exactly as the top-N selection orders them")
+	void shouldRankRandomListedCandidatesInTopNSelectionOrder() {
+		final Random random = new Random(258);
+		final long[] scores = {0L, 1L, 0x7fL << 56, Long.MIN_VALUE, 0x81L << 56, -1L};
+		for (int round = 0; round < 20; round++) {
+			final int[] candidates = random.ints(-1_000, 1_000).distinct().limit(200).sorted().toArray();
+			final long[] composites = new long[candidates.length];
+			for (int i = 0; i < composites.length; i++) {
+				composites[i] = scores[random.nextInt(scores.length)];
+			}
+			final int[] listed = random.ints(0, candidates.length).distinct().limit(1 + random.nextInt(40)).toArray();
+			final int[] selected = FulltextPhaseOneScorer.selectTopN(candidates, composites, candidates.length, 0)
+				.primaryKeys();
+
+			final int[] ranks = FulltextPhaseOneScorer.localRanks(candidates, composites, listed);
+
+			for (int i = 0; i < listed.length; i++) {
+				assertEquals(ArrayUtils.indexOf(candidates[listed[i]], selected) + 1, ranks[i]);
+			}
+		}
+	}
 
 	/** Creates a finite expansion whose zero distance denotes an exact match. */
 	private static Expansion finiteExpansion(Bitmap postings, ImpactView impacts, int distance) {

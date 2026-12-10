@@ -354,10 +354,11 @@ public class QueryPlan {
 		) {
 			final TextMatchesOccurrenceDemand demand = this.queryContext.getTextMatchesOccurrenceDemand();
 			final RankingCollector rankingCollector;
-			if (demand != TextMatchesOccurrenceDemand.NONE && demand.contains(Output.RANKING) &&
+			if (demand != TextMatchesOccurrenceDemand.NONE && demand.capturesRanking() &&
 				!executionContext.isDryRun()) {
 				rankingCollector = new RankingCollector(
-					getOrderingOccurrences(), getSorterOrigins(), getSegmentOccurrences()
+					getOrderingOccurrences(), getSorterOrigins(), getSegmentOccurrences(),
+					demand.getExplainedPrimaryKeys()
 				);
 				executionContext.setRankingCollector(rankingCollector);
 			} else {

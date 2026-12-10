@@ -24,12 +24,14 @@
 package io.evitadb.core.query.filter.translator.fulltext;
 
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.utils.ArrayUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.NONE;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.EXPLAINED_ENTITIES;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.RANKING;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
@@ -39,7 +41,7 @@ import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Tests how occurrence demands carry the limit for text-matching telemetry. */
+/** Tests occurrence demand for text matching, ranking and named primary keys. */
 @DisplayName("Text matches occurrence demand")
 @Tag(ENGINE)
 @Tag(QUERY)
@@ -108,6 +110,106 @@ class TextMatchesOccurrenceDemandTest {
 			assertThrows(GenericEvitaInternalError.class, () -> of(TEXT_MATCHING).withExpandedTermsLimit(-1));
 			assertFalse(NONE.needsPreparationEvidence());
 			assertFalse(formulaOnly.needsPreparationEvidence());
+		}
+	}
+
+	/** Checks named key input and the shared ranking gate. */
+	@Nested
+	@DisplayName("Named primary keys")
+	class NamedPrimaryKeys {
+
+		/** Signed keys are detached, sorted and deduplicated while preserving the original demand. */
+		@Test
+		@DisplayName("Sorts and deduplicates a copy of the named primary keys")
+		void shouldSortAndDeduplicateExplainedPrimaryKeys() {
+			final int[] keys = {5, -1, 5, 0};
+			final TextMatchesOccurrenceDemand original = of(EXPLAINED_ENTITIES, OCCURRENCE_FORMULAS);
+
+			final TextMatchesOccurrenceDemand demand = original.withExplainedPrimaryKeys(keys);
+
+			assertArrayEquals(new int[]{5, -1, 5, 0}, keys);
+			keys[0] = 100;
+			assertArrayEquals(new int[]{-1, 0, 5}, demand.getExplainedPrimaryKeys());
+			assertSame(ArrayUtils.EMPTY_INT_ARRAY, original.getExplainedPrimaryKeys());
+			assertTrue(demand.contains(EXPLAINED_ENTITIES));
+			assertTrue(demand.contains(OCCURRENCE_FORMULAS));
+			assertFalse(demand.contains(RANKING));
+		}
+
+		/** Repeated input collapses to one key, and a distinct input keeps every key in a detached sorted copy. */
+		@Test
+		@DisplayName("Collapses repeated keys to one and keeps every key of a distinct input")
+		void shouldCollapseRepeatedKeysAndKeepDistinctOnes() {
+			final int[] distinct = {7, -3, 0};
+
+			final int[] collapsed = of(EXPLAINED_ENTITIES).withExplainedPrimaryKeys(3, 3, 3).getExplainedPrimaryKeys();
+			final int[] sorted = of(EXPLAINED_ENTITIES).withExplainedPrimaryKeys(distinct).getExplainedPrimaryKeys();
+
+			assertArrayEquals(new int[]{3}, collapsed);
+			assertArrayEquals(new int[]{-3, 0, 7}, sorted);
+			assertNotSame(distinct, sorted);
+			assertArrayEquals(new int[]{7, -3, 0}, distinct);
+		}
+
+		/** Naming keys on a demand that already has some yields a new demand holding only the new keys. */
+		@Test
+		@DisplayName("Replaces rather than merges keys named on a demand that already names some")
+		void shouldReplaceExplainedPrimaryKeysWhenNamedAgain() {
+			final TextMatchesOccurrenceDemand first = of(EXPLAINED_ENTITIES).withExplainedPrimaryKeys(1, 2);
+
+			final TextMatchesOccurrenceDemand second = first.withExplainedPrimaryKeys(3);
+
+			assertArrayEquals(new int[]{3}, second.getExplainedPrimaryKeys());
+			assertArrayEquals(new int[]{1, 2}, first.getExplainedPrimaryKeys());
+			assertTrue(second.contains(EXPLAINED_ENTITIES));
+		}
+
+		/** The input can only accompany the explained-entities output. */
+		@Test
+		@DisplayName("Rejects primary keys without their output")
+		void shouldThrowExceptionWhenKeysComeWithoutTheirOutput() {
+			assertThrows(GenericEvitaInternalError.class, () -> of(RANKING).withExplainedPrimaryKeys(1));
+		}
+
+		/** Adding the input requires at least one key. */
+		@Test
+		@DisplayName("Rejects an empty explained-primary-key input")
+		void shouldThrowExceptionWhenNoExplainedPrimaryKeyIsGiven() {
+			assertThrows(GenericEvitaInternalError.class, () -> of(EXPLAINED_ENTITIES).withExplainedPrimaryKeys());
+		}
+
+		/** Either output enables ranking capture and occurrence formulas alone do not enable it. */
+		@Test
+		@DisplayName("Enables ranking capture for ranking or explained entities")
+		void shouldCaptureRankingForEitherOutput() {
+			assertFalse(NONE.capturesRanking());
+			assertFalse(of(OCCURRENCE_FORMULAS).capturesRanking());
+			assertTrue(of(RANKING).capturesRanking());
+			assertTrue(of(EXPLAINED_ENTITIES).capturesRanking());
+			assertTrue(of(RANKING, EXPLAINED_ENTITIES).capturesRanking());
+		}
+
+		/** Every demand without explicit key input uses the shared empty array. */
+		@Test
+		@DisplayName("Shares the empty key array when no primary keys are named")
+		void shouldShareTheEmptyKeysWhenNoneAreNamed() {
+			assertSame(NONE, of());
+			assertSame(ArrayUtils.EMPTY_INT_ARRAY, NONE.getExplainedPrimaryKeys());
+			assertSame(ArrayUtils.EMPTY_INT_ARRAY, of(RANKING).getExplainedPrimaryKeys());
+			assertSame(ArrayUtils.EMPTY_INT_ARRAY, of(EXPLAINED_ENTITIES).getExplainedPrimaryKeys());
+			assertSame(ArrayUtils.EMPTY_INT_ARRAY, of(OCCURRENCE_FORMULAS).getExplainedPrimaryKeys());
+		}
+
+		/** Each copy preserves the input belonging to the other output. */
+		@Test
+		@DisplayName("Retains the listing limit and named keys when copying either input")
+		void shouldPreserveTheOtherOutputWhenCopyingAnInput() {
+			final TextMatchesOccurrenceDemand demand = of(TEXT_MATCHING, EXPLAINED_ENTITIES)
+				.withExpandedTermsLimit(2)
+				.withExplainedPrimaryKeys(5);
+
+			assertEquals(2, demand.getExpandedTermsLimit());
+			assertArrayEquals(new int[]{5}, demand.withExpandedTermsLimit(3).getExplainedPrimaryKeys());
 		}
 	}
 }
