@@ -33,6 +33,11 @@ import io.evitadb.core.Evita;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.ReferencedEntityPredecessor;
 import io.evitadb.exception.InvalidClassifierFormatException;
+import io.evitadb.externalApi.api.catalog.schemaApi.model.AnalysisStepInputDescriptors;
+import io.evitadb.externalApi.api.catalog.schemaApi.model.AnalysisStepInputDescriptors.Context;
+import io.evitadb.externalApi.api.catalog.schemaApi.model.AnalysisStepInputDescriptors.StepInput;
+import io.evitadb.index.analysis.AnalysisStepRegistry;
+import io.evitadb.spi.analysis.AnalysisStepFactory;
 import io.evitadb.utils.ClassifierUtils;
 import io.evitadb.utils.StringUtils;
 import lombok.AccessLevel;
@@ -40,16 +45,21 @@ import lombok.NoArgsConstructor;
 
 import javax.annotation.Nonnull;
 import java.io.Serializable;
+import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Currency;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -112,6 +122,9 @@ public class CatalogTypeReservationTestSupport {
 
 	/** Position in front of every capital that is not the first character of a name. */
 	private static final Pattern BEFORE_CAPITAL = Pattern.compile("(?<=.)(?=\\p{Lu})");
+
+	/** Parameter types supplied exclusively by installed analysis steps outside the engine artifact. */
+	private static final Set<String> EXTENSION_ANALYSIS_PARAMETER_TYPES = extensionAnalysisParameterTypes();
 
 	/**
 	 * Adds collections that opt into the conditional data and schema API type families.
@@ -206,6 +219,9 @@ public class CatalogTypeReservationTestSupport {
 	 */
 	public static void assertCatalogTypeNamesReserved(@Nonnull Collection<String> typeNames) {
 		for (final String typeName : typeNames) {
+			if (EXTENSION_ANALYSIS_PARAMETER_TYPES.contains(typeName)) {
+				continue;
+			}
 			final Matcher constraintType = CONSTRAINT_TYPE_NAME.matcher(typeName);
 			if (constraintType.matches()) {
 				assertCollectionNameReserved(typeName, constraintType.group(1));
@@ -228,6 +244,31 @@ public class CatalogTypeReservationTestSupport {
 				}
 			}
 		}
+	}
+
+	/** Finds installed extension parameter types from the same descriptors the catalog schemas publish. */
+	@Nonnull
+	private static Set<String> extensionAnalysisParameterTypes() {
+		final AnalysisStepRegistry registry = AnalysisStepInputDescriptors.getRegistry();
+		final CodeSource engineSource = AnalysisStepRegistry.class.getProtectionDomain().getCodeSource();
+		final Set<String> extensionSteps = Stream.concat(
+				registry.getNormalizingFactories().stream(), registry.getFulltextFactories().stream()
+			)
+			.filter(factory -> !Objects.equals(engineSource, factory.getClass().getProtectionDomain().getCodeSource()))
+			.map(AnalysisStepFactory::getName)
+			.collect(Collectors.toSet());
+		final Set<String> extensionTypes = new HashSet<>();
+		final Set<String> builtInTypes = new HashSet<>();
+		for (final Context context : Context.values()) {
+			for (final StepInput step : AnalysisStepInputDescriptors.getSteps(context)) {
+				if (step.parameters() != null) {
+					final Set<String> types = extensionSteps.contains(step.stepName()) ? extensionTypes : builtInTypes;
+					types.add(step.parameters().name());
+				}
+			}
+		}
+		extensionTypes.removeAll(builtInTypes);
+		return Set.copyOf(extensionTypes);
 	}
 
 	/**

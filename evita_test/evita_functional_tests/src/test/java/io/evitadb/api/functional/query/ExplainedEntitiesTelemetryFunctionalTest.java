@@ -394,6 +394,7 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 
 	/** Checks the guarded execution path and its interaction with the main plan. */
 	@Nested
+	@Tag(FULLTEXT)
 	@DisplayName("Diagnostic execution")
 	class DiagnosticExecution implements EvitaTestSupport {
 
@@ -655,6 +656,7 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 					final QueryPlan diagnosticPlan = QueryPlanner.planQuery(diagnostic);
 					assertFalse(diagnostic.getTextMatchesOccurrenceDemand().needsPreparationEvidence());
 					assertNull(field(diagnostic, "textMatchesOccurrenceEnumeration"));
+					assertNull(field(diagnostic, "orderingOccurrenceEnumeration"));
 					assertSame(TextMatchesOccurrences.EMPTY, diagnosticPlan.getTextMatchesOccurrences());
 					final EvitaResponse<?> response = diagnosticPlan.execute();
 					assertArrayEquals(baselineResponse.getPrimaryKeys(), response.getPrimaryKeys());

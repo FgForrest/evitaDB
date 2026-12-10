@@ -25,9 +25,14 @@ package io.evitadb.core.query;
 
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.query.FilterConstraint;
+import io.evitadb.api.query.OrderConstraint;
 import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.TextMatches;
+import io.evitadb.api.query.order.OrderBy;
+import io.evitadb.api.query.order.OrderInScope;
+import io.evitadb.api.query.order.RelevanceText;
+import io.evitadb.api.query.order.Segments;
 import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaRequest.ConditionalGap;
@@ -159,6 +164,7 @@ public class QueryPlanner {
 	 *
 	 * The occurrence formulas, text matching and ranking outputs all use the main filter's enumeration and bindings.
 	 * Ranking also makes the binder track scorer identities and gives the sorter an ordering occurrence registry.
+	 * A named-key explanation needs that capture only for root relevance orderings or numbered segments.
 	 *
 	 * With no output requested, occurrence collection performs no per-request allocation, enumeration, binding or
 	 * retention of query-specific occurrence data. A constant number of null checks, field loads and the existing
@@ -193,7 +199,9 @@ public class QueryPlanner {
 			// determine the indexes that should be used for filtering
 			final IndexSelectionResult<?> indexSelectionResult = selectIndexes(context);
 			final TextMatchesOccurrenceDemand demand = context.getTextMatchesOccurrenceDemand();
-			final boolean rankingRequested = demand != TextMatchesOccurrenceDemand.NONE && demand.capturesRanking();
+			final boolean rankingRequested = demand != TextMatchesOccurrenceDemand.NONE &&
+				(demand.contains(Output.RANKING) ||
+					(demand.contains(Output.EXPLAINED_ENTITIES) && hasNamedKeyOrdering(context.getOrderBy())));
 			final List<TextMatchesOccurrence> occurrences =
 				demand != TextMatchesOccurrenceDemand.NONE &&
 					(rankingRequested || demand.contains(Output.OCCURRENCE_FORMULAS) ||
@@ -245,6 +253,20 @@ public class QueryPlanner {
 		} finally {
 			context.popStep();
 		}
+	}
+
+	/**
+	 * Finds a root ordering that can capture a relevance score or segment outcome for an explained key.
+	 * Reference and other nested orderings have their own ordering domain.
+	 *
+	 * @param orderBy root ordering, or null when the query uses default ordering
+	 * @return true when the ordering can supply named-key ranking or segment evidence
+	 */
+	private static boolean hasNamedKeyOrdering(@Nullable OrderConstraint orderBy) {
+		return orderBy != null && !QueryUtils.findConstraints(
+			orderBy, constraint -> constraint instanceof RelevanceText || constraint instanceof Segments,
+			constraint -> !(constraint instanceof OrderBy || constraint instanceof OrderInScope)
+		).isEmpty();
 	}
 
 	/**
