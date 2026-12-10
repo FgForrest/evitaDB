@@ -23,6 +23,7 @@
 
 package io.evitadb.store.catalog;
 
+import com.esotericsoftware.kryo.io.Input;
 import io.evitadb.api.query.Query;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.BigDecimalNumberRange;
@@ -127,19 +128,23 @@ class Migration_2026_3_InheritedSortUpgradeTest implements EvitaTestSupport {
 					.anyMatch(entry -> entry.indexType() == role && entry.attribute().equals(key)),
 					"The released manifest must list a " + role + " index of `uniqueRange`");
 			}
-			final FilterIndexStoragePart root = Objects.requireNonNull(parts.getStoragePart(
-				version,
-				AttributeIndexStoragePart.computeUniquePartId(
-					index, AttributeIndexType.FILTER, key, parts.getReadOnlyKeyCompressor()
-				),
-				FilterIndexStoragePart.class
-			));
+			final long rootId = AttributeIndexStoragePart.computeUniquePartId(
+				index, AttributeIndexType.FILTER, key, parts.getReadOnlyKeyCompressor()
+			);
+			final FilterIndexStoragePart root = Objects.requireNonNull(
+				parts.getStoragePart(version, rootId, FilterIndexStoragePart.class)
+			);
 			assertEquals(BigDecimalNumberRange.class, root.getAttributeType());
 			assertEquals(0, root.getIndexedDecimalPlaces());
 			assertFalse(root.isPaged(), "The released FILTER root must be inline");
 			assertFalse(root.isRangePaged(), "The released range companion must be inline");
 			assertNotNull(root.getRangeIndex(), "The released FILTER must contain a range companion");
 			assertEquals(5, root.getHistogramPoints().length);
+			try (final Input input = new Input(Objects.requireNonNull(
+				parts.getStoragePartAsBinary(version, rootId, FilterIndexStoragePart.class)
+			))) {
+				assertEquals(942367579256351640L, input.readLong(), "The FILTER must use the 2026.1 serializer");
+			}
 			return Boolean.TRUE;
 		});
 	}

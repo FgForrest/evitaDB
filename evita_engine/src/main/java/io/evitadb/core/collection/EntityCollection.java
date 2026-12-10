@@ -1332,7 +1332,6 @@ public final class EntityCollection implements
 	) throws SchemaAlteringException {
 		// internal schema is expected to be produced on the server side
 		final EntitySchema originalSchema = getInternalSchema();
-		final AttributeNormalizationPolicy originalPolicy = getNormalizationPolicy();
 		try {
 			EntitySchema updatedSchema = originalSchema;
 			final Set<String> updatedReferenceSchemas = CollectionUtils.createHashSet(originalSchema.getReferences().size());
@@ -1385,27 +1384,19 @@ public final class EntityCollection implements
 			warnAboutReferenceIndexesMissingStoredEntities(originalSchema, updatedSchema);
 			warnAboutSchemaRenamesOverStoredEntities(originalSchema, schemaMutation);
 
-			/* TOBEDONE #409 JNO - this should be diverted to separate class and handle all necessary DDL operations */
-			if (!originalSchema.isWithHierarchy() && updatedSchema.isWithHierarchy()) {
-				getGlobalIndexIfExists().ifPresent(globalIndex -> {
-					final GlobalEntityIndex writableIndex = this.dataStoreBuffer.getOrCreateIndexForModification(
-						globalIndex.getIndexKey(), key -> globalIndex
-					);
-					writableIndex.rebuildRootNodes(writableIndex.getAllPrimaryKeys());
-				});
-			}
 			if (updatedSchema.version() > originalSchema.version()) {
 				exchangeSchema(originalSchema, updatedSchema);
 			} else {
 				this.catalog.getAnalysisStepRegistry().validateNormalizationDescriptions(updatedSchema);
-				adoptNormalizationPolicy(reconcileNormalization(originalSchema, updatedSchema));
+				final AttributeNormalizationPolicy originalPolicy = getNormalizationPolicy();
+				final AttributeNormalizationPolicy reconciled = reconcileNormalization(originalSchema, updatedSchema);
+				try {
+					adoptNormalizationPolicy(reconciled);
+				} catch (RuntimeException ex) {
+					adoptNormalizationPolicy(originalPolicy);
+					throw ex;
+				}
 			}
-		} catch (RuntimeException ex) {
-			// revert all changes in the schema (for current transaction) if anything failed
-			final EntitySchemaDecorator decorator = new EntitySchemaDecorator(() -> this.catalog.getSchema(), originalSchema);
-			this.schema.set(decorator);
-			adoptNormalizationPolicy(originalPolicy);
-			throw ex;
 		} finally {
 			// finally, store the updated catalog schema to disk
 			final EntitySchema updatedInternalSchema = getInternalSchema();
@@ -3903,8 +3894,12 @@ public final class EntityCollection implements
 	 *
 	 * Schema mutations reconcile the built-with normalization policy against the updated schema and adopt it once
 	 * the exchange has won; startup binding of reflected references restores declarations and keeps the current
-	 * policy. A runtime failure from the exchange onward puts back the original schema and policy before it
-	 * propagates.
+	 * policy. Hierarchy enablement rebuilds the global index's roots after the provider validation, policy
+	 * reconciliation and version check, and before the exchange.
+	 *
+	 * If installation fails, the original schema and policy are restored while the candidate is still current.
+	 * An open transaction discards the rebuilt roots on rollback. Outside a transaction this method removes the
+	 * rebuilt roots and marks the catalog unpublishable if cleanup fails.
 	 *
 	 * @param originalSchema     the original schema to be exchanged
 	 * @param updatedSchema      the updated schema to replace the original
@@ -3918,25 +3913,50 @@ public final class EntityCollection implements
 		final AttributeNormalizationPolicy originalPolicy = getNormalizationPolicy();
 		final AttributeNormalizationPolicy reconciled = adoptNormalization ?
 			reconcileNormalization(originalSchema, updatedSchema) : originalPolicy;
+		final EntitySchemaDecorator currentSchema = Objects.requireNonNull(this.schema.get());
+		Assert.isTrue(
+			currentSchema.version() == originalSchema.version(),
+			() -> new ConcurrentSchemaUpdateException(originalSchema, updatedSchema)
+		);
+		final EntitySchemaDecorator candidate = new EntitySchemaDecorator(
+			() -> this.catalog.getSchema(), updatedSchema
+		);
+		final GlobalEntityIndex hierarchyIndex = !originalSchema.isWithHierarchy() && updatedSchema.isWithHierarchy() ?
+			getGlobalIndexIfExists().orElse(null) : null;
+		final Bitmap rootNodes = hierarchyIndex == null ? EmptyBitmap.INSTANCE : hierarchyIndex.getAllPrimaryKeys();
+		if (hierarchyIndex != null) {
+			this.dataStoreBuffer.getOrCreateIndexForModification(hierarchyIndex.getIndexKey(), key -> hierarchyIndex)
+				.rebuildRootNodes(rootNodes);
+		}
 
 		try {
-			final EntitySchemaDecorator originalSchemaBeforeExchange = this.schema.compareAndExchange(
-				this.schema.get(),
-				new EntitySchemaDecorator(() -> this.catalog.getSchema(), updatedSchema)
-			);
-			final EntitySchemaContract finalUpdatedSchema = updatedSchema;
 			Assert.isTrue(
-				Objects.requireNonNull(originalSchemaBeforeExchange).version() == originalSchema.version(),
-				() -> new ConcurrentSchemaUpdateException(originalSchema, finalUpdatedSchema)
+				this.schema.compareAndExchange(currentSchema, candidate) == currentSchema,
+				() -> new ConcurrentSchemaUpdateException(originalSchema, updatedSchema)
 			);
 			// only after the exchange is known to have won the race - a losing exchange changed nothing to align against
 			adoptNormalizationPolicy(reconciled);
 			this.usageRegistry.alignWith(updatedSchema);
 			discardUnmaintainedReducedIndexMemberships(updatedSchema);
 			this.catalog.entitySchemaUpdated(updatedSchema);
-		} catch (RuntimeException ex) {
-			this.schema.set(new EntitySchemaDecorator(() -> this.catalog.getSchema(), originalSchema));
-			adoptNormalizationPolicy(originalPolicy);
+		} catch (RuntimeException | Error ex) {
+			final boolean candidateRestored = this.schema.compareAndExchange(candidate, currentSchema) == candidate;
+			final boolean undoHierarchy = hierarchyIndex != null && !Transaction.isTransactionAvailable();
+			try {
+				if (undoHierarchy) {
+					rootNodes.forEach(hierarchyIndex::removeNode);
+				}
+				if (candidateRestored) {
+					adoptNormalizationPolicy(originalPolicy);
+				}
+			} catch (RuntimeException | Error rollbackFailure) {
+				if (rollbackFailure != ex) {
+					ex.addSuppressed(rollbackFailure);
+				}
+				if (undoHierarchy) {
+					this.catalog.markUnpublishable(rollbackFailure);
+				}
+			}
 			throw ex;
 		}
 	}

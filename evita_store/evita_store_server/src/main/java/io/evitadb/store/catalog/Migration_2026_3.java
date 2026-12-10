@@ -26,13 +26,17 @@ package io.evitadb.store.catalog;
 
 import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
+import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
+import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
+import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceDecodeCoverage;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntityAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
+import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
 import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.core.collection.EntityCollection;
@@ -70,9 +74,12 @@ import io.evitadb.index.range.TransactionalRangePoint;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
 import io.evitadb.spi.store.catalog.header.model.CatalogHeader;
+import io.evitadb.spi.store.catalog.persistence.EntitySchemaContext;
 import io.evitadb.spi.store.catalog.persistence.PersistenceService;
+import io.evitadb.spi.store.catalog.persistence.ReferenceDecodeCoverageContext;
 import io.evitadb.spi.store.catalog.persistence.storageParts.DeferredRemovalStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
+import io.evitadb.spi.store.catalog.persistence.storageParts.entity.ReferencesStoragePart;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.*;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.AttributeIndexStoragePart.AttributeIndexType;
 import io.evitadb.spi.store.catalog.persistence.storageParts.index.HistogramLeafStreamKey.StreamKind;
@@ -103,8 +110,10 @@ import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.Map.Entry;
 import java.util.PrimitiveIterator.OfInt;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.stream.Collectors;
 
 /**
@@ -2196,7 +2205,9 @@ public interface Migration_2026_3 {
 				}
 				final Class<?> plainType = plainTypeOf(root.getAttributeType());
 				if (isCheckedRangeType(plainType)) {
-					findUniqueRangeFilterCollisions(catalogVersion, root, service, schema, indexPart, collisions);
+					findUniqueRangeFilterCollisions(
+						catalogVersion, root, service, schema, indexPart, indexIds, collisions
+					);
 					continue;
 				}
 				if (rangePreflightOnly) {
@@ -2386,14 +2397,15 @@ public interface Migration_2026_3 {
 	 * {@link LegacyDecimalRangeFilterIndexCorrection} unions the owners of keys that meet once rescaled.
 	 * When that frozen scale differs from the schema scale, the owners meeting at one key are compared at the schema
 	 * scale as well: a pair equal there is reported for correction in the source, any other with the key's first owner.
-	 * Type-level reference indexes carry partition ids and may retain a withdrawn owner's representative spelling;
-	 * those buckets cannot establish a collision between current owners and are excluded.
+	 * Type-level reference indexes carry partition ids and may retain a withdrawn owner's spelling. For a decimal
+	 * range collision in the referenced-entity type index, confirm both postings against the partitions' live rows.
 	 *
 	 * @param catalogVersion the catalog version being upgraded
 	 * @param root the range filter root and its frozen decimal scale
 	 * @param service the collection's part reader
 	 * @param schema the collection schema with reflected references bound
 	 * @param indexPart the entity index holding the root
+	 * @param indexIds the indexes listed by the collection
 	 * @param collisions receives every collision found
 	 */
 	private static void findUniqueRangeFilterCollisions(
@@ -2402,15 +2414,15 @@ public interface Migration_2026_3 {
 		@Nonnull OffsetIndexStoragePartPersistenceService service,
 		@Nonnull EntitySchema schema,
 		@Nonnull EntityIndexStoragePart indexPart,
+		@Nonnull Set<Integer> indexIds,
 		@Nonnull List<UniqueKeyCollision> collisions
 	) {
 		final EntityIndexType indexType = indexPart.getEntityIndexKey().type();
-		if (indexType == EntityIndexType.REFERENCED_ENTITY_TYPE ||
-			indexType == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE) {
+		final Class<?> plainType = plainTypeOf(root.getAttributeType());
+		if (indexType == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE ||
+			indexType == EntityIndexType.REFERENCED_ENTITY_TYPE && plainType != BigDecimalNumberRange.class) {
 			return;
 		}
-		final Map<Serializable, ValueToRecord> firstBuckets = new HashMap<>();
-		final Class<?> plainType = plainTypeOf(root.getAttributeType());
 		final int indexScale = root.getIndexedDecimalPlaces();
 		final Function<Object, Serializable> normalizer =
 			FilterIndex.getNormalizer(plainType, indexScale);
@@ -2423,6 +2435,19 @@ public interface Migration_2026_3 {
 			entityType + "` (scope " + indexPart.getEntityIndexKey().scope() + ")" +
 			(scaleMismatch ? ", with keys equal at the index's inherited " + indexScale +
 				" decimal places while the schema declares " + schemaScale.getAsInt() : "");
+		if (indexType == EntityIndexType.REFERENCED_ENTITY_TYPE) {
+			findUniqueReferenceTypeRangeCollisions(
+				catalogVersion, root, service, schema, indexPart, indexIds, normalizer, (first, second) ->
+					collisions.add(new UniqueKeyCollision(
+						structure,
+						first.getValue(), describeOwnerRecord(entityType, indexPart, false, first.getRecordId()),
+						second.getValue(), describeOwnerRecord(entityType, indexPart, false, second.getRecordId()),
+						recoveryAtSchemaScale(schemaNormalizer, first.getValue(), second.getValue())
+					))
+			);
+			return;
+		}
+		final Map<Serializable, ValueToRecord> firstBuckets = new HashMap<>();
 		final boolean global = indexPart.getEntityIndexKey().type() == EntityIndexType.GLOBAL;
 		// per stored key, the first spelling and owner of every key a fresh load would build at the schema scale
 		final Map<Serializable, Map<Serializable, ValueToRecordPrimitive>> firstAtSchemaScale = new HashMap<>();
@@ -2453,6 +2478,167 @@ public interface Migration_2026_3 {
 				}
 			}
 		};
+		visitFilterBuckets(catalogVersion, root, service, inspect);
+	}
+
+	/**
+	 * Finds distinct live partitions whose separate decimal buckets meet at the frozen scale. Only candidate
+	 * collisions need reference-row reads. A withdrawn spelling is replaced by the next bucket for the key.
+	 *
+	 * @param catalogVersion the catalog version being upgraded
+	 * @param root the range filter root and its frozen decimal scale
+	 * @param service the collection's part reader
+	 * @param schema the collection schema with reflected references bound
+	 * @param typeIndex the referenced-entity type index holding the root
+	 * @param indexIds the indexes listed by the collection
+	 * @param normalizer the decimal key normalizer at the root's frozen scale
+	 * @param report receives the two live postings of a collision
+	 */
+	private static void findUniqueReferenceTypeRangeCollisions(
+		long catalogVersion,
+		@Nonnull FilterIndexStoragePart root,
+		@Nonnull OffsetIndexStoragePartPersistenceService service,
+		@Nonnull EntitySchema schema,
+		@Nonnull EntityIndexStoragePart typeIndex,
+		@Nonnull Set<Integer> indexIds,
+		@Nonnull Function<Object, Serializable> normalizer,
+		@Nonnull BiConsumer<ValueToRecordPrimitive, ValueToRecordPrimitive> report
+	) {
+		final EntityIndexKey typeKey = typeIndex.getEntityIndexKey();
+		final ReferenceSchema reference = (ReferenceSchema) schema.getReference((String) typeKey.discriminator())
+			.orElse(null);
+		if (reference == null) {
+			return;
+		}
+		final AttributeKey attribute = new AttributeKey(
+			root.getAttributeIndexKey().attributeName(), root.getAttributeIndexKey().locale()
+		);
+		final ReferenceDecodeCoverage coverage = ReferenceDecodeCoverage.ofNames(Set.of(reference.getName()));
+		final IntFunction<ReferencesStoragePart> readRows = owner -> EntitySchemaContext.executeWithSchemaContext(
+			schema, () -> ReferenceDecodeCoverageContext.executeWithCoverage(
+				coverage, () -> service.getStoragePart(catalogVersion, owner, ReferencesStoragePart.class)
+			)
+		);
+		final Map<Serializable, ValueToRecord> firstBuckets = new HashMap<>();
+		visitFilterBuckets(catalogVersion, root, service, bucket -> {
+			final Serializable key = normalizer.apply(bucket.getValue());
+			final ValueToRecord first = firstBuckets.putIfAbsent(key, bucket);
+			if (first == null) {
+				return;
+			}
+			final int[] firstPartitions = findLiveRangePartitions(
+				catalogVersion, service, typeKey.scope(), reference, attribute, indexIds, readRows, first
+			);
+			if (firstPartitions.length == 0) {
+				firstBuckets.put(key, bucket);
+				return;
+			}
+			final int[] otherPartitions = findLiveRangePartitions(
+				catalogVersion, service, typeKey.scope(), reference, attribute, indexIds, readRows, bucket
+			);
+			if (otherPartitions.length > 0) {
+				final int otherPartition = otherPartitions[otherPartitions.length - 1];
+				final int firstPartition = firstPartitions[0] == otherPartition ?
+					firstPartitions[firstPartitions.length - 1] : firstPartitions[0];
+				if (firstPartition != otherPartition) {
+					report.accept(new ValueToRecordPrimitive(first.getValue(), firstPartition),
+						new ValueToRecordPrimitive(bucket.getValue(), otherPartition));
+				}
+			}
+		});
+	}
+
+	/**
+	 * Verifies a candidate bucket against its own partitions' current rows. Two verified ids are enough to compare
+	 * with any other bucket: at least one will differ from any given id.
+	 *
+	 * @param version the published catalog version
+	 * @param service the collection's part reader
+	 * @param scope the scope of the type index and its partitions
+	 * @param reference the bound schema of the indexed reference
+	 * @param attribute the indexed attribute name and locale
+	 * @param indexIds the indexes listed by the collection
+	 * @param readRows reads an owner's references with the bound schema and reference name
+	 * @param bucket the original range and its partition ids
+	 * @return up to two partition ids with a live row holding the original range bounds
+	 */
+	@Nonnull
+	private static int[] findLiveRangePartitions(
+		long version,
+		@Nonnull OffsetIndexStoragePartPersistenceService service,
+		@Nonnull Scope scope,
+		@Nonnull ReferenceSchema reference,
+		@Nonnull AttributeKey attribute,
+		@Nonnull Set<Integer> indexIds,
+		@Nonnull IntFunction<ReferencesStoragePart> readRows,
+		@Nonnull ValueToRecord bucket
+	) {
+		final BigDecimalNumberRange range = (BigDecimalNumberRange) bucket.getValue();
+		return Arrays.stream(bucket.getRecordIds().getArray()).filter(indexIds::contains).filter(partitionId -> {
+			final EntityIndexStoragePart partition =
+				service.getStoragePart(version, partitionId, EntityIndexStoragePart.class);
+			if (partition == null) {
+				return false;
+			}
+			final EntityIndexKey key = partition.getEntityIndexKey();
+			if (key.type() != EntityIndexType.REFERENCED_ENTITY || key.scope() != scope ||
+				!(key.discriminator() instanceof RepresentativeReferenceKey partitionKey) ||
+				!partitionKey.referenceName().equals(reference.getName())) {
+				return false;
+			}
+			final Bitmap members = LegacyRepresentativeKeyPreflight.membership(version, partition, service);
+			if (members == null) {
+				return false;
+			}
+			final OfInt owners = members.iterator();
+			while (owners.hasNext()) {
+				final ReferencesStoragePart rows = readRows.apply(owners.nextInt());
+				if (rows == null) {
+					continue;
+				}
+				final ReferenceContract row = rows.findReference(
+					reference, partitionKey.referenceKey(), partitionKey.representativeAttributeValues()
+				).orElse(null);
+				final AttributeValue value = row == null ? null : row.getAttributeValue(attribute).orElse(null);
+				if (value != null && value.exists() && hasRangeBounds(value.value(), range)) {
+					return true;
+				}
+			}
+			return false;
+		}).limit(2).toArray();
+	}
+
+	/**
+	 * Matches the stored FILTER spelling against a live attribute without using the comparison scale, which
+	 * can equate different bounds. The index normalizer preserves the precise bounds of a scalar or array member.
+	 *
+	 * @param value the reference attribute's value
+	 * @param range the bucket's original decimal range
+	 * @return whether the attribute contains that spelling
+	 */
+	private static boolean hasRangeBounds(@Nonnull Serializable value, @Nonnull BigDecimalNumberRange range) {
+		if (value instanceof BigDecimalNumberRange live) {
+			return Objects.equals(live.getPreciseFrom(), range.getPreciseFrom()) &&
+				Objects.equals(live.getPreciseTo(), range.getPreciseTo());
+		}
+		return value instanceof BigDecimalNumberRange[] ranges &&
+			Arrays.stream(ranges).anyMatch(item -> item != null && hasRangeBounds(item, range));
+	}
+
+	/**
+	 * Visits inline buckets or the buckets on each page named by the filter root in persisted order.
+	 *
+	 * @param catalogVersion the catalog version being upgraded
+	 * @param root the filter root holding or listing the buckets
+	 * @param service the collection's part reader
+	 * @param inspect receives each persisted bucket
+	 */
+	private static void visitFilterBuckets(
+		long catalogVersion,
+		@Nonnull FilterIndexStoragePart root,
+		@Nonnull OffsetIndexStoragePartPersistenceService service,
+		@Nonnull Consumer<ValueToRecord> inspect
+	) {
 		if (root.isPaged()) {
 			for (final FilterIndexLeafPagePart page :
 				readFilterIndexLeafPages(catalogVersion, root.getEntityIndexPrimaryKey(), root, service)) {

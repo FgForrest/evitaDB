@@ -212,9 +212,16 @@ final class LegacyRepresentativeKeyPreflight {
 	record ManifestCollision(@Nonnull EntityIndexStoragePart first, @Nonnull EntityIndexStoragePart second) {
 	}
 
-	/** Reads current membership first and falls back to the inline membership of pre-2026.2 manifests. */
+	/**
+	 * Reads current membership first and falls back to the inline membership of pre-2026.2 manifests.
+	 *
+	 * @param version the published catalog version
+	 * @param manifest the index whose owner membership is requested
+	 * @param parts the collection's part reader
+	 * @return the stored membership, or null when neither format has membership
+	 */
 	@Nullable
-	private static Bitmap membership(
+	static Bitmap membership(
 		long version,
 		@Nonnull EntityIndexStoragePart manifest,
 		@Nonnull OffsetIndexStoragePartPersistenceService parts
