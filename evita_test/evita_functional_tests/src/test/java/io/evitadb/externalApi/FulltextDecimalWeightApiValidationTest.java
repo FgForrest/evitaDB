@@ -24,22 +24,17 @@
 
 package io.evitadb.externalApi;
 
+import com.linecorp.armeria.client.ClientFactory;
 import com.linecorp.armeria.client.grpc.GrpcClientBuilder;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
 import io.evitadb.driver.config.EvitaClientConfiguration;
 import io.evitadb.driver.interceptor.ClientSessionInterceptor;
-import io.evitadb.driver.interceptor.ClientSessionInterceptor.SessionIdHolder;
 import io.evitadb.externalApi.grpc.GrpcProvider;
 import io.evitadb.externalApi.grpc.TestGrpcClientBuilderCreator;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
-import io.evitadb.externalApi.grpc.generated.EvitaServiceGrpc;
-import io.evitadb.externalApi.grpc.generated.EvitaSessionServiceGrpc;
 import io.evitadb.externalApi.grpc.generated.GrpcBigDecimal;
-import io.evitadb.externalApi.grpc.generated.GrpcCloseRequest;
 import io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaMutation;
-import io.evitadb.externalApi.grpc.generated.GrpcEvitaSessionRequest;
-import io.evitadb.externalApi.grpc.generated.GrpcEvitaSessionResponse;
 import io.evitadb.externalApi.grpc.generated.GrpcModifyEntitySchemaMutation;
 import io.evitadb.externalApi.grpc.generated.GrpcSetAssociatedDataSchemaSearchableMutation;
 import io.evitadb.externalApi.grpc.generated.GrpcSetAttributeSchemaSearchableMutation;
@@ -50,6 +45,7 @@ import io.evitadb.externalApi.rest.RestProvider;
 import io.evitadb.externalApi.system.SystemProvider;
 import io.evitadb.server.EvitaServer;
 import io.evitadb.test.annotation.DataSet;
+import io.evitadb.test.annotation.OnDataSetTearDown;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.DataCarrier;
 import io.evitadb.test.extension.EvitaParameterResolver;
@@ -182,7 +178,7 @@ class FulltextDecimalWeightApiValidationTest {
 	 *
 	 * @param evita engine owning the shared schemas
 	 * @param server running server used to create a raw gRPC client
-	 * @return shared catalog name and client builder for endpoint requests
+	 * @return shared catalog name, client builder for endpoint requests and the transport the builder shares
 	 */
 	@DataSet(value = DATA_SET,
 		openWebApi = {GraphQLProvider.CODE, RestProvider.CODE, GrpcProvider.CODE, SystemProvider.CODE},
@@ -197,10 +193,23 @@ class FulltextDecimalWeightApiValidationTest {
 				.withReferenceToEntity("related", "target", Cardinality.ZERO_OR_MORE)
 				.updateVia(session);
 		});
+		final ClientFactory clientFactory = TestGrpcClientBuilderCreator.createClientFactory(
+			server.getExternalApiServer());
 		final GrpcClientBuilder client = TestGrpcClientBuilderCreator.getBuilder(
 			new ClientSessionInterceptor(EvitaClientConfiguration.builder().build().clientId(), new SemVer(2026, 3)),
-			server.getExternalApiServer());
-		return new DataCarrier("catalog", catalog, "client", client);
+			server.getExternalApiServer(), clientFactory);
+		return new DataCarrier("catalog", catalog, "client", client, "clientFactory", clientFactory);
+	}
+
+	/**
+	 * Closes the transport shared by the gRPC cases. The data set closes only `java.io.Closeable` values by itself,
+	 * and the factory is merely `AutoCloseable`.
+	 *
+	 * @param clientFactory transport created by the data set setup
+	 */
+	@OnDataSetTearDown(DATA_SET)
+	void closeClientFactory(@Nonnull ClientFactory clientFactory) {
+		clientFactory.close();
 	}
 
 	/**
@@ -259,28 +268,14 @@ class FulltextDecimalWeightApiValidationTest {
 	void shouldRejectInvalidGrpcWeight(
 		@Nonnull InvalidWeight invalid, @Nonnull String catalog, @Nonnull GrpcClientBuilder client
 	) {
-		final EvitaServiceGrpc.EvitaServiceBlockingStub service = client.build(
-			EvitaServiceGrpc.EvitaServiceBlockingStub.class);
-		final EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub session = client.build(
-			EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub.class);
-		final GrpcEvitaSessionResponse opened = service.createReadWriteSession(
-			GrpcEvitaSessionRequest.newBuilder().setCatalogName(catalog).build());
-		SessionIdHolder.setSessionId(opened.getSessionId());
-		try {
-			final GrpcUpdateEntitySchemaRequest request = GrpcUpdateEntitySchemaRequest.newBuilder()
-				.setSchemaMutation(GrpcModifyEntitySchemaMutation.newBuilder().setEntityType("owner")
-					.addEntitySchemaMutations(invalid.grpc()))
-				.build();
-			final StatusRuntimeException refusal = assertThrows(
-				StatusRuntimeException.class, () -> session.updateEntitySchema(request));
-			assertEquals(Status.Code.INVALID_ARGUMENT, refusal.getStatus().getCode());
-			assertTrue(refusal.getMessage().contains(invalid.place()), refusal.getMessage());
-		} finally {
-			try {
-				session.close(GrpcCloseRequest.getDefaultInstance());
-			} finally {
-				SessionIdHolder.reset();
-			}
-		}
+		final GrpcUpdateEntitySchemaRequest request = GrpcUpdateEntitySchemaRequest.newBuilder()
+			.setSchemaMutation(GrpcModifyEntitySchemaMutation.newBuilder().setEntityType("owner")
+				.addEntitySchemaMutations(invalid.grpc()))
+			.build();
+		final StatusRuntimeException refusal = FulltextSchemaFunctionalTestSupport.withGrpcSession(
+			client, catalog, false,
+			session -> assertThrows(StatusRuntimeException.class, () -> session.updateEntitySchema(request)));
+		assertEquals(Status.Code.INVALID_ARGUMENT, refusal.getStatus().getCode());
+		assertTrue(refusal.getMessage().contains(invalid.place()), refusal.getMessage());
 	}
 }

@@ -27,6 +27,7 @@ package io.evitadb.externalApi;
 import java.math.BigDecimal;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.linecorp.armeria.client.grpc.GrpcClientBuilder;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
 import io.evitadb.api.requestResponse.schema.*;
@@ -41,6 +42,12 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.*;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.ComplexDataObject;
 import io.evitadb.dataType.Scope;
+import io.evitadb.driver.interceptor.ClientSessionInterceptor.SessionIdHolder;
+import io.evitadb.externalApi.grpc.generated.EvitaServiceGrpc.EvitaServiceBlockingStub;
+import io.evitadb.externalApi.grpc.generated.EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub;
+import io.evitadb.externalApi.grpc.generated.GrpcCloseRequest;
+import io.evitadb.externalApi.grpc.generated.GrpcEvitaSessionRequest;
+import io.evitadb.externalApi.grpc.generated.GrpcEvitaSessionResponse;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.SneakyThrows;
@@ -51,6 +58,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import static java.math.BigDecimal.valueOf;
@@ -220,6 +228,30 @@ public class FulltextSchemaFunctionalTestSupport {
 		final List<String> names = new ArrayList<>();
 		collection.fieldNames().forEachRemaining(names::add);
 		assertEquals(Arrays.stream(expected).sorted().toList(), names.stream().sorted().toList());
+	}
+
+	/**
+	 * Runs one call in a gRPC session of its own. The session is closed and the thread's session id cleared even
+	 * when the call fails, so a failed case leaves nothing behind for the next one. The caller keeps ownership of
+	 * the builder's transport.
+	 */
+	@Nonnull
+	public static <R> R withGrpcSession(
+		@Nonnull GrpcClientBuilder grpc, @Nonnull String catalog, boolean readOnly,
+		@Nonnull Function<EvitaSessionServiceBlockingStub, R> call
+	) {
+		final EvitaServiceBlockingStub service = grpc.build(EvitaServiceBlockingStub.class);
+		final EvitaSessionServiceBlockingStub session = grpc.build(EvitaSessionServiceBlockingStub.class);
+		final GrpcEvitaSessionRequest request = GrpcEvitaSessionRequest.newBuilder().setCatalogName(catalog).build();
+		final GrpcEvitaSessionResponse opened = readOnly ?
+			service.createReadOnlySession(request) : service.createReadWriteSession(request);
+		return SessionIdHolder.executeInSession(opened.getSessionId(), () -> {
+			try {
+				return call.apply(session);
+			} finally {
+				session.close(GrpcCloseRequest.getDefaultInstance());
+			}
+		});
 	}
 
 	/** Parses a transport response or an independent literal expectation. */

@@ -25,8 +25,10 @@
 package io.evitadb.externalApi;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.linecorp.armeria.client.ClientFactory;
 import com.linecorp.armeria.client.grpc.GrpcClientBuilder;
+import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.parser.DefaultQueryParser;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
@@ -48,15 +50,10 @@ import io.evitadb.core.Evita;
 import io.evitadb.driver.EvitaClient;
 import io.evitadb.driver.config.EvitaClientConfiguration;
 import io.evitadb.driver.interceptor.ClientSessionInterceptor;
-import io.evitadb.driver.interceptor.ClientSessionInterceptor.SessionIdHolder;
 import io.evitadb.externalApi.grpc.GrpcProvider;
 import io.evitadb.externalApi.grpc.TestGrpcClientBuilderCreator;
-import io.evitadb.externalApi.grpc.generated.EvitaServiceGrpc.EvitaServiceBlockingStub;
-import io.evitadb.externalApi.grpc.generated.EvitaSessionServiceGrpc.EvitaSessionServiceBlockingStub;
-import io.evitadb.externalApi.grpc.generated.GrpcCloseRequest;
 import io.evitadb.externalApi.grpc.generated.GrpcEntitySchema;
 import io.evitadb.externalApi.grpc.generated.GrpcEntitySchemaRequest;
-import io.evitadb.externalApi.grpc.generated.GrpcEvitaSessionRequest;
 import io.evitadb.externalApi.graphql.GraphQLProvider;
 import io.evitadb.externalApi.http.ExternalApiServer;
 import io.evitadb.externalApi.rest.RestProvider;
@@ -132,8 +129,10 @@ class FulltextSchemaValuesFunctionalTest {
 			.executeAndExpectOkAndThen().extract().asString());
 		final JsonNode parameters = openApi.at("/components/schemas/AnalysisStep/properties/parameters");
 		assertEquals("object", parameters.path("type").asText());
-		assertTrue(!parameters.has("additionalProperties") || parameters.path("additionalProperties").isBoolean()
-			&& parameters.path("additionalProperties").booleanValue());
+		// an absent `additionalProperties` and a literal `true` both declare a free-form object
+		final JsonNode additionalProperties = parameters.path("additionalProperties");
+		assertTrue(additionalProperties.isMissingNode() || BooleanNode.TRUE.equals(additionalProperties),
+			() -> "Expected free-form analysis step parameters: " + parameters);
 		final JsonNode request = resolveOpenApiReference(openApi,
 			openApi.requiredAt("/paths/~1schema/put/requestBody/content/application~1json/schema"));
 		final JsonNode mutations = resolveOpenApiReference(openApi, request.requiredAt("/properties/mutations"));
@@ -176,7 +175,11 @@ class FulltextSchemaValuesFunctionalTest {
 		return resolved;
 	}
 
-	/** Round-trips both weights through each schema mutation and verifies the remote schema types. */
+	/**
+	 * Round-trips both weights through each schema mutation. The gRPC columns are the exact protobuf decimal strings
+	 * the server sends; the REST and GraphQL strings are compared numerically and then sent back unchanged as new
+	 * places, which must keep the same weights.
+	 */
 	@ParameterizedTest
 	@CsvSource({
 		"0.0000001, 10000000, 1e-7, 10000000",
@@ -195,11 +198,7 @@ class FulltextSchemaValuesFunctionalTest {
 		final BigDecimal titleWeight = new BigDecimal(titleLiteral);
 		final BigDecimal bodyWeight = new BigDecimal(bodyLiteral);
 		client.updateCatalog(catalog, session -> {
-			session.getEntitySchemaOrThrow("owner").openForWrite()
-				.withAttribute("title", String.class, field -> field.localized().searchable().searchWeight(titleWeight))
-				.withAssociatedData("body", String.class,
-					field -> field.localized().searchable().searchWeight(bodyWeight))
-				.updateVia(session);
+			applyWeights(session, titleWeight, bodyWeight);
 		});
 		assertEquals(List.of(titleWeight, bodyWeight), client.queryCatalog(catalog, session -> {
 			return weightsOf(session.getEntitySchemaOrThrow("owner"));
@@ -215,12 +214,12 @@ class FulltextSchemaValuesFunctionalTest {
 
 		final JsonNode graphqlSchema = read(graphQL.test(catalog).urlPathSuffix("/schema").document("""
 			{ getCatalogSchema { entitySchemas { owner {
-				allAttributes { ... on EntityAttributeSchema { searchWeight } }
-				allAssociatedData { searchWeight }
+				allAttributes { ... on EntityAttributeSchema { name searchWeight } }
+				allAssociatedData { name searchWeight }
 			} } } }
 			""").executeAndExpectOkAndThen().extract().asString()).at("/data/getCatalogSchema/entitySchemas/owner");
-		final JsonNode graphqlAttribute = graphqlSchema.at("/allAttributes/0/searchWeight");
-		final JsonNode graphqlData = graphqlSchema.at("/allAssociatedData/0/searchWeight");
+		final JsonNode graphqlAttribute = named(graphqlSchema.path("allAttributes"), "title").path("searchWeight");
+		final JsonNode graphqlData = named(graphqlSchema.path("allAssociatedData"), "body").path("searchWeight");
 		assertDecimal(titleWeight, restAttribute);
 		assertDecimal(bodyWeight, restData);
 		assertDecimal(titleWeight, graphqlAttribute);
@@ -246,10 +245,30 @@ class FulltextSchemaValuesFunctionalTest {
 		});
 	}
 
+	/** Picks a GraphQL schema entry by name, so the order or number of the owner's fields cannot change the pick. */
+	@Nonnull
+	private static JsonNode named(@Nonnull JsonNode entries, @Nonnull String name) {
+		return StreamSupport.stream(entries.spliterator(), false)
+			.filter(entry -> name.equals(entry.path("name").asText()))
+			.findFirst()
+			.orElseGet(() -> fail("No `" + name + "` in " + entries));
+	}
+
 	/** Checks the decimal string's numeric value across plain and exponent formats. */
 	private static void assertDecimal(@Nonnull BigDecimal expected, @Nonnull JsonNode decimal) {
 		assertTrue(decimal.isTextual(), decimal::toString);
 		assertEquals(0, expected.compareTo(new BigDecimal(decimal.asText())), decimal::toString);
+	}
+
+	/** Makes the owner's `title` attribute and `body` associated data searchable with the given schema weights. */
+	private static void applyWeights(
+		@Nonnull EvitaSessionContract session, @Nonnull BigDecimal titleWeight, @Nonnull BigDecimal bodyWeight
+	) {
+		session.getEntitySchemaOrThrow("owner").openForWrite()
+			.withAttribute("title", String.class, field -> field.localized().searchable().searchWeight(titleWeight))
+			.withAssociatedData("body", String.class,
+				field -> field.localized().searchable().searchWeight(bodyWeight))
+			.updateVia(session);
 	}
 
 	/** Returns the attribute and associated data weights from Java's schema API. */
@@ -272,7 +291,10 @@ class FulltextSchemaValuesFunctionalTest {
 		);
 	}
 
-	/** Reads the protobuf fields before the Java driver converts them to decimal values. */
+	/**
+	 * Reads the protobuf fields before the Java driver converts them to decimal values. Opens a transport and a
+	 * read-only session of its own and closes both before returning.
+	 */
 	@Nonnull
 	private static GrpcEntitySchema readGrpcSchema(@Nonnull String catalog, @Nonnull EvitaServer server) {
 		final ExternalApiServer apiServer = server.getExternalApiServer();
@@ -281,24 +303,17 @@ class FulltextSchemaValuesFunctionalTest {
 				new ClientSessionInterceptor(
 					EvitaClientConfiguration.builder().build().clientId(), new SemVer(2026, 3)),
 				apiServer, factory);
-			final EvitaServiceBlockingStub service = grpc.build(EvitaServiceBlockingStub.class);
-			final EvitaSessionServiceBlockingStub session = grpc.build(EvitaSessionServiceBlockingStub.class);
-			SessionIdHolder.setSessionId(service.createReadOnlySession(
-				GrpcEvitaSessionRequest.newBuilder().setCatalogName(catalog).build()).getSessionId());
-			try {
-				return session.getEntitySchema(GrpcEntitySchemaRequest.newBuilder().setEntityType("owner").build())
-					.getEntitySchema();
-			} finally {
-				try {
-					session.close(GrpcCloseRequest.getDefaultInstance());
-				} finally {
-					SessionIdHolder.reset();
-				}
-			}
+			return FulltextSchemaFunctionalTestSupport.withGrpcSession(grpc, catalog, true,
+				session -> session.getEntitySchema(GrpcEntitySchemaRequest.newBuilder().setEntityType("owner").build())
+					.getEntitySchema());
 		}
 	}
 
-	/** Parses canonical EvitaQL text back into the original weighted query. */
+	/**
+	 * Parses canonical EvitaQL text back into the original weighted query: the query-language leg of the extreme
+	 * weights this class sends through the APIs, which needs no server. `TextPlaceWeightsTest` pins the general
+	 * contract for decimal weight text.
+	 */
 	@ParameterizedTest
 	@CsvSource({"0.0000001", "10000000"})
 	@DisplayName("Round-trips both place weights in EvitaQL plain decimal text")
@@ -311,7 +326,11 @@ class FulltextSchemaValuesFunctionalTest {
 		assertEquals(query, DefaultQueryParser.getInstance().parseQueryUnsafe(query.toString()));
 	}
 
-	/** Reads numeric ranking weights and their plain text from a query against both schema-weighted places. */
+	/**
+	 * Reads numeric ranking weights and their plain text from a query against both schema-weighted places. The last
+	 * two columns are the expected telemetry text: it prints the scorer's effective `float` weight from its shortest
+	 * string form without an exponent, so `1e-7`, whose float string is `1.0E-7`, renders as `0.00000010`.
+	 */
 	@ParameterizedTest
 	@CsvSource({
 		"0.0000001, 10000000, 0.00000010, 10000000",
@@ -328,11 +347,7 @@ class FulltextSchemaValuesFunctionalTest {
 		final BigDecimal bodyWeight = new BigDecimal(bodyLiteral);
 		final Map<String, BigDecimal> expectedWeights = Map.of("title", titleWeight, "body", bodyWeight);
 		evita.updateCatalog(catalog, session -> {
-			session.getEntitySchemaOrThrow("owner").openForWrite()
-				.withAttribute("title", String.class, field -> field.localized().searchable().searchWeight(titleWeight))
-				.withAssociatedData("body", String.class,
-					field -> field.localized().searchable().searchWeight(bodyWeight))
-				.updateVia(session);
+			applyWeights(session, titleWeight, bodyWeight);
 			session.upsertEntity(session.createNewEntity("owner", 1)
 				.setAttribute("title", Locale.ENGLISH, "quartz").setAssociatedData("body", Locale.ENGLISH, "quartz"));
 		});
@@ -343,12 +358,7 @@ class FulltextSchemaValuesFunctionalTest {
 			return session.query(query, EntityReference.class).getExtraResult(QueryTelemetry.class);
 		});
 		assertNotNull(telemetry);
-		final QueryTelemetry sort = telemetry.getSteps().stream()
-			.filter(step -> step.getOperation() == QueryTelemetry.QueryPhase.EXECUTION).findFirst().orElseThrow()
-			.getSteps().stream()
-			.filter(step -> step.getOperation() == QueryTelemetry.QueryPhase.EXECUTION_SORT_AND_SLICE)
-			.findFirst().orElseThrow();
-		final RankingExplanation ranking = sort.getRanking();
+		final RankingExplanation ranking = findSortStep(telemetry).getRanking();
 		assertNotNull(ranking);
 		final List<PolicyPlace> places = ranking.orderings().getFirst().steps().getFirst().policy().places();
 		assertEquals(List.of("body", "title"), places.stream().map(PolicyPlace::name).sorted().toList());
@@ -356,6 +366,30 @@ class FulltextSchemaValuesFunctionalTest {
 			assertEquals(WeightOrigin.SCHEMA, place.weightFrom());
 			assertEquals(0, expectedWeights.get(place.name()).compareTo(place.weight()), place.name());
 		}
+		assertRankedPlaces(telemetry, ranking, expectedWeights);
+		final String profile = telemetry.toString();
+		assertTrue(profile.contains("title ×" + renderedTitle + " (schema)"), profile);
+		assertTrue(profile.contains("body (associated data) ×" + renderedBody + " (schema)"), profile);
+	}
+
+	/** Returns the sort-and-slice step of the execution phase, which carries the ranking record. */
+	@Nonnull
+	private static QueryTelemetry findSortStep(@Nonnull QueryTelemetry telemetry) {
+		return telemetry.getSteps().stream()
+			.filter(step -> step.getOperation() == QueryTelemetry.QueryPhase.EXECUTION).findFirst().orElseThrow()
+			.getSteps().stream()
+			.filter(step -> step.getOperation() == QueryTelemetry.QueryPhase.EXECUTION_SORT_AND_SLICE)
+			.findFirst().orElseThrow();
+	}
+
+	/**
+	 * Checks that the single ranked entity credits its one text source with exactly the two weighted places, each
+	 * resolved through the text matching record to its field kind and carrying its schema weight.
+	 */
+	private static void assertRankedPlaces(
+		@Nonnull QueryTelemetry telemetry, @Nonnull RankingExplanation ranking,
+		@Nonnull Map<String, BigDecimal> expectedWeights
+	) {
 		assertEquals(1, ranking.entities().size());
 		final RankingEntity entity = ranking.entities().getFirst();
 		assertEquals(1, entity.primaryKey());
@@ -382,8 +416,5 @@ class FulltextSchemaValuesFunctionalTest {
 			rankedPlaces.add(place.name());
 		}
 		assertEquals(List.of("body", "title"), rankedPlaces.stream().sorted().toList());
-		final String profile = telemetry.toString();
-		assertTrue(profile.contains("title ×" + renderedTitle + " (schema)"), profile);
-		assertTrue(profile.contains("body (associated data) ×" + renderedBody + " (schema)"), profile);
 	}
 }
