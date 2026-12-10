@@ -471,7 +471,9 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	/** Independently validated immutable overrides, keyed by each relevance ordering's structural value. */
 	@Nullable private Map<RelevanceText, Map<FulltextScoringPolicy.Place, Float>> fulltextWeights;
 
-	/** Occurrence data to collect; null only on a root given no explicit demand, until the demand is first read. */
+	/** Base occurrence demand supplied at construction, or null to derive it from the request. */
+	@Nullable private final TextMatchesOccurrenceDemand explicitTextMatchesOccurrenceDemand;
+	/** Resolved occurrence demand, including any classification formulas. Initialized on first read. */
 	@Nullable private TextMatchesOccurrenceDemand textMatchesOccurrenceDemand;
 	/** Classification event retained only when a subscriber activates occurrence collection for this query. */
 	@Nullable private TextMatchClassifiedEvent textMatchClassifiedEvent;
@@ -525,7 +527,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param indexes          indexes available for the query, keyed by their {@link IndexKey}
 	 * @param indexesByPk      the very same indexes keyed by their primary key
 	 * @param cacheSupervisor  supervisor deciding which formulas get their results memoized in the shared cache
-	 * @param demand           occurrence data to collect, null to resolve from the request and metric subscription
+	 * @param demand           base occurrence demand, null to derive it from the request
 	 */
 	public <S extends IndexKey, T extends Index<S>> QueryPlanningContext(
 		@Nonnull Catalog catalog,
@@ -667,7 +669,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *                           records no schema capability request - ignored for a nested context, which inherits
 	 *                           the value of its parent, and in a diagnostic planning tree, which never records, see
 	 *                           {@link #recordingRequestedCapabilities}
-	 * @param demand occurrence data to collect, null for deferred resolution on an event-creating root
+	 * @param demand base occurrence demand, null to derive it from the request on first read
 	 * @param diagnosticRoot whether to start a separate diagnostic planning tree, inheriting policy from the caller
 	 */
 	private <S extends IndexKey, T extends Index<S>> QueryPlanningContext(
@@ -722,7 +724,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		this.indexesByPk = (Map<Integer, Index<?>>) indexesByPk;
 		this.cacheSupervisor = this.diagnosticPlanning ? NoCacheSupervisor.INSTANCE : cacheSupervisor;
 		this.queryFinishedEvent = event;
-		this.textMatchesOccurrenceDemand = demand;
+		this.explicitTextMatchesOccurrenceDemand = demand;
 		this.internalExecutionContext = createExecutionContext();
 	}
 
@@ -1942,8 +1944,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	/**
 	 * Returns the occurrence demand for this planning context.
 	 *
-	 * @return explicit demand, or the root's telemetry demand with formulas added when text-match classification
-	 *         is enabled and subscribed. Nested and internal contexts carry {@link TextMatchesOccurrenceDemand#NONE}.
+	 * @return explicit or request-derived demand with formulas added when root text-match classification is enabled
+	 *         and subscribed. Nested, internal and diagnostic contexts carry {@link TextMatchesOccurrenceDemand#NONE}.
 	 */
 	@Nonnull
 	public TextMatchesOccurrenceDemand getTextMatchesOccurrenceDemand() {
@@ -1991,23 +1993,27 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
-	 * Combines requested telemetry with occurrence formulas for the text-match classification event.
+	 * Resolves the base demand and includes occurrence formulas for the text-match classification event when needed.
 	 * The event is created once for an opted-in root whose JFR subscriber is active during planning.
 	 *
 	 * @return combined demand, or the shared {@link TextMatchesOccurrenceDemand#NONE} when neither needs data
 	 */
 	@Nonnull
 	private TextMatchesOccurrenceDemand resolveTextMatchesOccurrenceDemand() {
-		final Integer expandedTermsLimit = this.evitaRequest.getQueryTelemetryExpandedTermsLimit();
-		final boolean rankingRequested = this.evitaRequest.isQueryTelemetryRankingRequested();
 		final TextMatchesOccurrenceDemand demand;
-		if (expandedTermsLimit == null) {
-			demand = rankingRequested ?
-				TextMatchesOccurrenceDemand.of(Output.RANKING) : TextMatchesOccurrenceDemand.NONE;
+		if (this.explicitTextMatchesOccurrenceDemand != null) {
+			demand = this.explicitTextMatchesOccurrenceDemand;
 		} else {
-			demand = (rankingRequested ?
-				TextMatchesOccurrenceDemand.of(Output.TEXT_MATCHING, Output.RANKING) :
-				TextMatchesOccurrenceDemand.of(Output.TEXT_MATCHING)).withExpandedTermsLimit(expandedTermsLimit);
+			final Integer expandedTermsLimit = this.evitaRequest.getQueryTelemetryExpandedTermsLimit();
+			final boolean rankingRequested = this.evitaRequest.isQueryTelemetryRankingRequested();
+			if (expandedTermsLimit == null) {
+				demand = rankingRequested ?
+					TextMatchesOccurrenceDemand.of(Output.RANKING) : TextMatchesOccurrenceDemand.NONE;
+			} else {
+				demand = (rankingRequested ?
+					TextMatchesOccurrenceDemand.of(Output.TEXT_MATCHING, Output.RANKING) :
+					TextMatchesOccurrenceDemand.of(Output.TEXT_MATCHING)).withExpandedTermsLimit(expandedTermsLimit);
+			}
 		}
 		if (this.queryFinishedEvent != null && this.catalog.isTextMatchMetricEnabled() &&
 			TextMatchClassifiedEvent.isRecordingEnabled()) {

@@ -31,6 +31,7 @@ import io.evitadb.dataType.data.DataItem;
 import io.evitadb.dataType.data.DataItemArray;
 import io.evitadb.dataType.expression.Expression;
 import io.evitadb.exception.EvitaInternalError;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.ExpressionEvaluationException;
 import io.evitadb.utils.CollectionUtils;
 import lombok.AccessLevel;
@@ -72,9 +73,10 @@ import java.util.concurrent.ConcurrentHashMap;
  *   associated data, the expression and the offending type - the client can fix the value or the expression. An
  *   {@link EvitaInternalError} raised by the evaluator is a broken engine premise and propagates unchanged;
  * - {@link ExtractionMode#LENIENT} for every value the engine extracts on its own - the old value a removal
- *   re-extracts, a scope change, a reindex: a non-string leaf is skipped and an incompatible stored shape contributes
- *   no text. These cases are logged once per entity type, associated data and kind. Internal evaluator failures
- *   propagate.
+ *   re-extracts, a scope change, a reindex. It skips non-string leaves and incompatible stored values. The evaluator
+ *   reports such incompatibilities as {@link EvitaInvalidUsageException} (including
+ *   {@link ExpressionEvaluationException}), {@link ArithmeticException} or {@link UnsupportedOperationException}.
+ *   These cases are logged once per entity type, associated data and kind. Other runtime failures propagate.
  *
  * **Removal re-extracts exactly what the add produced.** A value that passed the strict mode has only string and null
  * leaves and an expression that evaluates over it, so the lenient mode extracts the very same texts from it; a value
@@ -110,7 +112,8 @@ public final class SearchableTextExtractor {
 		 */
 		STRICT,
 		/**
-		 * A value the engine extracts on its own. Skips non-string leaves and incompatible stored shapes.
+		 * A value the engine extracts on its own. Skips non-string leaves and incompatible stored values as
+		 * described in the class documentation. Other runtime failures propagate.
 		 */
 		LENIENT
 
@@ -185,9 +188,7 @@ public final class SearchableTextExtractor {
 		} else {
 			try {
 				result = textExpression.compute(context);
-			} catch (EvitaInternalError e) {
-				throw e;
-			} catch (RuntimeException e) {
+			} catch (EvitaInvalidUsageException | ArithmeticException | UnsupportedOperationException e) {
 				// The stored value may predate the selector's declaration or have a shape it cannot evaluate.
 				reportOnce(
 					entityType, associatedDataName, "evaluation",

@@ -30,6 +30,7 @@ import io.evitadb.dataType.data.DataItemArray;
 import io.evitadb.dataType.data.DataItemMap;
 import io.evitadb.dataType.data.DataItemValue;
 import io.evitadb.dataType.expression.Expression;
+import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import io.evitadb.exception.ExpressionEvaluationException;
 import io.evitadb.index.fulltext.SearchableTextExtractor.ExtractionMode;
 import io.evitadb.utils.CollectionUtils;
@@ -286,12 +287,31 @@ class SearchableTextExtractorTest {
 			assertTrue(extract(ARTICLE, "$value.labels").isEmpty());
 		}
 
+		/** Lenient extraction skips stored values whose shape the selector cannot evaluate. */
 		@Test
-		@DisplayName("an expression that cannot be evaluated over the value holds no text and does not throw")
-		void shouldExtractNothingWhenEvaluationFails() {
+		@DisplayName("an incompatible stored shape contributes no text in lenient mode")
+		void shouldExtractNothingWhenStoredShapeDoesNotFitExpression() {
 			assertTrue(extract(ARTICLE, "$value.blocks[10].text").isEmpty());
 			assertTrue(extract(ARTICLE, "$value.title.length").isEmpty());
 			assertTrue(extract(ARTICLE, "$value.blocks.*[$.text.foo]").isEmpty());
+			assertTrue(extract(ARTICLE, "$value.title.*[$]", ExtractionMode.LENIENT).isEmpty());
+		}
+
+		/** An unexpected evaluator failure must propagate even when the value is stored. */
+		@Test
+		@DisplayName("propagates an unexpected evaluator failure in lenient mode")
+		void shouldPropagateUnexpectedEvaluatorFailureInLenientMode() {
+			final Expression expression = new Expression(ExpressionFactory.parse("$value.title").getOperand()) {
+				@Override
+				public Serializable compute(@Nonnull ExpressionEvaluationContext context) {
+					throw new IllegalStateException("broken invariant");
+				}
+			};
+			final IllegalStateException exception = assertThrows(
+				IllegalStateException.class,
+				() -> SearchableTextExtractor.extract(ARTICLE, expression, "product", "article", ExtractionMode.LENIENT)
+			);
+			assertEquals("broken invariant", exception.getMessage());
 		}
 
 		@Test

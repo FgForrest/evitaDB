@@ -32,6 +32,7 @@ import io.evitadb.api.query.require.Require;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
@@ -43,6 +44,7 @@ import io.evitadb.core.metric.event.query.TextMatchClassifiedEvent;
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
+import io.evitadb.core.query.QueryPlanningTestSupport;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
 import io.evitadb.core.query.indexSelection.IndexSelectionVisitor;
@@ -73,6 +75,9 @@ import java.util.Map;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.require.DebugMode.*;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.EXPLAINED_ENTITIES;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.RANKING;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
 import static io.evitadb.dataType.Scope.ARCHIVED;
 import static io.evitadb.dataType.Scope.LIVE;
 import static io.evitadb.test.TestTags.*;
@@ -164,6 +169,38 @@ class TextMatchMetricFunctionalTest implements EvitaTestSupport {
 				assertNotNull(telemetry.getTextMatching());
 				assertTrue(telemetry.getSteps().stream().flatMap(step -> step.getSteps().stream())
 					.anyMatch(step -> step.getRanking() != null));
+			}));
+			assertEquals(List.of("matched"), classes(events));
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** The explicit root demand collects matching, ranking and named-key telemetry alongside classification. */
+	@Test
+	@DisplayName("Publishes matching, ranking and named-key telemetry with one classification for explicit demand")
+	void shouldClassifyQueryWithExplicitDemand() throws IOException {
+		final TestPaths paths = createTestPaths("text-match-explicit-telemetry");
+		try (final Evita evita = createEvita(newTestEvitaConfigurationBuilder(paths), true)) {
+			final Query base = search(textMatches("amber "));
+			final Query withTelemetry = query(base.getCollection(), base.getFilterBy(), orderBy(relevanceText()),
+				require(queryTelemetry()));
+			final TextMatchesOccurrenceDemand demand = TextMatchesOccurrenceDemand
+				.of(TEXT_MATCHING, RANKING, EXPLAINED_ENTITIES).withExpandedTermsLimit(1).withExplainedPrimaryKeys(1);
+			final List<RecordedEvent> events = record(() -> evita.queryCatalog(CATALOG, session -> {
+				final QueryPlanningContext context = QueryPlanningTestSupport.context(
+					evita, CATALOG, session, withTelemetry, demand
+				);
+				final QueryTelemetry telemetry = QueryPlanner.planQuery(context).execute()
+					.getExtraResult(QueryTelemetry.class);
+				assertNotNull(telemetry);
+				assertNotNull(telemetry.getTextMatching());
+				assertTrue(telemetry.getSteps().stream().flatMap(step -> step.getSteps().stream())
+					.anyMatch(step -> step.getRanking() != null));
+				final EntityExplanation explained = telemetry.getExplainedEntities();
+				assertNotNull(explained);
+				assertEquals(1, explained.entities().size());
+				assertEquals(1, explained.entities().getFirst().primaryKey());
 			}));
 			assertEquals(List.of("matched"), classes(events));
 		} finally {
