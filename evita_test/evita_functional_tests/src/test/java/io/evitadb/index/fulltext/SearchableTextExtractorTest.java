@@ -49,6 +49,7 @@ import java.util.Set;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -314,6 +315,24 @@ class SearchableTextExtractorTest {
 			assertEquals("broken invariant", exception.getMessage());
 		}
 
+		/** An unexpected evaluator failure must propagate unchanged on the write path. */
+		@Test
+		@DisplayName("propagates an unexpected evaluator failure in strict mode")
+		void shouldPropagateUnexpectedEvaluatorFailureInStrictMode() {
+			final IllegalStateException failure = new IllegalStateException("broken invariant");
+			final Expression expression = new Expression(ExpressionFactory.parse("$value.title").getOperand()) {
+				@Override
+				public Serializable compute(@Nonnull ExpressionEvaluationContext context) {
+					throw failure;
+				}
+			};
+			final IllegalStateException exception = assertThrows(
+				IllegalStateException.class,
+				() -> SearchableTextExtractor.extract(ARTICLE, expression, "product", "article", ExtractionMode.STRICT)
+			);
+			assertSame(failure, exception);
+		}
+
 		@Test
 		@DisplayName("a value fitting the expression extracts the same texts strictly and leniently")
 		void shouldExtractTheSameTextsInBothModesFromAFittingValue() {
@@ -347,12 +366,24 @@ class SearchableTextExtractorTest {
 			assertThrows(ExpressionEvaluationException.class, () -> extract(ARTICLE, "$value.views", ExtractionMode.STRICT));
 		}
 
+		/** Strict extraction wraps a shape failure with the field and expression details. */
 		@Test
-		@DisplayName("the strict mode refuses an expression that cannot be evaluated over the value")
+		@DisplayName("wraps an incompatible written shape with the current error messages")
 		void shouldRefuseFailingExpressionInStrictMode() {
-			assertThrows(
+			final ExpressionEvaluationException exception = assertThrows(
 				ExpressionEvaluationException.class,
 				() -> extract(ARTICLE, "$value.blocks[10].text", ExtractionMode.STRICT)
+			);
+			assertEquals(
+				"The text expression `$value.blocks[10].text` of searchable associated data `article` " +
+					"of `product` cannot be evaluated over the written value: " +
+					"Index `10` is out of bounds for an array of size `4`.",
+				exception.getPrivateMessage()
+			);
+			assertEquals(
+				"The text expression of searchable associated data `article` " +
+					"cannot be evaluated over the written value.",
+				exception.getPublicMessage()
 			);
 		}
 
