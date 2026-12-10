@@ -262,12 +262,17 @@ public final class AttributeNormalizationReconciler {
 		}
 		final List<ElementBinding> elements = policy.compounds().get(
 			new AttributeIndexKey(indexKey.referenceName(), indexKey.attributeName(), null));
+		final boolean sameName = indexKey.attributeName().equals(attribute.attributeName());
+		if (elements == null && !sameName) {
+			return false;
+		}
+		// A scalar sort can share its name with a legacy compound and still hold the attribute's own String keys.
+		final SortIndex.ComparatorSource[] sources = index.getComparatorBase();
+		if (sources.length == 1) {
+			return sameName && sources[0].type() == String.class && !index.isEmpty();
+		}
 		if (elements == null) {
-			if (!indexKey.attributeName().equals(attribute.attributeName())) {
-				return false;
-			}
-			final SortIndex.ComparatorSource[] sources = index.getComparatorBase();
-			return sources.length == 1 && sources[0].type() == String.class && !index.isEmpty();
+			return false;
 		}
 		for (int i = 0; i < elements.size(); i++) {
 			final ElementBinding element = elements.get(i);
