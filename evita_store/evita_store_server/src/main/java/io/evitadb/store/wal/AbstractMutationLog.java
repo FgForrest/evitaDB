@@ -1655,10 +1655,17 @@ public abstract class AbstractMutationLog<T extends Mutation> implements AutoClo
 				cumulativeChecksum
 			);
 
-			// clean up the folder if empty
+			// The record is already counted and durable when sync was requested.
+			// A leftover empty work folder is harmless.
 			walReference.getFilePath()
 				.map(Path::getParent)
-				.ifPresent(FileUtils::deleteFolderIfEmpty);
+				.ifPresent(workFolder -> {
+					try {
+						FileUtils.deleteFolderIfEmpty(workFolder);
+					} catch (RuntimeException e) {
+						AbstractMutationLog.log.warn("Failed to clean up WAL work folder `{}`!", workFolder, e);
+					}
+				});
 
 			return new LogFileRecordReference(
 				this.walFileNameProvider,
