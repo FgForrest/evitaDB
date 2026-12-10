@@ -26,12 +26,20 @@ package io.evitadb.api.functional.indexing;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
+import io.evitadb.api.exception.AttributeAlreadyPresentInEntitySchemaException;
+import io.evitadb.api.exception.CollectionNotFoundException;
+import io.evitadb.api.exception.InvalidSchemaMutationException;
+import io.evitadb.api.exception.RollbackException;
+import io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
+import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
+import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
@@ -39,11 +47,16 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceS
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.catalog.CatalogExpressionTriggerRegistry;
+import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.expression.trigger.DependencyType;
 import io.evitadb.core.expression.trigger.ExpressionIndexTrigger;
+import io.evitadb.core.expression.trigger.HistogramExpressionTrigger;
+import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.attribute.FilterIndex;
+import io.evitadb.spi.store.catalog.header.model.CatalogHeader;
+import io.evitadb.spi.store.catalog.header.model.EntityCollectionHeader;
 import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.UUIDUtil;
@@ -52,13 +65,18 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static io.evitadb.api.query.Query.query;
@@ -68,6 +86,8 @@ import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
 import static io.evitadb.api.query.QueryConstraints.facetHaving;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.userFilter;
+import static io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement
+	.attributeElement;
 import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
 import static io.evitadb.store.catalog.OfflineCatalogImages.withOfflineCatalog;
 import static io.evitadb.test.TestTags.FACET;
@@ -78,12 +98,16 @@ import static io.evitadb.test.TestTags.WAL;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Checks the expression triggers of the surviving collection after a rename or a replacement.
+ * Checks schemas, collection lookups and expression triggers of surviving collections after a rename or replacement.
  */
 @DisplayName("Collection relabeling with expression triggers")
 @Tag(INDEXING)
@@ -207,13 +231,32 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 		@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
 		@DisplayName("Preserves conditional facets in a new session and after restart")
 		void shouldPreserveConditionalFacetAfterReplacingOccupiedName(@Nonnull CatalogState state) {
+			final AtomicInteger incomingKey = new AtomicInteger();
+			final AtomicInteger displacedKey = new AtomicInteger();
 			runAndRestart(state, CollectionRelabelExpressionTriggersTest::createReplacementFixture, evita -> {
+				final Catalog catalog = getCatalog(evita);
+				incomingKey.set(catalog.toEntityTypePrimaryKey(SOURCE));
+				displacedKey.set(catalog.toEntityTypePrimaryKey(DESTINATION));
 				evita.updateCatalog(TEST_CATALOG, session -> {
 					assertTrue(
 						session.replaceCollection(DESTINATION, SOURCE), "Replacing the occupied name must succeed"
 					);
+					assertReplacementKeys(catalog, incomingKey.get(), displacedKey.get());
 				});
-			}, evita -> assertReplacementFacet(evita, 2), evita -> assertReplacementFacet(evita, 3));
+			}, evita -> {
+				final Catalog catalog = getCatalog(evita);
+				assertReplacementKeys(catalog, incomingKey.get(), displacedKey.get());
+				if (state == CatalogState.WARMING_UP) {
+					final CatalogHeader<?, ?> published = catalog.getPersistenceService()
+						.getCatalogHeader(catalog.getVersion());
+					assertEquals(incomingKey.get(),
+						published.getEntityTypeFileIndexIfExists(DESTINATION).orElseThrow().entityTypePrimaryKey());
+				}
+				assertReplacementFacet(evita, 2);
+			}, evita -> {
+				assertReplacementKeys(getCatalog(evita), incomingKey.get(), displacedKey.get());
+				assertReplacementFacet(evita, 3);
+			});
 		}
 
 		/**
@@ -229,6 +272,276 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 				new ModifyEntitySchemaNameMutation(SOURCE, DESTINATION, true)
 			);
 		}
+	}
+
+	/** Refuses inherited partial faceting before a replacement changes either collection. */
+	@ParameterizedTest
+	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+	@DisplayName("Keeps both collection lookups when inherited faceting refuses a replacement")
+	void shouldKeepBothCollectionsWhenReplacementCannotBindFaceting(@Nonnull CatalogState state) {
+		runAndRestart(state, session -> defineReflectionReplacement(session, null), evita -> {
+			assertReplacementRefusedAndUnchanged(evita, session -> {
+				final InvalidSchemaMutationException refusal = assertThrows(
+					InvalidSchemaMutationException.class, () -> session.replaceCollection(DESTINATION, SOURCE)
+				);
+				assertTrue(refusal.getMessage().contains("cannot inherit faceted settings"), refusal::getMessage);
+			});
+		}, CollectionRelabelExpressionTriggersTest::assertOriginalReflection,
+			CollectionRelabelExpressionTriggersTest::assertOriginalReflection);
+	}
+
+	/** Refuses the same inherited namespace clash for an attribute addition and a collection replacement. */
+	@ParameterizedTest
+	@CsvSource({"WARMING_UP, rankOrder", "WARMING_UP, rank_order", "ALIVE, rankOrder", "ALIVE, rank_order"})
+	@DisplayName("Refuses exact and naming-convention namespace clashes during replacement")
+	void shouldRefuseMatchingAndConventionOnlyNamespaceClashes(
+		@Nonnull CatalogState state, @Nonnull String attributeName
+	) {
+		runAndRestart(state, session -> defineReflectionReplacement(session, attributeName), evita -> {
+			final EvitaSessionContract update = evita.createReadWriteSession(TEST_CATALOG);
+			final AttributeAlreadyPresentInEntitySchemaException direct;
+			try {
+				direct = assertThrows(AttributeAlreadyPresentInEntitySchemaException.class, () ->
+					update.getEntitySchemaOrThrowException(DESTINATION).openForWrite()
+						.withReferenceToEntity(LABELS, CATEGORY, Cardinality.ZERO_OR_MORE,
+							ref -> ref.withAttribute(attributeName, Integer.class, attr -> attr.nullable()))
+						.updateVia(update)
+				);
+			} finally {
+				closeAfterRefusal(update);
+			}
+			assertReplacementRefusedAndUnchanged(evita, session -> {
+				final AttributeAlreadyPresentInEntitySchemaException replacement = assertThrows(
+					AttributeAlreadyPresentInEntitySchemaException.class,
+					() -> session.replaceCollection(DESTINATION, SOURCE)
+				);
+				assertEquals(direct.getMessage(), replacement.getMessage());
+			});
+		}, CollectionRelabelExpressionTriggersTest::assertOriginalReflection,
+			CollectionRelabelExpressionTriggersTest::assertOriginalReflection);
+	}
+
+	/** Keeps the published target when the unchanged histogram owner cannot use the replacement. */
+	@ParameterizedTest
+	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+	@Tag(HISTOGRAM)
+	@DisplayName("Keeps the published histogram target when its replacement lacks the source attribute")
+	void shouldRefuseReplacementWithoutTheHistogramTargetAttribute(@Nonnull CatalogState state) {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		try {
+			try (Evita evita = new Evita(configuration)) {
+				evita.defineCatalog(TEST_CATALOG);
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					defineHistogramTargetReplacement(session, false);
+					session.createNewEntity(CATEGORY, 2).setReference(PARENT, 1).upsertVia(session);
+				});
+				if (state == CatalogState.ALIVE) {
+					evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+				}
+				assertTrue(isInWeightBucket(getCatalog(evita), CATEGORY, 10));
+				final Runnable replace = () -> evita.updateCatalog(TEST_CATALOG, session -> {
+					session.replaceCollection(DESTINATION, SOURCE);
+				});
+				final InvalidSchemaMutationException refusal = state == CatalogState.WARMING_UP ?
+					CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+						evita, TEST_CATALOG, InvalidSchemaMutationException.class, replace::run
+					) :
+					assertThrows(InvalidSchemaMutationException.class, replace::run);
+				assertTrue(
+					refusal.getMessage().contains("references attribute 'weight' which does not exist"),
+					refusal::getMessage
+				);
+			}
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				CatalogUnpublishableBarrierAssertions.activateIfDeactivated(evita, TEST_CATALOG);
+				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				final Catalog catalog = getCatalog(evita);
+				assertTrue(catalog.getCollectionForEntity(SOURCE).isPresent());
+				assertTrue(catalog.getCollectionForEntityOrThrowException(DESTINATION).getSchema()
+					.getAttribute(WEIGHT).isPresent());
+				assertEquals(List.of(CATEGORY), triggerOwners(catalog.getExpressionTriggerRegistry(), DESTINATION));
+				assertTrue(isInWeightBucket(catalog, CATEGORY, 10));
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/** Rebuilds the unchanged histogram owner for a compatible target and indexes the incoming value after restart. */
+	@ParameterizedTest
+	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+	@Tag(HISTOGRAM)
+	@DisplayName("Rebuilds the histogram of an unchanged owner when replacing its target")
+	void shouldRebuildHistogramWhenReplacingWithACompatibleTarget(@Nonnull CatalogState state) {
+		runAndRestart(state, session -> defineHistogramTargetReplacement(session, true), evita -> {
+			final Catalog catalog = getCatalog(evita);
+			final Collection<HistogramExpressionTrigger> oldTriggers = catalog.getExpressionTriggerRegistry()
+				.getLocalHistogramTriggers(CATEGORY, PARENT, Scope.LIVE);
+			assertEquals(1, oldTriggers.size());
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				assertTrue(session.replaceCollection(DESTINATION, SOURCE));
+				final Collection<HistogramExpressionTrigger> rebuiltTriggers = catalog.getExpressionTriggerRegistry()
+					.getLocalHistogramTriggers(CATEGORY, PARENT, Scope.LIVE);
+				assertEquals(1, rebuiltTriggers.size());
+				assertNotSame(
+					oldTriggers.iterator().next(), rebuiltTriggers.iterator().next(),
+					"The unchanged owner must be rebuilt inside the replacement call"
+				);
+			});
+		}, evita -> assertFalse(getCatalog(evita).getCollectionForEntity(SOURCE).isPresent()), evita -> {
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.createNewEntity(CATEGORY, 2).setReference(PARENT, 1).upsertVia(session);
+			});
+			assertTrue(isInWeightBucket(getCatalog(evita), CATEGORY, 20));
+		});
+	}
+
+	/** Defines an unchanged histogram owner and two possible target schemas with different values. */
+	private static void defineHistogramTargetReplacement(@Nonnull EvitaSessionContract session, boolean compatible) {
+		session.defineEntitySchema(DESTINATION)
+			.withAttribute(WEIGHT, Integer.class, attr -> attr.filterable().nullable())
+			.updateVia(session);
+		final EntitySchemaBuilder incoming = session.defineEntitySchema(SOURCE);
+		if (compatible) {
+			incoming.withAttribute(WEIGHT, Integer.class, attr -> attr.filterable().nullable());
+		}
+		incoming.updateVia(session);
+		session.createNewEntity(DESTINATION, 1).setAttribute(WEIGHT, 10).upsertVia(session);
+		if (compatible) {
+			session.createNewEntity(SOURCE, 1).setAttribute(WEIGHT, 20).upsertVia(session);
+		}
+		session.defineEntitySchema(CATEGORY)
+			.withReferenceToEntity(PARENT, DESTINATION, Cardinality.ZERO_OR_MORE,
+				ref -> ref.indexedForFilteringAndPartitioning()
+					.bucketed(WEIGHT, ExpressionFactory.parse("$reference.referencedEntity?.attributes['weight']")))
+			.updateVia(session);
+	}
+
+	/** Defines an inherited facet and an incoming source that conflicts with the reflection's facet or namespace. */
+	private static void defineReflectionReplacement(
+		@Nonnull EvitaSessionContract session, @Nullable String conflictingAttribute
+	) {
+		session.defineEntitySchema(CATEGORY)
+			.withAttribute(TITLE, String.class, attr -> attr.nullable())
+			.updateVia(session);
+		session.defineEntitySchema(DESTINATION)
+			.withReferenceToEntity(LABELS, CATEGORY, Cardinality.ZERO_OR_MORE,
+				ref -> ref.indexedForFiltering().faceted())
+			.updateVia(session);
+		session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+			.withReflectedReferenceToEntity("back", DESTINATION, LABELS, ref -> ref.withAttributesInherited()
+				.withAttribute("rank", Integer.class, attr -> attr.nullable())
+				.withAttribute("priority", Integer.class, attr -> attr.nullable()))
+			.updateVia(session);
+		session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+			.withReflectedReferenceToEntity("back", DESTINATION, LABELS, ref ->
+				ref.withSortableAttributeCompound("rankOrder", attributeElement("rank"), attributeElement("priority")))
+			.updateVia(session);
+		session.defineEntitySchema(SOURCE)
+			.withReferenceToEntity(LABELS, CATEGORY, Cardinality.ZERO_OR_MORE, ref -> {
+				ref.indexedForFiltering().faceted();
+				if (conflictingAttribute == null) {
+					ref.facetedPartially(ExpressionFactory.parse(
+						"($reference.referencedEntity.attributes['title'] ?? '') == 'SHOWN'"
+					));
+				} else {
+					ref.withAttribute(conflictingAttribute, Integer.class, attr -> attr.nullable());
+				}
+			})
+			.updateVia(session);
+	}
+
+	/** Checks both lookup maps, the effective schema, trigger routing and published header around the refusal. */
+	private static void assertReplacementRefusedAndUnchanged(
+		@Nonnull Evita evita, @Nonnull Consumer<EvitaSessionContract> refuse
+	) {
+		final Catalog catalog = getCatalog(evita);
+		final EntityCollection incoming = catalog.getCollectionForEntityOrThrowException(SOURCE);
+		final EntityCollection destination = catalog.getCollectionForEntityOrThrowException(DESTINATION);
+		final CatalogHeader<?, ?> publishedHeader = catalog.getPersistenceService()
+			.getCatalogHeader(catalog.getVersion());
+		final EntityCollectionHeader incomingHeader = incoming.getEntityCollectionHeader();
+		final EntityCollectionHeader destinationHeader = destination.getEntityCollectionHeader();
+		final Map<String, EntitySchemaContract> originalIndex = Map.copyOf(catalog.getEntitySchemaIndex());
+		final List<String> originalTriggerOwners = triggerOwners(catalog.getExpressionTriggerRegistry(), CATEGORY);
+		final EvitaInternalSessionContract session =
+			(EvitaInternalSessionContract) evita.createReadWriteSession(TEST_CATALOG);
+		try {
+			session.execute(active -> {
+				refuse.accept(active);
+				assertAll(
+					() -> assertSame(incoming, catalog.getCollectionForEntityOrThrowException(SOURCE)),
+					() -> assertSame(destination, catalog.getCollectionForEntityOrThrowException(DESTINATION)),
+					() -> assertSame(incoming, catalog.getCollectionForEntityPrimaryKeyOrThrowException(
+						incoming.getEntityTypePrimaryKey())),
+					() -> assertSame(destination, catalog.getCollectionForEntityPrimaryKeyOrThrowException(
+						destination.getEntityTypePrimaryKey())),
+					() -> assertEquals(originalIndex, catalog.getEntitySchemaIndex()),
+					() -> assertEquals(originalTriggerOwners,
+						triggerOwners(catalog.getExpressionTriggerRegistry(), CATEGORY)),
+					() -> assertEquals(incomingHeader, incoming.getEntityCollectionHeader()),
+					() -> assertEquals(destinationHeader, destination.getEntityCollectionHeader()),
+					() -> assertEquals(publishedHeader,
+						catalog.getPersistenceService().getCatalogHeader(catalog.getVersion())),
+					() -> assertOriginalReflection(evita)
+				);
+			});
+		} finally {
+			closeAfterRefusal(session);
+		}
+		evita.queryCatalog(TEST_CATALOG, active -> {
+			assertEquals(Set.of(SOURCE, DESTINATION, CATEGORY), Set.copyOf(active.getAllEntityTypes()));
+			assertOriginalReflection(evita);
+		});
+		assertEquals(publishedHeader, catalog.getPersistenceService().getCatalogHeader(catalog.getVersion()));
+	}
+
+	/** Closes the warm-up writer or completes the rollback of the live writer. */
+	private static void closeAfterRefusal(@Nonnull EvitaSessionContract session) {
+		if (session.isRollbackOnly()) {
+			assertThrows(RollbackException.class, session::close);
+		} else {
+			session.close();
+		}
+	}
+
+	/** Verifies that the original source still backs the facet and the incoming owner's trigger is unchanged. */
+	private static void assertOriginalReflection(@Nonnull Evita evita) {
+		final Catalog catalog = getCatalog(evita);
+		final ReferenceSchemaContract source = catalog.getCollectionForEntityOrThrowException(DESTINATION).getSchema()
+			.getReferenceOrThrowException(LABELS);
+		final ReflectedReferenceSchema reflection = assertInstanceOf(
+			ReflectedReferenceSchema.class, catalog.getCollectionForEntityOrThrowException(CATEGORY).getSchema()
+				.getReferenceOrThrowException("back")
+		);
+		final ReferenceSchemaContract incoming = catalog.getCollectionForEntityOrThrowException(SOURCE).getSchema()
+			.getReferenceOrThrowException(LABELS);
+		assertAll(
+			() -> assertTrue(reflection.isBoundTo(source)),
+			() -> assertTrue(reflection.isFacetedInScope(Scope.LIVE)),
+			() -> assertEquals(Set.of("rank", "priority"), reflection.getAttributes().keySet()),
+			() -> assertEquals(Set.of("rankOrder"), reflection.getSortableAttributeCompounds().keySet()),
+			() -> assertEquals(incoming.getFacetedPartiallyInScopes().isEmpty() ? List.of() : List.of(SOURCE),
+				triggerOwners(catalog.getExpressionTriggerRegistry(), CATEGORY))
+		);
+	}
+
+	/** Resolves the same surviving collection and its rebound source by name and by the incoming key. */
+	private static void assertReplacementKeys(@Nonnull Catalog catalog, int incomingKey, int displacedKey) {
+		final EntityCollection named = catalog.getCollectionForEntityOrThrowException(DESTINATION);
+		final EntityCollection keyed = catalog.getCollectionForEntityPrimaryKeyOrThrowException(incomingKey);
+		final ReflectedReferenceSchema reflection = assertInstanceOf(
+			ReflectedReferenceSchema.class, named.getSchema().getReferenceOrThrowException("categories")
+		);
+		assertAll(
+			() -> assertThrows(CollectionNotFoundException.class,
+				() -> catalog.getCollectionForEntityPrimaryKeyOrThrowException(displacedKey)),
+			() -> assertSame(named, keyed),
+			() -> assertTrue(reflection.isBoundTo(catalog.getCollectionForEntityOrThrowException(CATEGORY)
+				.getSchema().getReferenceOrThrowException("sources")))
+		);
 	}
 
 	/**
@@ -285,7 +598,7 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 		assertAll(
 			() -> assertEquals(Set.of(CATEGORY, DESTINATION), catalog.getEntitySchemaIndex().keySet()),
 			() -> assertEquals(
-				Set.of(LABELS), catalog.getEntitySchemaIndex().get(DESTINATION).getReferences().keySet(),
+				Set.of(LABELS, "categories"), catalog.getEntitySchemaIndex().get(DESTINATION).getReferences().keySet(),
 				"The schema index must contain the surviving collection's references"
 			),
 			() -> assertNull(registry.getLocalTrigger(SOURCE, LABELS, Scope.LIVE), "The old local trigger remains"),
@@ -312,6 +625,13 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 	 */
 	private static void createReplacementFixture(@Nonnull EvitaSessionContract session) {
 		createFacetedOwner(session);
+		session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+			.withReferenceToEntity("sources", SOURCE, Cardinality.ZERO_OR_MORE,
+				reference -> reference.indexedForFiltering().withDescription("Source links"))
+			.updateVia(session);
+		session.getEntitySchemaOrThrowException(SOURCE).openForWrite()
+			.withReflectedReferenceToEntity("categories", CATEGORY, "sources")
+			.updateVia(session);
 		session.defineEntitySchema(DESTINATION)
 			.withoutGeneratedPrimaryKey()
 			.withReferenceToEntity(

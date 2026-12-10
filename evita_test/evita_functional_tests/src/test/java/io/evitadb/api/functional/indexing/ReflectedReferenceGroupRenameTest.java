@@ -48,9 +48,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
@@ -74,7 +77,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Covers inherited managed groups when a collection is renamed or replaced, through queries, checkpoints and WAL
- * recovery. Swapping the source and reflection owners exercises both orders of the catalog's notification loop.
+ * recovery. Swapping the source and reflection owners exercises both orders of the catalog's relabel planning.
  */
 @DisplayName("Renaming the managed group of a reflected reference")
 @Tag(INDEXING)
@@ -97,16 +100,16 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 	private static final int GROUP_PK = 7;
 
 	/**
-	 * Renames the group to a free name with the source owner notified before the reflection owner.
+	 * Renames the group to a free name with the source owner visited before the reflection owner.
 	 */
 	@ParameterizedTest
 	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
-	@DisplayName("Retargets the source and reflected schemas when the source owner is notified first")
+	@DisplayName("Retargets the source and reflected schemas when the source owner is visited first")
 	void shouldRetargetManagedGroupInheritedByReflection(@Nonnull CatalogState state) {
 		runAndRestart(
 			state,
 			session -> defineGroupedReflection(session, PRODUCT, CATEGORY),
-			session -> renameGroupWithNotificationOrder(session, PRODUCT, CATEGORY),
+			session -> renameGroupWithCollectionOrder(session, PRODUCT, CATEGORY),
 			session -> assertGroupSchemas(session, PRODUCT, CATEGORY, LABEL_GROUP)
 		);
 	}
@@ -121,7 +124,7 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 		runAndRestart(
 			state,
 			session -> defineGroupedReflection(session, CATEGORY, PRODUCT),
-			session -> renameGroupWithNotificationOrder(session, CATEGORY, PRODUCT),
+			session -> renameGroupWithCollectionOrder(session, CATEGORY, PRODUCT),
 			session -> assertGroupSchemas(session, CATEGORY, PRODUCT, LABEL_GROUP)
 		);
 	}
@@ -230,33 +233,26 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 		);
 	}
 
-	/** Relabels a group inherited through two reflections in a legacy image. */
+	/** Relabels the group or either participating collection in a stored reflection chain. */
 	@ParameterizedTest
-	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
-	@DisplayName("Retargets inherited managed groups through a stored legacy chain")
-	void shouldRetargetGroupThroughStoredLegacyChain(@Nonnull CatalogState state) {
+	@CsvSource({
+		"WARMING_UP, categoryGroup", "ALIVE, categoryGroup",
+		"WARMING_UP, product", "ALIVE, product",
+		"WARMING_UP, category", "ALIVE, category"
+	})
+	@DisplayName("Retargets a stored legacy chain when its group or a participant is renamed")
+	void shouldRetargetStoredLegacyChain(@Nonnull CatalogState state, @Nonnull String oldName) {
 		final TestPaths paths = createTestPaths(getClass().getSimpleName());
 		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
 		try {
 			try (Evita evita = new Evita(configuration)) {
 				evita.defineCatalog(TEST_CATALOG);
-				evita.updateCatalog(TEST_CATALOG, session -> {
-					defineGroupedReflection(session, PRODUCT, CATEGORY);
-					session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
-						.withReferenceToEntity("outer", CATEGORY, Cardinality.ZERO_OR_MORE,
-							reference -> reference.indexedForFiltering())
-						.updateVia(session);
-				});
+				evita.updateCatalog(TEST_CATALOG, ReflectedReferenceGroupRenameTest::defineLegacyChainFixture);
 				if (state == CatalogState.ALIVE) {
 					evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
 				}
 			}
-			rewriteEntitySchema(configuration, TEST_CATALOG, PRODUCT, schema -> schema.withReplacedReferenceSchema(
-				new CreateReflectedReferenceSchemaMutation(
-					"outer", null, null, null, CATEGORY, PRODUCTS, null,
-					AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT, null
-				).mutate(schema, null)
-			));
+			storeLegacyChain(configuration);
 			final long version;
 			try (Evita evita = new Evita(configuration)) {
 				evita.waitUntilFullyInitialized();
@@ -264,16 +260,51 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 				evita.updateCatalog(TEST_CATALOG, session -> {
 					assertEquals(CATEGORY_GROUP, session.getEntitySchemaOrThrowException(PRODUCT)
 						.getReferenceOrThrowException("outer").getReferencedGroupType());
-					assertTrue(session.renameCollection(CATEGORY_GROUP, LABEL_GROUP));
+					assertTrue(session.renameCollection(oldName, LABEL_GROUP));
+					assertRenamedChain(session, oldName);
 				});
 				version = evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
-				evita.queryCatalog(TEST_CATALOG, ReflectedReferenceGroupRenameTest::assertRenamedGroupInChain);
+				evita.queryCatalog(TEST_CATALOG, session -> {
+					assertRenamedChain(session, oldName);
+				});
 			}
 			assertCheckpointReached(configuration, state, version);
-			assertRestartedCatalog(configuration, state, ReflectedReferenceGroupRenameTest::assertRenamedGroupInChain);
+			assertRestartedCatalog(configuration, state, session -> assertRenamedChain(session, oldName));
 		} finally {
 			cleanupTestPaths(paths);
 		}
+	}
+
+	/** Replays the rename of either participant in a chain that is present in the published legacy schema. */
+	@ParameterizedTest
+	@ValueSource(strings = {PRODUCT, CATEGORY})
+	@Tag(WAL)
+	@DisplayName("Retargets a stored legacy chain when WAL replay renames either participant")
+	void shouldRetargetStoredLegacyChainWhenReplayingParticipantRename(@Nonnull String oldName) {
+		runAndReplay(
+			ReflectedReferenceGroupRenameTest::defineLegacyChainFixture,
+			oldName, LABEL_GROUP, session -> assertRenamedChain(session, oldName),
+			ReflectedReferenceGroupRenameTest::storeLegacyChain
+		);
+	}
+
+	/** Defines a valid catalog whose outer reference can be rewritten as a legacy reflection. */
+	private static void defineLegacyChainFixture(@Nonnull EvitaSessionContract session) {
+		defineGroupedReflection(session, PRODUCT, CATEGORY);
+		session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
+			.withReferenceToEntity("outer", CATEGORY, Cardinality.ZERO_OR_MORE,
+				reference -> reference.indexedForFiltering())
+			.updateVia(session);
+	}
+
+	/** Stores the outer reflection offline so the fixture predates the refusal to create a new chain. */
+	private static void storeLegacyChain(@Nonnull EvitaConfiguration configuration) {
+		rewriteEntitySchema(configuration, TEST_CATALOG, PRODUCT, schema -> schema.withReplacedReferenceSchema(
+			new CreateReflectedReferenceSchemaMutation(
+				"outer", null, null, null, CATEGORY, PRODUCTS, null,
+				AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT, null
+			).mutate(schema, null)
+		));
 	}
 
 	/** Checks that renaming the reflection owner also refreshes the source's retargeted declaration. */
@@ -320,13 +351,22 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 		SELF
 	}
 
-	/** Checks the relabeled managed group on both levels of a loaded reflection chain. */
-	private static void assertRenamedGroupInChain(@Nonnull EvitaSessionContract session) {
-		assertGroupSchemas(session, PRODUCT, CATEGORY, LABEL_GROUP);
-		final ReferenceSchemaContract outer = session.getEntitySchemaOrThrowException(PRODUCT)
-			.getReferenceOrThrowException("outer");
-		assertEquals(LABEL_GROUP, outer.getReferencedGroupType());
-		assertGroupNameVariants(session, PRODUCT, "outer", LABEL_GROUP);
+	/** Checks the surviving names and both bindings, including the group inherited through the chain. */
+	private static void assertRenamedChain(@Nonnull EvitaSessionContract session, @Nonnull String oldName) {
+		final String product = PRODUCT.equals(oldName) ? LABEL_GROUP : PRODUCT;
+		final String category = CATEGORY.equals(oldName) ? LABEL_GROUP : CATEGORY;
+		final String group = CATEGORY_GROUP.equals(oldName) ? LABEL_GROUP : CATEGORY_GROUP;
+		assertFalse(session.getAllEntityTypes().contains(oldName));
+		assertGroupSchemas(session, product, category, group);
+		final ReflectedReferenceSchema outer = assertInstanceOf(
+			ReflectedReferenceSchema.class, session.getEntitySchemaOrThrowException(product)
+				.getReferenceOrThrowException("outer")
+		);
+		assertEquals(category, outer.getReferencedEntityType());
+		assertTrue(outer.isBoundTo(session.getEntitySchemaOrThrowException(category)
+			.getReferenceOrThrowException(PRODUCTS)));
+		assertEquals(group, outer.getReferencedGroupType());
+		assertGroupNameVariants(session, product, "outer", group);
 	}
 
 	/** Appends a rename beyond the published checkpoint, then verifies replay and a subsequent clean restart. */
@@ -335,6 +375,17 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 		@Nonnull String oldName,
 		@Nonnull String newName,
 		@Nonnull Consumer<EvitaSessionContract> verify
+	) {
+		runAndReplay(fixture, oldName, newName, verify, null);
+	}
+
+	/** Allows a stored legacy fixture to adjust the published schema before appending the rename. */
+	private void runAndReplay(
+		@Nonnull Consumer<EvitaSessionContract> fixture,
+		@Nonnull String oldName,
+		@Nonnull String newName,
+		@Nonnull Consumer<EvitaSessionContract> verify,
+		@Nullable Consumer<EvitaConfiguration> updateStoredFixture
 	) {
 		final TestPaths paths = createTestPaths(getClass().getSimpleName());
 		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
@@ -355,6 +406,9 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 				}
 			}
 
+			if (updateStoredFixture != null) {
+				updateStoredFixture.accept(configuration);
+			}
 			final long appendedVersion = appendRenameToWal(configuration, catalogSchema, renamedSchema, newName);
 			assertTrue(
 				lastBootstrap(configuration, TEST_CATALOG).catalogVersion() < appendedVersion,
@@ -400,7 +454,7 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 	/**
 	 * Checks the two owners' relative order in the collection map before renaming their group.
 	 */
-	private static void renameGroupWithNotificationOrder(
+	private static void renameGroupWithCollectionOrder(
 		@Nonnull EvitaSessionContract session, @Nonnull String sourceOwner, @Nonnull String reflectionOwner
 	) {
 		final List<String> order = List.copyOf(session.getAllEntityTypes());

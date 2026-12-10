@@ -1127,8 +1127,13 @@ public final class EntityCollection implements
 	}
 
 	/**
-	 * Applies the full entity mutation and computes its reflection bindings before exchanging any affected schema.
+	 * Completes the child mutations, compound and namespace checks, reflection bindings and collection checks before
+	 * exchanging any affected schema. A refusal from these checks leaves the collection and its bindings intact.
 	 * Rebuilds hierarchy roots when the finished schema enables hierarchy on a non-hierarchical collection.
+	 *
+	 * The catalog builds expression triggers later, at the end of its batch. A refusal there raises the warm-up
+	 * publication barrier or rolls back the live transaction. With `ADDING_ENTITY_TYPES`, implicit collection
+	 * creation is a separate catalog operation that may already have published before this update is refused.
 	 *
 	 * An update applied by a session is also refused, with the builder's error, when it makes an attribute and a
 	 * sortable attribute compound share a name. A replayed update is not checked for such a clash, so a catalog that
@@ -1191,7 +1196,7 @@ public final class EntityCollection implements
 		verifyReferenceCompoundRenames(catalogSchema, updatedSchema, schemaMutation);
 
 		if (!originalSchema.getName().equals(updatedSchema.getName())) {
-			// A collection rename binds after the catalog has relabeled all of the surviving collections.
+			// A child mutation can change the name directly. Catalog-level relabels use their own checked plan.
 			checkAndInstallSchemaUpdate(originalSchema, updatedSchema, schemaMutation);
 		} else {
 			// A rename rebuilds a reflection's declarations, so its destination also needs a binding.
@@ -1583,47 +1588,6 @@ public final class EntityCollection implements
 			"Entity collection cannot be terminated within transaction!"
 		);
 		IOUtils.closeQuietly(this.persistenceService::close);
-	}
-
-	/**
-	 * Relabels managed entity targets and declared managed group targets after a collection rename or replacement.
-	 * A reflected reference's group comes from its source when the catalog binds the relabeled schemas.
-	 *
-	 * @param oldName the previous name of the entity type
-	 * @param newName the new name of the entity type
-	 * @return the names of reflected references whose source collection was relabeled
-	 */
-	@Nonnull
-	public Set<String> notifyEntityTypeRenamed(@Nonnull String oldName, @Nonnull String newName) {
-		final EntitySchema originalSchema = getInternalSchema();
-		final List<ReferenceSchemaContract> relabeledReferences = new ArrayList<>();
-		final Set<String> relabeledReflections = new HashSet<>();
-		for (final ReferenceSchemaContract contract : originalSchema.getReferences().values()) {
-			if (contract instanceof ReferenceSchema reference) {
-				ReferenceSchemaContract relabeled = reference;
-				if (reference.isReferencedEntityTypeManaged() && oldName.equals(reference.getReferencedEntityType())) {
-					relabeled = reference.withUpdatedReferencedEntityType(newName);
-				}
-				if (reference instanceof ReflectedReferenceSchema) {
-					if (reference != relabeled) {
-						relabeledReflections.add(reference.getName());
-					}
-				} else if (reference.isReferencedGroupTypeManaged() &&
-					oldName.equals(reference.getReferencedGroupType())) {
-					relabeled = ((ReferenceSchema) relabeled).withUpdatedReferencedGroupType(newName);
-				}
-				if (reference != relabeled) {
-					relabeledReferences.add(relabeled);
-				}
-			}
-		}
-		if (!relabeledReferences.isEmpty()) {
-			exchangeAndStoreSchema(
-				originalSchema,
-				originalSchema.withReplacedReferenceSchema(relabeledReferences.toArray(ReferenceSchemaContract[]::new))
-			);
-		}
-		return relabeledReflections;
 	}
 
 	/**

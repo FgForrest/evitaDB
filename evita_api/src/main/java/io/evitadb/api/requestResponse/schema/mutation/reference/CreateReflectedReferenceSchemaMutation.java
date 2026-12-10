@@ -511,10 +511,11 @@ public class CreateReflectedReferenceSchemaMutation
 
 	/**
 	 * Inserts a reflected reference with a binding preview for client schema builders. The engine replaces
-	 * the preview when it binds the finished schema against the catalog's current source declarations.
+	 * the preview when it binds the finished schema. A self-reflection previews its source from the pending
+	 * entity schema, so it sees changes made by preceding child mutations.
 	 *
-	 * @param catalogSchema the catalog schema used to look up the preview source
-	 * @param entitySchema the entity schema that owns the new reflection
+	 * @param catalogSchema the catalog schema used to look up a source in another collection
+	 * @param entitySchema the pending schema that owns the new reflection
 	 * @return the entity schema with the reflected reference inserted
 	 */
 	@Nonnull
@@ -527,9 +528,12 @@ public class CreateReflectedReferenceSchemaMutation
 		final ReflectedReferenceSchema newReferenceSchema = Objects.requireNonNull(
 			(ReflectedReferenceSchema) this.mutate(entitySchema, null)
 		);
-		final Optional<ReferenceSchemaContract> referencedReferenceSchema = catalogSchema
-			.getEntitySchema(newReferenceSchema.getReferencedEntityType())
-			.flatMap(it -> it.getReference(newReferenceSchema.getReflectedReferenceName()));
+		final String sourceEntityType = newReferenceSchema.getReferencedEntityType();
+		final String sourceReferenceName = newReferenceSchema.getReflectedReferenceName();
+		final Optional<ReferenceSchemaContract> referencedReferenceSchema =
+			sourceEntityType.equals(entitySchema.getName()) ?
+				entitySchema.getReference(sourceReferenceName) :
+				catalogSchema.getEntitySchema(sourceEntityType).flatMap(it -> it.getReference(sourceReferenceName));
 		// creating the reference is a schema change, so a scope it inherits from the reference it reflects and its
 		// explicit components leave uncovered gets the default component rather than none at all
 		final ReferenceSchemaContract referenceToInsert = referencedReferenceSchema

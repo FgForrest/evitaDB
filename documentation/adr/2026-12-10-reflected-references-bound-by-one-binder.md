@@ -25,8 +25,8 @@ superseded-by: []
 # Bind reflected references through one catalog step
 
 A reflection inherits its source's schema settings, including the group type and its name variants. Collection
-renames and entity schema updates now resolve those values with one binder. An entity schema update that fails its
-checks leaves its collection and every reflection it would change as they were before the call.
+renames, replacements and entity schema updates now resolve those values with one binder. Each operation completes
+its own schema and binding checks before installing its changes.
 
 ## Why
 
@@ -90,22 +90,35 @@ replay, uses the after-change binding, which fills default components in newly i
 agree when a bound reflection preserves its indexed scopes.
 
 The binder resolves an unbound reflection, a reflection whose source differs by value, or a reflection addressed by
-the change. Relabeling changes names. The catalog binds after all surviving collections have their new names.
+the change. A rename or replacement first plans the relabeled schemas of all surviving collections. The binder
+reads those schemas, including the incoming collection under its destination name. The catalog checks the bindings
+and, for a session, their effective namespaces before storage, lookup changes or schema exchanges.
 
-An entity schema change computes all of its bindings and runs its checks before any schema exchange. An accepted
-change installs its own schema, then stores the other collections' bindings. A batch can apply several entity
-schema changes and each has its own check and install boundary.
+The all-or-nothing boundary covers each entity schema update's child mutations, compound and namespace checks,
+reflection bindings and collection checks. It also covers the schema and binding checks of one collection rename or
+replacement. An accepted entity schema update installs its own schema, then stores the other collections' bindings.
+An accepted relabel installs both collection lookups, exchanges the relabeled schemas and stores their bindings.
+
+The deferred expression-trigger build has a later boundary, at the end of the catalog batch. A refusal there raises
+the warm-up publication barrier or rolls back the live transaction.
+[Warm-up trigger build refusal raises the barrier]
+
+When `ADDING_ENTITY_TYPES` implicitly creates an absent collection for `updateEntitySchema`, creation is a separate
+catalog operation that may already have published in warm-up before the entity schema update refuses a child mutation.
 
 ## Key technical details
 
 - `ReflectedReferenceBinder#bind` walks sources, including legacy chains, and returns schema values to its caller.
-- `Catalog#rebindReflectedReferences` serves collection rename and `EntityCollection#updateSchema`. The latter
-  supplies its proposed schema, including the source of a self-reflection created in the same update. Session
-  namespace checks use the reflection's prior name. Replay follows those renames and skips the namespace checks.
+- Collection relabel and `EntityCollection#updateSchema` share the binding planner. Each supplies its proposed
+  schemas. Session namespace checks use the reflection's prior name. Replay follows those renames and skips the
+  namespace checks.
+- Replacing an occupied destination schedules a trigger rebuild for every surviving owner that references it.
+  The primary-key lookup follows the incoming collection and drops the displaced key.
+- Legacy chain comparison uses collection primary keys, so a change of collection name preserves chain identity.
 - `EntityCollection#exchangeAndStoreSchema` stores changed bindings and schedules a trigger rebuild even when the
   reflection's collection schema version stays the same.
 - `EntityCollection#initSchema`, `Migration_2026_3` and `LegacyRepresentativeKeyPreflight` use the stored binding.
-  `CreateReflectedReferenceSchemaMutation` retains the client preview.
+  `CreateReflectedReferenceSchemaMutation` retains the client preview and reads a self-source from the pending schema.
 
 ## Verification
 
@@ -121,14 +134,27 @@ Run 2 reproduced all five refusal cases on the baseline and passed all five in
 restart. `SortableAttributeCompoundNameClashTest` passed 33 cases, and
 `ReducedIndexMembershipCompletenessTest` passed 35.
 
+Run 4 ran 3,255 tests across 152 classes, with 0 failures, 0 errors and
+10 skips. `CollectionRelabelExpressionTriggersTest` passed 19 cases covering refused and accepted
+replacements, lookup identity, and restart. `ReflectedReferenceGroupRenameTest` passed 24 cases including both
+legacy-chain participants through session updates and WAL replay. `ReflectedReferenceDefaultComponentsFunctionalTest`
+passed nine cases, including the raw two-child update and its replay. The 21 existing chain-refusal tests passed.
+
 ## Consequences & open follow-ups
 
-- One entity schema change now applies all of its checked bindings or none in warm-up. Earlier mutations of a
-  multi-mutation catalog batch may remain applied when a later mutation is refused.
-  [Compound elements checked on the finished schema]
+- Earlier mutations of a multi-mutation catalog batch may remain applied in warm-up when a later operation is
+  refused. [Compound elements checked on the finished schema]
 - The proposed binding gives #2143 a way to check inherited compound elements before exchange.
-- A refused warm-up rename batch can still leave stale triggers for changes it already applied (#2113 finding 5).
+- Live incorporation and startup replay compile expression triggers per WAL record, while a session compiles them
+  after applying the batch. Preserving the session's build boundary in the WAL would close the gap.
   [Warm-up trigger build refusal raises the barrier]
+- Concurrent edits to a source and an existing reflection can both reach the WAL with disjoint conflict keys even
+  when incorporation would refuse their combined bindings. Include the source dependency in conflict admission
+  for edits to existing reflections.
+- Source value comparison ignores the derived name variants of inherited compounds. A stored variant-only difference
+  becomes visible at restart. Compare the effective variants when deciding whether to reuse a binding.
+- A remote client can keep a cached reflection owner's schema across a rebind that preserves its version. Invalidate
+  the owner's cache entry when effective inherited settings change.
 - GraphQL and REST schema APIs return group name variants for reflected references, fixing the previous nulls
   and errors.
 - Each entity schema update compares every reflection with its source by value. The comparison cost is negligible
@@ -142,6 +168,8 @@ restart. `SortableAttributeCompoundNameClashTest` passed 33 cases, and
 ## Timeline
 
 - **2026-12-10** — unified the rename and schema update paths and documented the shared binding rule.
+- **2026-12-10** — moved relabel validation ahead of storage, covered occupied destination dependencies and
+  recorded the remaining validation and client cache gaps.
 
 [Indexed reference scope requires the entity component]: 2026-09-28-indexed-reference-scope-requires-entity-component.md
 [Compound elements checked on the finished schema]: 2026-12-01-compound-elements-checked-on-finished-schema.md
