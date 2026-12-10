@@ -151,6 +151,7 @@
 		<bouncyCastle.version>1.86</bouncyCastle.version>
 		<swagger.version>3.0.0</swagger.version>
 		<armeria.version>1.43.1</armeria.version>
+		<netty.version>4.2.22.Final</netty.version>
 		<prometheus.version>1.10.0</prometheus.version>
 		<micrometer.version>1.18.0</micrometer.version>
 		<byteBuddy.version>1.18.17</byteBuddy.version>
@@ -334,6 +335,18 @@
 				<groupId>com.linecorp.armeria</groupId>
 				<artifactId>armeria</artifactId>
 				<version>${armeria.version}</version>
+			</dependency>
+			<!--
+				Armeria brings in an older Netty transitively. This BOM keeps every Netty module and tcnative aligned.
+				Remove this import and the netty.version property once Armeria depends on Netty 4.2.22.Final or later.
+				Verify Armeria's resolved version with mvn dependency:tree -Dincludes=io.netty after removing the pin.
+			-->
+			<dependency>
+				<groupId>io.netty</groupId>
+				<artifactId>netty-bom</artifactId>
+				<version>${netty.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
 			</dependency>
 			<dependency>
 				<groupId>io.micrometer</groupId>

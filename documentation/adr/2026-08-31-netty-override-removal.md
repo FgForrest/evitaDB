@@ -1,14 +1,14 @@
 ---
 title: Drop the netty version override instead of pinning tcnative to take netty 4.2.17
 date: 2026-08-31
-updated: 2026-10-17 17:12
-status: accepted
+updated: 2026-12-10 08:54
+status: superseded
 kind: infrastructure
 issues: []
 prs: [1474]
 areas: [pom.xml]
 supersedes: []
-superseded-by: []
+superseded-by: [2026-12-10-netty-pinned-by-bom-ahead-of-armeria]
 relates: []
 ---
 
