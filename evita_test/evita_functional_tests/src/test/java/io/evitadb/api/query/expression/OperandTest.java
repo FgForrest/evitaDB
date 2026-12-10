@@ -36,12 +36,14 @@ import org.junit.jupiter.api.Test;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.net.URI;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -152,6 +154,24 @@ class OperandTest {
 	@Nested
 	@DisplayName("VariableOperand")
 	class VariableOperandTests {
+
+		/**
+		 * An unsupported conversion target remains a plain usage error, and a matching URI retains its identity.
+		 */
+		@Test
+		@DisplayName("should validate an unsupported target only when conversion is needed")
+		void shouldValidateUnsupportedTargetWhenConversionIsNeeded() {
+			final URI uri = URI.create("https://example.invalid");
+			final ExpressionEvaluationContext context = new MultiVariableEvaluationContext(
+				Map.of("uri", uri, "number", 1L)
+			);
+			final EvitaInvalidUsageException exception = assertThrowsExactly(
+				EvitaInvalidUsageException.class,
+				() -> new VariableOperand("number").compute(context, URI.class)
+			);
+			assertEquals("Requested type `class java.net.URI` is not supported by Evita!", exception.getMessage());
+			assertSame(uri, new VariableOperand("uri").compute(context, URI.class));
+		}
 
 		/**
 		 * The typed evaluation entry point still reports a missing binding as a plain usage error.

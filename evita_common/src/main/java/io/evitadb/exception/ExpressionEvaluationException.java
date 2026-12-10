@@ -31,8 +31,9 @@ import java.io.Serializable;
 
 /**
  * Reports specific failures while evaluating an EvitaEL expression. These include an unsupported keyed or indexed
- * access mode, division or modulo arithmetic failures, and operand conversion failures such as inconvertible values,
- * invalid ranges, or arithmetic errors during conversion. Wrapped failures retain their original cause.
+ * access mode, arithmetic failures in `+`, `-`, `*`, `/` or `%`, non-comparable operands in equality or inequality
+ * checks, and operand conversion failures such as inconvertible values, invalid ranges, or arithmetic errors during
+ * conversion. Wrapped failures retain their original cause.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */

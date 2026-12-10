@@ -41,6 +41,9 @@ import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.LongNumberRange;
+import io.evitadb.dataType.data.DataItem;
+import io.evitadb.dataType.data.DataItemArray;
+import io.evitadb.dataType.data.DataItemValue;
 import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import io.evitadb.dataType.expression.ExpressionNode;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -74,6 +77,15 @@ class BoolOperatorTest {
 
 	private static final ExpressionEvaluationContext CONTEXT =
 		new MultiVariableEvaluationContext(42, Map.of());
+	private static final ExpressionEvaluationContext ARRAY_CONTEXT =
+		new MultiVariableEvaluationContext(
+			Map.of(
+				"value", Map.of(
+					"title", "amber",
+					"parts", new DataItemArray(new DataItem[]{new DataItemValue("amber")})
+				)
+			)
+		);
 
 	/**
 	 * Creates a {@link ConstantOperand} wrapping the given boolean value.
@@ -313,6 +325,21 @@ class BoolOperatorTest {
 	class EqualsOperatorTests {
 
 		/**
+		 * An array node reaches the equality comparison during evaluation of the coalescing operand.
+		 */
+		@Test
+		@DisplayName("should report a non-comparable operand during equality evaluation")
+		void shouldThrowWhenEqualityOperandIsAnArrayNode() {
+			final ExpressionNode expression =
+				ExpressionFactory.parse("$value['title'] ?? ($value['parts'] == 1)");
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class, () -> expression.compute(ARRAY_CONTEXT)
+			);
+			assertEquals("Equals function left operand must be comparable!", exception.getPrivateMessage());
+			assertEquals("Equals function left operand must be comparable!", exception.getPublicMessage());
+		}
+
+		/**
 		 * Numeric ranges with the same bounds compare equally across concrete range types.
 		 */
 		@Test
@@ -414,6 +441,21 @@ class BoolOperatorTest {
 	@Nested
 	@DisplayName("Not equals")
 	class NotEqualsOperatorTests {
+
+		/**
+		 * An array node reaches the inequality comparison during evaluation of the coalescing operand.
+		 */
+		@Test
+		@DisplayName("should report a non-comparable operand during inequality evaluation")
+		void shouldThrowWhenInequalityOperandIsAnArrayNode() {
+			final ExpressionNode expression =
+				ExpressionFactory.parse("$value['title'] ?? ($value['parts'] != 1)");
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class, () -> expression.compute(ARRAY_CONTEXT)
+			);
+			assertEquals("Not equals function left operand must be comparable!", exception.getPrivateMessage());
+			assertEquals("Not equals function operand must be comparable!", exception.getPublicMessage());
+		}
 
 		@Test
 		@DisplayName("should return true for different integers")

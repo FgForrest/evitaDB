@@ -70,6 +70,16 @@ class NumericOperatorTest {
 
 	private static final ExpressionEvaluationContext CONTEXT =
 		new MultiVariableEvaluationContext(42, Map.of());
+	private static final ExpressionEvaluationContext DECIMAL_LIMITS_CONTEXT =
+		new MultiVariableEvaluationContext(
+			Map.of(
+				"value", Map.of(
+					"title", "amber",
+					"large", new BigDecimal(BigInteger.ONE, Integer.MIN_VALUE),
+					"small", new BigDecimal(BigInteger.ONE, Integer.MAX_VALUE)
+				)
+			)
+		);
 
 	/**
 	 * Creates a {@link ConstantOperand} wrapping the given integer as
@@ -92,6 +102,20 @@ class NumericOperatorTest {
 	@Nested
 	@DisplayName("Addition")
 	class AdditionOperatorTests {
+
+		/**
+		 * Coalescing evaluates an addition whose operand scales cannot be aligned.
+		 */
+		@Test
+		@DisplayName("should retain the arithmetic cause when addition exceeds decimal limits")
+		void shouldThrowWhenAdditionExceedsDecimalLimits() {
+			final ExpressionNode expression =
+				ExpressionFactory.parse("$value['title'] ?? ($value['large'] + $value['small'])");
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class, () -> expression.compute(DECIMAL_LIMITS_CONTEXT)
+			);
+			assertInstanceOf(ArithmeticException.class, exception.getCause());
+		}
 
 		/**
 		 * An inconvertible numeric operand retains the converter's exception.
@@ -162,6 +186,20 @@ class NumericOperatorTest {
 	@DisplayName("Subtraction")
 	class SubtractionOperatorTests {
 
+		/**
+		 * Coalescing evaluates a subtraction whose operand scales cannot be aligned.
+		 */
+		@Test
+		@DisplayName("should retain the arithmetic cause when subtraction exceeds decimal limits")
+		void shouldThrowWhenSubtractionExceedsDecimalLimits() {
+			final ExpressionNode expression =
+				ExpressionFactory.parse("$value['title'] ?? ($value['large'] - $value['small'])");
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class, () -> expression.compute(DECIMAL_LIMITS_CONTEXT)
+			);
+			assertInstanceOf(ArithmeticException.class, exception.getCause());
+		}
+
 		@Test
 		@DisplayName("should subtract two integers")
 		void shouldSubtractTwoIntegers() {
@@ -205,6 +243,20 @@ class NumericOperatorTest {
 	@Nested
 	@DisplayName("Multiplication")
 	class MultiplicationOperatorTests {
+
+		/**
+		 * Coalescing evaluates a multiplication whose result scale exceeds the decimal limits.
+		 */
+		@Test
+		@DisplayName("should retain the arithmetic cause when multiplication exceeds decimal limits")
+		void shouldThrowWhenMultiplicationExceedsDecimalLimits() {
+			final ExpressionNode expression =
+				ExpressionFactory.parse("$value['title'] ?? ($value['large'] * $value['large'])");
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class, () -> expression.compute(DECIMAL_LIMITS_CONTEXT)
+			);
+			assertInstanceOf(ArithmeticException.class, exception.getCause());
+		}
 
 		@Test
 		@DisplayName("should multiply two integers")

@@ -24,9 +24,7 @@
 package io.evitadb.dataType.expression;
 
 import io.evitadb.dataType.BigDecimalNumberRange;
-import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.EvitaDataTypes;
-import io.evitadb.dataType.NumberRange;
 import io.evitadb.dataType.exception.InconvertibleDataTypeException;
 import io.evitadb.dataType.exception.UnsupportedDataTypeException;
 import io.evitadb.exception.EvitaInvalidUsageException;
@@ -55,28 +53,28 @@ public interface ExpressionNode extends Serializable {
 	 */
 	@Nullable
 	static <T extends Serializable> T convertOperand(@Nonnull Serializable operand, @Nonnull Class<T> targetType) {
+		if (targetType.isInstance(operand)) {
+			return targetType.cast(operand);
+		}
+		// Pass null to validate the requested type without converting the operand.
+		EvitaDataTypes.toTargetType(null, targetType);
 		try {
 			return EvitaDataTypes.toTargetType(operand, targetType);
-		} catch (InconvertibleDataTypeException | NumberFormatException | ArithmeticException e) {
+		} catch (EvitaInvalidUsageException | NumberFormatException | ArithmeticException e) {
+			final String publicMessage;
+			if (e.getClass() == EvitaInvalidUsageException.class) {
+				publicMessage = ((EvitaInvalidUsageException) e).getPublicMessage();
+			} else if (e instanceof EvitaInvalidUsageException usageException &&
+				!(usageException instanceof InconvertibleDataTypeException)) {
+				throw usageException;
+			} else {
+				publicMessage = "The expression operand cannot be converted to " + targetType.getSimpleName() + ".";
+			}
 			throw new ExpressionEvaluationException(
 				"Cannot convert expression operand to " + targetType.getSimpleName() + ": " + e.getMessage(),
-				"The expression operand cannot be converted to " + targetType.getSimpleName() + ".",
+				publicMessage,
 				e
 			);
-		} catch (EvitaInvalidUsageException e) {
-			// The range validators and the converter's target-type assertion throw the same plain exception.
-			final StackTraceElement[] trace = e.getStackTrace();
-			if (e.getClass() == EvitaInvalidUsageException.class && trace.length > 0) {
-				final String origin = trace[0].getClassName();
-				if (DateTimeRange.class.getName().equals(origin) || NumberRange.class.getName().equals(origin)) {
-					throw new ExpressionEvaluationException(
-						"Cannot convert expression operand to " + targetType.getSimpleName() + ": " + e.getMessage(),
-						e.getPublicMessage(),
-						e
-					);
-				}
-			}
-			throw e;
 		}
 	}
 
