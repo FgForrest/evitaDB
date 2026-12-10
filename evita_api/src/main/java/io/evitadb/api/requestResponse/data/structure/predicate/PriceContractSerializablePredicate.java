@@ -194,6 +194,12 @@ public class PriceContractSerializablePredicate implements SerializablePredicate
 		this.queryPriceMode = evitaRequest.getQueryPriceMode();
 	}
 
+	/**
+	 * Seeds the entity context with full-precision selling and accompanying prices.
+	 *
+	 * @param evitaRequest request defining the price context
+	 * @param priceForSaleWithAccompanyingPrices precomputed selling and accompanying prices
+	 */
 	public PriceContractSerializablePredicate(
 		@Nonnull EvitaRequest evitaRequest,
 		@Nonnull PriceForSaleWithAccompanyingPrices priceForSaleWithAccompanyingPrices

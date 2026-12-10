@@ -820,6 +820,8 @@ Setup is quite straightforward:
    [WebSocket specification](/documentation/user/en/use/connectors/rest-over-websocket-protocol.md)).
 
 The CDC stream will now send `ChangeCatalogCapture` objects wrapped into `next` messages to the client.
+A capture includes `entityType` when the operation concerns entity data or an entity schema. It includes
+`entityPrimaryKey` when the operation concerns an individual entity. A transaction delimiter omits both fields.
 
 Example of retrieving catalogue change history in the WebSocket protocol for REST:
 

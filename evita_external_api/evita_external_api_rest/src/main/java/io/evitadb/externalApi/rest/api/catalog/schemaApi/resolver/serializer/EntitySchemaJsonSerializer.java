@@ -68,8 +68,11 @@ public class EntitySchemaJsonSerializer extends SchemaJsonSerializer {
 		rootNode.putIfAbsent(VersionedDescriptor.VERSION.name(), this.objectJsonSerializer.serializeObject(entitySchema.version()));
 		rootNode.putIfAbsent(NamedSchemaDescriptor.NAME.name(), this.objectJsonSerializer.serializeObject(entitySchema.getName()));
 		rootNode.set(NamedSchemaDescriptor.NAME_VARIANTS.name(), serializeNameVariants(entitySchema.getNameVariants()));
-		rootNode.putIfAbsent(NamedSchemaDescriptor.DESCRIPTION.name(), entitySchema.getDescription() != null ? this.objectJsonSerializer.serializeObject(entitySchema.getDescription()) : null);
-		rootNode.putIfAbsent(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), entitySchema.getDeprecationNotice() != null ? this.objectJsonSerializer.serializeObject(entitySchema.getDeprecationNotice()) : null);
+		putOptionalText(rootNode, NamedSchemaDescriptor.DESCRIPTION.name(), entitySchema.getDescription());
+		putOptionalText(
+			rootNode, NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(),
+			entitySchema.getDeprecationNotice()
+		);
 		rootNode.putIfAbsent(EntitySchemaDescriptor.WITH_GENERATED_PRIMARY_KEY.name(), this.objectJsonSerializer.serializeObject(entitySchema.isWithGeneratedPrimaryKey()));
 		rootNode.putIfAbsent(EntitySchemaDescriptor.WITH_HIERARCHY.name(), this.objectJsonSerializer.serializeObject(entitySchema.isWithHierarchy()));
 		rootNode.set(EntitySchemaDescriptor.HIERARCHY_INDEXED.name(), serializeFlagInScopes(entitySchema::isHierarchyIndexedInScope));
@@ -211,8 +214,15 @@ public class EntitySchemaJsonSerializer extends SchemaJsonSerializer {
 		referenceSchemaNode.putIfAbsent(ReferenceSchemaDescriptor.REFERENCED_ENTITY_TYPE.name(), this.objectJsonSerializer.serializeObject(referenceSchema.getReferencedEntityType()));
 		referenceSchemaNode.set(ReferenceSchemaDescriptor.ENTITY_TYPE_NAME_VARIANTS.name(), serializeNameVariants(referenceSchema.getEntityTypeNameVariants(entitySchemaFetcher)));
 		referenceSchemaNode.putIfAbsent(ReferenceSchemaDescriptor.REFERENCED_ENTITY_TYPE_MANAGED.name(), this.objectJsonSerializer.serializeObject(referenceSchema.isReferencedEntityTypeManaged()));
-		referenceSchemaNode.putIfAbsent(ReferenceSchemaDescriptor.REFERENCED_GROUP_TYPE.name(), referenceSchema.getReferencedGroupType() != null ? this.objectJsonSerializer.serializeObject(referenceSchema.getReferencedGroupType()) : null);
-		referenceSchemaNode.set(ReferenceSchemaDescriptor.GROUP_TYPE_NAME_VARIANTS.name(), serializeNameVariants(referenceSchema.getGroupTypeNameVariants(entitySchemaFetcher)));
+		// the group name variants derive from the group type, so an ungrouped reference has none to write
+		final String groupType = referenceSchema.getReferencedGroupType();
+		if (groupType != null) {
+			referenceSchemaNode.put(ReferenceSchemaDescriptor.REFERENCED_GROUP_TYPE.name(), groupType);
+			referenceSchemaNode.set(
+				ReferenceSchemaDescriptor.GROUP_TYPE_NAME_VARIANTS.name(),
+				serializeNameVariants(referenceSchema.getGroupTypeNameVariants(entitySchemaFetcher))
+			);
+		}
 		referenceSchemaNode.putIfAbsent(ReferenceSchemaDescriptor.REFERENCED_GROUP_TYPE_MANAGED.name(), this.objectJsonSerializer.serializeObject(referenceSchema.isReferencedGroupTypeManaged()));
 		referenceSchemaNode.set(ReferenceSchemaDescriptor.INDEXED.name(), serializeReferenceIndexTypes(referenceSchema));
 		referenceSchemaNode.set(ReferenceSchemaDescriptor.INDEXED_COMPONENTS.name(), serializeReferenceIndexedComponents(referenceSchema));

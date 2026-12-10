@@ -98,8 +98,8 @@ public interface CatalogSchemaDescriptor extends VersionedDescriptor, NamedSchem
 	PropertyDescriptor CONFLICT_RESOLUTION = PropertyDescriptor.builder()
 		.name("conflictResolution")
 		.description("""
-			The transaction conflict resolution declared at the catalog level. A `null` value means the catalog inherits
-			the engine-level default; a non-null value overrides that default for the whole catalog.
+			The transaction conflict resolution declared at the catalog level. Has a value only when the catalog
+			declares a policy for the whole catalog. Otherwise the catalog inherits the engine-level default.
 			""")
 		.type(nullableRef(ConflictResolutionDescriptor.THIS))
 		.build();

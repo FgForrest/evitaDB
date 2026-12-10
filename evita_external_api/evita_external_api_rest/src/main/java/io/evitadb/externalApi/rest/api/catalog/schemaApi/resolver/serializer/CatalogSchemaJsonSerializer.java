@@ -73,7 +73,7 @@ public class CatalogSchemaJsonSerializer extends SchemaJsonSerializer {
 		rootNode.putIfAbsent(VersionedDescriptor.VERSION.name(), this.objectJsonSerializer.serializeObject(catalogSchema.version()));
 		rootNode.putIfAbsent(NamedSchemaDescriptor.NAME.name(), this.objectJsonSerializer.serializeObject(catalogSchema.getName()));
 		rootNode.set(NamedSchemaDescriptor.NAME_VARIANTS.name(), serializeNameVariants(catalogSchema.getNameVariants()));
-		rootNode.putIfAbsent(NamedSchemaDescriptor.DESCRIPTION.name(), catalogSchema.getDescription() != null ? this.objectJsonSerializer.serializeObject(catalogSchema.getDescription()) : null);
+		putOptionalText(rootNode, NamedSchemaDescriptor.DESCRIPTION.name(), catalogSchema.getDescription());
 
 		serializeConflictResolution(
 			rootNode,
@@ -84,15 +84,24 @@ public class CatalogSchemaJsonSerializer extends SchemaJsonSerializer {
 		rootNode.set(CatalogSchemaDescriptor.ATTRIBUTES.name(), serializeAttributeSchemas(catalogSchema));
 		rootNode.set(CatalogSchemaDescriptor.ENTITY_SCHEMAS.name(), serializeEntitySchemas(entitySchemaFetcher, entityTypes));
 
-		rootNode.set(CatalogSchemaDescriptor.FULLTEXT_LANGUAGES.name(), this.objectJsonSerializer.getObjectMapper()
-			.valueToTree(catalogSchema.getFulltextLanguages().values().stream()
-				.map(FulltextSchemaConverter::language).toList()));
-		rootNode.set(CatalogSchemaDescriptor.FULLTEXT_RESOURCES.name(), this.objectJsonSerializer.getObjectMapper()
-			.valueToTree(catalogSchema.getFulltextResources().values().stream()
-				.map(FulltextSchemaConverter::resource).toList()));
-		rootNode.set(CatalogSchemaDescriptor.FULLTEXT_ANALYZERS.name(), this.objectJsonSerializer.getObjectMapper()
-			.valueToTree(catalogSchema.getFulltextAnalyzers().values().stream()
-				.map(FulltextSchemaConverter::analyzer).toList()));
+		rootNode.set(
+			CatalogSchemaDescriptor.FULLTEXT_LANGUAGES.name(),
+			this.objectJsonSerializer.serializeDto(
+				catalogSchema.getFulltextLanguages().values().stream().map(FulltextSchemaConverter::language).toList()
+			)
+		);
+		rootNode.set(
+			CatalogSchemaDescriptor.FULLTEXT_RESOURCES.name(),
+			this.objectJsonSerializer.serializeDto(
+				catalogSchema.getFulltextResources().values().stream().map(FulltextSchemaConverter::resource).toList()
+			)
+		);
+		rootNode.set(
+			CatalogSchemaDescriptor.FULLTEXT_ANALYZERS.name(),
+			this.objectJsonSerializer.serializeDto(
+				catalogSchema.getFulltextAnalyzers().values().stream().map(FulltextSchemaConverter::analyzer).toList()
+			)
+		);
 		return rootNode;
 	}
 

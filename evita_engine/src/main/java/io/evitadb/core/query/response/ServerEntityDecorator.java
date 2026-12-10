@@ -30,6 +30,10 @@ import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaRequest.ReferenceContentKey;
 import io.evitadb.api.requestResponse.EvitaRequest.RequirementContext;
 import io.evitadb.api.requestResponse.data.EntityClassifierWithParent;
+import io.evitadb.api.requestResponse.data.PriceContract;
+import io.evitadb.api.requestResponse.data.PriceForSaleContextWithCachedResult;
+import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleComputationResult;
+import io.evitadb.api.requestResponse.data.PricesContract.PriceForSaleContext;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
@@ -51,6 +55,7 @@ import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.core.query.fetch.ReferencedEntityFetcher;
 import io.evitadb.dataType.DataChunk;
 import io.evitadb.function.Functions;
+import io.evitadb.index.price.model.priceRecord.PriceRecordContract;
 import io.evitadb.spi.store.catalog.persistence.EntityCollectionPersistenceService.ReadRecord;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
@@ -71,6 +76,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiPredicate;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import static java.util.Optional.empty;
@@ -119,6 +125,12 @@ public class ServerEntityDecorator extends EntityDecorator implements EntityFetc
 	 * lead to opposite accounting, the first to a union and the second to the summed-ints fall-back.
 	 */
 	private static final ReadRecord[] UNIDENTIFIED_READ_RECORDS = new ReadRecord[0];
+
+	/**
+	 * Indexed selling price emitted by a price filter for this prefetched entity. All writers use this decorator's
+	 * request-wide currency, price-list priority and validity, so a later filter can only write an equivalent record.
+	 */
+	@Nullable private transient PriceRecordContract prefetchedSellingPriceRecord;
 
 	/**
 	 * The count of I/O fetches used to load this entity from underlying storage, **excluding** those its
@@ -844,6 +856,46 @@ public class ServerEntityDecorator extends EntityDecorator implements EntityFetc
 		}
 		final DataChunk<ReferenceContract> referenceChunk = this.namedReferenceSets.get(instanceName);
 		return ofNullable(referenceChunk);
+	}
+
+	/**
+	 * Selects the stored price or SUM components used by prefetch filters and sorters at the indexed precision.
+	 *
+	 * @param representativeObserver optional observer that receives, during the selection, the price representing
+	 *                               each inner record of a `LOWEST_PRICE` entity; other strategies never call it
+	 * @return the indexed selection, or empty when no selling price qualifies or the entity has no
+	 * {@link PriceForSaleContextWithCachedResult}
+	 */
+	@Nonnull
+	public Optional<PriceForSaleComputationResult> getIndexedPriceForSale(
+		@Nullable Consumer<PriceContract> representativeObserver
+	) {
+		final PriceForSaleContext context = getPriceForSaleContext().orElse(null);
+		if (context instanceof PriceForSaleContextWithCachedResult cache) {
+			return cache.computeIndexedPriceForSale(
+				getPrices(), getPriceInnerRecordHandling(), getSchema().getIndexedPricePlaces(), representativeObserver
+			);
+		}
+		return empty();
+	}
+
+	/**
+	 * Exposes the selling record stored by the prefetch price filter, so that price sorters can reuse it.
+	 *
+	 * @return the indexed selling price already emitted in this request, or `null` if there is none
+	 */
+	@Nullable
+	public PriceRecordContract getPrefetchedSellingPriceRecord() {
+		return this.prefetchedSellingPriceRecord;
+	}
+
+	/**
+	 * Records the indexed selling price selected from this decorator's request-wide context for use by price sorters.
+	 *
+	 * @param record indexed record emitted when the entity passes a price filter
+	 */
+	public void setPrefetchedSellingPriceRecord(@Nonnull PriceRecordContract record) {
+		this.prefetchedSellingPriceRecord = record;
 	}
 
 	@Override

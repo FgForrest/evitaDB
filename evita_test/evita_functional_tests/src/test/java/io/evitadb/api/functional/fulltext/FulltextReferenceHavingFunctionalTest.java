@@ -115,6 +115,8 @@ class FulltextReferenceHavingFunctionalTest {
 	private static final String CATALOG = "testCatalog";
 	private static final Locale CZECH = Locale.forLanguageTag("cs");
 	private static final int[] OWNERS = IntStream.rangeClosed(1, 11).toArray();
+	private static final int FIRST_SHARED_TARGET = -1;
+	private static final int SECOND_SHARED_TARGET = -10;
 
 	private static Scheduler scheduler;
 	private static HeapMemoryCacheSupervisor cache;
@@ -305,7 +307,7 @@ class FulltextReferenceHavingFunctionalTest {
 		final boolean shared = representation == Representation.MATERIALIZED ||
 			representation == Representation.MIXED && logical % 2 == 1;
 		final int rowSlot = logical == 10 ? 1 : slot;
-		final int target = shared ? (rowSlot == 1 ? 0 : -10) : -pk * 100 - rowSlot;
+		final int target = shared ? (rowSlot == 1 ? FIRST_SHARED_TARGET : SECOND_SHARED_TARGET) : -pk * 100 - rowSlot;
 		owner.setOrUpdateReference(reference, target,
 			r -> Integer.valueOf(slot).equals(r.getAttribute("variant")), r -> {
 				r.setAttribute("variant", slot).setAttribute("primary", primary);
@@ -338,8 +340,9 @@ class FulltextReferenceHavingFunctionalTest {
 						textMatches("zimní bundy "));
 					assertIds(session, representation, plan, new int[]{3, 4, 5, 9, 10, 11},
 						referenceHaving("labels1", and(attributeEquals("primary", true),
-							and(textMatches("zimní bundy "), entityPrimaryKeyInSet(0, -10,
-								-201, -301, -401, -501, -901, -1001, -1101)))));
+							and(textMatches("zimní bundy "), entityPrimaryKeyInSet(
+								FIRST_SHARED_TARGET, SECOND_SHARED_TARGET, -201, -301, -401, -501, -901, -1001, -1101
+							)))));
 				}
 			});
 		}

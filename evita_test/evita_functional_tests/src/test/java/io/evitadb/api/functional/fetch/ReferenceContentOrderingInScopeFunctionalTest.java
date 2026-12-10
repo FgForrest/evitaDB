@@ -51,9 +51,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import javax.annotation.Nonnull;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -64,6 +67,7 @@ import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.order.OrderDirection.ASC;
 import static io.evitadb.api.query.order.OrderDirection.DESC;
+import static io.evitadb.api.query.require.ManagedReferencesBehaviour.ANY;
 import static io.evitadb.api.requestResponse.schema.OrderBehaviour.NULLS_LAST;
 import static io.evitadb.dataType.Scope.ARCHIVED;
 import static io.evitadb.dataType.Scope.LIVE;
@@ -108,6 +112,13 @@ import static org.junit.jupiter.api.Assertions.*;
  * The `chainedBrands` rows reflect `BRAND.products`, whose `Predecessor` links supply the
  * [`ReferencedEntityPredecessor` chains][chains] used by this fixture.
  *
+ * A second fixture, `referenceContentScopedKeyOrdering`, holds two live products: product 1 references brands 1 and
+ * 2, product 2 references brands 1 to 4. The rank of each reference, its brand key and its group key are equal,
+ * every brand and group links the external target of its own key with the same rank, and brands and groups 3 and 4
+ * are archived. `ScopedTerminalKey` and `MixedTargetScopeOrdering` use it to check that an order wrapped in
+ * `inScope` inside `entityProperty` or `entityGroupProperty` ranks only the targets of its scope and passes the
+ * others to the next order.
+ *
  * [chains]: /documentation/user/en/query/ordering/reference.md#pick-first-by-entity-property
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
@@ -120,10 +131,19 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(REFERENCE)
 class ReferenceContentOrderingInScopeFunctionalTest {
 	private static final String DATA_SET = "referenceContentOrderingInScope";
+	/**
+	 * Catalog of two live owners whose reference rank equals the referenced brand key and group key; brands and
+	 * groups 3 and 4 are archived.
+	 */
+	private static final String SCOPED_KEY_DATA_SET = "referenceContentScopedKeyOrdering";
 	private static final String PRODUCT = "PRODUCT";
 	private static final String BRAND = "BRAND";
 	private static final String BRAND_GROUP = "BRAND_GROUP";
 	private static final String BRANDS = "brands";
+	/** Reference of a target that supplies a rank for nested reference-property orders. */
+	private static final String RANKED_LINK = "rankedLink";
+	/** External type of the link used for nested reference-property orders. */
+	private static final String EXTERNAL_TARGET = "externalTarget";
 	private static final String CHAINED_BRANDS = "chainedBrands";
 	private static final String BRAND_PRODUCTS = "products";
 	private static final String BRANDS_IN_ALL_SCOPES = "brandsInAllScopes";
@@ -137,6 +157,14 @@ class ReferenceContentOrderingInScopeFunctionalTest {
 	private static final Scope[] BOTH_SCOPES = {LIVE, ARCHIVED};
 	private static final List<Integer> DEFAULT_ORDER = List.of(1, 2, 3);
 	private static final List<Integer> DESCENDING_KEYS = List.of(3, 2, 1);
+	/** Lists every target key in descending order in the mixed-scope fixture. */
+	private static final OrderConstraint EXACT_TARGET_KEYS = entityPrimaryKeyExact(4, 3, 2, 1);
+	/** Produces the order 2, 1 when restricted to the two live targets. */
+	private static final OrderConstraint SEEDED_TARGET_ORDER = randomWithSeed(42);
+	/** The scoped key order followed by the two archived targets in descending reference rank. */
+	private static final List<Integer> LIVE_THEN_DESCENDING_ARCHIVED = List.of(2, 1, 4, 3);
+	/** Brands and groups up to this key stay live in the scoped-key fixture; the fixture archives those above it. */
+	private static final int LIVE_TARGET_COUNT = 2;
 	private static final List<ProductData> PRODUCTS = List.of(
 		new ProductData(1, LIVE, List.of(1, 2, 3), List.of(2, 1, 3), List.of(2, 1, 3)),
 		new ProductData(2, LIVE, List.of(2, 3, 1), List.of(2, 3, 1), List.of(1, 3, 2)),
@@ -171,6 +199,69 @@ class ReferenceContentOrderingInScopeFunctionalTest {
 					installArchivedChain(session, product);
 				}
 			}
+		});
+	}
+
+	/**
+	 * Creates owner 1 referencing brands 1 and 2 and owner 2 referencing brands 1 to 4, then archives brands and
+	 * groups 3 and 4. Each reference's rank, brand key and group key are equal, and each brand and group links the
+	 * external target of its own key with the same rank.
+	 *
+	 * @param evita engine hosting the shared key-ordering fixture
+	 */
+	@DataSet(value = SCOPED_KEY_DATA_SET, destroyAfterClass = true)
+	void setUpScopedKeys(@Nonnull Evita evita) {
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema(BRAND_GROUP).withoutGeneratedPrimaryKey()
+				.withAttribute(NAME, String.class, attribute -> attribute.sortableInScope(BOTH_SCOPES))
+				.withReferenceTo(
+					RANKED_LINK, EXTERNAL_TARGET, Cardinality.EXACTLY_ONE,
+					reference -> reference.indexedForFilteringAndPartitioningInScope(BOTH_SCOPES)
+						.withAttribute(RANK, Integer.class, attribute -> attribute.sortableInScope(BOTH_SCOPES))
+				)
+				.updateVia(session);
+			session.defineEntitySchema(BRAND).withoutGeneratedPrimaryKey()
+				.withAttribute(NAME, String.class, attribute -> attribute.sortableInScope(BOTH_SCOPES))
+				.withReferenceTo(
+					RANKED_LINK, EXTERNAL_TARGET, Cardinality.EXACTLY_ONE,
+					reference -> reference.indexedForFilteringAndPartitioningInScope(BOTH_SCOPES)
+						.withAttribute(RANK, Integer.class, attribute -> attribute.sortableInScope(BOTH_SCOPES))
+				)
+				.updateVia(session);
+			session.defineEntitySchema(PRODUCT).withoutGeneratedPrimaryKey()
+				.withReferenceToEntity(
+					BRANDS, BRAND, Cardinality.ZERO_OR_MORE,
+					reference -> reference.withGroupTypeRelatedToEntity(BRAND_GROUP)
+						.indexedForFilteringInScope(BOTH_SCOPES)
+						.indexedWithComponents(
+							ReferenceIndexedComponents.REFERENCED_ENTITY,
+							ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY
+						)
+						.withAttribute(RANK, Integer.class, attribute -> attribute.sortableInScope(BOTH_SCOPES))
+				)
+				.updateVia(session);
+			final EntityBuilder liveTargets = session.createNewEntity(PRODUCT, 1);
+			final EntityBuilder mixedTargets = session.createNewEntity(PRODUCT, 2);
+			for (int key = 1; key <= 4; key++) {
+				final int rank = key;
+				session.createNewEntity(BRAND, key).setAttribute(NAME, "Brand " + key)
+					.setReference(RANKED_LINK, key, ref -> ref.setAttribute(RANK, rank))
+					.upsertVia(session);
+				session.createNewEntity(BRAND_GROUP, key).setAttribute(NAME, "Brand " + key)
+					.setReference(RANKED_LINK, key, ref -> ref.setAttribute(RANK, rank))
+					.upsertVia(session);
+				if (key <= LIVE_TARGET_COUNT) {
+					liveTargets.setReference(BRANDS, key, ref -> ref.setGroup(rank).setAttribute(RANK, rank));
+				}
+				mixedTargets.setReference(BRANDS, key, ref -> ref.setGroup(rank).setAttribute(RANK, rank));
+			}
+			liveTargets.upsertVia(session);
+			mixedTargets.upsertVia(session);
+			session.archiveEntity(BRAND, LIVE_TARGET_COUNT + 1);
+			session.archiveEntity(BRAND, LIVE_TARGET_COUNT + 2);
+			session.archiveEntity(BRAND_GROUP, LIVE_TARGET_COUNT + 1);
+			session.archiveEntity(BRAND_GROUP, LIVE_TARGET_COUNT + 2);
+			session.goLiveAndClose();
 		});
 	}
 
@@ -518,6 +609,65 @@ class ReferenceContentOrderingInScopeFunctionalTest {
 	}
 
 	/**
+	 * Supplies nested entity orders with the expected scoped and unwrapped reference orders.
+	 *
+	 * @return the same cases for entity and group targets
+	 */
+	@Nonnull
+	private static Stream<Arguments> mixedTargetOrders() {
+		final List<Integer> liveFirst = List.of(2, 1, 3, 4);
+		final List<Integer> descending = List.of(4, 3, 2, 1);
+		final List<Integer> allSeeded = List.of(3, 2, 4, 1);
+		return Stream.of(false, true).flatMap(group -> Stream.of(
+			Arguments.of("natural key", group, entityPrimaryKeyNatural(DESC), ASC, liveFirst, descending),
+			Arguments.of("exact key", group, EXACT_TARGET_KEYS, DESC, LIVE_THEN_DESCENDING_ARCHIVED, descending),
+			Arguments.of("seeded random", group, SEEDED_TARGET_ORDER, DESC, LIVE_THEN_DESCENDING_ARCHIVED, allSeeded),
+			// The nested comparator plans only a scope filter, so there are no filter keys to rank.
+			Arguments.of("key from filter", group, entityPrimaryKeyInFilter(), DESC, descending, descending),
+			Arguments.of("natural attribute", group, attributeNatural(NAME, DESC), ASC, liveFirst, liveFirst),
+			Arguments.of(
+				"exact attribute", group, attributeSetExact(NAME, "Brand 4", "Brand 3", "Brand 2", "Brand 1"),
+				ASC, liveFirst, liveFirst
+			),
+			Arguments.of(
+				"reference property", group, referenceProperty(RANKED_LINK, attributeNatural(RANK, DESC)),
+				ASC, liveFirst, liveFirst
+			),
+			Arguments.of(
+				"reference property by exact key", group, referenceProperty(RANKED_LINK, EXACT_TARGET_KEYS),
+				DESC, LIVE_THEN_DESCENDING_ARCHIVED, descending
+			),
+			Arguments.of(
+				"reference property by seeded random", group, referenceProperty(RANKED_LINK, SEEDED_TARGET_ORDER),
+				DESC, LIVE_THEN_DESCENDING_ARCHIVED, allSeeded
+			),
+			Arguments.of(
+				"segments", group, segments(
+					segment(orderBy(entityPrimaryKeyNatural(DESC))), segment(orderBy(entityPrimaryKeyNatural(ASC)))
+				), ASC, liveFirst, descending
+			)
+		));
+	}
+
+	/**
+	 * Supplies the key and seeded-random orders, on the target itself and through its ranked link, whose live
+	 * partition is followed by descending archived ranks.
+	 *
+	 * @return the same cases for entity and group targets
+	 */
+	@Nonnull
+	private static Stream<Arguments> pagedTargetOrders() {
+		return Stream.of(false, true).flatMap(group -> Stream.of(
+			Arguments.of("exact key", group, EXACT_TARGET_KEYS),
+			Arguments.of("seeded random", group, SEEDED_TARGET_ORDER),
+			Arguments.of("reference property by exact key", group, referenceProperty(RANKED_LINK, EXACT_TARGET_KEYS)),
+			Arguments.of(
+				"reference property by seeded random", group, referenceProperty(RANKED_LINK, SEEDED_TARGET_ORDER)
+			)
+		));
+	}
+
+	/**
 	 * Checks that the direct fetch returned the requested owner and the correct reference order.
 	 *
 	 * @param owner fetched or enriched product
@@ -575,6 +725,86 @@ class ReferenceContentOrderingInScopeFunctionalTest {
 			expectedFragments.stream().map(fragment -> () -> assertTrue(message.contains(fragment), diagnostic)),
 			absentFragments.stream().map(fragment -> () -> assertFalse(message.contains(fragment), diagnostic))
 		));
+	}
+
+	/**
+	 * Nests the orders under the referenced entity or under its group, so that one test covers both targets.
+	 *
+	 * @param group whether the orders apply to the group of the referenced entity
+	 * @param children orders of the referenced entity or group
+	 * @return `entityGroupProperty` with the orders when `group` is set, otherwise `entityProperty`
+	 */
+	@Nonnull
+	private static OrderConstraint targetProperty(boolean group, @Nonnull OrderConstraint... children) {
+		return group ? entityGroupProperty(children) : entityProperty(children);
+	}
+
+	/**
+	 * Fetches one live owner and checks the reference order, concatenating individual pages when requested.
+	 *
+	 * @param evita engine hosting the fixture
+	 * @param shape whether to request an inner page and referenced bodies
+	 * @param ownerKey owner to fetch
+	 * @param ordering order of the fetched references
+	 * @param expected expected full reference order
+	 * @param scopes scopes requested by the query
+	 */
+	private static void assertKeyOrder(
+		@Nonnull Evita evita, @Nonnull FetchShape shape, int ownerKey, @Nonnull OrderBy ordering,
+		@Nonnull List<Integer> expected, @Nonnull Scope... scopes
+	) {
+		final List<Integer> actual = evita.queryCatalog(TEST_CATALOG, session -> {
+			if (shape == FetchShape.UNPAGED) {
+				final ReferenceContent requirement = referenceContent(BRANDS, ordering);
+				final SealedEntity owner = fetchKeyOrderOwner(session, ownerKey, requirement, scopes);
+				return referencedKeys(owner, BRANDS);
+			}
+			final List<Integer> keys = new ArrayList<>(expected.size());
+			for (int pageNumber = 1; pageNumber <= expected.size(); pageNumber++) {
+				final ReferenceContent requirement = new ReferenceContent(
+					ANY, BRANDS, null, ordering, entityFetch(attributeContent(NAME)), null, page(pageNumber, 1)
+				);
+				final SealedEntity owner = fetchKeyOrderOwner(session, ownerKey, requirement, scopes);
+				final List<ReferenceContract> pageReferences = List.copyOf(owner.getReferences(BRANDS));
+				assertEquals(1, pageReferences.size(), "Reference page " + pageNumber);
+				final ReferenceContract reference = pageReferences.getFirst();
+				final int key = reference.getReferencedPrimaryKey();
+				final Scope targetScope = key <= LIVE_TARGET_COUNT ? LIVE : ARCHIVED;
+				if (Arrays.asList(scopes).contains(targetScope)) {
+					final SealedEntity body = reference.getReferencedEntity().orElseThrow(
+						() -> new AssertionError("Missing " + targetScope + " brand body for reference " + key)
+					);
+					assertEquals(key, body.getPrimaryKeyOrThrowException());
+					assertEquals(targetScope, body.getScope());
+					assertEquals("Brand " + key, body.getAttribute(NAME, String.class));
+				}
+				keys.add(key);
+			}
+			return keys;
+		});
+		assertEquals(expected, actual, () -> ordering + " over " + Arrays.toString(scopes));
+	}
+
+	/**
+	 * Fetches the live owner using the given reference requirement and query scopes.
+	 *
+	 * @param session reader of the shared fixture
+	 * @param ownerKey owner to fetch
+	 * @param requirement full or paged reference requirement
+	 * @param scopes scopes requested by the query
+	 * @return owner carrying the fetched references
+	 */
+	@Nonnull
+	private static SealedEntity fetchKeyOrderOwner(
+		@Nonnull EvitaSessionContract session, int ownerKey, @Nonnull ReferenceContent requirement,
+		@Nonnull Scope[] scopes
+	) {
+		final SealedEntity owner = session.queryOneSealedEntity(query(
+			collection(PRODUCT), filterBy(scope(scopes), entityPrimaryKeyInSet(ownerKey)),
+			require(entityFetch(requirement))
+		)).orElseThrow();
+		assertEquals(LIVE, owner.getScope());
+		return owner;
 	}
 
 	/**
@@ -860,6 +1090,243 @@ class ReferenceContentOrderingInScopeFunctionalTest {
 			assertQueryOrders(
 				evita, BRANDS, orderBy(entityProperty(attributeNatural(NAME, ASC)), attributeNatural(RANK, ASC)),
 				shape, Map.of(1, brandNameOrder, 2, brandNameOrder), LIVE
+			);
+		}
+	}
+
+	/** Exercises terminal primary keys scoped to the referenced entities or their groups. */
+	@Nested
+	@DisplayName("Terminal primary keys inside scoped nested reference orders")
+	class ScopedTerminalKey {
+
+		/**
+		 * Verifies that an explicitly ordered key takes precedence over descending reference rank.
+		 *
+		 * @param shape whether to request an inner page and referenced bodies
+		 * @param group whether the key belongs to the group
+		 * @param evita engine hosting the live owner and its targets
+		 */
+		@ParameterizedTest(name = "{0}, group = {1}")
+		@CsvSource({"UNPAGED, false", "PAGED, false", "UNPAGED, true", "PAGED, true"})
+		@UseDataSet(SCOPED_KEY_DATA_SET)
+		@DisplayName("Should use a live ascending key before descending reference rank")
+		void shouldRankByScopedAscendingKey(@Nonnull FetchShape shape, boolean group, @Nonnull Evita evita) {
+			final OrderConstraint key = inScope(LIVE, entityPrimaryKeyNatural(ASC));
+			assertKeyOrder(
+				evita, shape, 1, orderBy(targetProperty(group, key), attributeNatural(RANK, DESC)),
+				List.of(1, 2), LIVE
+			);
+		}
+
+		/**
+		 * Verifies that archived targets reach the later rank ordering when only live targets are ordered by key.
+		 *
+		 * @param shape whether to request an inner page and referenced bodies
+		 * @param group whether the key belongs to the group
+		 * @param direction direction of the live target key order
+		 * @param evita engine hosting the owner with targets in both scopes
+		 */
+		@ParameterizedTest(name = "{0}, group = {1}, key order = {2}")
+		@CsvSource({
+			"UNPAGED, false, ASC", "PAGED, false, ASC", "UNPAGED, true, ASC", "PAGED, true, ASC",
+			"UNPAGED, false, DESC", "PAGED, false, DESC", "UNPAGED, true, DESC", "PAGED, true, DESC"
+		})
+		@UseDataSet(SCOPED_KEY_DATA_SET)
+		@DisplayName("Should pass archived targets to the reference rank")
+		void shouldPassArchivedTargetsToRank(
+			@Nonnull FetchShape shape, boolean group, @Nonnull OrderDirection direction, @Nonnull Evita evita
+		) {
+			final OrderConstraint key = inScope(LIVE, entityPrimaryKeyNatural(direction));
+			assertKeyOrder(
+				evita, shape, 2, orderBy(
+					targetProperty(group, key),
+					attributeNatural(RANK, direction == ASC ? DESC : ASC)
+				),
+				direction == ASC ? List.of(1, 2, 4, 3) : List.of(2, 1, 3, 4),
+				LIVE
+			);
+		}
+
+		/**
+		 * Verifies that both segments inherit the live target scope and that archived rows reach the default order.
+		 *
+		 * @param shape whether to request inner pages and referenced bodies
+		 * @param group whether the keys belong to the groups
+		 * @param evita engine hosting the owner with targets in both scopes
+		 */
+		@ParameterizedTest(name = "{0}, group = {1}")
+		@CsvSource({"UNPAGED, false", "PAGED, false", "UNPAGED, true", "PAGED, true"})
+		@UseDataSet(SCOPED_KEY_DATA_SET)
+		@DisplayName("Should keep the target scope in both segments")
+		void shouldKeepTargetScopeInSegments(@Nonnull FetchShape shape, boolean group, @Nonnull Evita evita) {
+			final OrderConstraint scopedSegments = inScope(LIVE, segments(
+				segment(orderBy(entityPrimaryKeyNatural(DESC))),
+				segment(orderBy(entityPrimaryKeyNatural(ASC)))
+			));
+			assertKeyOrder(
+				evita, shape, 2, orderBy(targetProperty(group, scopedSegments)),
+				List.of(2, 1, 3, 4), LIVE
+			);
+		}
+
+		/**
+		 * Verifies the bodies of the archived targets selected by the later pages of an ANY fetch.
+		 *
+		 * @param group whether the scoped key belongs to the group
+		 * @param evita engine hosting the owner with targets in both scopes
+		 */
+		@ParameterizedTest(name = "group = {0}")
+		@CsvSource({"false", "true"})
+		@UseDataSet(SCOPED_KEY_DATA_SET)
+		@DisplayName("Should fetch the live and archived target bodies across successive pages")
+		void shouldFetchBodiesAcrossBothScopes(boolean group, @Nonnull Evita evita) {
+			final OrderConstraint key = inScope(LIVE, entityPrimaryKeyNatural(ASC));
+			assertKeyOrder(
+				evita, FetchShape.PAGED, 2, orderBy(targetProperty(group, key), attributeNatural(RANK, DESC)),
+				List.of(1, 2, 4, 3), BOTH_SCOPES
+			);
+		}
+
+		/**
+		 * Verifies that an unwrapped ascending key and a descending live key rank both live targets, while a key scoped
+		 * to the archived targets ranks neither and leaves both to the reference rank.
+		 *
+		 * @param shape whether to request an inner page and referenced bodies
+		 * @param group whether the key belongs to the group
+		 * @param evita engine hosting the live owner and its targets
+		 */
+		@ParameterizedTest(name = "{0}, group = {1}")
+		@CsvSource({"UNPAGED, false", "PAGED, false", "UNPAGED, true", "PAGED, true"})
+		@UseDataSet(SCOPED_KEY_DATA_SET)
+		@DisplayName("Should retain unwrapped, out-of-scope and descending key behavior")
+		void shouldRetainOtherKeyOrders(@Nonnull FetchShape shape, boolean group, @Nonnull Evita evita) {
+			final OrderConstraint unwrapped = entityPrimaryKeyNatural(ASC);
+			final OrderConstraint archived = inScope(ARCHIVED, entityPrimaryKeyNatural(ASC));
+			final OrderConstraint descending = inScope(LIVE, entityPrimaryKeyNatural(DESC));
+			assertAll(
+				() -> assertKeyOrder(
+					evita, shape, 1, orderBy(targetProperty(group, unwrapped), attributeNatural(RANK, DESC)),
+					List.of(1, 2), LIVE
+				),
+				() -> assertKeyOrder(
+					evita, shape, 1, orderBy(targetProperty(group, archived), attributeNatural(RANK, DESC)),
+					List.of(2, 1), BOTH_SCOPES
+				),
+				() -> assertKeyOrder(
+					evita, shape, 1, orderBy(targetProperty(group, descending), attributeNatural(RANK, ASC)),
+					List.of(2, 1), LIVE
+				)
+			);
+		}
+
+		/**
+		 * Verifies that sibling scope containers in one nested order each rank only the targets of their own scope:
+		 * the live targets ascending first, then the archived targets descending.
+		 *
+		 * @param shape whether to request an inner page and referenced bodies
+		 * @param group whether the keys belong to the groups
+		 * @param evita engine hosting the owner with targets in both scopes
+		 */
+		@ParameterizedTest(name = "{0}, group = {1}")
+		@CsvSource({"UNPAGED, false", "PAGED, false", "UNPAGED, true", "PAGED, true"})
+		@UseDataSet(SCOPED_KEY_DATA_SET)
+		@DisplayName("Should rank the targets of each sibling scope container by its own key order")
+		void shouldRankEachScopeContainerByItsOwnKey(@Nonnull FetchShape shape, boolean group, @Nonnull Evita evita) {
+			final OrderConstraint liveKey = inScope(LIVE, entityPrimaryKeyNatural(ASC));
+			final OrderConstraint archivedKey = inScope(ARCHIVED, entityPrimaryKeyNatural(DESC));
+			assertKeyOrder(
+				evita, shape, 2, orderBy(targetProperty(group, liveKey, archivedKey)),
+				List.of(1, 2, 4, 3), BOTH_SCOPES
+			);
+		}
+
+		/**
+		 * Verifies that an explicit scope ends with its container: the scoped key ranks the live targets, and the
+		 * exact order that follows it in the same nested order ranks the archived ones instead of passing them on.
+		 *
+		 * @param shape whether to request an inner page and referenced bodies
+		 * @param group whether the orders belong to the groups
+		 * @param evita engine hosting the owner with targets in both scopes
+		 */
+		@ParameterizedTest(name = "{0}, group = {1}")
+		@CsvSource({"UNPAGED, false", "PAGED, false", "UNPAGED, true", "PAGED, true"})
+		@UseDataSet(SCOPED_KEY_DATA_SET)
+		@DisplayName("Should leave an order after a scope container unrestricted")
+		void shouldLeaveOrderAfterScopeContainerUnrestricted(
+			@Nonnull FetchShape shape, boolean group, @Nonnull Evita evita
+		) {
+			final OrderConstraint liveKey = inScope(LIVE, entityPrimaryKeyNatural(ASC));
+			assertKeyOrder(
+				evita, shape, 2, orderBy(
+					targetProperty(group, liveKey, EXACT_TARGET_KEYS), attributeNatural(RANK, ASC)
+				), List.of(1, 2, 4, 3), LIVE
+			);
+		}
+	}
+
+	/** Exercises nested orders on one owner with targets from both scopes. */
+	@Nested
+	@DisplayName("Mixed target scopes in nested fetched-reference orders")
+	class MixedTargetScopeOrdering {
+
+		/**
+		 * Verifies that a scoped nested order ranks the same targets with either choice of query scopes.
+		 *
+		 * @param description name of the order under test
+		 * @param group whether the order applies to groups
+		 * @param targetOrder order inside the entity or group property
+		 * @param fallbackDirection direction of the following row rank
+		 * @param scopedOrder expected order with a live scope restriction
+		 * @param unwrappedOrder expected order without the restriction in a live query
+		 * @param evita engine hosting the owner with targets in both scopes
+		 */
+		@ParameterizedTest(name = "{0}, group = {1}")
+		@MethodSource("io.evitadb.api.functional.fetch.ReferenceContentOrderingInScopeFunctionalTest#mixedTargetOrders")
+		@UseDataSet(SCOPED_KEY_DATA_SET)
+		@DisplayName("Should preserve target scope when the query searches one or both scopes")
+		void shouldPreserveTargetScopeWhenQueryScopesChange(
+			@Nonnull String description, boolean group, @Nonnull OrderConstraint targetOrder,
+			@Nonnull OrderDirection fallbackDirection, @Nonnull List<Integer> scopedOrder,
+			@Nonnull List<Integer> unwrappedOrder, @Nonnull Evita evita
+		) {
+			final OrderConstraint wrapped = inScope(LIVE, targetOrder);
+			final OrderBy scoped = orderBy(
+				targetProperty(group, wrapped),
+				attributeNatural(RANK, fallbackDirection)
+			);
+			final OrderBy unwrapped = orderBy(
+				targetProperty(group, targetOrder),
+				attributeNatural(RANK, fallbackDirection)
+			);
+			assertAll(
+				description,
+				() -> assertKeyOrder(evita, FetchShape.UNPAGED, 2, scoped, scopedOrder, LIVE),
+				() -> assertKeyOrder(evita, FetchShape.UNPAGED, 2, scoped, scopedOrder, BOTH_SCOPES),
+				() -> assertKeyOrder(evita, FetchShape.UNPAGED, 2, unwrapped, unwrappedOrder, LIVE)
+			);
+		}
+
+		/**
+		 * Verifies the fallback across successive ANY pages and the archived bodies in a two-scope fetch.
+		 *
+		 * @param description name of the order under test
+		 * @param group whether the order applies to groups
+		 * @param targetOrder order inside the entity or group property
+		 * @param evita engine hosting the owner with targets in both scopes
+		 */
+		@ParameterizedTest(name = "{0}, group = {1}")
+		@MethodSource("io.evitadb.api.functional.fetch.ReferenceContentOrderingInScopeFunctionalTest#pagedTargetOrders")
+		@UseDataSet(SCOPED_KEY_DATA_SET)
+		@DisplayName("Should preserve descending archived ranks and their bodies across pages")
+		void shouldPreserveArchivedRankAndBodiesAcrossPages(
+			@Nonnull String description, boolean group, @Nonnull OrderConstraint targetOrder, @Nonnull Evita evita
+		) {
+			final OrderConstraint wrapped = inScope(LIVE, targetOrder);
+			final OrderBy scoped = orderBy(targetProperty(group, wrapped), attributeNatural(RANK, DESC));
+			assertAll(
+				description,
+				() -> assertKeyOrder(evita, FetchShape.PAGED, 2, scoped, LIVE_THEN_DESCENDING_ARCHIVED, LIVE),
+				() -> assertKeyOrder(evita, FetchShape.PAGED, 2, scoped, LIVE_THEN_DESCENDING_ARCHIVED, BOTH_SCOPES)
 			);
 		}
 	}

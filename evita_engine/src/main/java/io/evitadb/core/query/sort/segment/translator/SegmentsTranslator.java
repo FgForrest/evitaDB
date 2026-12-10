@@ -23,7 +23,6 @@
 
 package io.evitadb.core.query.sort.segment.translator;
 
-import io.evitadb.api.query.OrderConstraint;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.order.Segment;
@@ -105,17 +104,11 @@ public class SegmentsTranslator implements OrderingConstraintTranslator<Segments
 							.mapToLong(scope -> 1L << scope.ordinal()).sum(),
 						2L
 					));
-				// first, create sorter by the ordering constraint contents - the entities they cannot sort fall out of
-				// the segment, unless the ordering asks for the ascending primary key order, which sorts them all
+				// only entities sortable by this ordering enter the segment
 				final OrderBy orderBy = segment.getOrderBy();
-				final OrderConstraint[] orderConstraints = orderBy.getChildren();
 				final List<Sorter> embeddedSorters = orderByVisitor.collectSegmentSorters(
 					filteringFormula.orElse(null),
-					() -> {
-						for (final OrderConstraint orderConstraint : orderConstraints) {
-							orderConstraint.accept(orderByVisitor);
-						}
-					}
+					() -> orderByVisitor.visitChildren(orderBy.getChildren())
 				);
 				// optionally, retrieve the limit for the segment
 				final OptionalInt limit = segment.getLimit();

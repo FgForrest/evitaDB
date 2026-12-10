@@ -350,6 +350,31 @@ class PickFirstReferenceSorterTest {
 		);
 	}
 
+	/**
+	 * An existing supplier must serve its intersecting partition or fail before a later target can claim the owner.
+	 */
+	@Test
+	@DisplayName("should fail when an intersecting partition's provider supplier returns null")
+	void shouldThrowWhenProviderSupplierReturnsNull() {
+		final WitnessFixture fixture = new WitnessFixture();
+		final PickFirstReferenceSorter sorter = new PickFirstReferenceSorter(
+			fixture.resolver,
+			index -> index.getPrimaryKey() == 101 ? () -> null : lazy(fixture.provider(OrderDirection.ASC, index)),
+			NO_VIRTUAL_VALUES, Comparator.naturalOrder(),
+			OrderDirection.ASC
+		);
+		final SortingContext input = new SortingContext(
+			fixture.createExecutionContext(), new BaseBitmap(7), 0, 10, 0, 0
+		);
+
+		final GenericEvitaInternalError error = assertThrows(
+			GenericEvitaInternalError.class, () -> sort(sorter, input, 10)
+		);
+		assertTrue(
+			error.getMessage().contains("Sorted records supplier returned null for partition"), error.getMessage()
+		);
+	}
+
 	@Test
 	@DisplayName("should break value ties by the owner primary key in the direction of the ordering")
 	void shouldBreakValueTiesByOwnerPrimaryKeyInOrderingDirection() {
@@ -674,19 +699,19 @@ class PickFirstReferenceSorterTest {
 			OrderDirection.ASC
 		);
 
-		final SortResult sorted = sort(
-			sorter, new SortingContext(indexFixture.createExecutionContext(), new BaseBitmap(1, 2), 0, 2, 0, 0), 2
-		);
-
-		assertAll(
-			() -> assertArrayEquals(new int[]{2, 1}, sorted.written()),
-			() -> assertEquals(0, values.valueIdReads, "The unselected owner's row must not be read."),
-			() -> assertTrue(
-				Arrays.stream(indexFixture.resolver(false, Scope.LIVE).resolve(new BaseBitmap(1, 2)).indexes())
-					.anyMatch(VirtualReferencePartition.class::isInstance),
-				"The virtual partition must have been handed over."
-			)
-		);
+		try (final QueryExecutionContext execution = indexFixture.createExecutionContext()) {
+			final Bitmap selection = new BaseBitmap(1, 2);
+			final SortResult sorted = sort(sorter, new SortingContext(execution, selection, 0, 2, 0, 0), 2);
+			assertAll(
+				() -> assertArrayEquals(new int[]{2, 1}, sorted.written()),
+				() -> assertEquals(0, values.valueIdReads, "The unselected owner's row must not be read."),
+				() -> assertTrue(
+					Arrays.stream(indexFixture.resolver(false, Scope.LIVE).resolve(selection, execution).indexes())
+						.anyMatch(VirtualReferencePartition.class::isInstance),
+					"The virtual partition must have been handed over."
+				)
+			);
+		}
 	}
 
 	@ParameterizedTest(name = "{0}, values 1..{1}")
@@ -1012,6 +1037,11 @@ class PickFirstReferenceSorterTest {
 		}
 
 		@Override
+		public int getMissingValueId() {
+			return this.delegate.getMissingValueId();
+		}
+
+		@Override
 		public int getValueId(@Nonnull VirtualReferencePartition partition) {
 			this.valueIdReads++;
 			return this.delegate.getValueId(partition);
@@ -1182,7 +1212,8 @@ class PickFirstReferenceSorterTest {
 				queryContext, true, null,
 				(type, entity) -> {
 					throw new UnsupportedOperationException("No entity is converted in this test.");
-				}
+				},
+				false
 			);
 		}
 

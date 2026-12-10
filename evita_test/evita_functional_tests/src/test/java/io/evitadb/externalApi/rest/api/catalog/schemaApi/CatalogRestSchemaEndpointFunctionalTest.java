@@ -23,6 +23,7 @@
 
 package io.evitadb.externalApi.rest.api.catalog.schemaApi;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
@@ -44,9 +45,11 @@ import io.evitadb.dataType.expression.Expression;
 import io.evitadb.externalApi.api.catalog.model.VersionedDescriptor;
 import io.evitadb.externalApi.api.catalog.schemaApi.model.*;
 import io.evitadb.externalApi.dataType.DataTypeSerializer;
+import io.evitadb.externalApi.rest.api.testSuite.OpenApiResponseAssertions;
 import io.evitadb.externalApi.rest.api.testSuite.RestEndpointFunctionalTest;
 import io.evitadb.utils.MapBuilder;
 import io.evitadb.utils.NamingConvention;
+import org.junit.jupiter.api.Tag;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -60,7 +63,6 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
-import org.junit.jupiter.api.Tag;
 
 import static io.evitadb.externalApi.api.ExternalApiNamingConventions.PROPERTY_NAME_NAMING_CONVENTION;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
@@ -70,6 +72,7 @@ import static io.evitadb.test.TestTags.REST;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.SCHEMA;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Ancestor for tests for REST catalog endpoint.
@@ -82,6 +85,13 @@ import static io.evitadb.test.TestTags.SCHEMA;
 @Tag(QUERY)
 @Tag(SCHEMA)
 public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpointFunctionalTest {
+
+	/** Undeclared empty maps returned for Product references that have no attributes or sortable compounds. */
+	protected static final List<String> PRODUCT_REFERENCE_FIELDS_WITHOUT_SCHEMA = List.of(
+		"brandWithGroup.attributes", "brandWithGroup.sortableAttributeCompounds", "category.sortableAttributeCompounds",
+		"obsoleteBrand.attributes", "obsoleteBrand.sortableAttributeCompounds", "parameter.sortableAttributeCompounds",
+		"store.sortableAttributeCompounds", "storeWithGroup.attributes", "storeWithGroup.sortableAttributeCompounds"
+	);
 
 	@Nonnull
 	public static CatalogSchemaContract getCatalogSchemaFromTestData(@Nonnull Evita evita) {
@@ -119,8 +129,6 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 				.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), catalogSchema.getNameVariant(NamingConvention.UPPER_SNAKE_CASE))
 				.e(NameVariantsDescriptor.KEBAB_CASE.name(), catalogSchema.getNameVariant(NamingConvention.KEBAB_CASE))
 				.build())
-			.e(NamedSchemaDescriptor.DESCRIPTION.name(), catalogSchema.getDescription())
-			.e(CatalogSchemaDescriptor.CONFLICT_RESOLUTION.name(), createConflictResolutionDto(catalogSchema.getConflictResolution().orElse(null)))
 			// This legacy fixture has no catalog-level fulltext declarations.
 			.e(CatalogSchemaDescriptor.FULLTEXT_LANGUAGES.name(), List.of())
 			.e(CatalogSchemaDescriptor.FULLTEXT_RESOURCES.name(), List.of())
@@ -150,8 +158,41 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 					createEntitySchemaDto(evita, entitySchema)
 				);
 			});
+		putOptional(catalogSchemaDto, NamedSchemaDescriptor.DESCRIPTION.name(), catalogSchema.getDescription());
+		putOptional(
+			catalogSchemaDto, CatalogSchemaDescriptor.CONFLICT_RESOLUTION.name(),
+			createConflictResolutionDto(catalogSchema.getConflictResolution().orElse(null))
+		);
 
 		return catalogSchemaDto.build();
+	}
+
+
+	/** Requires the response to have only the listed pre-existing undeclared reference fields. */
+	protected static void assertSchemaWithKnownReferenceFields(
+		@Nonnull JsonNode document,
+		@Nonnull String route,
+		@Nonnull JsonNode payload,
+		@Nonnull String referencePath,
+		@Nonnull List<String> undeclaredReferenceFields
+	) {
+		final List<String> expected = undeclaredReferenceFields.stream()
+			.map(field -> referencePath + field + ": property is not declared")
+			.sorted()
+			.toList();
+		final List<String> mismatches = OpenApiResponseAssertions.findMismatches(
+			document, OpenApiResponseAssertions.responseSchema(document, route, "get"), payload
+		);
+		assertEquals(expected, mismatches.stream().sorted().toList(), () -> String.join("\n", mismatches));
+	}
+
+	/** Includes a field in an expected schema map only when it has a value. */
+	private static void putOptional(
+		@Nonnull MapBuilder builder, @Nonnull String name, @Nullable Object value
+	) {
+		if (value != null) {
+			builder.e(name, value);
+		}
 	}
 
 	@Nonnull
@@ -166,8 +207,6 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 				.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), entitySchema.getNameVariant(NamingConvention.UPPER_SNAKE_CASE))
 				.e(NameVariantsDescriptor.KEBAB_CASE.name(), entitySchema.getNameVariant(NamingConvention.KEBAB_CASE))
 				.build())
-			.e(NamedSchemaDescriptor.DESCRIPTION.name(), entitySchema.getDescription())
-			.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), entitySchema.getDeprecationNotice())
 			.e(EntitySchemaDescriptor.WITH_GENERATED_PRIMARY_KEY.name(), entitySchema.isWithGeneratedPrimaryKey())
 			.e(EntitySchemaDescriptor.WITH_HIERARCHY.name(), entitySchema.isWithHierarchy())
 			.e(EntitySchemaDescriptor.HIERARCHY_INDEXED.name(),createFlagInScopesDto(entitySchema::isHierarchyIndexedInScope))
@@ -177,7 +216,6 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 			.e(EntitySchemaDescriptor.LOCALES.name(), entitySchema.getLocales().stream().map(Locale::toLanguageTag).collect(Collectors.toList()))
 			.e(EntitySchemaDescriptor.CURRENCIES.name(), entitySchema.getCurrencies().stream().map(Currency::toString).collect(Collectors.toList()))
 			.e(EntitySchemaDescriptor.EVOLUTION_MODE.name(), entitySchema.getEvolutionMode().stream().map(Enum::toString).collect(Collectors.toList()))
-			.e(EntitySchemaDescriptor.CONFLICT_RESOLUTION.name(), createConflictResolutionDto(entitySchema.getConflictResolution().orElse(null)))
 			.e(EntitySchemaDescriptor.ATTRIBUTES.name(), createLinkedHashMap(entitySchema.getAttributes().size()))
 			.e(SortableAttributeCompoundsSchemaProviderDescriptor.SORTABLE_ATTRIBUTE_COMPOUNDS.name(), createLinkedHashMap(entitySchema.getSortableAttributeCompounds().size()))
 			.e(EntitySchemaDescriptor.ASSOCIATED_DATA.name(), createLinkedHashMap(entitySchema.getAssociatedData().size()))
@@ -223,6 +261,15 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 					createReferenceSchemaDto(evita, referenceSchema)
 				);
 			});
+		putOptional(entitySchemaDto, NamedSchemaDescriptor.DESCRIPTION.name(), entitySchema.getDescription());
+		putOptional(
+			entitySchemaDto, NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(),
+			entitySchema.getDeprecationNotice()
+		);
+		putOptional(
+			entitySchemaDto, EntitySchemaDescriptor.CONFLICT_RESOLUTION.name(),
+			createConflictResolutionDto(entitySchema.getConflictResolution().orElse(null))
+		);
 
 		return entitySchemaDto.build();
 	}
@@ -238,8 +285,6 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 				.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), attributeSchema.getNameVariant(NamingConvention.UPPER_SNAKE_CASE))
 				.e(NameVariantsDescriptor.KEBAB_CASE.name(), attributeSchema.getNameVariant(NamingConvention.KEBAB_CASE))
 				.build())
-			.e(NamedSchemaDescriptor.DESCRIPTION.name(), attributeSchema.getDescription())
-			.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), attributeSchema.getDeprecationNotice())
 			.e(AttributeSchemaDescriptor.UNIQUENESS_TYPE.name(), Arrays.stream(Scope.values())
 				.map(scope -> map()
 					.e(ScopedDataDescriptor.SCOPE.name(), scope.name())
@@ -279,10 +324,17 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 		}
 		dtoBuilder
 			.e(AttributeSchemaDescriptor.TYPE.name(), DataTypeSerializer.serialize(attributeSchema.getType()))
-			.e(AttributeSchemaDescriptor.DEFAULT_VALUE.name(), serializeDefaultValue(attributeSchema.getDefaultValue()))
 			.e(AttributeSchemaDescriptor.INDEXED_DECIMAL_PLACES.name(), attributeSchema.getIndexedDecimalPlaces())
 			.e(AttributeSchemaDescriptor.CONFLICT_RESOLUTION_OVERRIDE.name(), attributeSchema.getConflictResolutionOverride().name());
-
+		putOptional(dtoBuilder, NamedSchemaDescriptor.DESCRIPTION.name(), attributeSchema.getDescription());
+		putOptional(
+			dtoBuilder, NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(),
+			attributeSchema.getDeprecationNotice()
+		);
+		putOptional(
+			dtoBuilder, AttributeSchemaDescriptor.DEFAULT_VALUE.name(),
+			serializeDefaultValue(attributeSchema.getDefaultValue())
+		);
 
 		return dtoBuilder
 			.build();
@@ -290,7 +342,7 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 
 	@Nonnull
 	protected static Map<String, Object> createSortableAttributeCompoundSchemaDto(@Nonnull SortableAttributeCompoundSchemaContract sortableAttributeCompoundSchema) {
-		return map()
+		final MapBuilder dtoBuilder = map()
 			.e(NamedSchemaDescriptor.NAME.name(), sortableAttributeCompoundSchema.getName())
 			.e(NamedSchemaDescriptor.NAME_VARIANTS.name(), map()
 				.e(NameVariantsDescriptor.CAMEL_CASE.name(), sortableAttributeCompoundSchema.getNameVariant(NamingConvention.CAMEL_CASE))
@@ -299,8 +351,6 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 				.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), sortableAttributeCompoundSchema.getNameVariant(NamingConvention.UPPER_SNAKE_CASE))
 				.e(NameVariantsDescriptor.KEBAB_CASE.name(), sortableAttributeCompoundSchema.getNameVariant(NamingConvention.KEBAB_CASE))
 				.build())
-			.e(NamedSchemaDescriptor.DESCRIPTION.name(), sortableAttributeCompoundSchema.getDescription())
-			.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), sortableAttributeCompoundSchema.getDeprecationNotice())
 			.e(SortableAttributeCompoundSchemaDescriptor.ATTRIBUTE_ELEMENTS.name(), sortableAttributeCompoundSchema.getAttributeElements()
 				.stream()
 				.map(it -> map()
@@ -309,13 +359,24 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 					.e(AttributeElementDescriptor.BEHAVIOUR.name(), it.behaviour().name())
 					.build())
 				.toList())
-			.e(SortableAttributeCompoundSchemaDescriptor.INDEXED.name(), createFlagInScopesDto(sortableAttributeCompoundSchema::isIndexedInScope))
-			.build();
+			.e(
+				SortableAttributeCompoundSchemaDescriptor.INDEXED.name(),
+				createFlagInScopesDto(sortableAttributeCompoundSchema::isIndexedInScope)
+			);
+		putOptional(
+			dtoBuilder, NamedSchemaDescriptor.DESCRIPTION.name(),
+			sortableAttributeCompoundSchema.getDescription()
+		);
+		putOptional(
+			dtoBuilder, NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(),
+			sortableAttributeCompoundSchema.getDeprecationNotice()
+		);
+		return dtoBuilder.build();
 	}
 
 	@Nonnull
 	protected static Map<String, Object> createAssociatedDataSchemaDto(@Nonnull AssociatedDataSchemaContract associatedDataSchema) {
-		final MapBuilder dto = map()
+		final MapBuilder dtoBuilder = map()
 			.e(NamedSchemaDescriptor.NAME.name(), associatedDataSchema.getName())
 			.e(NamedSchemaDescriptor.NAME_VARIANTS.name(), map()
 				.e(NameVariantsDescriptor.CAMEL_CASE.name(), associatedDataSchema.getNameVariant(NamingConvention.CAMEL_CASE))
@@ -324,8 +385,6 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 				.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), associatedDataSchema.getNameVariant(NamingConvention.UPPER_SNAKE_CASE))
 				.e(NameVariantsDescriptor.KEBAB_CASE.name(), associatedDataSchema.getNameVariant(NamingConvention.KEBAB_CASE))
 				.build())
-			.e(NamedSchemaDescriptor.DESCRIPTION.name(), associatedDataSchema.getDescription())
-			.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), associatedDataSchema.getDeprecationNotice())
 			.e(AssociatedDataSchemaDescriptor.TYPE.name(), DataTypeSerializer.serialize(associatedDataSchema.getType()))
 			.e(AssociatedDataSchemaDescriptor.LOCALIZED.name(), associatedDataSchema.isLocalized())
 			.e(AssociatedDataSchemaDescriptor.NULLABLE.name(), associatedDataSchema.isNullable())
@@ -338,10 +397,17 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 			.e(AssociatedDataSchemaDescriptor.CONFLICT_RESOLUTION_OVERRIDE.name(),
 				associatedDataSchema.getConflictResolutionOverride().name());
 		if (associatedDataSchema.getTextExpression() != null) {
-			dto.e(AssociatedDataSchemaDescriptor.TEXT_EXPRESSION.name(),
-				associatedDataSchema.getTextExpression().toExpressionString());
+			dtoBuilder.e(
+				AssociatedDataSchemaDescriptor.TEXT_EXPRESSION.name(),
+				associatedDataSchema.getTextExpression().toExpressionString()
+			);
 		}
-		return dto.build();
+		putOptional(dtoBuilder, NamedSchemaDescriptor.DESCRIPTION.name(), associatedDataSchema.getDescription());
+		putOptional(
+			dtoBuilder, NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(),
+			associatedDataSchema.getDeprecationNotice()
+		);
+		return dtoBuilder.build();
 	}
 
 	@Nonnull
@@ -359,8 +425,6 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 				.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), referenceSchema.getNameVariant(NamingConvention.UPPER_SNAKE_CASE))
 				.e(NameVariantsDescriptor.KEBAB_CASE.name(), referenceSchema.getNameVariant(NamingConvention.KEBAB_CASE))
 				.build())
-			.e(NamedSchemaDescriptor.DESCRIPTION.name(), referenceSchema.getDescription())
-			.e(NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(), referenceSchema.getDeprecationNotice())
 			.e(ReferenceSchemaDescriptor.CARDINALITY.name(), referenceSchema.getCardinality().toString())
 			.e(ReferenceSchemaDescriptor.REFERENCED_ENTITY_TYPE.name(), referenceSchema.getReferencedEntityType())
 			.e(ReferenceSchemaDescriptor.ENTITY_TYPE_NAME_VARIANTS.name(), map()
@@ -371,14 +435,6 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 				.e(NameVariantsDescriptor.KEBAB_CASE.name(), referenceSchema.getEntityTypeNameVariants(ENTITY_SCHEMA_FETCHER).get(NamingConvention.KEBAB_CASE))
 				.build())
 			.e(ReferenceSchemaDescriptor.REFERENCED_ENTITY_TYPE_MANAGED.name(), referenceSchema.isReferencedEntityTypeManaged())
-			.e(ReferenceSchemaDescriptor.REFERENCED_GROUP_TYPE.name(), referenceSchema.getReferencedGroupType())
-			.e(ReferenceSchemaDescriptor.GROUP_TYPE_NAME_VARIANTS.name(), map()
-				.e(NameVariantsDescriptor.CAMEL_CASE.name(), referenceSchema.getGroupTypeNameVariants(ENTITY_SCHEMA_FETCHER).get(NamingConvention.CAMEL_CASE))
-				.e(NameVariantsDescriptor.PASCAL_CASE.name(), referenceSchema.getGroupTypeNameVariants(ENTITY_SCHEMA_FETCHER).get(NamingConvention.PASCAL_CASE))
-				.e(NameVariantsDescriptor.SNAKE_CASE.name(), referenceSchema.getGroupTypeNameVariants(ENTITY_SCHEMA_FETCHER).get(NamingConvention.SNAKE_CASE))
-				.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), referenceSchema.getGroupTypeNameVariants(ENTITY_SCHEMA_FETCHER).get(NamingConvention.UPPER_SNAKE_CASE))
-				.e(NameVariantsDescriptor.KEBAB_CASE.name(), referenceSchema.getGroupTypeNameVariants(ENTITY_SCHEMA_FETCHER).get(NamingConvention.KEBAB_CASE))
-				.build())
 			.e(ReferenceSchemaDescriptor.REFERENCED_GROUP_TYPE_MANAGED.name(), referenceSchema.isReferencedGroupTypeManaged())
 			.e(ReferenceSchemaDescriptor.INDEXED.name(), createReferenceIndexTypeDto(referenceSchema))
 			.e(ReferenceSchemaDescriptor.INDEXED_COMPONENTS.name(), createReferenceIndexedComponentsDto(referenceSchema))
@@ -416,6 +472,24 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 					createSortableAttributeCompoundSchemaDto(sortableAttributeCompoundSchema)
 				);
 			});
+		putOptional(referenceSchemaBuilder, NamedSchemaDescriptor.DESCRIPTION.name(), referenceSchema.getDescription());
+		putOptional(
+			referenceSchemaBuilder, NamedSchemaWithDeprecationDescriptor.DEPRECATION_NOTICE.name(),
+			referenceSchema.getDeprecationNotice()
+		);
+		final String groupType = referenceSchema.getReferencedGroupType();
+		if (groupType != null) {
+			referenceSchemaBuilder.e(ReferenceSchemaDescriptor.REFERENCED_GROUP_TYPE.name(), groupType);
+			final Map<NamingConvention, String> groupNames =
+				referenceSchema.getGroupTypeNameVariants(ENTITY_SCHEMA_FETCHER);
+			referenceSchemaBuilder.e(ReferenceSchemaDescriptor.GROUP_TYPE_NAME_VARIANTS.name(), map()
+				.e(NameVariantsDescriptor.CAMEL_CASE.name(), groupNames.get(NamingConvention.CAMEL_CASE))
+				.e(NameVariantsDescriptor.PASCAL_CASE.name(), groupNames.get(NamingConvention.PASCAL_CASE))
+				.e(NameVariantsDescriptor.SNAKE_CASE.name(), groupNames.get(NamingConvention.SNAKE_CASE))
+				.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), groupNames.get(NamingConvention.UPPER_SNAKE_CASE))
+				.e(NameVariantsDescriptor.KEBAB_CASE.name(), groupNames.get(NamingConvention.KEBAB_CASE))
+				.build());
+		}
 
 		return referenceSchemaBuilder.build();
 	}
@@ -565,7 +639,7 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 				.map(def -> {
 					final Expression valueExpression = def.valueExpression();
 					final Expression assignedWhen = def.assignedWhen();
-					return map()
+					final MapBuilder dto = map()
 						.e(ScopedDataDescriptor.SCOPE.name(), scopeEntry.getKey().name())
 						.e(
 							ScopedHistogramIndexDefinitionDescriptor.NAME_OF_THE_INDEX.name(),
@@ -580,16 +654,20 @@ public abstract class CatalogRestSchemaEndpointFunctionalTest extends RestEndpoi
 								.e(NameVariantsDescriptor.UPPER_SNAKE_CASE.name(), def.getNameVariant(NamingConvention.UPPER_SNAKE_CASE))
 								.e(NameVariantsDescriptor.KEBAB_CASE.name(), def.getNameVariant(NamingConvention.KEBAB_CASE))
 								.build()
-						)
-						.e(
+						);
+					if (valueExpression != null) {
+						dto.e(
 							ScopedHistogramIndexDefinitionDescriptor.VALUE_EXPRESSION.name(),
-							valueExpression != null ? valueExpression.toExpressionString() : null
-						)
-						.e(
+							valueExpression.toExpressionString()
+						);
+					}
+					if (assignedWhen != null) {
+						dto.e(
 							ScopedHistogramIndexDefinitionDescriptor.ASSIGNED_WHEN.name(),
-							assignedWhen != null ? assignedWhen.toExpressionString() : null
-						)
-						.build();
+							assignedWhen.toExpressionString()
+						);
+					}
+					return dto.build();
 				})
 			)
 			.toList();

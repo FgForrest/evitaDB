@@ -29,12 +29,14 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictGenerationContex
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictKey;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
+import io.evitadb.api.requestResponse.mutation.conflict.EntitySchemaConflictKey;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.CatalogEvolutionMode;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaEditor.CatalogSchemaBuilder;
 import io.evitadb.api.requestResponse.schema.EntityAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract.AttributeInheritanceBehavior;
 import io.evitadb.api.requestResponse.schema.builder.InternalCatalogSchemaBuilder;
 import io.evitadb.api.requestResponse.schema.builder.InternalSchemaBuilderHelper.MutationCombinationResult;
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
@@ -50,6 +52,7 @@ import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeU
 import io.evitadb.api.requestResponse.schema.mutation.attribute.SetAttributeSchemaFilterableMutation;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.SetAttributeSchemaUniqueMutation;
 import io.evitadb.api.requestResponse.schema.mutation.engine.ModifyCatalogSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.NamingConvention;
@@ -352,6 +355,83 @@ class ModifyEntitySchemaMutationTest {
 			);
 			assertEquals(1, keys.size());
 			assertInstanceOf(CollectionConflictKey.class, keys.getFirst());
+		}
+
+		@Test
+		@DisplayName("should add the schema key of the source collection when creating a reflected reference")
+		void shouldEmitSchemaConflictKeyOfSourceWhenCreatingReflectedReference() {
+			final ModifyEntitySchemaMutation mutation = new ModifyEntitySchemaMutation(
+				"alpha", createReflectionOf("outer", "beta")
+			);
+
+			final List<ConflictKey> keys = collectConflictKeys(mutation);
+
+			assertEquals(List.of(new CollectionConflictKey("alpha"), new EntitySchemaConflictKey("beta")), keys);
+		}
+
+		@Test
+		@DisplayName("should add no schema key when the reflected reference reflects its own collection")
+		void shouldNotEmitSchemaConflictKeyWhenReflectionSourceIsOwnCollection() {
+			final ModifyEntitySchemaMutation mutation = new ModifyEntitySchemaMutation(
+				"alpha", createReflectionOf("back", "alpha")
+			);
+
+			final List<ConflictKey> keys = collectConflictKeys(mutation);
+
+			assertEquals(List.of(new CollectionConflictKey("alpha")), keys);
+		}
+
+		@Test
+		@DisplayName("should add one schema key per distinct source collection")
+		void shouldEmitOneSchemaConflictKeyPerDistinctSource() {
+			final ModifyEntitySchemaMutation mutation = new ModifyEntitySchemaMutation(
+				"alpha",
+				createReflectionOf("first", "beta"),
+				new SetAttributeSchemaFilterableMutation("attr", true),
+				createReflectionOf("second", "gamma"),
+				createReflectionOf("third", "beta")
+			);
+
+			final List<ConflictKey> keys = collectConflictKeys(mutation);
+
+			assertEquals(
+				List.of(
+					new CollectionConflictKey("alpha"),
+					new EntitySchemaConflictKey("beta"),
+					new EntitySchemaConflictKey("gamma")
+				),
+				keys
+			);
+		}
+
+		/**
+		 * Collects the conflict keys of the mutation under the policy the other conflict-key tests use.
+		 *
+		 * @param mutation the mutation whose keys are collected
+		 * @return the keys in the order the mutation emits them
+		 */
+		@Nonnull
+		private List<ConflictKey> collectConflictKeys(@Nonnull ModifyEntitySchemaMutation mutation) {
+			return new ConflictGenerationContext(new ConflictResolution(ConflictPolicy.NONE)).withEntityType(
+				mutation.getName(), null,
+				ctx -> mutation.collectConflictKeys(ctx).toList()
+			);
+		}
+
+		/**
+		 * Creates the raw mutation that declares a reflection of the `middle` reference of the source collection.
+		 *
+		 * @param name the name of the new reflected reference
+		 * @param source the collection holding the reflected reference's source
+		 * @return the create mutation
+		 */
+		@Nonnull
+		private CreateReflectedReferenceSchemaMutation createReflectionOf(
+			@Nonnull String name, @Nonnull String source
+		) {
+			return new CreateReflectedReferenceSchemaMutation(
+				name, null, null, null, source, "middle", null, AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT, null
+			);
 		}
 
 		@Test

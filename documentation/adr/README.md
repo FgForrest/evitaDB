@@ -33,6 +33,12 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
+| 2026-12-09 | [Share source-controlled contributor instructions and checks across coding agents](2026-12-09-share-agent-harness.md) | infrastructure | accepted | PR #2250 |
+| 2026-12-08 | [Price sorting takes prices from the admitting `or` arm where executed filters prove it](2026-12-08-price-sorting-by-admitting-filter-arm.md) | fix | accepted | #2228, #2224, PR #2244, PR #2252 |
+| 2026-12-08 | [A scope change and reference edits in one upsert reconcile the reflected ends inside that upsert, gated on the move](2026-12-08-reflected-reference-scope-change-reconciled-in-one-upsert.md) | fix | accepted | #2223, PR #2243 |
+| 2026-12-06 | [A prefetched price filter is offered only when the entity body can evaluate the constraint's own criteria](2026-12-06-prefetched-price-filters-evaluate-their-own-criteria.md) | fix | accepted | #2196, #2213, #2216, PR #2197 |
+| 2026-12-04 | [Entities report prices at full precision and both query routes select at indexed precision](2026-12-04-price-selection-at-indexed-precision.md) | fix | accepted | #2187, #2195, PR #2179 |
+| 2026-12-03 | [A gRPC session applies the commit behaviour it requests; a warming-up session echoes the default](2026-12-03-grpc-session-applies-requested-commit-behaviour.md) | fix | accepted | #2132, #2153, PR #2141, PR #2156 |
 | 2026-12-01 | [Compound elements must be comparable, checked once on the finished entity schema where a change touches them](2026-12-01-compound-elements-checked-on-finished-schema.md) | fix | accepted | #2049, PR #2128 |
 | 2026-12-01 | [Ask for the parts of a query profile with child constraints of queryTelemetry, not with an enumerated level](2026-12-01-query-telemetry-parts-as-child-constraints.md) | feature | accepted | #2135, PR #2136, PR #2157 |
 | 2026-11-30 | [Number catalog folders from one engine-wide counter seeded from every token the engine state names](2026-11-30-engine-global-catalog-folder-generation.md) | refactor | accepted | #1573, PR #2114 |
@@ -65,7 +71,7 @@ filename date that disagrees with `date:`.
 | 2026-10-20 | [The filter of referenceContent is evaluated row by row over the fetched owners' references, and its index route is deleted](2026-10-20-reference-content-filter-row-by-row.md) | refactor | accepted | #1615, PR #1738 |
 | 2026-10-20 | [Tests that pin the code's structure by scanning sources or bytecode against hand-kept lists are removed; the rule goes into the javadoc of the type it constrains, the compiler where it can, and a runtime refusal where one exists](2026-10-20-structure-guards-yield-to-javadoc-and-runtime-failures.md) | process | accepted | #1615, PR #1738 |
 | 2026-10-20 | [Only the management reads of the B+ trees are session-free, so only their walks keep reader-side guards](2026-10-20-session-free-tree-reads-are-management-only.md) | refactor | accepted | #1761, PR #1764 |
-| 2026-10-20 | [A single-owner partition of a filtering-only reference is a row of a per-reference registry, and an index object exists only while a partition has two or more owners](2026-10-20-single-owner-partitions-as-registry-rows.md) | optimization | accepted | #1615, PR #1738 |
+| 2026-10-20 | [A single-owner partition of a filtering-only reference is a row of a per-reference registry, and an index object exists only while a partition has two or more owners](2026-10-20-single-owner-partitions-as-registry-rows.md) | optimization | accepted | #1615, #2177, PR #1738 |
 | 2026-10-08 | [Standalone unique indexes key every value exactly as the filter index does](2026-10-08-unique-indexes-normalize-like-filter-indexes.md) | fix | accepted | #1712, #1713, PR #1722 |
 | 2026-10-08 | [Restore the content of a trapped storage part on rollback from a pre-image journalled when the part is read inside a savepoint](2026-10-08-trapped-storage-part-content-pre-images.md) | fix | accepted | #1678, PR #1724 |
 | 2026-10-08 | [Every requested scope is planned, checked and counted as if it were queried alone, and the facet summary predicts exactly what facetHaving selects](2026-10-08-scope-faithful-planning-and-facet-summary-parity.md) | fix | accepted | #1681, #1686, #1695, PR #1720 |

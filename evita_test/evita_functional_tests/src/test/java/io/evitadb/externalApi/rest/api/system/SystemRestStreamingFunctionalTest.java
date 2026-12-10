@@ -40,17 +40,20 @@ import io.evitadb.externalApi.api.system.model.cdc.CatalogInstalledIntoLiveViewD
 import io.evitadb.externalApi.api.system.model.cdc.CatalogSchemaUpdatedDescriptor;
 import io.evitadb.externalApi.rest.RestProvider;
 import io.evitadb.externalApi.rest.api.system.model.SystemRootDescriptor;
+import io.evitadb.externalApi.rest.api.testSuite.OpenApiResponseAssertions;
 import io.evitadb.externalApi.rest.api.testSuite.RestEndpointFunctionalTest;
 import io.evitadb.server.EvitaServer;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.DataCarrier;
+import io.evitadb.test.tester.RestOpenApiAssertions;
 import io.evitadb.test.tester.RestTester;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
+import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -557,14 +560,14 @@ public class SystemRestStreamingFunctionalTest extends RestEndpointFunctionalTes
 	@Test
 	@UseDataSet(REST_EMPTY_SYSTEM_FOR_SYSTEM_API)
 	@DisplayName("Should deliver the outcome of an engine operation to a subscriber by its progress id")
-	void shouldDeliverOutcomeOfEngineOperationByProgressId(Evita evita, RestTester tester) {
+	void shouldDeliverOutcomeOfEngineOperationByProgressId(Evita evita, RestTester tester) throws IOException {
 		final String subscriptionId = createSubscriptionId();
 		final String catalogName = "progressCatalog" + subscriptionId;
 		evita.defineCatalog(catalogName);
 		// the registry is shared by every API: an id issued to any client (here the Java API) is observable via REST
 		final Progress<CommitVersions> progress = evita.makeCatalogAliveWithProgress(catalogName);
 		final String progressId = progress.progressId().orElseThrow().toString();
-		progress.onCompletion().toCompletableFuture().join();
+		final CommitVersions committed = progress.onCompletion().toCompletableFuture().join();
 
 		tester.testWebSocket(
 			SYSTEM_URL,
@@ -588,10 +591,27 @@ public class SystemRestStreamingFunctionalTest extends RestEndpointFunctionalTes
 					.isEqualTo(100);
 				assertNextEvent(receivedEvents.get(1), subscriptionId)
 					.node(SYSTEM_CHANGE_CAPTURE_PATH + ".catalogVersion")
-					.isNotNull();
+					.isString().isEqualTo(Long.toString(committed.catalogVersion()));
 				assertThatJson(receivedEvents.get(2)).node("type").isEqualTo("complete");
 			}
 		);
+		final JsonNode document = RestOpenApiAssertions.fetchDocument(tester, SYSTEM_URL);
+		final String route = ENGINE_MUTATION_PROGRESS_URL_PATH + "/{progressId}";
+		final String response = tester.test(SYSTEM_URL)
+			.urlPathSuffix(ENGINE_MUTATION_PROGRESS_URL_PATH + "/" + progressId)
+			.httpMethod(RestTester.Request.METHOD_GET)
+			.executeAndExpectOkAndThen().extract().asString();
+		final JsonNode status = new ObjectMapper().readTree(response);
+		assertEquals(Long.toString(committed.catalogVersion()), status.path("catalogVersion").textValue());
+		final JsonNode pollingSchema = OpenApiResponseAssertions.responseSchema(document, route, "get");
+		final JsonNode streamSchema = document.at("/components/schemas/EngineMutationProgressChange");
+		for (final JsonNode schema : List.of(pollingSchema, streamSchema)) {
+			OpenApiResponseAssertions.assertPropertyFormat(document, schema, "catalogVersion", "$", "string", "int64");
+			for (final String property : List.of("catalogSchemaVersion", "percentCompleted")) {
+				OpenApiResponseAssertions.assertPropertyFormat(document, schema, property, "$", "integer", "int32");
+			}
+		}
+		OpenApiResponseAssertions.assertMatches(document, pollingSchema, status);
 		evita.deleteCatalogIfExists(catalogName);
 	}
 

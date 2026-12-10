@@ -25,6 +25,7 @@
 package io.evitadb.core.query.sort.reference.sorter;
 
 import io.evitadb.api.query.order.PickFirstByEntityProperty;
+import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.VirtualReferencePartition;
@@ -48,10 +49,6 @@ import java.util.function.IntPredicate;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 public interface PickFirstVirtualSortValues {
-	/**
-	 * Returned by {@link #getValueId(VirtualReferencePartition)} for a partition whose row carries no sorted value.
-	 */
-	int NO_VALUE = VirtualReferencePartitionIndex.NO_SORT_VALUE_ID;
 	/**
 	 * Returned by {@link #getDistinctValueCount(ReferencedTypeEntityIndex)} of a source that offers no ordered walk
 	 * over its values - its virtual run is always prepared by sorting the claimed values.
@@ -83,11 +80,21 @@ public interface PickFirstVirtualSortValues {
 	}
 
 	/**
+	 * Returns the value id {@link #getValueId(VirtualReferencePartition)} reports for a row without a sortable value;
+	 * a row with this id claims no owner. It is never the id of a sortable value: the registry source uses
+	 * {@link VirtualReferencePartitionIndex#NO_SORT_VALUE_ID}, and the referenced primary key source uses
+	 * {@link EvitaDataTypes#RESERVED_PRIMARY_KEY}, so a row targeting that key counts as having no value.
+	 *
+	 * @return the missing value id
+	 */
+	int getMissingValueId();
+
+	/**
 	 * Returns the id of the value the partition's row carries - `O(log n)` in the rows of the registry - or
-	 * {@link #NO_VALUE} when it carries none.
+	 * {@link #getMissingValueId()} when it carries none.
 	 *
 	 * @param partition the virtual partition
-	 * @return the value id or {@link #NO_VALUE}
+	 * @return the value id or the source's missing value id
 	 */
 	int getValueId(@Nonnull VirtualReferencePartition partition);
 
@@ -134,6 +141,11 @@ public interface PickFirstVirtualSortValues {
 	record RegistrySortValues(@Nonnull AttributeIndexKey sortKey) implements PickFirstVirtualSortValues {
 
 		@Override
+		public int getMissingValueId() {
+			return VirtualReferencePartitionIndex.NO_SORT_VALUE_ID;
+		}
+
+		@Override
 		public int getValueId(@Nonnull VirtualReferencePartition partition) {
 			return partition.typeIndex().getVirtualReferencePartitionIndex()
 				.getSortValueId(this.sortKey, partition.primaryKey());
@@ -172,6 +184,11 @@ public interface PickFirstVirtualSortValues {
 
 		private ReferencedPrimaryKeyValues() {
 			// use INSTANCE
+		}
+
+		@Override
+		public int getMissingValueId() {
+			return EvitaDataTypes.RESERVED_PRIMARY_KEY;
 		}
 
 		@Override

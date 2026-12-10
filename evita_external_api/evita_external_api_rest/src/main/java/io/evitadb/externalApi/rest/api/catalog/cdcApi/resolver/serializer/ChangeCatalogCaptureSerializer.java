@@ -87,8 +87,13 @@ public class ChangeCatalogCaptureSerializer {
 		rootNode.putIfAbsent(ChangeCatalogCaptureDescriptor.VERSION.name(), this.objectJsonSerializer.serializeObject(capture.version()));
 		rootNode.putIfAbsent(ChangeCatalogCaptureDescriptor.INDEX.name(), this.objectJsonSerializer.serializeObject(capture.index()));
 		rootNode.putIfAbsent(ChangeCatalogCaptureDescriptor.AREA.name(), this.objectJsonSerializer.serializeObject(capture.area()));
-		rootNode.putIfAbsent(ChangeCatalogCaptureDescriptor.ENTITY_TYPE.name(), capture.entityType() != null ? this.objectJsonSerializer.serializeObject(capture.entityType()) : null);
-		rootNode.putIfAbsent(ChangeCatalogCaptureDescriptor.ENTITY_PRIMARY_KEY.name(), capture.entityPrimaryKey() != null ? this.objectJsonSerializer.serializeObject(capture.entityPrimaryKey()) : null);
+		// omitted rather than written as null: the served schema declares both optional, with no null type
+		if (capture.entityType() != null) {
+			rootNode.put(ChangeCatalogCaptureDescriptor.ENTITY_TYPE.name(), capture.entityType());
+		}
+		if (capture.entityPrimaryKey() != null) {
+			rootNode.put(ChangeCatalogCaptureDescriptor.ENTITY_PRIMARY_KEY.name(), capture.entityPrimaryKey());
+		}
 		rootNode.putIfAbsent(ChangeCatalogCaptureDescriptor.OPERATION.name(), this.objectJsonSerializer.serializeObject(capture.operation()));
 
 		final CatalogBoundMutation body = capture.body();

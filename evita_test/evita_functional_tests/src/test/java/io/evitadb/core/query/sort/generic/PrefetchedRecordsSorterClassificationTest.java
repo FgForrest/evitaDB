@@ -29,6 +29,7 @@ import io.evitadb.api.requestResponse.data.EntityContract;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
+import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.sort.EntityComparator;
 import io.evitadb.core.query.sort.EntityReferenceSensitiveComparator;
 import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedComparableForwardSeeker;
@@ -1027,9 +1028,11 @@ class PrefetchedRecordsSorterClassificationTest {
 		}
 
 		@Override
-		public void prepareForSelection(@Nonnull Bitmap entityPrimaryKeys) {
+		public void prepareForSelection(
+			@Nonnull Bitmap entityPrimaryKeys, @Nonnull QueryExecutionContext context
+		) {
 			this.calls.add("prepareForSelection " + Arrays.toString(entityPrimaryKeys.getArray()));
-			this.delegate.prepareForSelection(entityPrimaryKeys);
+			this.delegate.prepareForSelection(entityPrimaryKeys, context);
 		}
 
 		@Override

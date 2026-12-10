@@ -48,6 +48,7 @@ import io.evitadb.spi.store.catalog.header.HeaderInfoSupplier;
 import io.evitadb.spi.store.catalog.persistence.storageParts.StoragePart;
 import io.evitadb.test.Entities;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.utils.UUIDUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -178,6 +179,8 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 	/** Name prefix of the fixture's own threads, so a stack dump of a stuck run says which test owns them. */
 	private static final String FIXTURE_THREAD_PREFIX = "catalog-warm-up-termination-beside-flush-test-";
 
+	/** Catalog name unique to this test invocation, since every engine in the JVM shares the catalog logger. */
+	private final String catalogName = "warmUpTerminationBesideFlushCatalog_" + UUIDUtil.randomUUID();
 	/** Releases whatever a test parked - a termination or a header write; counted down again by the tear-down. */
 	private final CountDownLatch releaseParked = new CountDownLatch(1);
 	/** Counted down once a parked termination has begun and reached its publication decision. */
@@ -205,10 +208,10 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 			}
 		);
 		this.evita = new Evita(newTestEvitaConfigurationBuilder(this.paths).build());
-		this.evita.defineCatalog(TEST_CATALOG);
+		this.evita.defineCatalog(this.catalogName);
 		// published by the close of this session - the last published state every test starts from
 		this.evita.updateCatalog(
-			TEST_CATALOG,
+			this.catalogName,
 			session -> {
 				session.defineEntitySchema(Entities.CATEGORY)
 					.withoutGeneratedPrimaryKey()
@@ -253,7 +256,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 		void shouldPublishNothingAndStillReleaseEverythingWhenFlushIsInProgress() throws IOException {
 			final CatalogWarmUpTerminationBesideFlushTest test = CatalogWarmUpTerminationBesideFlushTest.this;
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writeProductAndCategory(writer);
 			final InFlightFlush flush = startFlush(catalog::flush);
 			final List<EntityCollection> collections = collections(catalog);
@@ -261,7 +264,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 			flush.heldBack().runNext();
 			final List<String> heldBackEntityTypes = heldBackEntityTypes(collections, versionsBeforeWrite, flush);
 
-			final List<ILoggingEvent> warnings = captureCatalogWarnings(catalog::terminate);
+			final List<ILoggingEvent> warnings = captureCatalogWarnings(test.catalogName, catalog::terminate);
 			assertTrue(catalog.isTerminated(), "the storage must be closed although nothing was published");
 			test.snapshotStorage();
 			// the write the termination did not wait for runs against released collections
@@ -296,7 +299,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 				),
 				() -> assertTrue(
 					warnings.stream().anyMatch(
-						event -> event.getFormattedMessage().contains(TEST_CATALOG)
+						event -> event.getFormattedMessage().contains(test.catalogName)
 							&& event.getFormattedMessage().contains("dropped")
 					),
 					() -> "the termination must report that the unpublished work of the flushing session is " +
@@ -316,12 +319,12 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 		void shouldNotPublishFlushFinishingAfterTerminationBegan() throws IOException {
 			final CatalogWarmUpTerminationBesideFlushTest test = CatalogWarmUpTerminationBesideFlushTest.this;
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writeProductAndCategory(writer);
 			final InFlightFlush flush = startFlush(catalog::flush);
 
 			final Future<?> termination = test.fixtureThreads.submit(() -> {
-				captureCatalogWarnings(catalog::terminate, warning -> {
+				captureCatalogWarnings(test.catalogName, catalog::terminate, warning -> {
 					if (isFlushInProgressWarning(warning)) {
 						test.terminationParked.countDown();
 						awaitLatch(test.releaseParked, "the termination was never resumed");
@@ -359,7 +362,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 		void shouldRefuseFlushStartingAfterTerminationBegan() throws IOException {
 			final CatalogWarmUpTerminationBesideFlushTest test = CatalogWarmUpTerminationBesideFlushTest.this;
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writeProductAndCategory(writer);
 
 			final Future<?> termination = test.fixtureThreads.submit(test.parkingTermination(catalog)::terminate);
@@ -392,7 +395,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 		void shouldWaitForHeaderWriteUnderWayBeforeTerminating() throws IOException, InterruptedException {
 			final CatalogWarmUpTerminationBesideFlushTest test = CatalogWarmUpTerminationBesideFlushTest.this;
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writeProductAndCategory(writer);
 
 			// The only way to hold a flush inside its publication: the flush asks whether it may still publish once
@@ -421,7 +424,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 			final Future<?> termination = test.fixtureThreads.submit(
 				() -> {
 					try {
-						terminationWarnings.set(captureCatalogWarnings(catalog::terminate));
+						terminationWarnings.set(captureCatalogWarnings(test.catalogName, catalog::terminate));
 					} finally {
 						terminated.countDown();
 					}
@@ -475,7 +478,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 			final CatalogWarmUpTerminationBesideFlushTest test = CatalogWarmUpTerminationBesideFlushTest.this;
 			test.restartWithEagerCompaction();
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writeProductAndCategory(writer);
 			final InFlightFlush flush = startFlush(catalog::flush);
 			// a compaction asks the collection for its header once it has copied the records and before its new
@@ -498,7 +501,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 			// registration ever being decided
 			final Throwable flushFailure = flush.future().handle((result, ex) -> ex).join();
 			assertTrue(
-				isRefusalOfClosedStorage(flushFailure),
+				isRefusalOfClosedStorage(test.catalogName, flushFailure),
 				() -> "the compaction must reach the refusal of the closed storage, but the flush failed with: " +
 					flushFailure
 			);
@@ -521,7 +524,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 			final CatalogWarmUpTerminationBesideFlushTest test = CatalogWarmUpTerminationBesideFlushTest.this;
 			test.restartWithTransactionPool();
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writeProductAndCategory(writer);
 			// with every transaction worker held, the close queues the writes of its flush and returns waiting on them
 			test.holdTransactionWorkers();
@@ -561,7 +564,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 			final CatalogWarmUpTerminationBesideFlushTest test = CatalogWarmUpTerminationBesideFlushTest.this;
 			test.restartWithTransactionPool();
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writeProductAndCategory(writer);
 			test.saturateTransactionPool();
 
@@ -590,7 +593,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 		void shouldCountFailedFlushOutWhenDeactivationCannotBeScheduled() {
 			final CatalogWarmUpTerminationBesideFlushTest test = CatalogWarmUpTerminationBesideFlushTest.this;
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writeProductAndCategory(writer);
 			shutDownSchedulerOf(catalog);
 			failWriteOfCatalogChanges(catalog);
@@ -598,7 +601,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 			// registered on the flush the way the session close registers the completion the drain waits for, after
 			// which the engine terminates the catalog
 			final CompletableFuture<List<ILoggingEvent>> terminationBehindFlush = flush.future()
-				.handle((result, ex) -> captureCatalogWarnings(catalog::terminate));
+				.handle((result, ex) -> captureCatalogWarnings(test.catalogName, catalog::terminate));
 
 			flush.heldBack().runRemaining();
 			final List<ILoggingEvent> warnings = terminationBehindFlush.join();
@@ -617,13 +620,13 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 		void shouldCountCancelledFlushOutWhenDeactivationCannotBeScheduled() {
 			final CatalogWarmUpTerminationBesideFlushTest test = CatalogWarmUpTerminationBesideFlushTest.this;
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writeProductAndCategory(writer);
 			shutDownSchedulerOf(catalog);
 			final InFlightFlush flush = startFlush(catalog::flush);
 
 			assertTrue(flush.future().cancel(false), "the flush must be cancelled before any of its writes ran");
-			final List<ILoggingEvent> warnings = captureCatalogWarnings(catalog::terminate);
+			final List<ILoggingEvent> warnings = captureCatalogWarnings(test.catalogName, catalog::terminate);
 
 			assertFalse(catalog.isPublishable(), "the cancelled flush must have barred publication");
 			assertTrue(
@@ -643,13 +646,13 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 		void shouldNotCountPublishedFlushAsInProgressWhenTerminationRunsBehindIt() throws IOException {
 			final CatalogWarmUpTerminationBesideFlushTest test = CatalogWarmUpTerminationBesideFlushTest.this;
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writeProductAndCategory(writer);
 			final InFlightFlush flush = startFlush(catalog::flush);
 			// registered on the flush the way the session close registers the completion the drain waits for, after
 			// which the engine terminates the catalog
 			final CompletableFuture<List<ILoggingEvent>> terminationBehindFlush = flush.future()
-				.handle((result, ex) -> captureCatalogWarnings(catalog::terminate));
+				.handle((result, ex) -> captureCatalogWarnings(test.catalogName, catalog::terminate));
 
 			flush.heldBack().runRemaining();
 			final List<ILoggingEvent> warnings = terminationBehindFlush.join();
@@ -681,7 +684,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 		void shouldPublishWriteWholeWhenFlushFinishedBeforeCatalogTerminates() throws IOException {
 			final CatalogWarmUpTerminationBesideFlushTest test = CatalogWarmUpTerminationBesideFlushTest.this;
 			final Catalog catalog = test.catalog();
-			final EvitaSessionContract writer = test.evita.createReadWriteSession(TEST_CATALOG);
+			final EvitaSessionContract writer = test.evita.createReadWriteSession(test.catalogName);
 			writeProductAndCategory(writer);
 			final InFlightFlush flush = startFlush(catalog::flush);
 			flush.heldBack().runRemaining();
@@ -960,11 +963,12 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 	 * Returns whether the failure, or any of its causes, is the refusal of the closed catalog storage to register a
 	 * compacted collection storage - told apart by its message from the termination refusing the publication.
 	 *
-	 * @param failure the failure, or `null`
+	 * @param catalogName the unique name of the test catalog
+	 * @param failure     the failure, or `null`
 	 * @return true when the closed storage refused the registration
 	 */
-	private static boolean isRefusalOfClosedStorage(@Nullable Throwable failure) {
-		final String refusal = new InstanceTerminatedException("catalog `" + TEST_CATALOG + "` storage").getMessage();
+	private static boolean isRefusalOfClosedStorage(@Nonnull String catalogName, @Nullable Throwable failure) {
+		final String refusal = new InstanceTerminatedException("catalog `" + catalogName + "` storage").getMessage();
 		for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
 			if (cause instanceof InstanceTerminatedException && refusal.equals(cause.getMessage())) {
 				return true;
@@ -1024,25 +1028,29 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 	/**
 	 * Runs the action and returns the warnings it logged about the test catalog.
 	 *
-	 * @param action the action to run
+	 * @param catalogName the unique name of the test catalog
+	 * @param action      the action to run
 	 * @return the captured warnings; never null
 	 */
 	@Nonnull
-	private static List<ILoggingEvent> captureCatalogWarnings(@Nonnull Runnable action) {
-		return captureCatalogWarnings(action, warning -> {});
+	private static List<ILoggingEvent> captureCatalogWarnings(@Nonnull String catalogName, @Nonnull Runnable action) {
+		return captureCatalogWarnings(catalogName, action, warning -> {});
 	}
 
 	/**
 	 * Captures catalog warnings and calls the observer synchronously for warnings from the action's own thread.
 	 * The appender leaves other threads free to report warnings while the observer is paused.
 	 *
+	 * @param catalogName the unique name of the test catalog
 	 * @param action the action to run
 	 * @param observer the observer for warnings the action logs
 	 * @return the captured warnings
 	 */
 	@Nonnull
 	private static List<ILoggingEvent> captureCatalogWarnings(
-		@Nonnull Runnable action, @Nonnull Consumer<ILoggingEvent> observer
+		@Nonnull String catalogName,
+		@Nonnull Runnable action,
+		@Nonnull Consumer<ILoggingEvent> observer
 	) {
 		final Thread actionThread = Thread.currentThread();
 		final Logger logger = assertInstanceOf(
@@ -1052,11 +1060,11 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 		final UnsynchronizedAppenderBase<ILoggingEvent> appender = new UnsynchronizedAppenderBase<>() {
 			@Override
 			protected void append(ILoggingEvent eventObject) {
-				if (Thread.currentThread() == actionThread &&
-					eventObject.getLevel() == Level.WARN &&
-					eventObject.getFormattedMessage().contains(TEST_CATALOG)) {
+				if (eventObject.getLevel() == Level.WARN && eventObject.getFormattedMessage().contains(catalogName)) {
 					warnings.add(eventObject);
-					observer.accept(eventObject);
+					if (Thread.currentThread() == actionThread) {
+						observer.accept(eventObject);
+					}
 				}
 			}
 		};
@@ -1196,7 +1204,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 	 */
 	@Nonnull
 	private Catalog catalog() {
-		return assertInstanceOf(Catalog.class, this.evita.getCatalogInstance(TEST_CATALOG).orElseThrow());
+		return assertInstanceOf(Catalog.class, this.evita.getCatalogInstance(this.catalogName).orElseThrow());
 	}
 
 	/**
@@ -1222,7 +1230,7 @@ class CatalogWarmUpTerminationBesideFlushTest implements EvitaTestSupport {
 				);
 			}
 			return snapshotEvita.queryCatalog(
-				TEST_CATALOG,
+				this.catalogName,
 				session -> {
 					final Map<String, Boolean> observations = new LinkedHashMap<>(8);
 					final EntityContentRequire references = referenceContentAll();

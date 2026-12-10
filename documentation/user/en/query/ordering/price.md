@@ -29,10 +29,11 @@ The <LS to="e,j,r,g"><SourceClass>evita_query/src/main/java/io/evitadb/api/query
 allows output entities to be sorted by their [selling price](../../deep-dive/price-for-sale-calculation.md)
 in their natural numeric order. It requires only the order direction and the price constraints in the `filterBy` section
 of the query. The price variant (with or without tax) is determined by the [`priceType`](../requirements/price.md#price-type)
-requirement of the query (price with tax is used by default).
+requirement of the query (price with tax is used by default). Ordering uses
+[amounts indexed](../../deep-dive/price-for-sale-calculation.md#stored-and-indexed-prices) at the schema's
+`indexedPricePlaces`.
 
-To sort products by their selling price (currently considering only `basic` price list and `EUR`), we can use
-the following query:
+This query sorts products by their EUR selling price in the `basic` price list, highest first.
 
 <SourceCodeTabs requires="evita_test/evita_documentation_tests/src/test/resources/META-INF/documentation/evitaql-init.java" langSpecificTabOnly>
 
@@ -99,58 +100,38 @@ requirement of the query (price with tax is used by default).
 
 <NoteTitle toggles="true">
 
-##### How the discount is calculated?
+##### How discount ordering works
 
 </NoteTitle>
 
-The discount is calculated from the difference between the price for sale and the reference price determined by the prices
-set on the entity in the order of the price lists specified in the constraint. The calculation is algorithm is the same
-as for the [selling price](/documentation/user/en/deep-dive/price-for-sale-calculation.md) computation - it finds the first
-available price in the order of the price lists and uses it as the reference price.
+Selling and reference prices take part in discount ordering only when marked as `indexed`.
+The engine selects reference prices using the same
+[eligibility and price-list rules as for selling prices](../../deep-dive/price-for-sale-calculation.md), with the
+list priority supplied to `priceDiscount`. It considers reference prices in the selling currency that are valid
+at the query's evaluation time, when specified. Within the first eligible list, the lowest indexed net amount wins,
+with ties going to the lower price ID.
+
+The engine subtracts the indexed selling amount from the indexed reference amount in the query's
+[price type](../requirements/price.md#price-type). A reference amount at or below the selling amount gives a discount
+of zero.
 
 If the reference price is not found, the entity / product is considered not sortable by this constraint and will be 
 sorted by the next sort constraint in the query (or by its primary key in ascending order at the end of the list).
 
-However, there are special adjustments for the discount calculation. If the product has a `LOWEST_PRICE` or `SUM` price
-inner record handling strategy, the reference price follows the records of the inner records used to select the price 
-for sale.
-
 ###### Lowest price strategy
 
-The lowest price strategy is typically used for virtual products that represent multiple similar products. In the end, 
-only one of the products is selected for sale. When we query products by currency, set of price lists, validity timestamp, 
-the virtual product with LOWEST_PRICE strategy manifests itself with sub-product (variant) with the lowest price.
-When we calculate the discount, we need to use the price from different price lists, but only the price that refers to 
-the same product variant as the price for sale.
-
-Narrowing the query with the [price between constraint](../filtering/price.md#price-between) does not change
-the representative variant. The product passes the filter when at least one of its variants has a selling price in
-the selected price range, and it is still represented by the variant with the lowest selling price overall, even when
-that price lies outside the range. The reference price is calculated from the different sets of price lists for
-that same product variant.
+The `LOWEST_PRICE` strategy is typically used for products that represent several variants. For discount ordering,
+the engine selects the variant with the lowest indexed selling amount and looks up the reference on that same
+variant. [`priceBetween`](../filtering/price.md#price-between) can match a dearer variant while the discount still
+uses the cheapest indexed variant and its reference.
 
 ###### Sum price strategy
 
-The sum-price strategy is typically used for products that consist of several sub-products (parts). Its sales price is 
-calculated as the sum of the prices of the sub-products. If a certain subproduct doesn't have a price in the selected 
-price lists, it is excluded from the sum. When we calculate the reference price for this product, we must also omit 
-the prices of these sub-products, even if the reference price would be available for them. Otherwise, the calculated 
-sum wouldn't be consistent with the sales price.
-
-</Note>
-
-<Note type="warning">
-
-<NoteTitle toggles="true">
-
-##### Do prices have to be indexed to calculate the discount?
-
-</NoteTitle>
-
-Yes, prices must be indexed in the database in order to sort products by discount amount. Non-indexed prices are 
-accessible only when the entity body is fetched from disk, which would be very inefficient for sorting large datasets. 
-Therefore, even the "non-indexed" prices must be indexed and kept in memory indexes to be able to calculate the discount 
-amount in an efficient way.
+With `SUM`, the engine looks up a reference separately for each component that contributed to the selling total.
+A component without an eligible selling price contributes to neither total, even if it has a reference price.
+If a selling component has no reference price, its selling price also contributes to the reference total.
+At least one selling component must have a reference price for the bundle to be sortable by discount.
+Both totals add the individually indexed component amounts.
 
 </Note>
 

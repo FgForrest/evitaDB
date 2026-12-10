@@ -84,6 +84,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.concurrent.CompletableFuture;
@@ -301,12 +302,15 @@ public class EvitaServer {
 	 * follow mechanism that transform such variables to upper-case, replace dots with underscores and prepend the
 	 * variable with the name of the application in upper-case. This method tries to mimic this behavior.
 	 *
+	 * The upper-casing uses root-locale rules, so a property maps to the same variable name on every host, whatever
+	 * its default locale.
+	 *
 	 * @param variableName original variable name with dots
 	 * @return transformed variable name
 	 */
 	@Nonnull
 	private static String transformEnvironmentVariable(@Nonnull String variableName) {
-		return "EVITADB_" + variableName.toUpperCase().replace('.', '_');
+		return "EVITADB_" + variableName.toUpperCase(Locale.ROOT).replace('.', '_');
 	}
 
 	/**

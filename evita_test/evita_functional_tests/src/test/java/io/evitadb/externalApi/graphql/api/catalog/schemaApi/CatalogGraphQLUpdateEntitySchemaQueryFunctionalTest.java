@@ -23,6 +23,7 @@
 
 package io.evitadb.externalApi.graphql.api.catalog.schemaApi;
 
+import io.evitadb.api.exception.AttributeAlreadyPresentInEntitySchemaException;
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
@@ -57,6 +58,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
+import static io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement
+	.attributeElement;
 import static io.evitadb.externalApi.graphql.api.testSuite.TestDataGenerator.ENTITY_EMPTY;
 import static io.evitadb.externalApi.graphql.api.testSuite.TestDataGenerator.GRAPHQL_THOUSAND_PRODUCTS;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
@@ -71,6 +74,7 @@ import static io.evitadb.utils.MapBuilder.map;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Tests for GraphQL updating entity schema.
@@ -720,6 +724,50 @@ public class CatalogGraphQLUpdateEntitySchemaQueryFunctionalTest extends Catalog
 						.build()
 				)
 			);
+	}
+
+	/** The raw GraphQL schema mutation reports the same client error as the entity schema builder. */
+	@Test
+	@UseDataSet(GRAPHQL_THOUSAND_PRODUCTS_FOR_SCHEMA_CHANGE)
+	@DisplayName("Reports the builder's client error for an attribute and compound name clash")
+	void shouldReturnBuilderErrorForCompoundWithAttributeName(@Nonnull Evita evita, @Nonnull GraphQLTester tester) {
+		final AttributeAlreadyPresentInEntitySchemaException builderError = evita.queryCatalog(
+			TEST_CATALOG, session -> {
+				return assertThrows(
+					AttributeAlreadyPresentInEntitySchemaException.class,
+					() -> session.getEntitySchemaOrThrowException(Entities.PRODUCT).openForWrite()
+						.withSortableAttributeCompound(
+							ATTRIBUTE_CODE, attributeElement(ATTRIBUTE_CODE), attributeElement(ATTRIBUTE_NAME)
+						)
+				);
+			}
+		);
+
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/schema")
+			.document(
+				"""
+				mutation {
+					updateProductSchema(mutations: [{
+						createSortableAttributeCompoundSchemaMutation: {
+							name: "code"
+							attributeElements: [
+								{ attributeName: "code", direction: ASC, behaviour: NULLS_LAST },
+								{ attributeName: "name", direction: ASC, behaviour: NULLS_LAST }
+							]
+						}
+					}]) {
+						version
+					}
+				}
+				"""
+			)
+			.executeAndThen()
+			.statusCode(200)
+			.body(ERRORS_PATH, hasSize(1))
+			.body(ERRORS_PATH + "[0].message", equalTo(builderError.getPublicMessage()))
+			// The code identifies the source location of the exception.
+			.body(ERRORS_PATH + "[0].extensions.errorCode", matchesPattern("\\w+:\\w+:\\w+"));
 	}
 
 	@Test

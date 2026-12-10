@@ -27,6 +27,7 @@ import com.linecorp.armeria.server.ServiceRequestContext;
 import io.evitadb.core.executor.CancellableRunnable;
 import io.evitadb.core.executor.CancellableTask;
 import io.evitadb.core.executor.ObservableExecutorServiceWithCancellationSupport;
+import io.evitadb.utils.ExceptionUtils;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -73,6 +74,28 @@ public final class CancellationSupport {
 
 	private CancellationSupport() {
 		// utility class
+	}
+
+	/**
+	 * Returns Armeria's cancellation cause when the failure has an `InterruptedException` in its cause chain and the
+	 * request has been cancelled, so that error handlers can tell a timeout from a client disconnect — the interrupt
+	 * itself carries neither. A failure without an interrupt in its cause chain is never attributed to the
+	 * cancellation, because it may be a genuine error that merely coincided with it.
+	 *
+	 * @param ctx the request context, if available
+	 * @param failure the failure reported by request processing, if any
+	 * @return the request's cancellation cause if the failure is an interrupt of a cancelled request, otherwise null
+	 */
+	@Nullable
+	public static Throwable getCancellationCauseForInterrupt(
+		@Nullable ServiceRequestContext ctx, @Nullable Throwable failure
+	) {
+		if (ctx == null || failure == null) {
+			return null;
+		}
+		final Throwable cancellationCause = ctx.cancellationCause();
+		return cancellationCause != null && ExceptionUtils.causeChainContains(failure, InterruptedException.class)
+			? cancellationCause : null;
 	}
 
 	/**

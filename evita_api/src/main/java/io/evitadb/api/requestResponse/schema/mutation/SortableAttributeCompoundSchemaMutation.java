@@ -24,7 +24,6 @@
 package io.evitadb.api.requestResponse.schema.mutation;
 
 import io.evitadb.api.exception.InvalidSchemaMutationException;
-import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySortableAttributeCompoundSchemaContract;
 import io.evitadb.api.requestResponse.schema.NamedSchemaContract;
@@ -131,8 +130,7 @@ public interface SortableAttributeCompoundSchemaMutation extends SchemaMutation 
 	 * compound replacing the old one.
 	 *
 	 * The existing compound is taken out by its own name, so a rename moves the compound to the new name rather than
-	 * adding it next to the original. A rename is refused when the new name conflicts with an attribute or
-	 * another compound.
+	 * adding it next to the original. A rename is refused when the new name conflicts with another compound.
 	 *
 	 * @param entitySchema   the entity schema containing the compound, never `null`
 	 * @param existingSchema the current version of the compound schema, never `null`
@@ -153,7 +151,7 @@ public interface SortableAttributeCompoundSchemaMutation extends SchemaMutation 
 			final String existingName = existingSchema.getName();
 			if (!existingName.equals(updatedSchema.getName())) {
 				verifyCompoundRename(
-					entitySchema, entitySchema.getAttributes(), entitySchema.getSortableAttributeCompounds(),
+					entitySchema, entitySchema.getSortableAttributeCompounds(),
 					existingName, updatedSchema
 				);
 			}
@@ -194,10 +192,9 @@ public interface SortableAttributeCompoundSchemaMutation extends SchemaMutation 
 	}
 
 	/**
-	 * Refuses a compound rename that would occupy another attribute's or compound's name.
+	 * Refuses a compound rename that would occupy another compound's name.
 	 *
 	 * @param owner the entity or reference whose names are being checked
-	 * @param attributes the attributes in that namespace
 	 * @param compounds the compounds in that namespace
 	 * @param existingName the name being freed
 	 * @param updated the renamed compound with its new variants
@@ -205,7 +202,6 @@ public interface SortableAttributeCompoundSchemaMutation extends SchemaMutation 
 	 */
 	static void verifyCompoundRename(
 		@Nonnull NamedSchemaContract owner,
-		@Nonnull Map<String, ? extends AttributeSchemaContract> attributes,
 		@Nonnull Map<String, ? extends SortableAttributeCompoundSchemaContract> compounds,
 		@Nonnull String existingName,
 		@Nonnull SortableAttributeCompoundSchemaContract updated
@@ -215,14 +211,11 @@ public interface SortableAttributeCompoundSchemaMutation extends SchemaMutation 
 			newName + "` in " + (owner instanceof EntitySchemaContract ? "entity" : "reference") +
 			" `" + owner.getName() + "` schema";
 		Assert.isTrue(
-			!attributes.containsKey(newName) && !compounds.containsKey(newName),
+			!compounds.containsKey(newName),
 			() -> new InvalidSchemaMutationException(message + ", because this name is already in use!")
 		);
 		InternalSchemaBuilderHelper.checkNamesAreUniqueInAllNamingConventions(
-			Stream.concat(
-				attributes.values().stream(),
-				compounds.values().stream().filter(it -> !existingName.equals(it.getName()))
-			),
+			compounds.values().stream().filter(it -> !existingName.equals(it.getName())),
 			updated,
 			(it, variant) -> new InvalidSchemaMutationException(
 				message + ", because `" + it.getName() + "` has the same name `" + variant.getValue() +

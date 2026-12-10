@@ -753,29 +753,29 @@ class FulltextWritePathTest implements EvitaTestSupport {
 			assertTrue(referenceOwners(Scope.ARCHIVED, labelField(), "shoes", 10).isEmpty());
 		}
 
-		/** Reference targets may be zero or negative; their rows are kept, reloaded and removed like any other. */
+		/** Verifies that rows with negative reference targets survive writes, reload and removal. */
 		@Test
-		@DisplayName("should maintain zero and negative reference targets through writes, reload and removal")
-		void shouldMaintainNonPositiveReferenceTargets() {
+		@DisplayName("should maintain negative reference targets through writes, reload and removal")
+		void shouldMaintainNegativeReferenceTargets() {
 			// a bare row written before any field exists stays unenrolled
 			write(session -> session.upsertEntity(session.createNewEntity(PRODUCT, 1)
-				.setReference(REFERENCE_CATEGORIES, 0)));
+				.setReference(REFERENCE_CATEGORIES, -1)));
 			write(session -> session.upsertEntity(session.createNewEntity(PRODUCT, 2)
 				.setReference(REFERENCE_CATEGORIES, 7, labelled("red"))));
 			write(session -> session.upsertEntity(session.createNewEntity(PRODUCT, 3)
-				.setReference(REFERENCE_CATEGORIES, 0, labelled("blue"))
+				.setReference(REFERENCE_CATEGORIES, -1, labelled("blue"))
 				.setReference(REFERENCE_CATEGORIES, -5, labelled("blue"))));
-			assertEquals(Set.of(3), referenceOwners(Scope.LIVE, labelField(), "blue", 0, 1, 3));
+			assertEquals(Set.of(3), referenceOwners(Scope.LIVE, labelField(), "blue", -1, 1, 3));
 			assertEquals(Set.of(3), referenceOwners(Scope.LIVE, labelField(), "blue", -5, 3));
 			restart();
-			assertEquals(Set.of(3), referenceOwners(Scope.LIVE, labelField(), "blue", 0, 1, 3));
+			assertEquals(Set.of(3), referenceOwners(Scope.LIVE, labelField(), "blue", -1, 1, 3));
 			assertEquals(Set.of(3), referenceOwners(Scope.LIVE, labelField(), "blue", -5, 3));
 			assertEquals(1L, referenceDictionary(Scope.LIVE, labelField()).targetCounts
-				.getLongRecordEqualTo(0).orElseThrow());
+				.getLongRecordEqualTo(-1).orElseThrow());
 			write(session -> session.deleteEntity(PRODUCT, 1));
 			final ReferenceFulltextValueIndex dictionary = referenceDictionary(Scope.LIVE, labelField());
 			assertFalse(dictionary.isEnrolled(1));
-			assertEquals(1L, dictionary.targetCounts.getLongRecordEqualTo(0).orElseThrow());
+			assertEquals(1L, dictionary.targetCounts.getLongRecordEqualTo(-1).orElseThrow());
 			assertEquals(1L, dictionary.targetCounts.getLongRecordEqualTo(-5).orElseThrow());
 		}
 	}

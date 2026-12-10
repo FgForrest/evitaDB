@@ -32,6 +32,7 @@ import io.evitadb.api.query.ConstraintContainer;
 import io.evitadb.api.query.ConstraintLeaf;
 import io.evitadb.api.query.ConstraintVisitor;
 import io.evitadb.api.query.FilterConstraint;
+import io.evitadb.api.query.PriceConstraint;
 import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.filter.*;
 import io.evitadb.api.query.require.AttributeContent;
@@ -304,6 +305,14 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	@Nullable
 	private Formula computedFormula;
 	/**
+	 * Number of explicit negations currently enclosing the filter constraint being translated.
+	 */
+	private int negationDepth;
+	/**
+	 * Whether an explicit negation enclosed any price constraint before Boolean simplification.
+	 */
+	private boolean negatedPriceConstraint;
+	/**
 	 * Plan-time registry of resolved `histogramHaving` carriers populated by
 	 * {@link HistogramHavingTranslator} during this visitor's filter translation pass and consumed
 	 * by `ReferenceHistogramStatisticsTranslator` during extra-result planning of the same plan.
@@ -333,6 +342,10 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * reference constraints nested in it at any depth look into no index holding data either.
 	 */
 	@Getter private final boolean constraintCheckOnly;
+	/**
+	 * Whether a prefetch price filter can be bypassed by a disjunction or negation.
+	 */
+	@Getter private boolean prefetchedPriceFilterInBooleanBranch;
 
 	/**
 	 * Method returns true for all {@link FilterConstraint} types that are conjunctive.
@@ -934,6 +947,21 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	}
 
 	/**
+	 * Records whether the current price alternative has a disjunction or negation among its ancestors.
+	 * Price ordering uses this to check for selling records from branches that can be bypassed.
+	 */
+	public void registerPrefetchedPriceFilter() {
+		if (!this.prefetchedPriceFilterInBooleanBranch) {
+			for (final FilterConstraint ancestor : getProcessingScope().getProcessedConstraintParents()) {
+				if (ancestor instanceof Or || ancestor instanceof Not) {
+					this.prefetchedPriceFilterInBooleanBranch = true;
+					break;
+				}
+			}
+		}
+	}
+
+	/**
 	 * Returns `true` when the {@link io.evitadb.core.query.algebra.price.termination.LowestPriceTerminationFormula}
 	 * being built by a price-filter translator should collect the per-inner-record histogram side-output.
 	 *
@@ -1046,6 +1074,22 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		});
 	}
 
+	/**
+	 * Tells price sorting whether it must fall back to the flattened price lookup, because a negated price constraint
+	 * hides which `or` arm admitted an entity.
+	 *
+	 * @return whether the original filter put a price constraint under negation, including cancelled double negation
+	 */
+	public boolean hasNegatedPriceConstraint() {
+		return this.negatedPriceConstraint;
+	}
+
+	/**
+	 * Translates a filtering constraint and tracks explicit negations before they are rewritten as set differences
+	 * or cancel during translation.
+	 *
+	 * @param constraint the current node of the original filter
+	 */
 	@SuppressWarnings("unchecked")
 	@Override
 	public void visit(@Nonnull Constraint<?> constraint) {
@@ -1063,6 +1107,10 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 			"No translator found for constraint `" + filterConstraint.getClass() + "`!"
 		);
 
+		final boolean negation = filterConstraint instanceof Not;
+		if (negation) {
+			this.negationDepth++;
+		}
 		try {
 			theScope.pushConstraint(filterConstraint);
 			final Formula constraintFormula;
@@ -1083,6 +1131,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 				this.stack.pop();
 			} else if (filterConstraint instanceof ConstraintLeaf) {
 				// process the leaf query
+				this.negatedPriceConstraint |= this.negationDepth > 0 && filterConstraint instanceof PriceConstraint<?>;
 				constraintFormula = translator.translate(filterConstraint, this);
 			} else {
 				// sanity check only
@@ -1099,6 +1148,9 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 			}
 		} finally {
 			theScope.popConstraint();
+			if (negation) {
+				this.negationDepth--;
+			}
 		}
 	}
 

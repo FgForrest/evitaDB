@@ -158,15 +158,15 @@
 		<lombok.version>1.18.48</lombok.version>
 		<grpc.version>1.85.1</grpc.version>
 		<bouncyCastle.version>1.86</bouncyCastle.version>
-		<swagger.version>2.2.55</swagger.version>
+		<swagger.version>3.0.0</swagger.version>
 		<armeria.version>1.43.1</armeria.version>
 		<prometheus.version>1.10.0</prometheus.version>
-		<micrometer.version>1.17.2</micrometer.version>
+		<micrometer.version>1.18.0</micrometer.version>
 		<byteBuddy.version>1.18.17</byteBuddy.version>
 		<graphql.version>26.2</graphql.version>
 		<caffeine.version>3.3.1</caffeine.version>
 		<okhttp.version>5.5.1</okhttp.version>
-		<opentelemetry.version>1.67.0</opentelemetry.version>
+		<opentelemetry.version>1.68.0</opentelemetry.version>
 		<opentelemetry.semconv.version>1.43.0</opentelemetry.semconv.version>
 		<minio.version>8.6.0</minio.version>
 		<jol.version>0.17</jol.version>
@@ -362,13 +362,15 @@
 			</dependency>
 			<dependency>
 				<groupId>io.micrometer</groupId>
-				<artifactId>micrometer-registry-prometheus</artifactId>
+				<artifactId>micrometer-bom</artifactId>
 				<version>${micrometer.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
 			</dependency>
 			<dependency>
 				<groupId>com.google.guava</groupId>
 				<artifactId>guava</artifactId>
-				<version>33.7.2-jre</version>
+				<version>33.8.0-jre</version>
 			</dependency>
 			<dependency>
 				<groupId>org.apache.commons</groupId>

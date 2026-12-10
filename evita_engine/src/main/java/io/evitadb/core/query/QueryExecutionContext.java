@@ -68,6 +68,7 @@ import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.RandomUtils;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
@@ -100,7 +101,7 @@ import static java.util.Optional.ofNullable;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
-@RequiredArgsConstructor
+@RequiredArgsConstructor(access = AccessLevel.PROTECTED)
 public class QueryExecutionContext implements Closeable {
 	/**
 	 * The original context that was used for planning the query.
@@ -128,6 +129,10 @@ public class QueryExecutionContext implements Closeable {
 	 * @see QueryExecutionContext#convertToRequestedType(Class, SealedEntity)
 	 */
 	private final BiFunction<Class<?>, SealedEntity, Object> converter;
+	/**
+	 * Whether the enclosing planning or execution operation is verifying plans.
+	 */
+	private final boolean nestedDryRun;
 	/**
 	 * Contains list of prefetched entities if they were considered worthwhile to prefetch -
 	 * see {@link SelectionFormula} for more information.
@@ -162,25 +167,42 @@ public class QueryExecutionContext implements Closeable {
 	private int ioFetchedBytesAtScopeOpen;
 
 	/**
-	 * Returns true if the context is inside {@link QueryPlanner#verifyConsistentResultsInAllPlans(QueryPlanningContext, List, List, QueryPlanBuilder)}  method.
+	 * Returns whether plan verification owns this execution, directly or through an enclosing execution.
+	 * The execution skips telemetry steps and annotations in this mode.
 	 *
-	 * In that mode the same query is evaluated by several alternative plans purely to check they agree, so the run is
-	 * not the one the client observes. Two things follow, and both are relied upon across this class: the random
-	 * source is frozen so the plans cannot diverge on it (see {@link #frozenRandom}), and every telemetry step
-	 * pushed or popped *through this class* is suppressed - the throw-away runs must not pollute the tree that the
-	 * real execution reports.
-	 *
-	 * The suppression covers steps, not annotations, and it only covers callers that go through this class. Code
-	 * that reaches the planning context directly - `SortResolutionStrategies` is the one such caller today - can
-	 * still annotate the open step during a dry run, so a query run under
-	 * {@link io.evitadb.api.query.require.DebugMode#VERIFY_ALTERNATIVE_INDEX_RESULTS} may carry annotations
-	 * contributed by a verification pass rather than by the run the client observes.
-	 *
-	 * The flag is derived from {@link #frozenRandom} rather than stored separately: a frozen random source is only
-	 * ever supplied for plan verification, so its presence *is* the dry-run signal.
+	 * @return true during a verification dry run
 	 */
 	public boolean isDryRun() {
-		return this.frozenRandom != null;
+		return this.frozenRandom != null || this.nestedDryRun;
+	}
+
+	/**
+	 * Creates a throw-away execution over the planning context of this captured execution, for a captured operation
+	 * that the verification run `parent` invoked. The new execution is a verification dry run, so steps and
+	 * annotations recorded through it never reach the live telemetry tree, and it takes over the frozen random source
+	 * of `parent` when `parent` carries one, so a captured random order repeats in every plan compared with it.
+	 * The caller owns the returned context and closes it after the operation.
+	 *
+	 * @param parent the verification execution that invoked the captured operation
+	 * @return a fresh dry-run execution for that operation
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when `parent` is not a verification dry run
+	 */
+	@Nonnull
+	public QueryExecutionContext createNestedDryRun(@Nonnull QueryExecutionContext parent) {
+		Assert.isPremiseValid(parent.isDryRun(), "A nested dry run requires a verification execution!");
+		return new QueryExecutionContext(
+			this.queryContext, this.prefetchExecution, parent.frozenRandom, this.converter, true
+		);
+	}
+
+	/**
+	 * Finds the current step for live telemetry annotations.
+	 *
+	 * @return the live step, or null during verification or without telemetry
+	 */
+	@Nullable
+	public QueryTelemetry getCurrentTelemetryStep() {
+		return isDryRun() ? null : this.queryContext.getCurrentStep();
 	}
 
 	/**

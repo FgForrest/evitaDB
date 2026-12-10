@@ -5992,7 +5992,8 @@ public class DefaultCatalogPersistenceService
 		} else {
 			if (catalogHeader.storageProtocolVersion() == 4 || catalogHeader.storageProtocolVersion() == 5) {
 				LegacyRepresentativeKeyPreflight.verifyBeforeMigrationChain(
-					catalogHeader, storagePartPersistenceService, this::createEntityCollectionPersistenceService
+					catalogHeader, this.bootstrapUsed.storageProtocolVersion(), storagePartPersistenceService,
+					this::createEntityCollectionPersistenceService
 				);
 			}
 			CatalogOffsetIndexStoragePartPersistenceService currentService = storagePartPersistenceService;
@@ -6061,6 +6062,7 @@ public class DefaultCatalogPersistenceService
 				} else if (catalogStorageProtocolVersion == 6) {
 					Migration_2026_3.upgradeFromStorageProtocolVersion_6_to_9(
 						catalogHeader,
+						this.bootstrapUsed.storageProtocolVersion(),
 						currentService,
 						this::createEntityCollectionPersistenceService,
 						newCatalogHeader -> updateStorageProtocolInCatalogHeader(

@@ -523,7 +523,8 @@ public final class PrefetchedOwnersFixture {
 				true, null,
 				(type, entity) -> {
 					throw new UnsupportedOperationException("No entity is converted in this test.");
-				}
+				},
+				false
 			);
 		}
 

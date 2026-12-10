@@ -107,6 +107,7 @@ import io.evitadb.core.transaction.engine.EngineMutationProgressStatus;
 import io.evitadb.core.transaction.engine.EngineTransactionManager;
 import io.evitadb.core.transaction.engine.operators.DefaultUpgradeExecutor;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.exception.ObsoleteStorageProtocolException;
 import io.evitadb.function.Functions;
 import io.evitadb.index.fulltext.typo.FulltextTypoParameters;
 import io.evitadb.index.mutation.local.MissingHistogramValueBehavior;
@@ -1010,6 +1011,9 @@ public final class Evita implements EvitaContract {
 				ArrayUtils.insertRecordIntoArrayOnIndex(SessionFlags.READ_WRITE, flags, flags.length)
 		);
 		final CreatedSession createdSession = this.createSessionInternal(traits);
+		// read once, while the session is certainly open: a catalog instance never changes its state, and the session
+		// stays bound to its instance even when the updater takes the catalog live
+		final boolean warmingUp = createdSession.session().getCatalogState() == CatalogState.WARMING_UP;
 		try {
 			final T resultValue = createdSession.session().execute(updater);
 			// join the transaction future and return the result
@@ -1022,8 +1026,17 @@ public final class Evita implements EvitaContract {
 				                     return resultValue;
 			                     });
 		} catch (RuntimeException ex) {
-			createdSession.commitProgress().completeExceptionally(ex);
-			throw ex;
+			final CommitProgress progress = createdSession.session().closeNowAfterFailure(commitBehaviour, ex);
+			if (!warmingUp) {
+				throw ex;
+			}
+			// in warm-up the failure is delivered only once the close has flushed the updater's earlier changes - see
+			// EvitaInternalSessionContract#closeNowAfterFailure - and it is the updater's own failure whatever the
+			// close's outcome, so the stage cannot report a success even when a drain's close completed the progress
+			return progress.on(commitBehaviour)
+			               .handle((__, closeFailure) -> {
+				               throw new CompletionException(ex);
+			               });
 		} finally {
 			createdSession.session().closeNow(commitBehaviour);
 		}
@@ -1058,8 +1071,8 @@ public final class Evita implements EvitaContract {
 			theSession.execute(updater);
 			return createdSession.commitProgress();
 		} catch (Throwable ex) {
-			createdSession.commitProgress().completeExceptionally(ex);
-			return createdSession.commitProgress();
+			// in warm-up the returned progress fails only once the close has flushed the updater's earlier changes
+			return createdSession.session().closeNowAfterFailure(commitBehaviour, ex);
 		} finally {
 			createdSession.session().closeNow(commitBehaviour);
 		}
@@ -1510,7 +1523,11 @@ public final class Evita implements EvitaContract {
 					// real Catalog (or mark CORRUPTED itself if the upgrade mutation fails).
 					return;
 				}
-				log.error("Catalog {} is corrupted!", cn, exception);
+				if (cause instanceof ObsoleteStorageProtocolException) {
+					log.error("Catalog {} could not be loaded by this version and remains unavailable.", cn, cause);
+				} else {
+					log.error("Catalog {} is corrupted!", cn, exception);
+				}
 				markCatalogCorrupted(cn, exception);
 			},
 			this.tracingContext,

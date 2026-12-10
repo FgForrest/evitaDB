@@ -32,6 +32,7 @@ import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
+import io.evitadb.core.query.QueryExecutionContext;
 import io.evitadb.core.query.sort.attribute.sorter.PreSortedRecordsSorter.MergeMode;
 import io.evitadb.core.query.sort.reference.sorter.PickFirstReducedIndexResolver;
 import io.evitadb.index.bitmap.Bitmap;
@@ -98,9 +99,17 @@ public class PickFirstReferenceCompoundAttributeComparator extends AbstractRefer
 		this.targetRanking = new PickFirstReferenceTargetRanking(referenceSchema, indexResolver);
 	}
 
+	/**
+	 * Ranks the selected owners' targets before the compound reference attribute comparison.
+	 *
+	 * @param entityPrimaryKeys the selected owner primary keys
+	 * @param context the active execution that carries verification into target sorting
+	 */
 	@Override
-	public void prepareForSelection(@Nonnull Bitmap entityPrimaryKeys) {
-		this.targetRanking.prepareForSelection(entityPrimaryKeys);
+	public void prepareForSelection(
+		@Nonnull Bitmap entityPrimaryKeys, @Nonnull QueryExecutionContext context
+	) {
+		this.targetRanking.prepareForSelection(entityPrimaryKeys, context);
 	}
 
 	@Override

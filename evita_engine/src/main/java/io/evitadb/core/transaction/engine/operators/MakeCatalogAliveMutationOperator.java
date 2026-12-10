@@ -166,12 +166,12 @@ public class MakeCatalogAliveMutationOperator implements EngineMutationOperator<
 					// **Restoring the warm-up instance is right in both cases that reach it, and neither is obvious.**
 					// (a) The flush failed: `Catalog#flush` has already called `markUnpublishable` and scheduled a
 					// deactivation, so the restored catalog serves readers while every write and every flush refuses
-					// with `CatalogUnpublishableException` - which is what happens after any other warm-up flush
-					// failure - and the deactivation settles the name. That mutation loses the conflict-key race
-					// against this operation's own finalization, which is exactly the case `Catalog#scheduleDeactivation`
-					// retries: the key is released as this operation finalizes and a later attempt takes it. Should
-					// every attempt lose it, the failure is logged and the catalog stays published and refusing, which
-					// is the property that method guarantees whether or not the deactivation ever lands.
+					// with `CatalogUnpublishableException`, as after any other warm-up flush failure.
+					// The catalog's automatic deactivation must wait for this mutation's finalization.
+					// Once this operation releases the conflict key, recovery can use that key to deactivate
+					// the restored catalog through the normal lifecycle path. If recovery fails, the catalog logs
+					// it and keeps refusing every write and every flush, so no untrustworthy state is published
+					// and the last published state stays intact.
 					// (b) The ALIVE bootstrap is published but the new instance never reached `aliveCatalog`, and two
 					// failures land in it. `goLive()` itself threw past `persistenceService.goLive(1L)`: its own catch
 					// has already recorded the unpublishable cause and scheduled the deactivation, so the restored
@@ -300,18 +300,17 @@ public class MakeCatalogAliveMutationOperator implements EngineMutationOperator<
 				// `SessionRegistry#DRAIN_GIVE_UP_TIMEOUT_MILLIS` carries the full statement.
 				sessionRegistry.ifPresent(it -> it.closeAllActiveSessionsAndSuspend(SuspendOperation.REJECT));
 
-				// A warm-up catalog whose schema does not validate must not go live, and this is the last place that
-				// can say so: the flush below publishes, and `goLive()` after it publishes the ALIVE bootstrap
-				// record. An ordinary warm-up session close refuses exactly this state - but the session-driven
-				// go-live never reaches that check, because `EvitaSession#goLiveAndCloseWithProgress` terminates its
-				// own session through `executeTerminationSteps` rather than through `closeInternal`, where the
-				// validation lives. All three go-live entry points funnel through this operator, so the check sits
-				// here, ahead of the first publication, and raises the same barrier an ordinary close would.
-				// caught as any exception for the same reason as the warm-up close in `EvitaSession#closeInternal`:
-				// `Catalog#validateFinalSchema()` refuses in two vocabularies, only the narrower one is a
-				// `SchemaAlteringException`, and an exception outside both leaves the schema unvalidated - none of
-				// them may reach a publication
+				// A warm-up catalog whose schema fails validation or adds a reflection chain to the warm-up baseline
+				// must not go live, and this is the last place that can say so: the flush below publishes, and
+				// `goLive()` after it publishes the ALIVE bootstrap record. An ordinary warm-up session close refuses
+				// exactly this state - but the session-driven go-live never reaches that check, because
+				// `EvitaSession#goLiveAndCloseWithProgress` terminates its own session through
+				// `executeTerminationSteps` rather than through `closeInternal`, where the validation lives. All three
+				// go-live entry points funnel through this operator, so the check sits here, ahead of the first
+				// publication, and raises the same barrier an ordinary close would.
+				// Any failure in either check leaves the schema unvalidated and must raise the publication barrier.
 				try {
+					theCatalog.validateWarmUpReflectionChains();
 					theCatalog.validateFinalSchema(analyzerChecks);
 				} catch (Throwable ex) {
 					theCatalog.markUnpublishableDueToInvalidSchema(ex);

@@ -331,7 +331,8 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * Contains index of calculated {@link RepresentativeReferenceKey} that include representative attribute values
 	 * for each reference that allows duplicates. This prevents from recalculating these values multiple times
 	 * during a single entity upsert (calculation is quite expensive). Map contains two key variants in case any
-	 * of the representative attributes changes during the upsert.
+	 * of the representative attributes changes during the upsert. An upsert that moves an existing entity to another
+	 * scope clears it when the scope is re-pointed - see {@link #setMemoizedScope(Scope)}.
 	 */
 	private final Map<ComparableReferenceKey, RepresentativeReferenceKeys>
 		memoizedRepresentativeAttributes = new LazyHashMap<>(8);
@@ -339,6 +340,15 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * Memoized factory that allows to retrieve existing attribute values from the current storage part.
 	 */
 	private EntityStoragePartExistingDataFactory storagePartExistingDataFactory;
+	/**
+	 * Whether the prepared upsert moves an existing entity to another scope. While it does, references enter the
+	 * destination indexes under partition keys taken from their rows as they are at the move, not from the lookahead
+	 * over the whole batch: the representative edits that follow the move apply in the destination afterwards. The
+	 * source side may reuse a partition an earlier write already selected - see
+	 * {@link #getSourceRepresentativeKey(ReferenceSchema, ReferenceContract)}.
+	 */
+	private boolean changingExistingEntityScope;
+
 	/**
 	 * Representative keys of the duplicate-allowing references the current batch inserts, as the lookahead finds them;
 	 * a reference whose current key is in this set is not migrated from its stored key. It is reset by
@@ -794,10 +804,26 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * scope-sensitive gates consulted while re-indexing into the target scope observe the target scope. Calling this at
 	 * the wrong moment leaves the executor pointing at the wrong indexes for the remainder of the batch.
 	 *
+	 * When the upsert moves an existing entity, this also drops the memoized representative keys and the existing-data
+	 * factory built from them: both were derived before the move, so indexing in the target scope derives them again.
+	 *
 	 * @param scope the new scope of the active entity
 	 */
 	public void setMemoizedScope(@Nonnull Scope scope) {
 		this.memoizedScope = scope;
+		if (this.changingExistingEntityScope && !this.memoizedRepresentativeAttributes.isEmpty()) {
+			this.memoizedRepresentativeAttributes.clear();
+			this.storagePartExistingDataFactory = null;
+		}
+	}
+
+	/**
+	 * Tells this executor that the upsert moves an existing entity to another scope, so its references enter the
+	 * destination under the partition keys of their rows as they are at the move. Must be called before the first local
+	 * mutation.
+	 */
+	public void prepareScopeChange() {
+		this.changingExistingEntityScope = true;
 	}
 
 	/**
@@ -4016,7 +4042,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		// reference. The scope is fixed for the whole loop and the schema is immutable, so all three facts can
 		// only change where the run boundary moves. The `indexedForFiltering` guards below keep the evaluation
 		// order identical to the per-reference form they replace
-		ReferenceSchemaContract lastResolvedReferenceSchema = null;
+		ReferenceSchema lastResolvedReferenceSchema = null;
 		boolean indexedForFiltering = false;
 		boolean indexedForEntityComponent = false;
 		boolean indexedForGroupComponent = false;
@@ -4035,10 +4061,15 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 					indexedForGroupComponent = indexedForFiltering &&
 						ReferenceIndexMutator.isIndexedForGroupComponent(lastResolvedReferenceSchema, scope);
 				}
-				final ReferenceSchemaContract referenceSchema = lastResolvedReferenceSchema;
-				final RepresentativeReferenceKey rrk = getRepresentativeReferenceKey(
-					epk, globalIndex, referenceKey, referenceSchema, true
-				);
+				final ReferenceSchema referenceSchema = lastResolvedReferenceSchema;
+				final RepresentativeReferenceKey rrk;
+				if (!this.changingExistingEntityScope) {
+					rrk = getRepresentativeReferenceKey(epk, globalIndex, referenceKey, referenceSchema, true);
+				} else if (indexedForFiltering) {
+					rrk = getSourceRepresentativeKey(referenceSchema, reference);
+				} else {
+					rrk = null;
+				}
 				if (indexedForFiltering) {
 					final Integer groupId = extractActiveGroupPrimaryKey(reference);
 					// histogram: remove histogram entries before facet/component cleanup
@@ -4341,6 +4372,53 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
+	 * Uses the partition already selected by an earlier write when the move leaves the sole indexed scope.
+	 * That write may have looked ahead to a representative edit scheduled after the move.
+	 *
+	 * @param referenceSchema schema defining the representative attributes and their indexed scopes
+	 * @param reference reference row as the move unindexes it from the source scope
+	 * @return the partition that currently holds the owner in the source scope
+	 */
+	@Nonnull
+	private RepresentativeReferenceKey getSourceRepresentativeKey(
+		@Nonnull ReferenceSchema referenceSchema,
+		@Nonnull ReferenceContract reference
+	) {
+		if (referenceSchema.getCardinality().allowsDuplicates() && referenceSchema.getIndexedInScopes().size() == 1 &&
+			!this.memoizedRepresentativeAttributes.isEmpty()) {
+			final RepresentativeReferenceKeys selected = this.memoizedRepresentativeAttributes.get(
+				new ComparableReferenceKey(reference.getReferenceKey())
+			);
+			if (selected != null) {
+				return selected.current();
+			}
+		}
+		return getScopeMoveRepresentativeKey(referenceSchema, reference);
+	}
+
+	/**
+	 * Takes the partition key from the reference row the scope move migrates - the same row whose attributes it
+	 * migrates. The local mutations that follow the move apply their representative edits once the row is in the
+	 * destination indexes.
+	 *
+	 * @param referenceSchema schema defining the representative attributes
+	 * @param reference reference row the scope move migrates
+	 * @return the partition key of that row
+	 */
+	@Nonnull
+	private static RepresentativeReferenceKey getScopeMoveRepresentativeKey(
+		@Nonnull ReferenceSchema referenceSchema,
+		@Nonnull ReferenceContract reference
+	) {
+		final ReferenceKey key = reference.getReferenceKey();
+		return referenceSchema.getCardinality().allowsDuplicates() ?
+			new RepresentativeReferenceKey(
+				key, referenceSchema.getRepresentativeAttributeDefinition().getRepresentativeValues(reference)
+			) :
+			new RepresentativeReferenceKey(key);
+	}
+
+	/**
 	 * Indexes all references and reference attributes of a given entity within the specified scope and schema by
 	 * updating the global index and any relevant entity indexes. Reference attributes are held in these indexes:
 	 *
@@ -4368,7 +4446,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		// only change where the run boundary moves. The guards below keep the evaluation order identical to the
 		// per-reference form they replace - `faceted` in particular is only ever evaluated under the same
 		// condition that guarded it before
-		ReferenceSchemaContract lastResolvedReferenceSchema = null;
+		ReferenceSchema lastResolvedReferenceSchema = null;
 		boolean indexedForFiltering = false;
 		boolean indexedForEntityComponent = false;
 		boolean indexedForGroupComponent = false;
@@ -4390,10 +4468,15 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 					faceted = indexedForEntityComponent &&
 						lastResolvedReferenceSchema.isFacetedInScope(scope);
 				}
-				final ReferenceSchemaContract referenceSchema = lastResolvedReferenceSchema;
-				final RepresentativeReferenceKey rrk = getRepresentativeReferenceKey(
-					epk, globalIndex, referenceKey, referenceSchema, true
-				);
+				final ReferenceSchema referenceSchema = lastResolvedReferenceSchema;
+				final RepresentativeReferenceKey rrk;
+				if (!this.changingExistingEntityScope) {
+					rrk = getRepresentativeReferenceKey(epk, globalIndex, referenceKey, referenceSchema, true);
+				} else if (indexedForFiltering) {
+					rrk = getScopeMoveRepresentativeKey(referenceSchema, reference);
+				} else {
+					rrk = null;
+				}
 				if (indexedForFiltering) {
 					final Integer groupId = extractActiveGroupPrimaryKey(reference);
 					// global: always — add facet to global index

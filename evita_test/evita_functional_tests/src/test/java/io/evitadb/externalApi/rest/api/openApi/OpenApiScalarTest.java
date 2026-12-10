@@ -107,7 +107,8 @@ class OpenApiScalarTest {
 
 	@Test
 	void shouldCreateBigDecimalSchema() {
-		final var expectedSchema = "type: string format: decimal example: \"6584.25\" pattern: \"d+([.]d+)?\"";
+		final String expectedSchema = "type: string format: decimal example: \"6584.25\" " +
+			"pattern: \"^[+-]?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$\"";
 		assertEquals(expectedSchema, writeApiObjectToOneLine(scalarFrom(BigDecimal.class).toSchema()));
 	}
 
@@ -169,7 +170,8 @@ class OpenApiScalarTest {
 
 	@Test
 	void shouldCreateBigDecimalNumberRangeSchema() {
-		final var expectedSchema = "type: array format: range items: type: string format: decimal example: \"6584.25\" pattern: \"d+([.]d+)?\" maxItems: 2 minItems: 2";
+		final String expectedSchema = "type: array format: range items: type: string format: decimal " +
+			"example: \"6584.25\" pattern: \"^[+-]?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$\" maxItems: 2 minItems: 2";
 		assertEquals(expectedSchema, writeApiObjectToOneLine(scalarFrom(BigDecimalNumberRange.class).toSchema()));
 	}
 

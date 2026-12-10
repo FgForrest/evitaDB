@@ -33,6 +33,7 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
+import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.core.buffer.TrappedChanges;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.dataType.BigDecimalNumberRange;
@@ -44,6 +45,7 @@ import io.evitadb.dataType.array.CompositeLongArray;
 import io.evitadb.dataType.array.CompositeObjectArray;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.exception.ObsoleteStorageProtocolException;
+import io.evitadb.index.EntityIndexKey;
 import io.evitadb.index.EntityTypeClassifierResolver;
 import io.evitadb.index.attribute.EntityReferenceWithLocale;
 import io.evitadb.index.attribute.FilterIndex;
@@ -61,6 +63,7 @@ import io.evitadb.index.cardinality.AttributeCardinalityIndex.AttributeCardinali
 import io.evitadb.index.invertedIndex.ValueIdAllocator;
 import io.evitadb.index.invertedIndex.ValueToRecord;
 import io.evitadb.index.invertedIndex.ValueToRecordBitmap;
+import io.evitadb.index.invertedIndex.ValueToRecordPrimitive;
 import io.evitadb.index.page.PageEmission;
 import io.evitadb.index.range.RangeIndex;
 import io.evitadb.index.range.TransactionalRangePoint;
@@ -97,26 +100,12 @@ import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Comparator;
-import java.util.EnumSet;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.OptionalInt;
+import java.util.*;
 import java.util.Map.Entry;
 import java.util.PrimitiveIterator.OfInt;
-import java.util.Set;
-import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Upgrades a catalog from storage protocol version 6 to 9 by re-keying every persisted
@@ -204,7 +193,7 @@ import java.util.function.Function;
  * Two persisted values of one part that now name one key and belong to different owners are a **collision**: no unique
  * index can hold one key for two owners, and which owner keeps the value is a decision only the data's author can
  * make. All collisions are collected by a pre-pass that writes nothing, and the upgrade is then refused with every
- * pair named, so the catalog stays exactly as the release that wrote it left it and can be fixed there.
+ * pair named. The 6 → 9 step publishes nothing on refusal.
  *
  * # Owner sort indexes
  *
@@ -269,8 +258,9 @@ import java.util.function.Function;
  * unique attribute cannot hold two owners at one key, so the pre-pass finds the owners of
  * different values that meet once clamped and truncated - in a standalone unique index and in a unique attribute
  * folded onto its filter tree - and refuses the upgrade like any other unique collision. Current-equal date-time
- * range keys are checked across every unique FILTER bucket, even when release ordering separates them. Distinct
- * reference partition manifests whose complete current keys are equal are refused before conversion as well:
+ * range keys are checked across every unique FILTER bucket, even when release ordering separates them, and so are
+ * decimal range keys rescaled to the frozen scale, whose buckets the range rewrite below would otherwise unite.
+ * Distinct reference partition manifests whose complete current keys are equal are refused before conversion as well:
  * merging them would require choosing reference data or remapping dependent indexes. A reference
  * partition keyed by a representative temporal value beyond the window cannot be re-keyed without renaming storage
  * parts, so the pre-pass refuses the upgrade over it too ({@link #refuseUpgradeOverOutOfWindowRepresentativeKeys}).
@@ -289,6 +279,7 @@ import java.util.function.Function;
  * companions dropped contributions of rows sharing a border. A decimal root whose bucket keys invert or coincide at the
  * frozen scale has its bucket pages rewritten in order as well ({@link LegacyDecimalRangeFilterIndexCorrection}). The
  * new range pages lie above the old high-water, and the old ones are removed from the new offset index only.
+ * After publication, the migration also reports decimal FILTER roots whose stored scale differs from the schema.
  *
  * What the surviving indexes cannot restore is reported instead. Once the upgrade is published, one warning names
  * every field whose release indexes may have folded distinct values - sub-second date-time ranges and price validity,
@@ -313,7 +304,8 @@ import java.util.function.Function;
  * The pre-pass refuses the upgrade over two representations only a development image holds: the manifest of a
  * histogram store (`REFERENCED_GROUP_HISTOGRAM`), and a grouped manifest that lists histogram keys and still carries an
  * inline bitmap. Like every refusal of the pre-pass it writes and publishes nothing, so the published protocol-6 state
- * stays as it was written.
+ * stays as it was written - by the release, or by the earlier steps of a chained upgrade, which have published already
+ * ({@link #describeIntermediatePublication}).
  *
  * # Publication
  *
@@ -368,6 +360,7 @@ public interface Migration_2026_3 {
 	 * platforms keeps a later compaction from deleting the file it retires.
 	 *
 	 * @param catalogHeader                             the catalog header being upgraded
+	 * @param bootstrapProtocol                         the protocol of the published catalog bootstrap
 	 * @param storagePartPersistenceService             the catalog-level storage part service
 	 * @param entityCollectionPersistenceServiceFactory builds a persistence service for one collection - a new
 	 *                                                  instance on every call, closed by the upgrade
@@ -375,6 +368,7 @@ public interface Migration_2026_3 {
 	 */
 	static void upgradeFromStorageProtocolVersion_6_to_9(
 		@Nonnull CatalogHeader<LogFileRecordReference, CollectionFileReference> catalogHeader,
+		int bootstrapProtocol,
 		@Nonnull CatalogOffsetIndexStoragePartPersistenceService storagePartPersistenceService,
 		@Nonnull Function<EntityCollectionFileHeader, DefaultEntityCollectionPersistenceService>
 			entityCollectionPersistenceServiceFactory,
@@ -385,6 +379,7 @@ public interface Migration_2026_3 {
 		try {
 			rekeyCatalog(
 				catalogHeader,
+				bootstrapProtocol,
 				storagePartPersistenceService,
 				// a service is recorded the moment it exists, so one opened right before a failure is closed as well
 				entityCollectionHeader -> {
@@ -419,12 +414,14 @@ public interface Migration_2026_3 {
 	 * {@link #upgradeFromStorageProtocolVersion_6_to_9} owns the collection persistence services it opens.
 	 *
 	 * @param catalogHeader                 the catalog header being upgraded
+	 * @param bootstrapProtocol             the protocol of the published catalog bootstrap
 	 * @param storagePartPersistenceService the catalog-level storage part service
 	 * @param collectionServiceFactory      opens the persistence service of one collection
 	 * @param postUpgradeAction             commits the rewritten catalog header
 	 */
 	private static void rekeyCatalog(
 		@Nonnull CatalogHeader<LogFileRecordReference, CollectionFileReference> catalogHeader,
+		int bootstrapProtocol,
 		@Nonnull CatalogOffsetIndexStoragePartPersistenceService storagePartPersistenceService,
 		@Nonnull
 		Function<EntityCollectionFileHeader, DefaultEntityCollectionPersistenceService> collectionServiceFactory,
@@ -441,6 +438,8 @@ public interface Migration_2026_3 {
 		);
 
 		final long catalogVersion = catalogHeader.version();
+		final int headerProtocol = catalogHeader.storageProtocolVersion();
+		final boolean publishedIntermediate = hasPublishedIntermediate(bootstrapProtocol, headerProtocol);
 		final Collection<CollectionFileReference> entityTypeFileIndexes = catalogHeader.getEntityTypeFileIndexes();
 		final HashMap<String, CollectionFileReference> newCollectionFileIndex =
 			CollectionUtils.createHashMap(entityTypeFileIndexes.size());
@@ -491,21 +490,24 @@ public interface Migration_2026_3 {
 			entityType -> Optional.ofNullable(storedSchemas.get(entityType));
 
 		final List<LegacyRepresentativeKeyPreflight.Collision> representativeCollisions = new ArrayList<>();
+		final Map<String, EntitySchema> boundSchemas = CollectionUtils.createHashMap(collections.size());
 		for (final CollectionUnderUpgrade collection : collections) {
+			final String entityType = collection.header().entityType();
+			final EntitySchema boundSchema =
+				EntityCollection.bindReflectedReferences(collection.entitySchema(), schemaLookup);
+			boundSchemas.put(entityType, boundSchema);
 			representativeCollisions.addAll(LegacyRepresentativeKeyPreflight.findCollisions(
-				catalogVersion, collection.header().entityType(),
-				EntityCollection.bindReflectedReferences(collection.entitySchema(), schemaLookup),
+				catalogVersion, entityType, boundSchema,
 				collection.indexIds(), collection.service().getStoragePartPersistenceService()
 			));
 		}
 		LegacyRepresentativeKeyPreflight.refuseCollisions(
-			catalogHeader.catalogName(), catalogHeader.storageProtocolVersion(), representativeCollisions
+			catalogHeader.catalogName(), headerProtocol, publishedIntermediate, representativeCollisions
 		);
 
 		// THE PRE-PASS. The standalone unique trees are re-keyed onto the filter index's key space, and two stored
 		// spellings of one value held by different owners would become one key with two owners - a state no unique
-		// index can hold. Every such pair is found before a single byte is written, so a refusal leaves the catalog
-		// exactly as the release that wrote it left it.
+		// index can hold. Every such pair is found before this step writes or publishes anything.
 		final List<UniqueKeyCollision> collisions = new ArrayList<>();
 		final List<GlobalUniqueIndexRekey> globalUniqueIndexRekeys = planGlobalUniqueIndexRekeys(
 			catalogVersion, storagePartPersistenceService, entityTypeResolver, collections, collisions
@@ -522,7 +524,10 @@ public interface Migration_2026_3 {
 		// Only these trees are read twice; ordinary filter and histogram trees are first read in the write loop.
 		final List<String> unrepairableRepresentativeKeys = new ArrayList<>(0);
 		for (final CollectionUnderUpgrade collection : collections) {
-			detectFoldedUniqueCollisions(catalogVersion, collection, collisions);
+			detectFoldedUniqueCollisions(
+				catalogVersion, boundSchemas.get(collection.header().entityType()), collection.indexIds(),
+				collection.service().getStoragePartPersistenceService(), collisions, false
+			);
 			findOutOfWindowRepresentativeKeys(catalogVersion, collection, unrepairableRepresentativeKeys);
 		}
 		final Map<String, List<StoragePart>> groupedHistogramCleanup =
@@ -535,19 +540,25 @@ public interface Migration_2026_3 {
 		if (!unsupportedGroupedHistograms.isEmpty()) {
 			throw new ObsoleteStorageProtocolException(
 				"Catalog `" + catalogHeader.catalogName() + "` cannot be upgraded from protocol 6: " +
-					String.join("; ", unsupportedGroupedHistograms) + ". Recreate this unsupported development image.",
+					String.join("; ", unsupportedGroupedHistograms) + ". " +
+					(publishedIntermediate ? describeIntermediatePublication(headerProtocol) : "") +
+					"Recreate this unsupported development image.",
 				"The catalog contains an unsupported grouped histogram representation."
 			);
 		}
 		if (!collisions.isEmpty()) {
-			refuseUpgradeOverUniqueKeyCollisions(catalogHeader.catalogName(), collisions);
+			refuseUpgradeOverUniqueKeyCollisions(
+				catalogHeader.catalogName(), headerProtocol, publishedIntermediate, collisions
+			);
 		}
 		if (!unrepairableRepresentativeKeys.isEmpty()) {
 			refuseUpgradeOverOutOfWindowRepresentativeKeys(
-				catalogHeader.catalogName(), unrepairableRepresentativeKeys
+				catalogHeader.catalogName(), publishedIntermediate, unrepairableRepresentativeKeys
 			);
 		}
 
+		// one line per distinct mismatch: the roots of one attribute in its reference partitions print alike
+		final Set<String> decimalRangeScaleWarnings = new LinkedHashSet<>();
 		for (final CollectionUnderUpgrade collection : collections) {
 			final CollectionFileReference entityTypeFileIndex = collection.fileReference();
 			final EntityCollectionFileHeader entityCollectionHeader = collection.header();
@@ -556,6 +567,7 @@ public interface Migration_2026_3 {
 				collectionPersistenceService.getStoragePartPersistenceService();
 
 			final EntitySchema entitySchema = collection.entitySchema();
+			final EntitySchema boundSchema = boundSchemas.get(entityCollectionHeader.entityType());
 			final List<StoragePart> histogramCleanup = groupedHistogramCleanup.get(entityCollectionHeader.entityType());
 			if (!histogramCleanup.isEmpty()) {
 				final TrappedChanges changes = new TrappedChanges();
@@ -572,7 +584,8 @@ public interface Migration_2026_3 {
 			// virtual-partition conversion loads complete indexes whose ranges must already be in milliseconds.
 			// Each plan is drained and released before the next tree is planned. A later planning failure
 			// aborts before publication; any earlier unpublished parts are inert under the durability model.
-			final BucketRewriteOutcome bucketRewrites = rewriteBucketTrees(catalogVersion, collection);
+			final BucketRewriteOutcome bucketRewrites =
+				rewriteBucketTrees(catalogVersion, collection, boundSchema, decimalRangeScaleWarnings);
 			final int rewrittenBucketTrees = bucketRewrites.trees();
 			final int rebuiltCompanions = bucketRewrites.rangeCompanions();
 
@@ -639,7 +652,7 @@ public interface Migration_2026_3 {
 			// flush writes the rest together with its own
 			final CollectionConversion conversion = VirtualReferencePartitionConversion.convertCollection(
 				catalogVersion, entityCollectionHeader, collectionPersistenceService,
-				EntityCollection.bindReflectedReferences(entitySchema, schemaLookup),
+				boundSchema,
 				VirtualReferencePartitionConversion.DEFAULT_FLUSH_THRESHOLD
 			);
 
@@ -750,6 +763,11 @@ public interface Migration_2026_3 {
 		);
 
 		reportPotentiallyLossyIndexes(catalogHeader.catalogName(), collections, schemaLookup);
+		for (final String warning : decimalRangeScaleWarnings) {
+			final String message = "Catalog `" + catalogHeader.catalogName() + "`, " + warning;
+			ConsoleWriter.writeLine(message, ConsoleColor.BRIGHT_YELLOW);
+			LoggerFactory.getLogger(Migration_2026_3.class).warn(message);
+		}
 
 		ConsoleWriter.writeLine(
 			"Catalog `" + catalogHeader.catalogName() + "` was successfully upgraded to the protocol version " +
@@ -2126,27 +2144,35 @@ public interface Migration_2026_3 {
 
 	/**
 	 * Detects folded unique collisions across one collection without writing any parts. Only filter trees with a
-	 * matching unique key are read, and only those {@link LegacyInvertedIndexCorrection#correct} would merge are
-	 * checked: a tree it leaves unchanged holds no two buckets under one key, or is a stale twin the loader reports
-	 * as corruption, which no remediation of unique values could fix. Collisions are collected before any union.
+	 * matching unique key are read. Apart from the range checks, only trees that
+	 * {@link LegacyInvertedIndexCorrection#correct} would merge need a collision check.
 	 *
-	 * One shape escapes this check: a paged `BigDecimalNumberRange` tree whose keys invert at the frozen scale is
-	 * left unchanged by that correction, yet {@link LegacyDecimalRangeFilterIndexCorrection} re-sorts it afterwards
-	 * and unites buckets whose keys coincide, without comparing their owners.
+	 * Range checks use the frozen index scale and cover the whole tree even when released ordering separates twins.
+	 * The early preflight reads only unique range roots and skips roots that only a non-range attribute could own.
 	 *
 	 * @param catalogVersion the catalog version being upgraded
-	 * @param collection the opened collection and its published entity-index list
-	 * @param collisions receives folded unique collisions in canonical bucket order
+	 * @param schema the collection schema with reflected references bound
+	 * @param indexIds the collection's listed entity indexes
+	 * @param service the collection's part reader
+	 * @param collisions receives every folded unique collision found
+	 * @param rangePreflightOnly whether this is the range-only check before the migration chain
 	 */
-	private static void detectFoldedUniqueCollisions(
+	static void detectFoldedUniqueCollisions(
 		long catalogVersion,
-		@Nonnull CollectionUnderUpgrade collection,
-		@Nonnull List<UniqueKeyCollision> collisions
+		@Nonnull EntitySchema schema,
+		@Nonnull Set<Integer> indexIds,
+		@Nonnull OffsetIndexStoragePartPersistenceService service,
+		@Nonnull List<UniqueKeyCollision> collisions,
+		boolean rangePreflightOnly
 	) {
-		final OffsetIndexStoragePartPersistenceService service =
-			collection.service().getStoragePartPersistenceService();
-		for (final Integer indexPrimaryKey : collection.indexIds()) {
-			final EntityIndexStoragePart indexPart = requireEntityIndexPart(service, catalogVersion, indexPrimaryKey);
+		for (final Integer indexPrimaryKey : indexIds) {
+			final EntityIndexStoragePart indexPart = rangePreflightOnly ?
+				service.getStoragePart(catalogVersion, indexPrimaryKey, EntityIndexStoragePart.class) :
+				requireEntityIndexPart(service, catalogVersion, indexPrimaryKey);
+			if (indexPart == null) {
+				// The late pass reports a missing manifest.
+				continue;
+			}
 			final Set<AttributeIndexKey> uniqueKeys =
 				CollectionUtils.createHashSet(indexPart.getAttributeIndexes().size());
 			for (final AttributeIndexStorageKey storageKey : indexPart.getAttributeIndexes()) {
@@ -2156,28 +2182,88 @@ public interface Migration_2026_3 {
 			}
 			for (final AttributeIndexStorageKey storageKey : indexPart.getAttributeIndexes()) {
 				if (storageKey.indexType() != AttributeIndexType.FILTER ||
-					!uniqueKeys.contains(storageKey.attribute())) {
+					!uniqueKeys.contains(storageKey.attribute()) ||
+					rangePreflightOnly && !mayBeRangeFilterAttribute(
+						schema, indexPart.getEntityIndexKey(), storageKey.attribute()
+					)) {
 					continue;
 				}
-				final FilterTreeData tree = readFilterTree(catalogVersion, indexPrimaryKey, storageKey, service);
-				final FilterIndexStoragePart root = tree.root();
+				final FilterIndexStoragePart root = readFilterRoot(
+					catalogVersion, indexPrimaryKey, storageKey, service, rangePreflightOnly
+				);
+				if (root == null) {
+					continue;
+				}
 				final Class<?> plainType = plainTypeOf(root.getAttributeType());
-				if (DateTimeRange.class.isAssignableFrom(plainType)) {
-					findUniqueDateTimeRangeFilterCollisions(
-						catalogVersion, root, service, collection, indexPart, collisions
-					);
-					// Aggregate ids identify partitions, not owners; the range helper excludes those families.
+				if (isCheckedRangeType(plainType)) {
+					findUniqueRangeFilterCollisions(catalogVersion, root, service, schema, indexPart, collisions);
 					continue;
 				}
+				if (rangePreflightOnly) {
+					continue;
+				}
+				final FilterTreeData tree = readFilterTree(catalogVersion, root, service);
 				if (LegacyInvertedIndexCorrection.correct(
 					plainType, root.getIndexedDecimalPlaces(), tree.pages(), tree.valueIds(),
 					FilterIndex.getComparator(root.getAttributeIndexKey(), plainType), root.isPaged()
 				) == null) {
 					continue;
 				}
-				new FilterKeyCollisionDetector(collection, indexPart, root).detect(tree.pages(), collisions);
+				new FilterKeyCollisionDetector(schema.getName(), indexPart, root).detect(tree.pages(), collisions);
 			}
 		}
+	}
+
+	/**
+	 * Tells whether the early preflight must read a unique FILTER root, judged by the declarations that can own it, so
+	 * that a root only a scalar attribute can own is skipped without decoding its payload. A root of the global index
+	 * without a reference name belongs to the entity's own attribute, whose declaration alone decides. Any other root
+	 * may belong to the entity attribute, which reference indexes copy, or to a same-named reference attribute under a
+	 * legacy key that omits the reference name, so every such declaration is consulted (a reflected reference whose
+	 * reflection is unavailable by the attributes it declares itself). A name no declaration resolves is read.
+	 *
+	 * @param schema       the collection schema with reflected references bound
+	 * @param indexKey     the key of the entity index whose manifest lists the root
+	 * @param attributeKey the attribute key of the root
+	 * @return `true` when a consulted declaration has a checked range type, or when none resolves the name
+	 */
+	static boolean mayBeRangeFilterAttribute(
+		@Nonnull EntitySchema schema,
+		@Nonnull EntityIndexKey indexKey,
+		@Nonnull AttributeIndexKey attributeKey
+	) {
+		final String name = attributeKey.attributeName();
+		final Optional<EntityAttributeSchemaContract> entityAttribute = schema.getAttribute(name);
+		if (entityAttribute.isPresent() && isCheckedRangeType(entityAttribute.get().getPlainType())) {
+			return true;
+		}
+		if (indexKey.type() == EntityIndexType.GLOBAL && attributeKey.referenceName() == null) {
+			return entityAttribute.isEmpty();
+		}
+		boolean resolved = entityAttribute.isPresent();
+		for (final ReferenceSchemaContract reference : schema.getReferences().values()) {
+			final Optional<? extends AttributeSchemaContract> attribute =
+				reference instanceof ReflectedReferenceSchema reflected && !reflected.isReflectedReferenceAvailable() ?
+					reflected.getDeclaredAttribute(name) : reference.getAttribute(name);
+			if (attribute.isPresent()) {
+				if (isCheckedRangeType(attribute.get().getPlainType())) {
+					return true;
+				}
+				resolved = true;
+			}
+		}
+		return !resolved;
+	}
+
+	/**
+	 * Identifies the plain types whose unique range buckets require a whole-tree collision check.
+	 *
+	 * @param plainType the non-array type of the filter attribute
+	 * @return true for date-time and decimal ranges
+	 */
+	private static boolean isCheckedRangeType(@Nonnull Class<?> plainType) {
+		return DateTimeRange.class.isAssignableFrom(plainType) ||
+			BigDecimalNumberRange.class.isAssignableFrom(plainType);
 	}
 
 	/**
@@ -2186,10 +2272,15 @@ public interface Migration_2026_3 {
 	 *
 	 * @param catalogVersion the catalog version being upgraded
 	 * @param collection the opened collection and its published entity-index list
+	 * @param schema the collection schema with reflected references bound
+	 * @param scaleWarnings receives a warning for each distinct decimal range scale mismatch
 	 * @return counts of rewritten trees, clamped filter trees and reconstructed companions
 	 */
 	private static BucketRewriteOutcome rewriteBucketTrees(
-		long catalogVersion, @Nonnull CollectionUnderUpgrade collection
+		long catalogVersion,
+		@Nonnull CollectionUnderUpgrade collection,
+		@Nonnull EntitySchema schema,
+		@Nonnull Set<String> scaleWarnings
 	) {
 		final OffsetIndexStoragePartPersistenceService service =
 			collection.service().getStoragePartPersistenceService();
@@ -2202,15 +2293,34 @@ public interface Migration_2026_3 {
 				if (storageKey.indexType() != AttributeIndexType.FILTER) {
 					continue;
 				}
-				final FilterTreeData tree = readFilterTree(catalogVersion, indexPrimaryKey, storageKey, service);
-				final FilterIndexStoragePart root = tree.root();
+				final FilterIndexStoragePart root =
+					readFilterRoot(catalogVersion, indexPrimaryKey, storageKey, service, false);
+				final FilterTreeData tree = readFilterTree(catalogVersion, root, service);
 				final Class<?> plainType = plainTypeOf(root.getAttributeType());
 				final CorrectedBuckets corrected = LegacyInvertedIndexCorrection.correct(
 					plainType, root.getIndexedDecimalPlaces(), tree.pages(), tree.valueIds(),
 					FilterIndex.getComparator(root.getAttributeIndexKey(), plainType), root.isPaged()
 				);
 				final EntityIndexType indexType = indexPart.getEntityIndexKey().type();
-				final boolean rebuildCompanion = BigDecimalNumberRange.class.isAssignableFrom(plainType) ||
+				final boolean decimalRange = BigDecimalNumberRange.class.isAssignableFrom(plainType);
+				if (decimalRange) {
+					final int indexScale = root.getIndexedDecimalPlaces();
+					final OptionalInt schemaScale = resolveMismatchedSchemaScale(schema, indexPart, root, plainType);
+					if (schemaScale.isPresent()) {
+						scaleWarnings.add(
+							"collection `" + collection.header().entityType() + "`, scope " +
+								indexPart.getEntityIndexKey().scope() + ", attribute `" +
+								describeAttribute(root.getAttributeIndexKey()) + "` has a decimal range FILTER index " +
+								"at " + indexScale + " decimal places while the schema declares " +
+								schemaScale.getAsInt() + ". Equality is decided at the index's " + indexScale +
+								" decimal places. Range queries with fractional points can miss matches because " +
+								"the points are encoded at the schema's scale. Writes to the attribute fail until " +
+								"the collection is republished. Run a full reindex by republishing the collection " +
+								"from source."
+						);
+					}
+				}
+				final boolean rebuildCompanion = decimalRange ||
 					(Range.class.isAssignableFrom(plainType) &&
 						(indexType == EntityIndexType.REFERENCED_ENTITY_TYPE ||
 							indexType == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE ||
@@ -2271,14 +2381,26 @@ public interface Migration_2026_3 {
 	/**
 	 * Finds equal current range keys across a complete owner FILTER tree, preserving each owner's original value.
 	 * Release ordering need not keep today's equal keys adjacent. Repeated contributions of one owner are harmless.
+	 * A key is compared in the form the tree's normalizer gives it at the root's frozen scale: a date-time range as
+	 * stored, a decimal range rescaled - release 2026.1 kept a decimal range at its own scale, and
+	 * {@link LegacyDecimalRangeFilterIndexCorrection} unions the owners of keys that meet once rescaled.
+	 * When that frozen scale differs from the schema scale, the owners meeting at one key are compared at the schema
+	 * scale as well: a pair equal there is reported for correction in the source, any other with the key's first owner.
 	 * Type-level reference indexes carry partition ids and may retain a withdrawn owner's representative spelling;
 	 * those buckets cannot establish a collision between current owners and are excluded.
+	 *
+	 * @param catalogVersion the catalog version being upgraded
+	 * @param root the range filter root and its frozen decimal scale
+	 * @param service the collection's part reader
+	 * @param schema the collection schema with reflected references bound
+	 * @param indexPart the entity index holding the root
+	 * @param collisions receives every collision found
 	 */
-	private static void findUniqueDateTimeRangeFilterCollisions(
+	private static void findUniqueRangeFilterCollisions(
 		long catalogVersion,
 		@Nonnull FilterIndexStoragePart root,
 		@Nonnull OffsetIndexStoragePartPersistenceService service,
-		@Nonnull CollectionUnderUpgrade collection,
+		@Nonnull EntitySchema schema,
 		@Nonnull EntityIndexStoragePart indexPart,
 		@Nonnull List<UniqueKeyCollision> collisions
 	) {
@@ -2288,19 +2410,45 @@ public interface Migration_2026_3 {
 			return;
 		}
 		final Map<Serializable, ValueToRecord> firstBuckets = new HashMap<>();
-		final String entityType = collection.header().entityType();
+		final Class<?> plainType = plainTypeOf(root.getAttributeType());
+		final int indexScale = root.getIndexedDecimalPlaces();
+		final Function<Object, Serializable> normalizer =
+			FilterIndex.getNormalizer(plainType, indexScale);
+		final OptionalInt schemaScale = resolveMismatchedSchemaScale(schema, indexPart, root, plainType);
+		final boolean scaleMismatch = schemaScale.isPresent();
+		final Function<Object, Serializable> schemaNormalizer = scaleMismatch ?
+			FilterIndex.getNormalizer(plainType, schemaScale.getAsInt()) : null;
+		final String entityType = schema.getName();
 		final String structure = "attribute `" + describeAttribute(root.getAttributeIndexKey()) + "` of entity `" +
-			entityType + "` (scope " + indexPart.getEntityIndexKey().scope() + ")";
+			entityType + "` (scope " + indexPart.getEntityIndexKey().scope() + ")" +
+			(scaleMismatch ? ", with keys equal at the index's inherited " + indexScale +
+				" decimal places while the schema declares " + schemaScale.getAsInt() : "");
 		final boolean global = indexPart.getEntityIndexKey().type() == EntityIndexType.GLOBAL;
+		// per stored key, the first spelling and owner of every key a fresh load would build at the schema scale
+		final Map<Serializable, Map<Serializable, ValueToRecordPrimitive>> firstAtSchemaScale = new HashMap<>();
 		final Consumer<ValueToRecord> inspect = bucket -> {
-			final ValueToRecord first = firstBuckets.putIfAbsent(bucket.getValue(), bucket);
+			final Serializable key = normalizer.apply(bucket.getValue());
+			final ValueToRecord first = firstBuckets.putIfAbsent(key, bucket);
 			final ValueToRecord original = first == null ? bucket : first;
 			final int firstOwner = original.getRecordIds().getFirst();
+			final Serializable schemaKey = normalizeAtSchemaScale(schemaNormalizer, bucket.getValue());
 			for (final int owner : bucket.getRecordIds().getArray()) {
-				if (owner != firstOwner) {
+				final ValueToRecordPrimitive twin = schemaKey == null ? null :
+					firstAtSchemaScale.computeIfAbsent(key, ignored -> new HashMap<>())
+						.putIfAbsent(schemaKey, new ValueToRecordPrimitive(bucket.getValue(), owner));
+				if (twin != null && twin.getRecordId() != owner) {
+					// a fresh load would refuse this pair as well
+					collisions.add(new UniqueKeyCollision(
+						structure,
+						twin.getValue(), describeOwnerRecord(entityType, indexPart, global, twin.getRecordId()),
+						bucket.getValue(), describeOwnerRecord(entityType, indexPart, global, owner),
+						UniqueCollisionRecovery.CORRECT_SOURCE_AND_REBUILD
+					));
+				} else if (owner != firstOwner) {
 					collisions.add(new UniqueKeyCollision(
 						structure, original.getValue(), describeOwnerRecord(entityType, indexPart, global, firstOwner),
-						bucket.getValue(), describeOwnerRecord(entityType, indexPart, global, owner)
+						bucket.getValue(), describeOwnerRecord(entityType, indexPart, global, owner),
+						recoveryAtSchemaScale(schemaNormalizer, original.getValue(), bucket.getValue())
 					));
 				}
 			}
@@ -2316,6 +2464,81 @@ public interface Migration_2026_3 {
 			for (final ValueToRecord bucket : root.getHistogramPoints()) {
 				inspect.accept(bucket);
 			}
+		}
+	}
+
+	/**
+	 * Resolves the schema scale of a decimal range FILTER root whose stored scale differs from it.
+	 *
+	 * @param schema    the collection schema with reflected references bound
+	 * @param indexPart the entity index holding the root
+	 * @param root      the root of the filter tree
+	 * @param plainType the plain type of the indexed attribute
+	 * @return the schema scale, or empty for any other type, an unresolvable scale or one equal to the stored scale
+	 */
+	@Nonnull
+	private static OptionalInt resolveMismatchedSchemaScale(
+		@Nonnull EntitySchema schema,
+		@Nonnull EntityIndexStoragePart indexPart,
+		@Nonnull FilterIndexStoragePart root,
+		@Nonnull Class<?> plainType
+	) {
+		if (!BigDecimalNumberRange.class.isAssignableFrom(plainType)) {
+			return OptionalInt.empty();
+		}
+		final OptionalInt schemaScale = resolveOwnerScale(
+			schema, indexPart.getEntityIndexKey().referenceName(),
+			root.getAttributeIndexKey().attributeName(), plainType
+		);
+		return schemaScale.isPresent() && schemaScale.getAsInt() != root.getIndexedDecimalPlaces() ?
+			schemaScale : OptionalInt.empty();
+	}
+
+	/**
+	 * Selects recovery for the pair using the normalized keys a fresh import would build at the schema scale.
+	 * If a bound overflows at that scale, the source must be corrected before it can be imported.
+	 *
+	 * @param schemaNormalizer the normalizer at the schema scale, `null` when the stored scale matches it
+	 * @param first the first stored range
+	 * @param second the second stored range
+	 * @return the recovery advice for the pair
+	 */
+	@Nonnull
+	private static UniqueCollisionRecovery recoveryAtSchemaScale(
+		@Nullable Function<Object, Serializable> schemaNormalizer,
+		@Nonnull Serializable first,
+		@Nonnull Serializable second
+	) {
+		if (schemaNormalizer == null) {
+			return UniqueCollisionRecovery.EDIT_IN_WRITING_RELEASE;
+		}
+		try {
+			return schemaNormalizer.apply(first).equals(schemaNormalizer.apply(second)) ?
+				UniqueCollisionRecovery.CORRECT_SOURCE_AND_REBUILD : UniqueCollisionRecovery.REBUILD_FROM_SOURCE;
+		} catch (ArithmeticException ex) {
+			return UniqueCollisionRecovery.CORRECT_SOURCE_AND_REBUILD;
+		}
+	}
+
+	/**
+	 * Gives a stored key the form a fresh import would build at the schema scale.
+	 *
+	 * @param schemaNormalizer the normalizer at the schema scale, `null` when the stored scale matches it
+	 * @param value            the stored key
+	 * @return the key at the schema scale, or `null` without a normalizer or when a bound overflows at that scale
+	 */
+	@Nullable
+	private static Serializable normalizeAtSchemaScale(
+		@Nullable Function<Object, Serializable> schemaNormalizer,
+		@Nonnull Serializable value
+	) {
+		if (schemaNormalizer == null) {
+			return null;
+		}
+		try {
+			return schemaNormalizer.apply(value);
+		} catch (ArithmeticException ex) {
+			return null;
 		}
 	}
 
@@ -2363,19 +2586,19 @@ public interface Migration_2026_3 {
 	}
 
 	/**
-	 * Reads a filter root and its bucket pages, validating leaf presence and agreement on value-id storage.
-	 * Inline buckets are exposed as one page; paged buckets retain the root's leaf order.
+	 * Reads a published filter root. The early range preflight defers a missing root to the late pass.
 	 *
 	 * @param catalogVersion the catalog version to read
 	 * @param indexPrimaryKey the entity index owning the filter tree
 	 * @param storageKey the published filter key identifying the root
 	 * @param service the collection's part reader
-	 * @return the root, bucket pages, optional value ids and persisted stream id
+	 * @param allowMissing whether a missing root may be reported by the late pass
+	 * @return the stored root, or `null` if it is missing during the early preflight
 	 */
-	@Nonnull
-	private static FilterTreeData readFilterTree(
+	@Nullable
+	private static FilterIndexStoragePart readFilterRoot(
 		long catalogVersion, int indexPrimaryKey, @Nonnull AttributeIndexStorageKey storageKey,
-		@Nonnull OffsetIndexStoragePartPersistenceService service
+		@Nonnull OffsetIndexStoragePartPersistenceService service, boolean allowMissing
 	) {
 		final FilterIndexStoragePart root = service.getStoragePart(
 			catalogVersion,
@@ -2385,16 +2608,33 @@ public interface Migration_2026_3 {
 			),
 			FilterIndexStoragePart.class
 		);
-		if (root == null) {
+		if (root == null && !allowMissing) {
 			throw new GenericEvitaInternalError("Missing filter index " + storageKey.attribute() + ".");
 		}
+		return root;
+	}
+
+	/**
+	 * Reads the buckets in root order, validating leaf presence and agreement on value-id storage.
+	 * Inline buckets are exposed as one page.
+	 *
+	 * @param catalogVersion the catalog version to read
+	 * @param root the filter root listing the bucket pages
+	 * @param service the collection's part reader
+	 * @return the bucket pages, optional value ids and persisted stream id
+	 */
+	@Nonnull
+	private static FilterTreeData readFilterTree(
+		long catalogVersion, @Nonnull FilterIndexStoragePart root,
+		@Nonnull OffsetIndexStoragePartPersistenceService service
+	) {
 		final ValueToRecord[][] pages;
 		final int[][] ids;
 		final int streamId;
 		if (root.isPaged()) {
 			streamId = service.getReadOnlyKeyCompressor().getId(new LeafStreamKey(
-				indexPrimaryKey, new AttributeKeyWithIndexType(storageKey.attribute(),
-					AttributeIndexType.FILTER)
+				root.getEntityIndexPrimaryKey(),
+				new AttributeKeyWithIndexType(root.getAttributeIndexKey(), AttributeIndexType.FILTER)
 			));
 			final int[] sequences = root.getLeafPageSequences();
 			pages = new ValueToRecord[sequences.length][];
@@ -2413,7 +2653,7 @@ public interface Migration_2026_3 {
 				}
 				if ((ids == null) == (leaf.getValueIds() != null)) {
 					throw new GenericEvitaInternalError(
-						"Filter index " + storageKey.attribute() + " root and leaf " + sequences[i] +
+						"Filter index " + root.getAttributeIndexKey() + " root and leaf " + sequences[i] +
 							" disagree about value ids."
 					);
 				}
@@ -2427,7 +2667,7 @@ public interface Migration_2026_3 {
 			pages = new ValueToRecord[][]{root.getHistogramPoints()};
 			ids = root.getInlineValueIds() == null ? null : new int[][]{root.getInlineValueIds()};
 		}
-		return new FilterTreeData(root, pages, ids, streamId);
+		return new FilterTreeData(pages, ids, streamId);
 	}
 
 	/**
@@ -2770,23 +3010,26 @@ public interface Migration_2026_3 {
 	/**
 	 * Refuses the upgrade because a reference partition is keyed by a representative attribute value beyond the window
 	 * of date-time values this version can hold, telling the operator which partitions and what to do about them.
-	 * Nothing has been published when this runs: the catalog stays on storage protocol version 6, exactly as the
-	 * release that wrote it left it, and no data is damaged.
+	 * The 6 → 9 step has not published when this runs. Earlier steps may already have published their changes.
 	 *
 	 * @param catalogName the name of the catalog being upgraded
+	 * @param publishedIntermediate whether earlier steps have already published their changes
 	 * @param offenders   a description of every partition found by the pre-pass
 	 * @throws ObsoleteStorageProtocolException always
 	 */
 	private static void refuseUpgradeOverOutOfWindowRepresentativeKeys(
 		@Nonnull String catalogName,
+		boolean publishedIntermediate,
 		@Nonnull List<String> offenders
 	) {
 		final String message = "Catalog `" + catalogName + "` cannot be upgraded to storage protocol version " +
 			PersistenceService.STORAGE_PROTOCOL_VERSION + ": " + offenders.size() + " reference partition(s) are " +
 			"keyed by a representative attribute value beyond the supported date-time window (such as " +
 			"`OffsetDateTime.MAX`). This version holds such a value at the edge of the window, so it would look for " +
-			"each partition under a key that does not exist and could never find it again. Nothing has been " +
-			"published - the catalog is unchanged and stays on storage protocol version 6. Start the evitaDB version " +
+			"each partition under a key that does not exist and could never find it again. " +
+			(publishedIntermediate ? describeIntermediatePublication(6) :
+				"Nothing has been published - the catalog is unchanged and stays on storage protocol version 6. ") +
+			"Start the evitaDB version " +
 			"that wrote this catalog on it, change the representative attribute value of each reference below to a " +
 			"date-time inside the window (a gRPC client must use a year after 1 and before 9999: that version " +
 			"decodes every moment of year 9999 as `OffsetDateTime.MAX` and of year 1 as `OffsetDateTime.MIN` " +
@@ -2802,37 +3045,42 @@ public interface Migration_2026_3 {
 	}
 
 	/**
-	 * Refuses the upgrade because two stored spellings of one unique value are held by different owners, telling the
-	 * operator exactly which values and what to do about them. Nothing has been published when this runs, so the
-	 * catalog stays loadable by the release that wrote it, which is where the data has to be fixed.
+	 * Refuses the upgrade because different owners' stored unique values compare equal. Explains what was published
+	 * and how to recover, including when a mismatched scale prevents changing the stored values in place.
 	 *
 	 * @param catalogName the name of the catalog being upgraded
+	 * @param headerProtocol the protocol of the published catalog header
+	 * @param publishedIntermediate whether earlier steps have already published their changes
 	 * @param collisions  every collision found by the pre-pass
 	 * @throws ObsoleteStorageProtocolException always
 	 */
-	private static void refuseUpgradeOverUniqueKeyCollisions(
+	static void refuseUpgradeOverUniqueKeyCollisions(
 		@Nonnull String catalogName,
+		int headerProtocol,
+		boolean publishedIntermediate,
 		@Nonnull List<UniqueKeyCollision> collisions
 	) {
-		final List<String> described = new ArrayList<>(collisions.size());
+		final Map<UniqueCollisionRecovery, List<String>> byRecovery = new EnumMap<>(UniqueCollisionRecovery.class);
 		for (final UniqueKeyCollision collision : collisions) {
-			described.add(collision.describe());
+			byRecovery.computeIfAbsent(collision.recovery(), ignored -> new ArrayList<>()).add(collision.describe());
 		}
 		final String message = "Catalog `" + catalogName + "` cannot be upgraded to storage protocol version " +
 			PersistenceService.STORAGE_PROTOCOL_VERSION + ": " +
-			collisions.size() + " unique value(s) are stored in two spellings held by different owners. This version " +
-			"compares unique values exactly as it compares filtered ones, so it treats as ONE unique value the same " +
-			"instant or open-bound date-time range written at two offsets, two Unicode spellings of one text " +
-			"(for example a precomposed `\\u010D` " +
-			"and a `c` followed by the combining caron `\\u030C`), two decimals equal at the attribute's indexed " +
-			"decimal places, two date-time values of one type that differ only below the millisecond, which this " +
-			"version truncates to whole milliseconds, and two date-time values of one type beyond the supported " +
+			collisions.size() + " unique value(s) have conflicting stored keys held by different owners. " +
+			"This version compares unique values exactly as it compares filtered ones, so it treats as ONE unique " +
+			"value the same instant or open-bound date-time range written at two offsets, two Unicode spellings of " +
+			"one text (for example a precomposed `\\u010D` and a `c` followed by the combining caron `\\u030C`), two " +
+			"decimals equal at the attribute's indexed decimal places, two decimal ranges equal at their FILTER " +
+			"index's stored scale, two date-time values of one type that differ only below the millisecond, which " +
+			"this version truncates to whole milliseconds, and two date-time values of one type beyond the supported " +
 			"date-time window (such as `OffsetDateTime.MAX` and `OffsetDateTime.MAX.minusDays(1)`) or one beyond it " +
 			"and one inside the millisecond at its edge, which this version holds at the same edge of the window; " +
-			"each pair below would become one value with two owners. Nothing has been published - " +
-			"the catalog is unchanged. Start the evitaDB version that wrote this catalog on it, change or remove one " +
-			"value of every pair, and then start this version again. Collisions: " +
-			formatAttributeList(described) + ".";
+			"each pair below would become one value with two owners. " +
+			(publishedIntermediate ? describeIntermediatePublication(headerProtocol) :
+				"Nothing has been published - the catalog is unchanged. ") +
+			byRecovery.entrySet().stream()
+				.map(group -> group.getKey().advice + " Collisions: " + formatAttributeList(group.getValue()) + ".")
+				.collect(Collectors.joining(" "));
 		ConsoleWriter.writeLine(message, ConsoleColor.BRIGHT_RED, ConsoleDecoration.BOLD);
 		LoggerFactory.getLogger(Migration_2026_3.class).error(message);
 		throw new ObsoleteStorageProtocolException(
@@ -2840,6 +3088,33 @@ public interface Migration_2026_3 {
 			"Catalog `" + catalogName + "` holds unique values that are equal once compared like filtered values and " +
 				"cannot be upgraded until they are made distinct - see the server log."
 		);
+	}
+
+	/**
+	 * Tells whether earlier steps of a chained upgrade have already published. They stamp the bootstrap with this
+	 * release's protocol even when the header is older, so the mismatch remains visible when an interrupted or refused
+	 * chain is retried.
+	 *
+	 * @param bootstrapProtocol the protocol of the published catalog bootstrap
+	 * @param headerProtocol    the protocol of the published catalog header
+	 * @return `true` when a bootstrap at this release's protocol names an older catalog header
+	 */
+	static boolean hasPublishedIntermediate(int bootstrapProtocol, int headerProtocol) {
+		return bootstrapProtocol == PersistenceService.STORAGE_PROTOCOL_VERSION && bootstrapProtocol > headerProtocol;
+	}
+
+	/**
+	 * Describes the published intermediate header and bootstrap when the chain cannot proceed, and points the advice
+	 * that follows it in a refusal at a restored pre-upgrade copy rather than at the catalog as published.
+	 *
+	 * @param headerProtocol the protocol of the published catalog header the earlier steps reached
+	 * @return the sentences to place before the refusal's advice, ending with a space
+	 */
+	@Nonnull
+	static String describeIntermediatePublication(int headerProtocol) {
+		return "Earlier migration steps published through catalog header protocol " + headerProtocol +
+			", with a bootstrap record at storage protocol " + PersistenceService.STORAGE_PROTOCOL_VERSION +
+			". Restore a pre-upgrade backup and apply the advice below to the restored copy. ";
 	}
 
 	/**
@@ -2967,15 +3242,13 @@ public interface Migration_2026_3 {
 	}
 
 	/**
-	 * A persisted filter tree read through the same path for collision detection and rewriting.
+	 * Bucket data read through the same path for collision detection and rewriting.
 	 *
-	 * @param root the persisted filter root
 	 * @param pages bucket pages in root order, or a single page for an inline tree
 	 * @param valueIds value ids parallel to the pages, or `null` when the tree has no assigned ids
 	 * @param streamId the persisted bucket stream id, or `-1` for an inline tree
 	 */
 	record FilterTreeData(
-		@Nonnull FilterIndexStoragePart root,
 		@Nonnull ValueToRecord[][] pages,
 		@Nullable int[][] valueIds,
 		int streamId
@@ -3008,20 +3281,20 @@ public interface Migration_2026_3 {
 		 * Binds the function giving each bucket its migrated key, the comparator of the loaded tree and the owner
 		 * identity for one folded unique tree.
 		 *
-		 * @param collection the collection owning the tree
+		 * @param entityType the name of the entity type owning the tree
 		 * @param indexPart  the entity index holding the tree
 		 * @param root       the root of the filter tree
 		 */
 		@SuppressWarnings({"unchecked", "rawtypes"})
 		FilterKeyCollisionDetector(
-			@Nonnull CollectionUnderUpgrade collection,
+			@Nonnull String entityType,
 			@Nonnull EntityIndexStoragePart indexPart,
 			@Nonnull FilterIndexStoragePart root
 		) {
 			this.comparator = (Comparator) FilterIndex.getComparator(
 				root.getAttributeIndexKey(), plainTypeOf(root.getAttributeType())
 			);
-			this.entityType = collection.header().entityType();
+			this.entityType = entityType;
 			this.structure = "attribute `" + describeAttribute(root.getAttributeIndexKey()) + "` of entity `" +
 				this.entityType + "` (scope " + indexPart.getEntityIndexKey().scope() + ")";
 			this.indexPart = indexPart;
@@ -3130,21 +3403,35 @@ public interface Migration_2026_3 {
 	}
 
 	/**
-	 * Two stored spellings of one unique value held by different owners.
+	 * Two stored values that compare equal in a unique index and are held by different owners.
 	 *
 	 * @param structure      the unique index holding them, described for an operator
 	 * @param firstSpelling  the first stored spelling
 	 * @param firstOwner     the owner of the first spelling, described for an operator
 	 * @param secondSpelling the second stored spelling
 	 * @param secondOwner    the owner of the second spelling, described for an operator
+	 * @param recovery       the recovery advice that applies to this pair
 	 */
 	record UniqueKeyCollision(
 		@Nonnull String structure,
 		@Nonnull Serializable firstSpelling,
 		@Nonnull String firstOwner,
 		@Nonnull Serializable secondSpelling,
-		@Nonnull String secondOwner
+		@Nonnull String secondOwner,
+		@Nonnull UniqueCollisionRecovery recovery
 	) {
+
+		/** Creates a collision for which no scale mismatch prevents an in-place correction. */
+		UniqueKeyCollision(
+			@Nonnull String structure,
+			@Nonnull Serializable firstSpelling,
+			@Nonnull String firstOwner,
+			@Nonnull Serializable secondSpelling,
+			@Nonnull String secondOwner
+		) {
+			this(structure, firstSpelling, firstOwner, secondSpelling, secondOwner,
+				UniqueCollisionRecovery.EDIT_IN_WRITING_RELEASE);
+		}
 
 		/**
 		 * Describes the collision in one line of the refusal message, with both spellings escaped.
@@ -3153,8 +3440,45 @@ public interface Migration_2026_3 {
 		 */
 		@Nonnull
 		String describe() {
-			return this.structure + ": `" + escapeSpelling(this.firstSpelling) + "` held by " + this.firstOwner +
-				" and `" + escapeSpelling(this.secondSpelling) + "` held by " + this.secondOwner;
+			final String first = escapeSpelling(this.firstSpelling);
+			final String second = escapeSpelling(this.secondSpelling);
+			if (first.equals(second) && this.firstSpelling instanceof BigDecimalNumberRange firstRange &&
+				this.secondSpelling instanceof BigDecimalNumberRange secondRange) {
+				return this.structure + ": `" + first + "` (retained precision " +
+					firstRange.getEffectiveRetainedDecimalPlaces() + " decimal places) held by " + this.firstOwner +
+					" and `" + second + "` (retained precision " + secondRange.getEffectiveRetainedDecimalPlaces() +
+					" decimal places) held by " + this.secondOwner;
+			}
+			return this.structure + ": `" + first + "` held by " + this.firstOwner +
+				" and `" + second + "` held by " + this.secondOwner;
+		}
+	}
+
+	/** Recovery options for the colliding pairs listed beneath each instruction. */
+	enum UniqueCollisionRecovery {
+		/** A normal collision can be corrected in the writing release. */
+		EDIT_IN_WRITING_RELEASE(
+			"Start the evitaDB version that wrote this catalog on it, change or remove one value of every pair, " +
+				"and then start this version again."
+		),
+		/** Keys distinct at the schema scale can be built directly from the source; equal ones are refused there. */
+		REBUILD_FROM_SOURCE(
+			"Load the affected collections from source into a new catalog on this version, which builds indexes " +
+				"at their schema scales; values that are equal at the schema scale are refused there as unique " +
+				"conflicts and must be corrected in the source first."
+		),
+		/** The source values need correction before they can be imported as distinct keys. */
+		CORRECT_SOURCE_AND_REBUILD(
+			"Correct these pairs in the source first so their values can be indexed as distinct keys at the schema " +
+				"scale. Then load the affected collections from source into a new catalog on this version."
+		);
+
+		/** The instruction printed above the group of pairs it applies to. */
+		private final String advice;
+
+		/** Supplies the message for one group of colliding pairs. */
+		UniqueCollisionRecovery(@Nonnull String advice) {
+			this.advice = advice;
 		}
 	}
 
