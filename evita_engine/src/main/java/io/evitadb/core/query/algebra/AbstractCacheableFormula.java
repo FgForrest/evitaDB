@@ -48,6 +48,10 @@ public abstract class AbstractCacheableFormula extends AbstractFormula {
 	@IdentityExempt(IdentityExempt.Reason.STATE)
 	@Nullable private FormulaCacheSupervisor boundCache;
 
+	/** Tuple restored without running this node's child evaluation, cleared after replay or memory reset. */
+	@IdentityExempt(IdentityExempt.Reason.STATE)
+	@Nullable private CachedResult pendingChildReplay;
+
 	/** Creates an unbound formula. */
 	protected AbstractCacheableFormula() {
 	}
@@ -93,8 +97,39 @@ public abstract class AbstractCacheableFormula extends AbstractFormula {
 			recomputeAndVerify(this.executionContext, cache, key, cached);
 		} else {
 			restoreFromCache(cached);
+			this.pendingChildReplay = cached;
 		}
 		return this.memoizedResult;
+	}
+
+	/**
+	 * Runs child evaluation once after this node restored a cache entry. Children use ordinary computation,
+	 * including cache lookup, and this node keeps the restored tuple and cost.
+	 *
+	 * @return whether this call replayed a restored node
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when replay yields a different tuple
+	 */
+	public final boolean replayCachedChildEvaluation() {
+		final CachedResult cached = this.pendingChildReplay;
+		if (cached == null) {
+			return false;
+		}
+		final long start = System.nanoTime();
+		final CachedResult replayed;
+		try {
+			replayed = toCachedResult(computeInternal(), cached.weight());
+		} finally {
+			if (cached instanceof CachedPriceRecordsResult) {
+				// A price computation can write record fields while evaluating its children.
+				restoreFromCache(cached);
+			}
+		}
+		this.pendingChildReplay = null;
+		if (!CachedResultEquivalence.equivalent(cached, replayed)) {
+			this.boundCache.verify(this.executionContext, getKey(), getClass().getName(), toString(),
+				cached, replayed, System.nanoTime() - start);
+		}
+		return true;
 	}
 
 	/**
@@ -169,10 +204,11 @@ public abstract class AbstractCacheableFormula extends AbstractFormula {
 		restoreComputedResult(((CachedBitmapResult) cached).result());
 	}
 
-	/** Drops the binding as well as the result; the retained key may describe a previous mutable delegate. */
+	/** Drops the binding and pending replay with the result. The key may describe a previous mutable delegate. */
 	@Override
 	public void clearMemory() {
 		super.clearMemory();
 		this.boundCache = null;
+		this.pendingChildReplay = null;
 	}
 }

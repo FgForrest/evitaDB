@@ -1,7 +1,7 @@
 ---
 title: Reuse formula results by declared value identity, inject complete tuples at execution, and disable the owning cache on a verified mismatch
 date: 2026-11-14
-updated: 2026-12-10 10:28
+updated: 2026-12-10 13:31
 status: accepted
 kind: refactor
 issues: [37]
@@ -9,7 +9,7 @@ prs: [1963]
 areas: [evita_engine/src/main/java/io/evitadb/core/cache, evita_engine/src/main/java/io/evitadb/core/query, evita_engine/src/main/java/io/evitadb/index/hierarchy, evita_engine/src/main/java/io/evitadb/core/metric/event/cache, evita_api/src/main/java/io/evitadb/api/configuration, evita_external_api/evita_external_api_observability/src/main/java/io/evitadb/externalApi/observability/metric]
 supersedes: []
 superseded-by: []
-relates: [2026-08-28-index-lifetime-formula-memoization, 2026-08-04-query-telemetry-actionable-profile, 2026-08-24-price-histogram-per-accessor-granularity, 2026-09-15-non-collapsible-formula-marker, 2026-09-18-range-index-counting-kernel, 2026-10-08-scope-faithful-planning-and-facet-summary-parity, 2026-10-20-single-owner-partitions-as-registry-rows, 2026-10-20-structure-guards-yield-to-javadoc-and-runtime-failures, 2026-09-23-internal-member-annotation, 2026-05-06-reference-histogram-statistics, 2026-11-13-graphql-parsed-document-cache]
+relates: [2026-08-28-index-lifetime-formula-memoization, 2026-08-04-query-telemetry-actionable-profile, 2026-08-24-price-histogram-per-accessor-granularity, 2026-09-15-non-collapsible-formula-marker, 2026-09-18-range-index-counting-kernel, 2026-10-08-scope-faithful-planning-and-facet-summary-parity, 2026-10-20-single-owner-partitions-as-registry-rows, 2026-10-20-structure-guards-yield-to-javadoc-and-runtime-failures, 2026-09-23-internal-member-annotation, 2026-05-06-reference-histogram-statistics, 2026-11-13-graphql-parsed-document-cache, 2026-12-08-price-sorting-by-admitting-filter-arm]
 ---
 
 # Formula results are reused by declared identity and verified at execution
@@ -218,8 +218,24 @@ per-inner-record histogram flag in its detached identity. Catalog-wide filters w
 requests with ambiguous pricing contexts use opaque keys. Prefetch selects at indexed precision and emits
 the selling records used by the sorters, including rounded SUM components and LOWEST_PRICE representatives.
 The price termination keys carry ordered price inputs and the detached range predicate. Admitting-arm ordering
-reads the ordered filter tree and execution-local records. Its cache-enabled interaction remains a separate
-follow-up.
+reads the ordered filter tree and execution-local records. Before those reads, both sort routes use
+`AbstractCacheableFormula#replayCachedChildEvaluation()` on restored ancestors that can reach an arm or selling
+source. Each formula runs its own child evaluation, with ordinary cache lookup for children. The restored tuple
+stays in place and replay ends at restored selling sources. A replay mismatch disables the owning cache through
+the same failure path as sampled verification. Required prefetch can put bodies in the sorting context while the
+filter still runs over indexes and restores entries from the formula cache.
+See [admitting-arm price ordering](2026-12-08-price-sorting-by-admitting-filter-arm.md).
+
+- **Carry arm admission in the cached payload.** Rejected because `CachedResult` represents the node's own result,
+  while `PriceSortingSources` gets admission from the positions of descendants and their enclosing arms in the
+  executed plan. A cached ancestor would have to carry descendant results and associate them with those positions.
+- **Bypass the cache for ancestors of priced arms under price ordering.** Rejected because this would turn
+  reusable filter results into computations for those queries. Replay keeps restored ancestors' tuples and lets
+  their children use ordinary cache lookup, including restored selling sources and eligible off-path subtrees.
+- **Infer skips in the sorter from non-empty ancestors.** Rejected because `PriceListCombinationFormula` uses
+  `NotFormula` evaluation. An empty fallback superset skips its higher-priority operand, while a non-empty
+  fallback can evaluate both operands and still subtract to empty. A shared descendant can also be evaluated
+  through a different parent.
 
 **Two prefetch divergences remain open.** #2177 is an internal error for a prefetched plan narrowed to a partition
 after a raise to partitioning. A symptom of #1951 drops entities on the prefetch route when a locale is below
