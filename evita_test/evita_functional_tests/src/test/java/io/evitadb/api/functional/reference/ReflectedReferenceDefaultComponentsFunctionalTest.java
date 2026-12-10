@@ -57,9 +57,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.time.OffsetDateTime;
@@ -104,8 +102,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * - the create mutation that declares them explicit from the start - completed when the new reference is first bound
  *   to the reference it reflects;
  * - the reference it reflects gaining a scope later - completed when the change cascades to the reflected reference;
- * - a self-referencing pair created in one batch - previewed from the pending schema and bound again from
- *   the finished schema.
+ * - a self-referencing pair created in one batch - the source is absent from the creation preview and the
+ *   engine binds the pair from the finished schema.
  *
  * The routes are driven with raw mutations because the schema builder always sends explicit scopes along with
  * explicit components, so it never produces inherited scopes with explicit components; the external APIs and the
@@ -256,24 +254,53 @@ class ReflectedReferenceDefaultComponentsFunctionalTest implements EvitaTestSupp
 		replayFromCheckpoint(configuration, catalogSchema, change, this::assertStoredDefaultComponents);
 	}
 
-	/** Creates a self-reflection while indexing is enabled or temporarily disabled in the pending schema. */
+	/** Requires the existing self-reference to be indexed before the update that creates its reflection. */
 	@ParameterizedTest
-	@CsvSource({"WARMING_UP, false", "WARMING_UP, true", "ALIVE, false", "ALIVE, true"})
-	@DisplayName("Inherits indexing from the finished self-reference in the same schema update")
-	void shouldCreateReflectionOfSelfReferenceInTheBatch(
-		@Nonnull CatalogState state,
-		boolean initiallyIndexed
-	) {
-		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			defineSelfReference(session, initiallyIndexed);
+	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+	@DisplayName("Requires separate updates to index an existing self-reference and create its reflection")
+	void shouldRequireSeparateUpdatesToIndexAndReflectAnExistingSelfReference(@Nonnull CatalogState state) {
+		prepareSelfReference(state, false);
+		final SetReferenceSchemaIndexedMutation enable = new SetReferenceSchemaIndexedMutation(REF_RELATED, true);
+		final InvalidSchemaMutationException refusal = assertThrows(
+			InvalidSchemaMutationException.class, () -> this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.updateEntitySchema(new ModifyEntitySchemaMutation(CATEGORY, enable, createSelfReflection()));
+			})
+		);
+		assertEquals(
+			"Referenced reference `" + REF_RELATED + "` must be indexed in order to propagate changes to reflected " +
+				"reference `" + REF_RELATED_BY + "`!",
+			refusal.getMessage()
+		);
+		this.evita.queryCatalog(TEST_CATALOG, session -> {
+			final EntitySchemaContract schema = session.getEntitySchemaOrThrowException(CATEGORY);
+			assertTrue(schema.getReferenceOrThrowException(REF_RELATED).getIndexedInScopes().isEmpty());
+			assertTrue(schema.getReference(REF_RELATED_BY).isEmpty());
 		});
-		if (state == CatalogState.ALIVE) {
-			this.evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
-		}
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.updateEntitySchema(indexAndReflectSelfReference(initiallyIndexed));
+			session.updateEntitySchema(new ModifyEntitySchemaMutation(CATEGORY, enable));
+		});
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.updateEntitySchema(new ModifyEntitySchemaMutation(CATEGORY, createSelfReflection()));
 			assertIndexedSelfReflection(session);
 		});
+		assertIndexedSelfReflectionAfterRestart(state);
+	}
+
+	/** Creates a reflection using a source whose indexing is only temporarily disabled in the update. */
+	@ParameterizedTest
+	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+	@DisplayName("Accepts temporarily disabling and restoring indexing while creating a self-reflection")
+	void shouldCreateSelfReflectionWhenIndexingIsRestoredInTheSameUpdate(@Nonnull CatalogState state) {
+		prepareSelfReference(state, true);
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.updateEntitySchema(disableReflectAndRestoreIndexing());
+			assertIndexedSelfReflection(session);
+		});
+		assertIndexedSelfReflectionAfterRestart(state);
+	}
+
+	/** Checks that the indexed source and reflection survive publication and restart. */
+	private void assertIndexedSelfReflectionAfterRestart(@Nonnull CatalogState state) {
 		this.evita.queryCatalog(TEST_CATALOG,
 			ReflectedReferenceDefaultComponentsFunctionalTest::assertIndexedSelfReflection);
 		final long version = this.evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
@@ -284,16 +311,12 @@ class ReflectedReferenceDefaultComponentsFunctionalTest implements EvitaTestSupp
 			ReflectedReferenceDefaultComponentsFunctionalTest::assertIndexedSelfReflection);
 	}
 
-	/** Replays each accepted ordering as one entity schema mutation from a live checkpoint. */
-	@ParameterizedTest
-	@ValueSource(booleans = {false, true})
+	/** Replays temporary disabling, reflection creation and indexing restoration as one entity schema mutation. */
+	@Test
 	@Tag(WAL)
-	@DisplayName("Replays a self-reflection using its source's finished indexing")
-	void shouldReplayIndexingAndReflectingAnExistingSelfReference(boolean initiallyIndexed) {
-		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			defineSelfReference(session, initiallyIndexed);
-		});
-		this.evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+	@DisplayName("Replays temporary loss and restoration of indexing while creating a self-reflection")
+	void shouldReplaySelfReflectionWithIndexingRestoredInTheSameUpdate() {
+		prepareSelfReference(CatalogState.ALIVE, true);
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
 			session.createNewEntity(CATEGORY, 1).upsertVia(session);
 		});
@@ -303,7 +326,7 @@ class ReflectedReferenceDefaultComponentsFunctionalTest implements EvitaTestSupp
 		this.evita.close();
 		replayFromCheckpoint(
 			newTestEvitaConfigurationBuilder(this.paths).build(), catalogSchema,
-			indexAndReflectSelfReference(initiallyIndexed),
+			disableReflectAndRestoreIndexing(),
 			() -> this.evita.queryCatalog(TEST_CATALOG,
 				ReflectedReferenceDefaultComponentsFunctionalTest::assertIndexedSelfReflection)
 		);
@@ -314,12 +337,7 @@ class ReflectedReferenceDefaultComponentsFunctionalTest implements EvitaTestSupp
 	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
 	@DisplayName("Refuses a self-reflection whose source stays unindexed")
 	void shouldRefuseSelfReflectionOfSourceThatStaysUnindexed(@Nonnull CatalogState state) {
-		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			defineSelfReference(session, true);
-		});
-		if (state == CatalogState.ALIVE) {
-			this.evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
-		}
+		prepareSelfReference(state, true);
 		final InvalidSchemaMutationException refusal = assertThrows(InvalidSchemaMutationException.class, () ->
 			this.evita.updateCatalog(TEST_CATALOG, session -> {
 				session.updateEntitySchema(new ModifyEntitySchemaMutation(
@@ -335,27 +353,33 @@ class ReflectedReferenceDefaultComponentsFunctionalTest implements EvitaTestSupp
 		});
 	}
 
-	/** Declares the source with the initial indexing used by the tested mutation ordering. */
-	private static void defineSelfReference(@Nonnull EvitaSessionContract session, boolean initiallyIndexed) {
-		session.defineEntitySchema(CATEGORY)
-			.withoutGeneratedPrimaryKey()
-			.withReferenceToEntity(REF_RELATED, CATEGORY, Cardinality.ZERO_OR_MORE, reference -> {
-				if (initiallyIndexed) {
-					reference.indexedForFilteringInScope(Scope.LIVE);
-				}
-			})
-			.updateVia(session);
+	/** Declares the source with the requested indexing and prepares the catalog state for the next update. */
+	private void prepareSelfReference(@Nonnull CatalogState state, boolean initiallyIndexed) {
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema(CATEGORY)
+				.withoutGeneratedPrimaryKey()
+				.withReferenceToEntity(REF_RELATED, CATEGORY, Cardinality.ZERO_OR_MORE, reference -> {
+					if (initiallyIndexed) {
+						reference.indexedForFilteringInScope(Scope.LIVE);
+					}
+				})
+				.updateVia(session);
+		});
+		if (state == CatalogState.ALIVE) {
+			this.evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+		}
+		assertEquals(state, this.evita.getCatalogState(TEST_CATALOG).orElseThrow());
 	}
 
-	/** Builds the raw children that index and reflect, or disable, reflect and restore indexing. */
+	/** Builds the raw update that disables indexing, creates the reflection and restores indexing. */
 	@Nonnull
-	private static ModifyEntitySchemaMutation indexAndReflectSelfReference(boolean initiallyIndexed) {
-		final SetReferenceSchemaIndexedMutation enable = new SetReferenceSchemaIndexedMutation(REF_RELATED, true);
-		return initiallyIndexed ?
-			new ModifyEntitySchemaMutation(
-				CATEGORY, new SetReferenceSchemaIndexedMutation(REF_RELATED, false), createSelfReflection(), enable
-			) :
-			new ModifyEntitySchemaMutation(CATEGORY, enable, createSelfReflection());
+	private static ModifyEntitySchemaMutation disableReflectAndRestoreIndexing() {
+		return new ModifyEntitySchemaMutation(
+			CATEGORY,
+			new SetReferenceSchemaIndexedMutation(REF_RELATED, false),
+			createSelfReflection(),
+			new SetReferenceSchemaIndexedMutation(REF_RELATED, true)
+		);
 	}
 
 	/** Declares the self-reflection with inherited indexing and components. */
@@ -367,7 +391,7 @@ class ReflectedReferenceDefaultComponentsFunctionalTest implements EvitaTestSupp
 		);
 	}
 
-	/** Checks that the reflection inherits the newly indexed scope and the source's entity component. */
+	/** Checks that the reflection inherits the source's indexed scope and entity component. */
 	private static void assertIndexedSelfReflection(@Nonnull EvitaSessionContract session) {
 		final EntitySchemaContract schema = session.getEntitySchemaOrThrowException(CATEGORY);
 		assertEquals("LIVE=[REFERENCED_ENTITY]", describe(schema.getReferenceOrThrowException(REF_RELATED)));
@@ -464,8 +488,8 @@ class ReflectedReferenceDefaultComponentsFunctionalTest implements EvitaTestSupp
 	}
 
 	/**
-	 * Creates the source and its self-reflection in one batch. The preview finds the new source in the pending
-	 * schema, and the finished binding must carry the default component in the uncovered scope.
+	 * Creates the source and its self-reflection in one batch. The preview sees no source in the catalog schema.
+	 * The finished binding must carry the default component in the uncovered scope.
 	 */
 	@Test
 	@DisplayName("should default the scope left uncovered by a self-referencing pair created in one batch")

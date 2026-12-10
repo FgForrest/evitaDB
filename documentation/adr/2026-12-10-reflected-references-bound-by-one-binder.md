@@ -1,7 +1,7 @@
 ---
 title: Bind reflected references through one catalog step
 date: 2026-12-10
-updated: 2026-12-10 00:49
+updated: 2026-12-10 01:24
 status: accepted
 kind: fix
 issues: [2253, 2109, 2112]
@@ -120,9 +120,10 @@ catalog operation that may already have published in warm-up before the entity s
 - `EntityCollection#exchangeAndStoreSchema` stores changed bindings and schedules a trigger rebuild even when the
   reflection's collection schema version stays the same.
 - `EntityCollection#initSchema`, `Migration_2026_3` and `LegacyRepresentativeKeyPreflight` use the stored binding.
-  `CreateReflectedReferenceSchemaMutation` previews a binding from the pending schema for a self-reference.
-  If the current source cannot be bound, the engine decides against the finished schema.
-- The catalog preflight requires collection renames at catalog level in both session updates and WAL replay.
+  `CreateReflectedReferenceSchemaMutation` previews a binding against the catalog schema. Child mutations use
+  the preview's inherited compounds for name checks. The engine binds the finished schema.
+- Catalog preflight accepts same-name children and directs name changes to catalog-level renames in sessions
+  and WAL replay.
 - The warm-up relabel copies the generation identified by the source flush and installs a shell derived from that
   flush result, including after compaction.
 
@@ -146,10 +147,18 @@ replacements, lookup identity, and restart. `ReflectedReferenceGroupRenameTest` 
 legacy-chain participants through session updates and WAL replay. `ReflectedReferenceDefaultComponentsFunctionalTest`
 passed nine cases, including the raw two-child update and its replay. The 21 existing chain-refusal tests passed.
 
+Run 6 passed 28 cases in `CollectionRelabelExpressionTriggersTest`, including same-name children and refused
+name changes in both session states and startup replay. `ReflectedReferenceDefaultComponentsFunctionalTest`
+passed 13 cases, including the separate-update requirement and replay of the batch that restores indexing.
+
 ## Consequences & open follow-ups
 
 - Earlier mutations of a multi-mutation catalog batch may remain applied in warm-up when a later operation is
   refused. [Compound elements checked on the finished schema]
+- A single update that indexes an existing unindexed self-reference and creates its reflection is refused, as on
+  `origin/dev`. The creation preview reads the source before the update. Indexing the source in one update and
+  creating the reflection in a second succeeds. Supporting one update requires resolving the finished source
+  for the preview while preserving inherited compound name-variant checks for child mutations.
 - The proposed binding gives #2143 a way to check inherited compound elements before exchange.
 - Live incorporation and startup replay compile expression triggers per WAL record, while a session compiles them
   after applying the batch. Preserving the session's build boundary in the WAL would close the gap.

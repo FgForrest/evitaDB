@@ -45,6 +45,7 @@ import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
+import io.evitadb.api.requestResponse.schema.mutation.entity.ModifyEntitySchemaDescriptionMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
@@ -89,6 +90,7 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.ObjIntConsumer;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.collection;
@@ -128,6 +130,8 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 	static final String SOURCE = "source";
 	/** The name the surviving collection takes. */
 	static final String DESTINATION = "destination";
+	/** The description applied alongside a same-name child. */
+	private static final String UPDATED_DESCRIPTION = "Updated source description";
 	/** The target collection of the conditional facet. */
 	static final String CATEGORY = "category";
 	/** The facet reference of the source collection. */
@@ -379,6 +383,61 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 		}
 	}
 
+	/** Applies the description change while the same-name child preserves the collection name and key. */
+	@ParameterizedTest
+	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+	@DisplayName("Accepts a same-name child alongside a description change")
+	void shouldAcceptSameNameChildWithDescriptionChange(@Nonnull CatalogState state) {
+		final AtomicInteger originalKey = new AtomicInteger();
+		final Consumer<Evita> verify = evita -> assertDescriptionAndOriginalKey(evita, originalKey.get());
+		runAndRestart(state, session -> session.defineEntitySchema(SOURCE).updateVia(session), evita -> {
+			originalKey.set(getCatalog(evita).toEntityTypePrimaryKey(SOURCE));
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				final int originalVersion = session.getEntitySchemaOrThrowException(SOURCE).version();
+				session.updateCatalogSchema(sameNameChildWithDescriptionChange());
+				assertOriginalName(session);
+				final EntitySchemaContract updated = session.getEntitySchemaOrThrowException(SOURCE);
+				assertEquals(UPDATED_DESCRIPTION, updated.getDescription());
+				assertEquals(originalVersion + 1, updated.version());
+			});
+		}, verify, verify);
+	}
+
+	/** Replays the same-name child and description change from a checkpoint predating both. */
+	@Test
+	@Tag(WAL)
+	@DisplayName("Replays a same-name child alongside a description change")
+	void shouldReplaySameNameChildWithDescriptionChange() {
+		replayFromWal(
+			session -> session.defineEntitySchema(SOURCE).withoutGeneratedPrimaryKey().updateVia(session),
+			CatalogState.ALIVE,
+			CollectionRelabelExpressionTriggersTest::assertDescriptionAndOriginalKey,
+			sameNameChildWithDescriptionChange()
+		);
+	}
+
+	/** Constructs the wrapper previously accepted with a no-op rename in the WAL. */
+	@Nonnull
+	private static ModifyEntitySchemaMutation sameNameChildWithDescriptionChange() {
+		return new ModifyEntitySchemaMutation(
+			SOURCE,
+			new ModifyEntitySchemaNameMutation(SOURCE, SOURCE, false),
+			new ModifyEntitySchemaDescriptionMutation(UPDATED_DESCRIPTION)
+		);
+	}
+
+	/** Verifies the new description and that both collection lookups preserve the original identity. */
+	private static void assertDescriptionAndOriginalKey(@Nonnull Evita evita, int originalKey) {
+		final Catalog catalog = getCatalog(evita);
+		final EntityCollection collection = catalog.getCollectionForEntityOrThrowException(SOURCE);
+		assertEquals(originalKey, collection.getEntityTypePrimaryKey());
+		assertSame(collection, catalog.getCollectionForEntityPrimaryKeyOrThrowException(originalKey));
+		evita.queryCatalog(TEST_CATALOG, session -> {
+			assertOriginalName(session);
+			assertEquals(UPDATED_DESCRIPTION, session.getEntitySchemaOrThrowException(SOURCE).getDescription());
+		});
+	}
+
 	/** Refuses the raw nested rename before changing either the collection lookups or the schema index. */
 	@ParameterizedTest
 	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
@@ -418,7 +477,7 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 		replayFromWal(
 			session -> session.defineEntitySchema(SOURCE).withoutGeneratedPrimaryKey().updateVia(session),
 			CatalogState.CORRUPTED,
-			evita -> {
+			(evita, originalKey) -> {
 				final Exception failure = assertThrows(Exception.class, () -> assertOriginalName(evita));
 				final InvalidSchemaMutationException refusal =
 					ExceptionUtils.findInCauseChain(failure, InvalidSchemaMutationException.class);
@@ -1020,7 +1079,7 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 		@Nonnull Consumer<Evita> afterReplay,
 		@Nonnull LocalCatalogSchemaMutation... mutations
 	) {
-		replayFromWal(fixture, CatalogState.ALIVE, afterReplay, mutations);
+		replayFromWal(fixture, CatalogState.ALIVE, (evita, originalKey) -> afterReplay.accept(evita), mutations);
 	}
 
 	/**
@@ -1029,13 +1088,13 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 	 *
 	 * @param fixture the schema and data to publish before appending
 	 * @param expectedState the catalog state after startup attempts to replay
-	 * @param afterReplay assertions on the recovered catalog or replay failure
+	 * @param afterReplay assertions on the recovered catalog or replay failure, with the original collection key
 	 * @param mutations the mutations to commit together in the WAL
 	 */
 	private void replayFromWal(
 		@Nonnull Consumer<EvitaSessionContract> fixture,
 		@Nonnull CatalogState expectedState,
-		@Nonnull Consumer<Evita> afterReplay,
+		@Nonnull ObjIntConsumer<Evita> afterReplay,
 		@Nonnull LocalCatalogSchemaMutation... mutations
 	) {
 		final TestPaths paths = createTestPaths(getClass().getSimpleName());
@@ -1043,6 +1102,7 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 		try {
 			final CatalogSchemaContract catalogSchema;
 			final EntitySchemaContract sourceSchema;
+			final int originalKey;
 			try (Evita evita = new Evita(configuration)) {
 				evita.defineCatalog(TEST_CATALOG);
 				evita.updateCatalog(TEST_CATALOG, fixture);
@@ -1051,6 +1111,7 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 				evita.updateCatalog(TEST_CATALOG, session -> {
 					session.createNewEntity(SOURCE, 10).upsertVia(session);
 				});
+				originalKey = getCatalog(evita).toEntityTypePrimaryKey(SOURCE);
 				try (EvitaSessionContract session = evita.createReadOnlySession(TEST_CATALOG)) {
 					catalogSchema = session.getCatalogSchema();
 					sourceSchema = session.getEntitySchemaOrThrowException(SOURCE);
@@ -1092,7 +1153,7 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 					evita.waitUntilFullyInitialized();
 				}
 				assertEquals(expectedState, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "Catalog after replay");
-				afterReplay.accept(evita);
+				afterReplay.accept(evita, originalKey);
 			}
 			if (expectedState == CatalogState.CORRUPTED) {
 				assertEquals(checkpoint, lastBootstrap(configuration, TEST_CATALOG));

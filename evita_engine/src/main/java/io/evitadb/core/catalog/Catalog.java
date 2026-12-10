@@ -4351,14 +4351,15 @@ public final class Catalog
 	 * the batch changed that state. Earlier global attribute changes are also tracked so a compound preflight can
 	 * recognize affected cascades and attachments.
 	 *
-	 * Before that dry run, the payload check refuses a nested collection rename and checks every indexing expression
-	 * against the reads its slot admits ({@link IndexingExpressionInputValidator}). It also covers collections the
-	 * dry run skips, such as a collection the batch creates or one whose dry run ends without a verdict.
+	 * Before that dry run, the payload check accepts same-name children and refuses nested changes of collection
+	 * name. It checks every indexing expression against the reads its slot admits
+	 * ({@link IndexingExpressionInputValidator}). It also covers collections the dry run skips, such as a collection
+	 * the batch creates or one whose dry run ends without a verdict.
 	 * The trigger factories refuse some expressions only in the deferred rebuild, after the collection has exchanged
 	 * and buffered the schema; in a warming-up catalog that refusal raises the unpublishable barrier.
 	 *
 	 * @param schemaMutations the batch about to be applied
-	 * @throws InvalidSchemaMutationException when a nested collection rename, accelerator or inheritance is refused
+	 * @throws InvalidSchemaMutationException when a nested name change, accelerator or inheritance is refused
 	 * @throws io.evitadb.api.exception.SortableAttributeCompoundSchemaException when a compound element is refused
 	 */
 	private void verifyEntitySchemaMutationsApplicable(
@@ -4367,7 +4368,8 @@ public final class Catalog
 		for (final LocalCatalogSchemaMutation theMutation : schemaMutations) {
 			if (theMutation instanceof ModifyEntitySchemaMutation modifyEntitySchemaMutation) {
 				for (final LocalEntitySchemaMutation child : modifyEntitySchemaMutation.getSchemaMutations()) {
-					if (child instanceof ModifyEntitySchemaNameMutation) {
+					if (child instanceof ModifyEntitySchemaNameMutation rename &&
+						!modifyEntitySchemaMutation.getName().equals(rename.getNewName())) {
 						throw new InvalidSchemaMutationException(
 							"A collection rename cannot be nested inside an entity schema update. " +
 								"Use a catalog-level collection rename."
