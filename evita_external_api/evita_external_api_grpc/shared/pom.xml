@@ -190,5 +190,11 @@ $1package io.evitadb.externalApi.grpc.generated;
 			<version>${armeria.version}</version>
 			<scope>provided</scope>
 		</dependency>
+		<!-- io.netty.handler is needed at compile time but otherwise resolves with runtime scope. -->
+		<dependency>
+			<groupId>io.netty</groupId>
+			<artifactId>netty-handler</artifactId>
+			<scope>provided</scope>
+		</dependency>
 	</dependencies>
 </project>
