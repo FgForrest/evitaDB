@@ -223,33 +223,40 @@ final class ReflectionChainValidator {
 		}
 
 		/**
-		 * Follows renames by primary key and keeps the previous names of removed collections. A recreated
-		 * collection can thus match its old chain, while a surviving collection takes its allowance with it.
+		 * Follows surviving collections by primary key. A chain through a removed collection keeps that participant's
+		 * old name when the name is free or held by a newly created collection. A survivor taking the name discards
+		 * the removed collection's allowance.
 		 *
 		 * @param current the chains and collection names in the proposed schema view
-		 * @return the baseline chains under the proposed names of surviving collections
+		 * @return the eligible baseline chains under the proposed collection names
 		 */
 		@Nonnull
 		private Map<ReflectionChainKey, Set<String>> chainsWithCurrentNames(@Nonnull ReflectionChains current) {
 			final Map<String, String> renamedCollections = new LazyHashMap<>(2);
 			for (final Entry<Integer, String> entry : this.collectionNames.entrySet()) {
 				final String oldName = entry.getValue();
-				final String currentName = current.collectionNames.getOrDefault(entry.getKey(), oldName);
-				if (!currentName.equals(oldName)) {
+				final String currentName = current.collectionNames.get(entry.getKey());
+				if (currentName != null && !currentName.equals(oldName)) {
 					renamedCollections.put(oldName, currentName);
 				}
 			}
 			if (renamedCollections.isEmpty()) {
 				return this.chains;
 			}
+			// A survivor can take a removed collection's name only by renaming to it.
+			final Set<String> renameTargets = Set.copyOf(renamedCollections.values());
+			final Set<String> displacedNames = CollectionUtils.createHashSet(renameTargets.size());
+			for (final Entry<Integer, String> entry : this.collectionNames.entrySet()) {
+				if (renameTargets.contains(entry.getValue()) && !current.collectionNames.containsKey(entry.getKey())) {
+					displacedNames.add(entry.getValue());
+				}
+			}
 			final Map<ReflectionChainKey, Set<String>> translated = CollectionUtils.createHashMap(this.chains.size());
 			for (final Entry<ReflectionChainKey, Set<String>> entry : this.chains.entrySet()) {
-				// A replacement can give a surviving and a removed participant the same translated name.
-				translated.merge(
-					entry.getKey().withRenamedCollections(renamedCollections),
-					entry.getValue(),
-					CollectionUtils::combine
-				);
+				final ReflectionChainKey chain = entry.getKey();
+				if (!chain.involvesAnyCollection(displacedNames)) {
+					translated.put(chain.withRenamedCollections(renamedCollections), entry.getValue());
+				}
 			}
 			return translated;
 		}
@@ -267,6 +274,12 @@ final class ReflectionChainValidator {
 		@Nonnull QualifiedReferenceName source,
 		@Nonnull QualifiedReferenceName original
 	) {
+		/** Tells whether any of the chain's three participants belongs to the supplied collection names. */
+		private boolean involvesAnyCollection(@Nonnull Set<String> names) {
+			return names.contains(this.outerEntityType) || names.contains(this.source.entityType()) ||
+				names.contains(this.original.entityType());
+		}
+
 		/** Applies the old-to-current collection names to each participant of this chain. */
 		@Nonnull
 		private ReflectionChainKey withRenamedCollections(@Nonnull Map<String, String> renamedCollections) {
