@@ -43,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.EXPRESSION;
@@ -151,6 +152,21 @@ class OperandTest {
 	@Nested
 	@DisplayName("VariableOperand")
 	class VariableOperandTests {
+
+		/**
+		 * The typed evaluation entry point still reports a missing binding as a plain usage error.
+		 */
+		@Test
+		@DisplayName("should report a plain usage error for an unbound variable during typed evaluation")
+		void shouldThrowPlainUsageExceptionWhenTypedEvaluationFindsUnboundVariable() {
+			final VariableOperand operand = new VariableOperand("undefined");
+			final ExpressionEvaluationContext context = new MultiVariableEvaluationContext(42, Map.of("other", 1));
+			final EvitaInvalidUsageException exception = assertThrowsExactly(
+				EvitaInvalidUsageException.class,
+				() -> operand.compute(context, BigDecimal.class)
+			);
+			assertTrue(exception.getMessage().contains("undefined"));
+		}
 
 		@Test
 		@DisplayName("should return variable value from context")

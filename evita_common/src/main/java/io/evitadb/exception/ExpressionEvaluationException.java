@@ -30,9 +30,9 @@ import java.io.Serial;
 import java.io.Serializable;
 
 /**
- * Represents an exception that occurs during the evaluation of an expression.
- * This exception is thrown when the evaluation process encounters an error,
- * indicating that there is an issue with the expression or its evaluation context.
+ * Reports specific failures while evaluating an EvitaEL expression. These include an unsupported keyed or indexed
+ * access mode, division or modulo arithmetic failures, and operand conversion failures such as inconvertible values,
+ * invalid ranges, or arithmetic errors during conversion. Wrapped failures retain their original cause.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */

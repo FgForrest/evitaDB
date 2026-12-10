@@ -35,18 +35,23 @@ import io.evitadb.api.query.expression.bool.NotEqualsOperator;
 import io.evitadb.api.query.expression.bool.XorOperator;
 import io.evitadb.api.query.expression.evaluate.MultiVariableEvaluationContext;
 import io.evitadb.api.query.expression.exception.ParserException;
-import io.evitadb.exception.ExpressionEvaluationException;
 import io.evitadb.api.query.expression.operand.ConstantOperand;
 import io.evitadb.api.query.expression.operand.VariableOperand;
 import io.evitadb.dataType.BigDecimalNumberRange;
+import io.evitadb.dataType.DateTimeRange;
+import io.evitadb.dataType.IntegerNumberRange;
+import io.evitadb.dataType.LongNumberRange;
 import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import io.evitadb.dataType.expression.ExpressionNode;
+import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.ExpressionEvaluationException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
@@ -307,6 +312,18 @@ class BoolOperatorTest {
 	@DisplayName("Equals")
 	class EqualsOperatorTests {
 
+		/**
+		 * Numeric ranges with the same bounds compare equally across concrete range types.
+		 */
+		@Test
+		@DisplayName("should compare equal numeric ranges with different bound types")
+		void shouldCompareEqualNumericRangesWithDifferentBoundTypes() {
+			final ExpressionEvaluationContext context = new MultiVariableEvaluationContext(
+				Map.of("a", LongNumberRange.between(1L, 3L), "b", IntegerNumberRange.between(1, 3))
+			);
+			assertEquals(true, ExpressionFactory.parse("$a == $b").compute(context));
+		}
+
 		@Test
 		@DisplayName("should return true for equal integers")
 		void shouldReturnTrueForEqualIntegers() {
@@ -445,6 +462,23 @@ class BoolOperatorTest {
 	@Nested
 	@DisplayName("Greater than")
 	class GreaterThanOperatorTests {
+
+		/**
+		 * Evaluating a reversed range retains the exact range validation exception.
+		 */
+		@Test
+		@DisplayName("should retain the cause when a converted date-time range is reversed")
+		void shouldThrowWhenConvertedDateTimeRangeIsReversed() {
+			final DateTimeRange range = DateTimeRange.since(OffsetDateTime.parse("2026-01-01T00:00:00Z"));
+			final ExpressionEvaluationContext context = new MultiVariableEvaluationContext(Map.of("range", range));
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class,
+				() -> ExpressionFactory.parse("$range > '[2026-01-03T00:00:00Z,2026-01-02T00:00:00Z]'")
+					.compute(context)
+			);
+			assertEquals(EvitaInvalidUsageException.class, exception.getCause().getClass());
+			assertEquals("From must be before or equals to to!", exception.getPublicMessage());
+		}
 
 		@Test
 		@DisplayName("should return true when left is greater")

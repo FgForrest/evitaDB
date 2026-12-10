@@ -24,8 +24,12 @@
 package io.evitadb.dataType.expression;
 
 import io.evitadb.dataType.BigDecimalNumberRange;
+import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.EvitaDataTypes;
+import io.evitadb.dataType.NumberRange;
+import io.evitadb.dataType.exception.InconvertibleDataTypeException;
 import io.evitadb.dataType.exception.UnsupportedDataTypeException;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.ExpressionEvaluationException;
 
 import javax.annotation.Nonnull;
@@ -40,6 +44,41 @@ import java.util.Objects;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
 public interface ExpressionNode extends Serializable {
+
+	/**
+	 * Converts an evaluated operand using the existing data type conversion rules.
+	 *
+	 * @param operand the evaluated operand
+	 * @param targetType the type requested for the operation
+	 * @return the converted operand
+	 * @throws ExpressionEvaluationException if the conversion fails for the operand value
+	 */
+	@Nullable
+	static <T extends Serializable> T convertOperand(@Nonnull Serializable operand, @Nonnull Class<T> targetType) {
+		try {
+			return EvitaDataTypes.toTargetType(operand, targetType);
+		} catch (InconvertibleDataTypeException | NumberFormatException | ArithmeticException e) {
+			throw new ExpressionEvaluationException(
+				"Cannot convert expression operand to " + targetType.getSimpleName() + ": " + e.getMessage(),
+				"The expression operand cannot be converted to " + targetType.getSimpleName() + ".",
+				e
+			);
+		} catch (EvitaInvalidUsageException e) {
+			// The range validators and the converter's target-type assertion throw the same plain exception.
+			final StackTraceElement[] trace = e.getStackTrace();
+			if (e.getClass() == EvitaInvalidUsageException.class && trace.length > 0) {
+				final String origin = trace[0].getClassName();
+				if (DateTimeRange.class.getName().equals(origin) || NumberRange.class.getName().equals(origin)) {
+					throw new ExpressionEvaluationException(
+						"Cannot convert expression operand to " + targetType.getSimpleName() + ": " + e.getMessage(),
+						e.getPublicMessage(),
+						e
+					);
+				}
+			}
+			throw e;
+		}
+	}
 
 	/**
 	 * Returns children of this node. If the node doesn't support children, returns null.
@@ -72,7 +111,7 @@ public interface ExpressionNode extends Serializable {
 		if (computed == null) {
 			return null;
 		}
-		return Objects.requireNonNull(EvitaDataTypes.toTargetType(computed, clazz));
+		return Objects.requireNonNull(convertOperand(computed, clazz));
 	}
 
 	/**
