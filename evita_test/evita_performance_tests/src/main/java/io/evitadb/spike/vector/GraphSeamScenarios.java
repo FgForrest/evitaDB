@@ -60,6 +60,8 @@ import static io.evitadb.spike.vector.VectorMemoryProbe.section;
  * - `own-searcher`: {@link EvitaGraphSearcher} over jVector's graph (spec step 5, OP6-13), side by side with
  *   jVector's own `GraphSearcher`, driven by float32, PQ and BQ and, through the scorer seam, by Lucene's OSQ codes
  *   from our code file (spec §3.5: one graph, every code); plus a check that a cancelled walk stops;
+ * - `walk-depth`: how deep the walk has to go, per jVector `alpha`, before the graph stops limiting recall;
+ * - `lucene-walk-depth`: the same depths over Lucene graphs of `M` 16 and 32, the baseline of `walk-depth`;
  * - `graph-family`: jVector graphs with `alpha` 1.0 / 1.2 and the hierarchy on / off (spec step 4);
  * - `graph-file`: the Lucene and the jVector graph written into {@link MappedGraphFile} and walked from the mapping,
  *   against the same graph on the heap.
@@ -69,6 +71,16 @@ import static io.evitadb.spike.vector.VectorMemoryProbe.section;
 public final class GraphSeamScenarios {
 	/** Depth of the approximate walk. */
 	private static final int CANDIDATES = ClickRecallScenario.CANDIDATES;
+	/** The walk depths of `walk-depth`: the depth of every other scenario and three deeper ones. */
+	private static final int[] WALK_DEPTHS = {CANDIDATES, 2 * CANDIDATES, 4 * CANDIDATES, 8 * CANDIDATES};
+	/** The one factor of an exact-vector walk in `walk-depth`: its rerank changes nothing at any factor. */
+	private static final int[] EXACT_WALK_FACTORS = {4};
+	/** The oversampling factors of a code-driven walk in `walk-depth`: a deeper walk has more to rerank. */
+	private static final int[] CODE_WALK_FACTORS = {4, 8, 16, 32};
+	/** Lucene's `M` values of `lucene-walk-depth`: the one of the other scenarios, and jVector's degree on level 0. */
+	private static final int[] LUCENE_DEPTH_MS = {SpikeIndexes.LUCENE_M, 2 * SpikeIndexes.LUCENE_M};
+	/** The jVector `alpha` values of `walk-depth`: the proposed one and the one the other scenarios build with. */
+	private static final float[] WALK_DEPTH_ALPHAS = {1.0f, SpikeIndexes.DEFAULT_ALPHA};
 
 	private GraphSeamScenarios() {
 		throw new UnsupportedOperationException("Utility class, not to be instantiated.");
@@ -115,6 +127,140 @@ public final class GraphSeamScenarios {
 				searcher, q -> NodeScorer.ofLucene(unchecked(scorers, q)), filter);
 		}
 		checkCancellation(evaluator, view, float32, filter);
+	}
+
+	/**
+	 * Our searcher at several walk depths over jVector graphs of both `alpha` values, unfiltered: the exact vectors
+	 * (the graph's own recall) and Lucene's OSQ 1-bit and 4-bit codes.
+	 *
+	 * The depth is both the beam of the walk and the number of candidates it returns; the rerank still reads the
+	 * first `factor × 10` of them, so a row differs from its neighbour at another depth by the walk alone. Where the
+	 * recall of the exact vectors rises with the depth, the walk was the limit; where it does not, the graph is.
+	 * The exact vectors print one factor, because their rerank cannot reorder anything; the codes go up to 32×,
+	 * since a walk of 800 candidates leaves the rerank something to read.
+	 *
+	 * @param base       mapped corpus vectors
+	 * @param workDir    directory holding the corpus mapping, the queries and the code files
+	 * @param collection collection code of the filter, null for none; the walks run unfiltered either way
+	 * @throws IOException when an input cannot be read
+	 */
+	public static void walkDepth(
+		@Nonnull MappedVectors base,
+		@Nonnull Path workDir,
+		@Nullable String collection
+	) throws IOException {
+		section("Walk depth per jVector alpha: our searcher, unfiltered");
+		final Evaluator evaluator = ClickRecallScenario.evaluator(base, workDir, collection);
+		final MappedRavv ravv = new MappedRavv(base);
+		final Function<float[], ScoreFunction> float32 = SpikeIndexes.jvectorFloat32(ravv);
+		final IoFunction<float[], RandomVectorScorer> osq1 = SpikeIndexes.luceneOsq(
+			SpikeIndexes.osqCodes(workDir, base, ScalarEncoding.SINGLE_BIT_QUERY_NIBBLE));
+		final IoFunction<float[], RandomVectorScorer> osq4 = SpikeIndexes.luceneOsq(
+			SpikeIndexes.osqCodes(workDir, base, ScalarEncoding.PACKED_NIBBLE));
+		final EvitaGraphSearcher searcher = new EvitaGraphSearcher();
+		for (final float alpha : WALK_DEPTH_ALPHAS) {
+			final ImmutableGraphIndex graph = SpikeIndexes.jvectorGraph(ravv, alpha, true);
+			final GraphView view = GraphView.ofJVector(graph, graph.getView());
+			for (final int depth : WALK_DEPTHS) {
+				final String label = "jvector alpha " + alpha + ", depth " + depth;
+				depthRow(evaluator, label + ", float32", view, searcher,
+					q -> NodeScorer.ofJVector(float32.apply(q)), depth, EXACT_WALK_FACTORS);
+				depthRow(evaluator, label + ", lucene osq 1-bit", view, searcher,
+					q -> NodeScorer.ofLucene(unchecked(osq1, q)), depth, CODE_WALK_FACTORS);
+				depthRow(evaluator, label + ", lucene osq 4-bit", view, searcher,
+					q -> NodeScorer.ofLucene(unchecked(osq4, q)), depth, CODE_WALK_FACTORS);
+			}
+		}
+	}
+
+	/**
+	 * Lucene's own searcher at the depths of `walk-depth` over Lucene graphs of `M` 16 and 32, unfiltered: the exact
+	 * vectors and the OSQ 1-bit, 4-bit and 7-bit codes; the 4-bit and 7-bit codes print one factor, because their
+	 * rerank reorders next to nothing. It is the baseline `walk-depth` is read against: `M = 32` gives Lucene the
+	 * 64 neighbours on level 0 that no jVector graph here has, `M = 16` the 32 of jVector's degree.
+	 *
+	 * @param base       mapped corpus vectors
+	 * @param workDir    directory holding the corpus mapping, the queries and the code files
+	 * @param collection collection code of the filter, null for none; the walks run unfiltered either way
+	 * @throws IOException when an input cannot be read
+	 */
+	public static void luceneWalkDepth(
+		@Nonnull MappedVectors base,
+		@Nonnull Path workDir,
+		@Nullable String collection
+	) throws IOException {
+		section("Walk depth per Lucene M: Lucene's searcher, unfiltered");
+		final Evaluator evaluator = ClickRecallScenario.evaluator(base, workDir, collection);
+		final IoFunction<float[], RandomVectorScorer> float32 = SpikeIndexes.luceneFloat32(base);
+		final IoFunction<float[], RandomVectorScorer> osq1 = SpikeIndexes.luceneOsq(
+			SpikeIndexes.osqCodes(workDir, base, ScalarEncoding.SINGLE_BIT_QUERY_NIBBLE));
+		final IoFunction<float[], RandomVectorScorer> osq4 = SpikeIndexes.luceneOsq(
+			SpikeIndexes.osqCodes(workDir, base, ScalarEncoding.PACKED_NIBBLE));
+		final IoFunction<float[], RandomVectorScorer> osq7 = SpikeIndexes.luceneOsq(
+			SpikeIndexes.osqCodes(workDir, base, ScalarEncoding.SEVEN_BIT));
+		for (final int m : LUCENE_DEPTH_MS) {
+			final OnHeapHnswGraph graph = SpikeIndexes.luceneGraph(base, m);
+			for (final int depth : WALK_DEPTHS) {
+				final String label = "lucene M " + m + ", depth " + depth;
+				luceneDepthRow(evaluator, label + ", float32", graph, float32, depth, EXACT_WALK_FACTORS);
+				luceneDepthRow(evaluator, label + ", lucene osq 1-bit", graph, osq1, depth, CODE_WALK_FACTORS);
+				luceneDepthRow(evaluator, label + ", lucene osq 4-bit", graph, osq4, depth, EXACT_WALK_FACTORS);
+				luceneDepthRow(evaluator, label + ", lucene osq 7-bit", graph, osq7, depth, EXACT_WALK_FACTORS);
+			}
+		}
+	}
+
+	/**
+	 * Runs Lucene's searcher unfiltered at one walk depth.
+	 *
+	 * @param evaluator the evaluator
+	 * @param label     configuration name
+	 * @param graph     the Lucene graph
+	 * @param scorers   for a query, the scorer of the code driving the walk
+	 * @param depth     the beam of the walk and the number of candidates it returns
+	 * @param factors   the oversampling factors of the rerank
+	 */
+	private static void luceneDepthRow(
+		@Nonnull Evaluator evaluator,
+		@Nonnull String label,
+		@Nonnull HnswGraph graph,
+		@Nonnull IoFunction<float[], RandomVectorScorer> scorers,
+		int depth,
+		@Nonnull int[] factors
+	) {
+		evaluator.approximate(label, "all", null, factors, (q, stats) -> {
+			final int[] walked = ClickRecallScenario.luceneWalk(
+				scorers.apply(q), graph, null, 0, Integer.MAX_VALUE, 0, depth, stats
+			);
+			if (walked == null) {
+				throw new IllegalStateException("A walk without a budget cannot exceed it.");
+			}
+			return walked;
+		});
+	}
+
+	/**
+	 * Runs our searcher unfiltered at one walk depth.
+	 *
+	 * @param evaluator the evaluator
+	 * @param label     configuration name
+	 * @param graph     the graph
+	 * @param searcher  our searcher
+	 * @param scorers   for a query, the scorer of the code driving the walk
+	 * @param depth     the beam of the walk and the number of candidates it returns
+	 * @param factors   the oversampling factors of the rerank
+	 */
+	private static void depthRow(
+		@Nonnull Evaluator evaluator,
+		@Nonnull String label,
+		@Nonnull GraphView graph,
+		@Nonnull EvitaGraphSearcher searcher,
+		@Nonnull Function<float[], NodeScorer> scorers,
+		int depth,
+		@Nonnull int[] factors
+	) {
+		evaluator.approximate(label, "all", null, factors, (q, stats) -> ownWalk(searcher, graph, scorers.apply(q),
+			null, false, Integer.MAX_VALUE, depth, stats));
 	}
 
 	/**
@@ -439,7 +585,7 @@ public final class GraphSeamScenarios {
 	}
 
 	/**
-	 * One walk of our searcher without a budget.
+	 * One walk of our searcher without a budget, at the walk depth of the recall harness.
 	 *
 	 * @param searcher our searcher
 	 * @param graph    the graph
@@ -460,7 +606,34 @@ public final class GraphSeamScenarios {
 		int budget,
 		@Nonnull WalkStats stats
 	) {
-		final int[] result = searcher.search(graph, scorer, accept, CANDIDATES, acorn, budget,
+		return ownWalk(searcher, graph, scorer, accept, acorn, budget, CANDIDATES, stats);
+	}
+
+	/**
+	 * One walk of our searcher without a budget.
+	 *
+	 * @param searcher our searcher
+	 * @param graph    the graph
+	 * @param scorer   the query's scorer
+	 * @param accept   the filter, null for none
+	 * @param acorn    whether ACORN widening is on
+	 * @param budget   the visit budget
+	 * @param depth    the beam of the walk and the number of candidates it returns
+	 * @param stats    receives the visited count
+	 * @return candidate ordinals, best first
+	 */
+	@Nonnull
+	static int[] ownWalk(
+		@Nonnull EvitaGraphSearcher searcher,
+		@Nonnull GraphView graph,
+		@Nonnull NodeScorer scorer,
+		@Nullable Acceptor accept,
+		boolean acorn,
+		int budget,
+		int depth,
+		@Nonnull WalkStats stats
+	) {
+		final int[] result = searcher.search(graph, scorer, accept, depth, acorn, budget,
 			EvitaGraphSearcher.NEVER_CANCELLED);
 		stats.visited += searcher.visitedCount();
 		if (result == null) {

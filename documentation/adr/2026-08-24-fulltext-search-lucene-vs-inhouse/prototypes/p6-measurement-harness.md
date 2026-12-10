@@ -112,6 +112,7 @@ collection and locale, which is what `collection` is chosen by. Run it first on 
 | `click-queries.f32` | the query block: embedded production queries, or the held-out vectors | `ClickQueryEmbedder` or `HeldOutQueries` |
 | `held-out-queries.tsv`, `held-out.txt` | the ordinal line of each held-out record; the marker of the hold-out | `HeldOutQueries` |
 | `click-queries.tsv`, `clicks.tsv` | the query texts; the clicks joined to them | `ClickQueryEmbedder` |
+| `query-lengths.txt`, `text-lengths.txt` | optional, read by `query-profile` only: the length of every query row and of every corpus vector's text, one integer per line | by hand, from the source of the dataset |
 | `click-lucene-*.codes`, `graph-*.graph` | derived: our OSQ code files (rewritten when older than `text.f32`), graph files (rewritten by every `graph-file` run) | scenarios |
 
 **Adding an evitaDB export.**
@@ -148,6 +149,17 @@ A collection that is a sizeable share of the corpus can serve as a real-shaped f
 3. Set `source.format` to the new format's name and give `SpikeDataset#open` the branch that calls the importer.
    It is marked in the code.
 
+**Adding a corpus with generated queries** (`source.format=ranked-pairs`, `RankedPairsImporter`). A public
+corpus whose queries were each generated from one known article needs no clicks: the source article stands in for
+the clicked record, and the click columns then read "the search returned the article the query was generated
+from".
+- `source.file` is a directory with `articles.f32`, `queries.f32`, their `.done` marks and `queries.jsonl`. The
+  articles are in a fixed order (their rank) and the queries follow it, so a sample is a prefix of both blocks.
+- `sample.articles=N` takes the first N articles as the corpus.
+- `queries.articles=K` (optional, default N) takes the queries of the first K articles as the test.
+- Leave `collection` out: any record can then be clicked and the scenarios run the `all` mode only.
+- The importer refuses a sample that reaches past the rows already embedded.
+
 Every scenario runs on every dataset that has a query block. Only the click columns need clicks.
 
 ## 4. Criteria → scenario → doc part
@@ -167,6 +179,11 @@ prints the scenario column.
 | the scan of the members over OSQ codes, reranked (§3.4) | `code-scan` (OSQ 4-bit `PACKED_NIBBLE` and 1-bit `SINGLE_BIT_QUERY_NIBBLE`) | results doc 6 (follow-up); proposal 6.3 | A, C, D, E | the switch point to the walk under JMH |
 | membership structure at 50 % (§2.5, §4.4) | `filter-matrix` (the `in-walk` row against `in-walk, BOOLEAN_ARRAY / FLAT_BITSET / ROARING`) | results doc 6 | A–E | JMH ranking (harness timings only) |
 | our searcher, interruptibility (§2.7, step 5) | `own-searcher` | results doc 8 | A–E | — |
+| walk depth per `alpha`, unfiltered (§1.2) | `walk-depth` (jVector `alpha` 1.0 / 1.2 × depth 100 / 200 / 400 / 800, float32 at 4×, OSQ 1-bit / 4-bit at 4× to 32×, our searcher) | results doc 14 | the news corpus (depth 100 to 400) | depth 800 and the deeper reranks; corpus D |
+| the same depths over Lucene's graph, the baseline (§1.2) | `lucene-walk-depth` (Lucene `M` 16 / 32 × depth 100 / 200 / 400 / 800, float32 and OSQ 1-bit / 4-bit / 7-bit, Lucene's searcher) | results doc 14 | — | the news corpus, corpus D |
+| which queries lose recall (§1.2) | `query-profile` (the default index by the gap between the 10th and the 100th exact score, by the nearest score, by the optional text lengths) | results doc 14 | — | the news corpus, corpus D |
+| graph or searcher, and what no walk reaches (§1.2) | `walk-diagnosis` (jVector and Lucene graphs, each walked by its library's searcher and by ours over the exact vectors; found per exact neighbour, hit@5 strict and tolerant to identical vectors, nodes not reachable on level 0) | results doc 14 | — | the news corpus |
+| how many records a graph may leave unreachable (§1.2) | `duplicate-vectors` (vectors another vector repeats, and the records every vector of which another record repeats) | results doc 14 | — | every dataset |
 | graph family (§3.2, step 4) | `graph-family` | results doc 9 | A–E | **1M** decides the hierarchy |
 | incremental maintenance, churn (§4.7, step 7) | `churn`, `churn-combined` (jVector graph, our searcher, OSQ codes) | results doc 11 | A–E | 1M; a fresh Lucene build at the same size |
 | copy-and-swap maintenance (§4.7) | `graph-swap`, `jv-delete-repair` | results doc 12 | A–E | appending OSQ codes for inserted nodes (implementation) |
@@ -237,6 +254,16 @@ The parts 1–8 scenarios keep their own construction, because they measure the 
 - **Set jVector's search beam explicitly.** The convenience overload `GraphSearcher.search(provider, topK,
   acceptOrds)` searches with a beam of `topK`; at a beam of 10 it settles in a local optimum in about 2 of 20
   runs. Every reference walk passes `rerankK` itself.
+- **A large query set makes the deep walks run for hours.** `-Dp6.queryLimit=N` caps the query set of the
+  click evaluator to N rows spread evenly over the set; the output says so. Rows of a capped and an uncapped
+  run are different samples and differ in the third decimal. The cap must not take the first N rows: the news
+  query set is ordered by the article a query asks for, so its first rows ask only for the first articles of
+  the corpus, and a Lucene graph, built in the order of the corpus, then reports a hit@5 1.4 to 1.9
+  points higher than over rows spread evenly.
+- **Records of an identical vector make hit@k depend on the searcher.** Results of an equal exact score keep the
+  order the walk returned them in, so two searchers that find the same vectors can differ in the strict hit@k by
+  a point. `-Dp6.tieOrder=ordinal` orders them by ordinal instead; compare searchers with it, or by the hit@k
+  tolerant to identical vectors.
 - **The latency of the recall harness is not JMH.** Use it for orders of magnitude, quote JMH for the criterion.
 - **The machine's default `java` may be 25.** An early exploratory run used it by accident; name the JDK explicitly.
 - **A block over 2 GB** is mapped in segments (`MappedVectors`); one `MappedByteBuffer` cannot exceed 2 GB.
