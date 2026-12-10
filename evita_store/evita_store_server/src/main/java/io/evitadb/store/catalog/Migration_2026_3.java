@@ -2239,7 +2239,10 @@ public interface Migration_2026_3 {
 					continue;
 				}
 				final Class<?> plainType = plainTypeOf(root.getAttributeType());
-				if (unique && isCheckedRangeType(plainType)) {
+				// The type-level decimal rewrite folds keys. The date-time rewrite preserves the bucket axis.
+				if (unique && isCheckedRangeType(plainType) &&
+					(!isTypeLevelReferenceIndex(indexPart.getEntityIndexKey().type()) ||
+						BigDecimalNumberRange.class.isAssignableFrom(plainType))) {
 					findUniqueRangeFilterCollisions(
 						catalogVersion, root, service, schema, indexPart, collisions
 					);
@@ -2314,6 +2317,11 @@ public interface Migration_2026_3 {
 	private static boolean isCheckedRangeType(@Nonnull Class<?> plainType) {
 		return DateTimeRange.class.isAssignableFrom(plainType) ||
 			BigDecimalNumberRange.class.isAssignableFrom(plainType);
+	}
+
+	/** Identifies the reference index families whose FILTER buckets hold partition ids. */
+	private static boolean isTypeLevelReferenceIndex(@Nonnull EntityIndexType type) {
+		return type == EntityIndexType.REFERENCED_ENTITY_TYPE || type == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE;
 	}
 
 	/**
@@ -2400,8 +2408,9 @@ public interface Migration_2026_3 {
 	 * {@link LegacyDecimalRangeFilterIndexCorrection} unions the owners of keys that meet once rescaled.
 	 * When that frozen scale differs from the schema scale, the owners meeting at one key are compared at the schema
 	 * scale as well: a pair equal there is reported for correction in the source, any other with the key's first owner.
-	 * Type-level reference indexes carry partition ids and may retain a withdrawn owner's representative spelling;
-	 * those buckets cannot establish a collision between current owners and are excluded.
+	 * In a type-level reference index, two distinct partition ids meeting at one decimal-range key require a rebuild
+	 * from source. This also refuses healthy catalogs when a bucket retains a withdrawn spelling that folds onto a
+	 * live key.
 	 */
 	private static void findUniqueRangeFilterCollisions(
 		long catalogVersion,
@@ -2411,11 +2420,7 @@ public interface Migration_2026_3 {
 		@Nonnull EntityIndexStoragePart indexPart,
 		@Nonnull List<UniqueKeyCollision> collisions
 	) {
-		final EntityIndexType indexType = indexPart.getEntityIndexKey().type();
-		if (indexType == EntityIndexType.REFERENCED_ENTITY_TYPE ||
-			indexType == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE) {
-			return;
-		}
+		final boolean typeLevelReference = isTypeLevelReferenceIndex(indexPart.getEntityIndexKey().type());
 		final Map<Serializable, ValueToRecord> firstBuckets = new HashMap<>();
 		final Class<?> plainType = plainTypeOf(root.getAttributeType());
 		final int indexScale = root.getIndexedDecimalPlaces();
@@ -2449,13 +2454,15 @@ public interface Migration_2026_3 {
 						structure,
 						twin.getValue(), describeOwnerRecord(entityType, indexPart, global, twin.getRecordId()),
 						bucket.getValue(), describeOwnerRecord(entityType, indexPart, global, owner),
-						UniqueCollisionRecovery.CORRECT_SOURCE_AND_REBUILD
+						typeLevelReference ? UniqueCollisionRecovery.REBUILD_FROM_SOURCE :
+							UniqueCollisionRecovery.CORRECT_SOURCE_AND_REBUILD
 					));
 				} else if (owner != firstOwner) {
 					collisions.add(new UniqueKeyCollision(
 						structure, original.getValue(), describeOwnerRecord(entityType, indexPart, global, firstOwner),
 						bucket.getValue(), describeOwnerRecord(entityType, indexPart, global, owner),
-						recoveryAtSchemaScale(schemaNormalizer, original.getValue(), bucket.getValue())
+						typeLevelReference ? UniqueCollisionRecovery.REBUILD_FROM_SOURCE :
+							recoveryAtSchemaScale(schemaNormalizer, original.getValue(), bucket.getValue())
 					));
 				}
 			}
@@ -2908,7 +2915,8 @@ public interface Migration_2026_3 {
 
 	/**
 	 * Names the owner of one stored key of an owner unique index. In the collection's global entity index the record
-	 * id is the entity primary key; in any other index it is only meaningful together with that index.
+	 * id is the entity primary key. Type-level reference indexes hold partition ids, and other indexes identify
+	 * records within the index.
 	 */
 	@Nonnull
 	private static String describeOwnerRecord(
@@ -2917,9 +2925,11 @@ public interface Migration_2026_3 {
 		boolean globalIndex,
 		int recordId
 	) {
+		final String recordKind = isTypeLevelReferenceIndex(indexPart.getEntityIndexKey().type()) ?
+			"reference partition " : "record ";
 		return globalIndex ?
 			"`" + entityType + "` " + recordId :
-			"record " + recordId + " of index " + indexPart.getEntityIndexKey() + " of `" + entityType + "`";
+			recordKind + recordId + " of index " + indexPart.getEntityIndexKey() + " of `" + entityType + "`";
 	}
 
 	/**

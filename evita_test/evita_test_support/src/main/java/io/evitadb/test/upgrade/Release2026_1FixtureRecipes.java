@@ -97,7 +97,58 @@ public final class Release2026_1FixtureRecipes {
 	 */
 	@Nonnull
 	public static List<ReleaseFixtureRecipe> all() {
-		return Arrays.asList(d6c(), d12(), d12b(), d13(), d15(), inheritedSortTwins());
+		return Arrays.asList(
+			d6c(), d12(), d12b(), d13(), d15(), inheritedSortTwins(),
+			uniqueReferenceRanges("uniqueReferenceRangeCollision", "0.20", false),
+			uniqueReferenceRanges("uniqueReferenceRangeCollisionOpened", "0.20", false).thenOpenedBy2026_2(),
+			uniqueReferenceRanges("uniqueReferenceRangeSamePartition", "0.20", true),
+			uniqueReferenceRanges("uniqueReferenceRangeDistinctKeys", "0.70", false)
+		);
+	}
+
+	/**
+	 * Writes two unique reference ranges at their own scales, in one or two live reference partitions.
+	 *
+	 * @param name          the fixture and catalog name
+	 * @param secondPoint   the spelling of the second point range
+	 * @param samePartition whether one reference holds both ranges
+	 * @return the recipe for the released engine
+	 */
+	@Nonnull
+	private static ReleaseFixtureRecipe uniqueReferenceRanges(
+		@Nonnull String name, @Nonnull String secondPoint, boolean samePartition
+	) {
+		return ReleaseFixtureRecipe.writtenBy2026_1(
+			name,
+			"unique reference ranges distinct at their own scale",
+			session -> {
+				session.defineEntitySchema(BRAND).updateVia(session);
+				session.defineEntitySchema(PRODUCT)
+					.withReferenceToEntity(BRAND, BRAND, Cardinality.ZERO_OR_MORE, reference -> reference
+						.indexedForFilteringAndPartitioning()
+						.withAttribute(
+							"range", samePartition ? BigDecimalNumberRange[].class : BigDecimalNumberRange.class,
+							attribute -> attribute.unique().indexDecimalPlaces(2)
+						))
+					.updateVia(session);
+				session.createNewEntity(BRAND, 1).upsertVia(session);
+				final BigDecimalNumberRange first = range("0.1", "0.1");
+				final BigDecimalNumberRange second = range(secondPoint, secondPoint);
+				if (samePartition) {
+					session.createNewEntity(PRODUCT, 1)
+						.setReference(BRAND, 1, ref -> ref.setAttribute(
+							"range", new BigDecimalNumberRange[]{first, second}
+						))
+						.upsertVia(session);
+				} else {
+					session.createNewEntity(BRAND, 2).upsertVia(session);
+					session.createNewEntity(PRODUCT, 1)
+						.setReference(BRAND, 1, ref -> ref.setAttribute("range", first)).upsertVia(session);
+					session.createNewEntity(PRODUCT, 2)
+						.setReference(BRAND, 2, ref -> ref.setAttribute("range", second)).upsertVia(session);
+				}
+			}
+		);
 	}
 
 	/**

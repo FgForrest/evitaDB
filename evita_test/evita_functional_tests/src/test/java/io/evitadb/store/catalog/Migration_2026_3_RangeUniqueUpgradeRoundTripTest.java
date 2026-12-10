@@ -28,12 +28,14 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.core.Evita;
+import io.evitadb.core.catalog.UnusableCatalog;
 import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.dataType.Scope;
@@ -91,6 +93,7 @@ import static io.evitadb.api.query.QueryConstraints.attributeContentAll;
 import static io.evitadb.api.query.QueryConstraints.attributeEquals;
 import static io.evitadb.api.query.QueryConstraints.collection;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
+import static io.evitadb.api.query.QueryConstraints.referenceHaving;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.STORAGE;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.BASE;
@@ -100,6 +103,7 @@ import static io.evitadb.test.upgrade.ReleaseFixtureValues.U2;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -325,6 +329,56 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 		} finally {
 			cleanupTestPaths(paths);
 		}
+	}
+
+	/** The protocol 4 preflight and the direct protocol 6 upgrade must both refuse the partition collision. */
+	@ParameterizedTest
+	@CsvSource({"uniqueReferenceRangeCollision,4", "uniqueReferenceRangeCollisionOpened,6"})
+	@DisplayName("Should refuse decimal range collisions between live reference partitions before publication")
+	void shouldRefuseDecimalRangeCollisionsBetweenReferencePartitions(@Nonnull String catalog, int protocol) {
+		final TestPaths paths = this.harness.copy(catalog);
+		try {
+			final List<CatalogBootstrap> before = this.harness.bootstrapRecords(paths, catalog);
+			assertEquals(protocol, before.getLast().storageProtocolVersion());
+			final Map<String, String> files = ReleaseFixtureHarness.fileDigests(
+				ReleaseFixtureHarness.catalogDirectory(paths, catalog)
+			);
+			final RuntimeException failure;
+			try (final Evita evita = this.harness.boot(paths)) {
+				assertEquals(CatalogState.CORRUPTED, ReleaseFixtureWriter.awaitSettled(evita, catalog));
+				failure = assertInstanceOf(UnusableCatalog.class, evita.getCatalogInstanceOrThrowException(catalog))
+					.getRepresentativeException();
+			}
+			final String message = LegacyRepresentativeKeyPreflightTest.refusal(failure).getMessage();
+			assertEquals(before, this.harness.bootstrapRecords(paths, catalog));
+			ReleaseFixtureHarness.assertByteIdentical(files, ReleaseFixtureHarness.catalogDirectory(paths, catalog));
+			for (final String detail : List.of(
+				"`[0.1,0.1]` held by reference partition 3", "`[0.20,0.20]` held by reference partition 4",
+				"REFERENCED_ENTITY_TYPE - brand", "Nothing has been published - the catalog is unchanged",
+				"Load the affected collections from source into a new catalog on this version"
+			)) {
+				assertTrue(message.contains(detail), message);
+			}
+		} finally {
+			this.harness.cleanup(paths);
+		}
+	}
+
+	/** One partition can contribute twice to one key, and different partitions can hold distinct folded keys. */
+	@ParameterizedTest
+	@CsvSource({"uniqueReferenceRangeSamePartition,0.20,1", "uniqueReferenceRangeDistinctKeys,0.70,2"})
+	@DisplayName("Should upgrade repeated partition contributions and distinct decimal range keys")
+	void shouldUpgradeUniqueDecimalRangesWithoutPartitionCollisions(
+		@Nonnull String catalog, @Nonnull String secondPoint, int secondProduct
+	) {
+		this.harness.withUpgradedCatalog(catalog, evita -> {
+			assertEquals(PersistenceService.STORAGE_PROTOCOL_VERSION,
+				ReleaseFixtureHarness.headerStorageProtocol(evita, catalog));
+			assertEquals(List.of(1), ReleaseFixtureHarness.pks(evita, catalog, query(collection("product"),
+				filterBy(referenceHaving("brand", attributeEquals("range", decimal("0")))))));
+			assertEquals(List.of(secondProduct), ReleaseFixtureHarness.pks(evita, catalog, query(collection("product"),
+				filterBy(referenceHaving("brand", attributeEquals("range", decimal(secondPoint)))))));
+		});
 	}
 
 	/**
