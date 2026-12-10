@@ -479,9 +479,10 @@ public final class Catalog
 	@Nullable private Map<Integer, EntityCollectionHeader> flushedHeadersByPrimaryKey;
 	/**
 	 * The failure that made this catalog's in-memory state impossible to publish - a warm-up flush or rollback, a
-	 * {@link #goLive()} that threw after publishing its ALIVE bootstrap record, or a warm-up schema change refused by
-	 * validation or by the build of its expression triggers - or `null` while the catalog can still be persisted. Set
-	 * by {@link #recordUnpublishableCause(Throwable)} through one of two public entry points:
+	 * warm-up collection rename or replacement that failed while applying its plan, a {@link #goLive()} that threw
+	 * after publishing its ALIVE bootstrap record, or a warm-up schema change refused by validation or by the build of
+	 * its expression triggers - or `null` while the catalog can still be persisted. Set by
+	 * {@link #recordUnpublishableCause(Throwable)} through one of two public entry points:
 	 * {@link #markUnpublishable(Throwable)} for the engine failures, {@link #markUnpublishableDueToInvalidSchema} for
 	 * the refused schema change. Never cleared - a catalog recovers by being reloaded from disk, not by this field
 	 * going back to `null`.
@@ -489,8 +490,8 @@ public final class Catalog
 	 * Holds the cause atomically so the FIRST failure wins - it is the one that explains every refusal after it -
 	 * and so that the deactivation it schedules is issued exactly once. Written from more than one thread: the
 	 * flush executor's (a collection write failing inside a flush future), the thread running {@link #goLive()}
-	 * inside the go-live flush future's completion lambda, and the writer thread itself (a warm-up rollback that
-	 * threw). Read on the writer thread that runs the next mutation or flush entry point.
+	 * inside the go-live flush future's completion lambda, and the writer thread itself (a warm-up rollback or
+	 * collection rename that threw). Read on the writer thread that runs the next mutation or flush entry point.
 	 */
 	@Nonnull private final AtomicReference<Throwable> unpublishableCause = new AtomicReference<>();
 	/**
@@ -4478,7 +4479,7 @@ public final class Catalog
 		final EntityCollection entityCollectionToBeRenamed = getCollectionForEntityOrThrowException(currentName);
 		doReplaceEntityCollectionInternal(
 			sessionId,
-			modifyEntitySchemaNameMutation, newName, currentName,
+			modifyEntitySchemaNameMutation,
 			entityCollectionToBeRenamed,
 			transactionOpen
 		);
@@ -4492,25 +4493,28 @@ public final class Catalog
 		boolean transactionOpen,
 		@Nonnull ModifyEntitySchemaNameMutation modifyEntitySchemaNameMutation
 	) {
-		final String currentName = modifyEntitySchemaNameMutation.getName();
-		final String newName = modifyEntitySchemaNameMutation.getNewName();
-		final EntityCollection entityCollectionToBeReplacedWith = getCollectionForEntityOrThrowException(currentName);
+		final EntityCollection entityCollectionToBeReplacedWith = getCollectionForEntityOrThrowException(
+			modifyEntitySchemaNameMutation.getName()
+		);
 
 		doReplaceEntityCollectionInternal(
 			sessionId,
-			modifyEntitySchemaNameMutation, newName, currentName,
+			modifyEntitySchemaNameMutation,
 			entityCollectionToBeReplacedWith,
 			transactionOpen
 		);
 	}
 
 	/**
-	 * Plans the bindings of an entity schema update and checks their effective namespaces when requested.
-	 * The caller checks and installs the finished pending schema before the other collections adopt their bindings.
+	 * Plans the bindings of an entity schema update, checks their effective namespaces when requested, hands the
+	 * finished pending schema to `checkAndInstallPendingSchema` and only then installs the bindings of the other
+	 * collections. A refusal in planning, in the namespace check or in the callback leaves the other collections
+	 * untouched.
 	 *
 	 * @param pendingSchema the candidate for the collection being updated
 	 * @param addressedReferences reference names addressed by the change, keyed by owner entity type
-	 * @param referenceOrigins previous names for renamed references in the pending schema, with null for new names
+	 * @param referenceOrigins previous names of renamed references in the pending schema; a name renamed away or
+	 *                         removed maps to `null`, so a reference created under it later is checked as new
 	 * @param validateNamespace whether to check for new effective attribute and compound name clashes
 	 * @param checkAndInstallPendingSchema checks the finished pending schema before installing it
 	 */
@@ -4693,13 +4697,7 @@ public final class Catalog
 			survivors.put(relabeled.getName(), collection);
 			if (relabeled != original) {
 				relabels.put(relabeled.getName(), relabeled);
-				for (final ReferenceSchemaContract reference : relabeled.getReferences().values()) {
-					if (reference instanceof ReflectedReferenceSchema &&
-						reference != named.getReferences().get(reference.getName())) {
-						addressed.computeIfAbsent(relabeled.getName(), ignored -> new HashSet<>())
-							.add(reference.getName());
-					}
-				}
+				collectAddressedReflections(named, relabeled, addressed);
 			}
 		}
 		final List<ReflectedReferenceRebind> rebindings =
@@ -4708,17 +4706,57 @@ public final class Catalog
 			checkReflectedReferenceNamespaces(rebindings, null, Map.of());
 		}
 
-		// Changed bindings already schedule their owners. Unchanged owners can still depend on the displaced schema.
-		final Set<String> triggerOwners = new HashSet<>();
-		if (displaced != null) {
-			survivors.forEach((name, collection) -> {
-				final EntitySchema schema = relabels.getOrDefault(name, collection.getInternalSchema());
-				if (schema.getReferences().values().stream().anyMatch(ref -> referencesCollection(ref, newName))) {
-					triggerOwners.add(name);
-				}
-			});
-		}
+		final Set<String> triggerOwners = displaced == null ?
+			Set.of() : findTriggerOwners(survivors, relabels, newName);
 		return new CollectionRelabelPlan(namedSource, relabels, rebindings, triggerOwners);
+	}
+
+	/**
+	 * Records the reflections a relabel retargeted, so that binding refreshes them even when their source is equal
+	 * by value.
+	 *
+	 * @param named the schema before its reference targets were relabeled
+	 * @param relabeled the schema with relabeled reference targets
+	 * @param addressed reference names that force a fresh binding, keyed by their proposed owner name
+	 */
+	private static void collectAddressedReflections(
+		@Nonnull EntitySchema named,
+		@Nonnull EntitySchema relabeled,
+		@Nonnull Map<String, Set<String>> addressed
+	) {
+		for (final ReferenceSchemaContract reference : relabeled.getReferences().values()) {
+			if (reference instanceof ReflectedReferenceSchema &&
+				reference != named.getReferences().get(reference.getName())) {
+				addressed.computeIfAbsent(relabeled.getName(), ignored -> new HashSet<>())
+					.add(reference.getName());
+			}
+		}
+	}
+
+	/**
+	 * Finds the surviving owners whose references can read the collection a replacement displaces. Changed bindings
+	 * already schedule their owners for a trigger rebuild, but unchanged owners can still depend on the displaced
+	 * schema.
+	 *
+	 * @param survivors surviving collections keyed by their proposed names
+	 * @param relabels schemas with changed names or reference targets, keyed by proposed name
+	 * @param newName the occupied destination name
+	 * @return names of the owners whose expression triggers must be rebuilt
+	 */
+	@Nonnull
+	private static Set<String> findTriggerOwners(
+		@Nonnull Map<String, EntityCollection> survivors,
+		@Nonnull Map<String, EntitySchema> relabels,
+		@Nonnull String newName
+	) {
+		final Set<String> triggerOwners = new HashSet<>();
+		survivors.forEach((name, collection) -> {
+			final EntitySchema schema = relabels.getOrDefault(name, collection.getInternalSchema());
+			if (schema.getReferences().values().stream().anyMatch(ref -> referencesCollection(ref, newName))) {
+				triggerOwners.add(name);
+			}
+		});
+		return triggerOwners;
 	}
 
 	/**
@@ -4751,20 +4789,19 @@ public final class Catalog
 	 * ({@link #flushMidSessionIfSchemaValid()}) or found no change to publish.
 	 *
 	 * @param sessionId the originating session, or null during WAL replay
-	 * @param rename the mutation that installs the destination name on the source schema
-	 * @param newName a free name or the name of the collection being replaced
-	 * @param oldName the current name of the source collection
+	 * @param rename the mutation that installs the destination name on the source schema; its new name is a free name
+	 *               or the name of the collection being replaced
 	 * @param source the collection taking the destination name
 	 * @param transactionOpen whether the operation runs in a transaction
 	 */
 	private void doReplaceEntityCollectionInternal(
 		@Nullable UUID sessionId,
 		@Nonnull ModifyEntitySchemaNameMutation rename,
-		@Nonnull String newName,
-		@Nonnull String oldName,
 		@Nonnull EntityCollection source,
 		boolean transactionOpen
 	) {
+		final String oldName = rename.getName();
+		final String newName = rename.getNewName();
 		final EntityCollection destination = this.entityCollections.get(newName);
 		final EntityCollection displaced = destination == source ? null : destination;
 		final CollectionRelabelPlan plan = planCollectionRelabel(rename, source, displaced, sessionId != null);

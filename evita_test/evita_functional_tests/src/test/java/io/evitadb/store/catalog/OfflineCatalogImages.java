@@ -25,13 +25,18 @@ package io.evitadb.store.catalog;
 
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.configuration.EvitaConfiguration;
+import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
+import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
+import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
+import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.core.catalog.UnusableCatalog;
 import io.evitadb.core.executor.Scheduler;
 import io.evitadb.export.file.ExportFileService;
 import io.evitadb.spi.store.catalog.header.model.CatalogHeader;
 import io.evitadb.spi.store.catalog.persistence.PersistenceService;
 import io.evitadb.spi.store.catalog.persistence.storageParts.schema.EntitySchemaStoragePart;
+import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
 import io.evitadb.spi.store.engine.CatalogFolderOperations;
 import io.evitadb.spi.store.engine.model.CatalogFolderId;
 import io.evitadb.store.catalog.Migration_2025_6.NoChangeHeaderInfoSupplier;
@@ -43,6 +48,7 @@ import io.evitadb.store.offsetIndex.io.BootstrapWriteOnlyFileHandle;
 import io.evitadb.store.settings.StorageSettings;
 import io.evitadb.store.shared.model.FileLocation;
 import io.evitadb.test.EvitaTestSupport;
+import io.evitadb.utils.UUIDUtil;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -66,6 +72,7 @@ import java.util.Set;
 import java.util.SortedMap;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -252,6 +259,73 @@ public final class OfflineCatalogImages {
 		final List<CatalogBootstrap> records = bootstrapRecords(configuration, catalogName);
 		assertFalse(records.isEmpty(), "catalog `" + catalogName + "` holds no bootstrap record");
 		return records.getLast();
+	}
+
+	/**
+	 * Asserts that the engine published a checkpoint covering the given version when it closed, so that the next
+	 * start loads the change from the published state instead of replaying it from the WAL.
+	 *
+	 * @param configuration      the configuration of the stopped engine
+	 * @param catalogName        the catalog
+	 * @param versionBeforeClose the catalog version visible before the engine closed
+	 */
+	public static void assertCheckpointReached(
+		@Nonnull EvitaConfiguration configuration,
+		@Nonnull String catalogName,
+		long versionBeforeClose
+	) {
+		final long publishedVersion = lastBootstrap(configuration, catalogName).catalogVersion();
+		assertTrue(
+			publishedVersion >= versionBeforeClose,
+			() -> "The checkpoint after close must reach version " + versionBeforeClose +
+				", but published version was " + publishedVersion
+		);
+	}
+
+	/**
+	 * Appends one schema transaction beyond the published checkpoint of a stopped engine and syncs the WAL, so the
+	 * next start has to replay it. Appending offline keeps the engine's own shutdown from publishing the change.
+	 * The catalog must be checkpointed: its WAL may hold nothing beyond the published version.
+	 *
+	 * @param configuration the configuration of the stopped engine
+	 * @param catalogName   the catalog
+	 * @param catalogSchema the catalog schema the mutations are written against
+	 * @param entitySchemas looks up the entity schemas the mutations are written against, returning `null` for others
+	 * @param mutations     the mutations to commit together in one transaction
+	 * @return the catalog version of the appended transaction
+	 */
+	public static long appendSchemaTransactionToWal(
+		@Nonnull EvitaConfiguration configuration,
+		@Nonnull String catalogName,
+		@Nonnull CatalogSchemaContract catalogSchema,
+		@Nonnull Function<String, EntitySchemaContract> entitySchemas,
+		@Nonnull LocalCatalogSchemaMutation... mutations
+	) {
+		return withOfflineCatalog(configuration, catalogName, service -> {
+			final long version = service.getLastCatalogVersion();
+			assertEquals(
+				version, service.getLastCatalogVersionInMutationStream(), "The fixture must be checkpointed"
+			);
+			final UUID transactionId = UUIDUtil.randomUUID();
+			try (IsolatedWalPersistenceService log = service.createIsolatedWalPersistenceService(
+				transactionId, catalogSchema, entitySchemas
+			)) {
+				for (final LocalCatalogSchemaMutation mutation : mutations) {
+					log.write(version, mutation);
+				}
+				assertEquals(mutations.length, log.getMutationCount(), "Every mutation must reach the WAL");
+				service.appendWalAndDiscardDeferringSync(
+					version,
+					new TransactionMutation(
+						transactionId, version + 1, log.getMutationCount(), log.getMutationSizeInBytes(),
+						OffsetDateTime.now()
+					),
+					log.getWalReference()
+				);
+			}
+			service.syncWal();
+			return version + 1;
+		});
 	}
 
 	/**

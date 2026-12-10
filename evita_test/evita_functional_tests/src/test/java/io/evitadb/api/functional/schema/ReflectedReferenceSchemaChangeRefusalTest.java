@@ -62,7 +62,7 @@ import java.util.function.Consumer;
 
 import static io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement
 	.attributeElement;
-import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
+import static io.evitadb.store.catalog.OfflineCatalogImages.assertCheckpointReached;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.SCHEMA;
@@ -288,7 +288,7 @@ class ReflectedReferenceSchemaChangeRefusalTest implements EvitaTestSupport {
 				version = getCatalog(evita).getVersion();
 			}
 			if (state == CatalogState.ALIVE) {
-				assertTrue(lastBootstrap(configuration, TEST_CATALOG).catalogVersion() >= version);
+				assertCheckpointReached(configuration, TEST_CATALOG, version);
 			}
 			try (Evita evita = new Evita(configuration)) {
 				evita.waitUntilFullyInitialized();

@@ -909,8 +909,8 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 	}
 
 	/**
-	 * Tests whether this reflection already holds the supplied source by value. For a legacy chain, the
-	 * source reflection's declaration, effective metadata and own binding must all agree.
+	 * Tests whether this reflection already holds the supplied source by value. When the source is itself a reflected
+	 * reference (a legacy chain), its declaration, effective metadata and own binding down the chain must all agree.
 	 *
 	 * @param source the current source reference
 	 * @return true when this reflection is already bound to that source by value
@@ -2349,6 +2349,9 @@ public final class ReflectedReferenceSchema extends ReferenceSchema implements R
 	 *
 	 * @param originalReference the schema this schema reflects
 	 * @return the copy bound to the source reference
+	 * @throws InvalidSchemaMutationException when the source is indexed in no scope, when the resolved scope settings
+	 *                                        are inconsistent, or when the reflection would inherit faceting from a
+	 *                                        source that declares partial faceting expressions
 	 */
 	@Nonnull
 	public ReflectedReferenceSchema withReferencedSchema(@Nonnull ReferenceSchemaContract originalReference) {

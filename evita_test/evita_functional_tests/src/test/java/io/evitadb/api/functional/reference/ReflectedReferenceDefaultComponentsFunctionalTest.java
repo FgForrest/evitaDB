@@ -29,7 +29,6 @@ import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
-import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -47,10 +46,8 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.SetReferenceSche
 import io.evitadb.core.Evita;
 import io.evitadb.core.exception.ReferenceComponentNotIndexedException;
 import io.evitadb.dataType.Scope;
-import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.ArrayUtils;
-import io.evitadb.utils.UUIDUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -60,11 +57,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import javax.annotation.Nonnull;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -75,8 +70,9 @@ import static io.evitadb.api.query.QueryConstraints.entityPrimaryKeyInSet;
 import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.referenceHaving;
 import static io.evitadb.api.query.QueryConstraints.scope;
+import static io.evitadb.store.catalog.OfflineCatalogImages.appendSchemaTransactionToWal;
+import static io.evitadb.store.catalog.OfflineCatalogImages.assertCheckpointReached;
 import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
-import static io.evitadb.store.catalog.OfflineCatalogImages.withOfflineCatalog;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.SCHEMA;
@@ -306,7 +302,7 @@ class ReflectedReferenceDefaultComponentsFunctionalTest implements EvitaTestSupp
 		final long version = this.evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
 		restart();
 		assertEquals(state, this.evita.getCatalogState(TEST_CATALOG).orElseThrow());
-		assertTrue(lastBootstrap(this.evita.getConfiguration(), TEST_CATALOG).catalogVersion() >= version);
+		assertCheckpointReached(this.evita.getConfiguration(), TEST_CATALOG, version);
 		this.evita.queryCatalog(TEST_CATALOG,
 			ReflectedReferenceDefaultComponentsFunctionalTest::assertIndexedSelfReflection);
 	}
@@ -411,34 +407,17 @@ class ReflectedReferenceDefaultComponentsFunctionalTest implements EvitaTestSupp
 		@Nonnull ModifyEntitySchemaMutation change,
 		@Nonnull Runnable verify
 	) {
-		final long appendedVersion = withOfflineCatalog(configuration, TEST_CATALOG, service -> {
-			final long version = service.getLastCatalogVersion();
-			assertEquals(version, service.getLastCatalogVersionInMutationStream());
-			final UUID transactionId = UUIDUtil.randomUUID();
-			try (IsolatedWalPersistenceService log = service.createIsolatedWalPersistenceService(
-				transactionId, catalogSchema, entityType -> catalogSchema.getEntitySchema(entityType).orElse(null)
-			)) {
-				log.write(version, change);
-				assertEquals(1, log.getMutationCount());
-				service.appendWalAndDiscardDeferringSync(
-					version,
-					new TransactionMutation(
-						transactionId, version + 1, log.getMutationCount(), log.getMutationSizeInBytes(),
-						OffsetDateTime.now()
-					),
-					log.getWalReference()
-				);
-			}
-			service.syncWal();
-			return version + 1;
-		});
+		final long appendedVersion = appendSchemaTransactionToWal(
+			configuration, TEST_CATALOG, catalogSchema,
+			entityType -> catalogSchema.getEntitySchema(entityType).orElse(null), change
+		);
 		assertTrue(lastBootstrap(configuration, TEST_CATALOG).catalogVersion() < appendedVersion);
 		this.evita = new Evita(configuration);
 		this.evita.waitUntilFullyInitialized();
 		assertEquals(CatalogState.ALIVE, this.evita.getCatalogState(TEST_CATALOG).orElseThrow());
 		verify.run();
 		this.evita.close();
-		assertTrue(lastBootstrap(configuration, TEST_CATALOG).catalogVersion() >= appendedVersion);
+		assertCheckpointReached(configuration, TEST_CATALOG, appendedVersion);
 		this.evita = new Evita(configuration);
 		this.evita.waitUntilFullyInitialized();
 		assertEquals(CatalogState.ALIVE, this.evita.getCatalogState(TEST_CATALOG).orElseThrow());

@@ -120,14 +120,30 @@ public final class ReflectedReferenceBinder {
 			return null;
 		}
 		if (reflection.isBoundTo(resolvedSource) && source == resolvedSource &&
-			!addressedReferences.getOrDefault(owner.getName(), Set.of()).contains(reflection.getName()) &&
-			!addressedReferences.getOrDefault(sourceOwner, Set.of()).contains(resolvedSource.getName())) {
+			!isAddressed(addressedReferences, owner.getName(), reflection.getName()) &&
+			!isAddressed(addressedReferences, sourceOwner, resolvedSource.getName())) {
 			return reflection;
 		}
 		return switch (bindingMode) {
 			case STORED_STATE -> reflection.withReferencedSchema(resolvedSource);
 			case LIVE_CHANGE -> reflection.withReferencedSchemaAfterSchemaChange(resolvedSource);
 		};
+	}
+
+	/**
+	 * Tells whether the change addresses a reference, which then gets a fresh binding even when its source is equal.
+	 *
+	 * @param addressedReferences names of references addressed by the change, keyed by their owner entity type
+	 * @param ownerName the entity type holding the reference
+	 * @param referenceName the name of the reference
+	 * @return true when the change addresses the reference
+	 */
+	private static boolean isAddressed(
+		@Nonnull Map<String, Set<String>> addressedReferences,
+		@Nonnull String ownerName,
+		@Nonnull String referenceName
+	) {
+		return addressedReferences.getOrDefault(ownerName, Set.of()).contains(referenceName);
 	}
 
 	/** Selects how binding treats indexed scopes whose components are absent. */

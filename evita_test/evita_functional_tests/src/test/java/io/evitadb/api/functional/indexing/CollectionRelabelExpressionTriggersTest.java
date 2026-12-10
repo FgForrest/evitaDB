@@ -34,7 +34,6 @@ import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
-import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.api.requestResponse.progress.ProgressingFuture;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
@@ -62,12 +61,10 @@ import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.attribute.FilterIndex;
 import io.evitadb.spi.store.catalog.header.model.CatalogHeader;
 import io.evitadb.spi.store.catalog.header.model.EntityCollectionHeader;
-import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
 import io.evitadb.store.catalog.model.CatalogBootstrap;
 import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.ExceptionUtils;
-import io.evitadb.utils.UUIDUtil;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -81,12 +78,10 @@ import javax.annotation.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -101,8 +96,9 @@ import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.userFilter;
 import static io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaContract.AttributeElement
 	.attributeElement;
+import static io.evitadb.store.catalog.OfflineCatalogImages.appendSchemaTransactionToWal;
+import static io.evitadb.store.catalog.OfflineCatalogImages.assertCheckpointReached;
 import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
-import static io.evitadb.store.catalog.OfflineCatalogImages.withOfflineCatalog;
 import static io.evitadb.test.TestTags.FACET;
 import static io.evitadb.test.TestTags.HISTOGRAM;
 import static io.evitadb.test.TestTags.INDEXING;
@@ -359,6 +355,9 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 						() -> assertEquals(checkpoint, lastBootstrap(configuration, TEST_CATALOG))
 					);
 				} catch (CatalogUnpublishableException closeFailure) {
+					// The barrier schedules an asynchronous deactivation that closes this session itself. Closing the
+					// resource refuses publication only when it runs first, so either outcome is valid; a refusal
+					// must still carry the copy failure.
 					assertNotNull(
 						ExceptionUtils.findInCauseChain(closeFailure, GenericEvitaInternalError.class),
 						"The close must refuse publication with the original copy failure"
@@ -1117,12 +1116,7 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 				versionBeforeClose = getCatalog(evita).getVersion();
 			}
 			if (state == CatalogState.ALIVE) {
-				final long publishedVersion = lastBootstrap(configuration, TEST_CATALOG).catalogVersion();
-				assertTrue(
-					publishedVersion >= versionBeforeClose,
-					() -> "The checkpoint after close must reach version " + versionBeforeClose +
-						", but published version was " + publishedVersion
-				);
+				assertCheckpointReached(configuration, TEST_CATALOG, versionBeforeClose);
 			}
 			try (Evita evita = new Evita(configuration)) {
 				evita.waitUntilFullyInitialized();
@@ -1182,30 +1176,10 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 					sourceSchema = session.getEntitySchemaOrThrowException(entityType);
 				}
 			}
-			final long appendedVersion = withOfflineCatalog(configuration, TEST_CATALOG, service -> {
-				final long version = service.getLastCatalogVersion();
-				assertEquals(
-					version, service.getLastCatalogVersionInMutationStream(), "The fixture must be checkpointed"
-				);
-				final UUID transactionId = UUIDUtil.randomUUID();
-				try (IsolatedWalPersistenceService log = service.createIsolatedWalPersistenceService(
-					transactionId, catalogSchema, name -> entityType.equals(name) ? sourceSchema : null
-				)) {
-					for (final LocalCatalogSchemaMutation mutation : mutations) {
-						log.write(version, mutation);
-					}
-					service.appendWalAndDiscardDeferringSync(
-						version,
-						new TransactionMutation(
-							transactionId, version + 1, log.getMutationCount(), log.getMutationSizeInBytes(),
-							OffsetDateTime.now()
-						),
-						log.getWalReference()
-					);
-				}
-				service.syncWal();
-				return version + 1;
-			});
+			final long appendedVersion = appendSchemaTransactionToWal(
+				configuration, TEST_CATALOG, catalogSchema, name -> entityType.equals(name) ? sourceSchema : null,
+				mutations
+			);
 			final CatalogBootstrap checkpoint = lastBootstrap(configuration, TEST_CATALOG);
 			assertTrue(
 				checkpoint.catalogVersion() < appendedVersion,

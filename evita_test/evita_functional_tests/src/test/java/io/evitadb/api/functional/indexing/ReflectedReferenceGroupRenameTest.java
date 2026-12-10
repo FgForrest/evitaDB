@@ -29,7 +29,6 @@ import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.ReferenceContract.GroupEntityReference;
 import io.evitadb.api.requestResponse.data.SealedEntity;
-import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -40,10 +39,8 @@ import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
 import io.evitadb.core.Evita;
-import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.NamingConvention;
-import io.evitadb.utils.UUIDUtil;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -54,17 +51,16 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
-import java.util.UUID;
 import java.util.function.Consumer;
 
 import static io.evitadb.api.query.QueryConstraints.entityGroupFetch;
 import static io.evitadb.api.query.QueryConstraints.referenceContent;
+import static io.evitadb.store.catalog.OfflineCatalogImages.appendSchemaTransactionToWal;
+import static io.evitadb.store.catalog.OfflineCatalogImages.assertCheckpointReached;
 import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
 import static io.evitadb.store.catalog.OfflineCatalogImages.rewriteEntitySchema;
-import static io.evitadb.store.catalog.OfflineCatalogImages.withOfflineCatalog;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.SCHEMA;
@@ -268,7 +264,9 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 					assertRenamedChain(session, oldName);
 				});
 			}
-			assertCheckpointReached(configuration, state, version);
+			if (state == CatalogState.ALIVE) {
+				assertCheckpointReached(configuration, TEST_CATALOG, version);
+			}
 			assertRestartedCatalog(configuration, state, session -> assertRenamedChain(session, oldName));
 		} finally {
 			cleanupTestPaths(paths);
@@ -409,7 +407,11 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 			if (updateStoredFixture != null) {
 				updateStoredFixture.accept(configuration);
 			}
-			final long appendedVersion = appendRenameToWal(configuration, catalogSchema, renamedSchema, newName);
+			final long appendedVersion = appendSchemaTransactionToWal(
+				configuration, TEST_CATALOG, catalogSchema,
+				name -> renamedSchema.getName().equals(name) ? renamedSchema : null,
+				new ModifyEntitySchemaNameMutation(renamedSchema.getName(), newName, false)
+			);
 			assertTrue(
 				lastBootstrap(configuration, TEST_CATALOG).catalogVersion() < appendedVersion,
 				"The rename must be beyond the published checkpoint"
@@ -423,7 +425,7 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 				evita.queryCatalog(TEST_CATALOG, verify);
 			}
 
-			assertCheckpointReached(configuration, CatalogState.ALIVE, replayedVersion);
+			assertCheckpointReached(configuration, TEST_CATALOG, replayedVersion);
 			assertRestartedCatalog(configuration, CatalogState.ALIVE, verify);
 		} finally {
 			cleanupTestPaths(paths);
@@ -589,25 +591,12 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 				evita.queryCatalog(TEST_CATALOG, verify);
 			}
 
-			assertCheckpointReached(configuration, state, versionBeforeClose);
+			if (state == CatalogState.ALIVE) {
+				assertCheckpointReached(configuration, TEST_CATALOG, versionBeforeClose);
+			}
 			assertRestartedCatalog(configuration, state, verify);
 		} finally {
 			cleanupTestPaths(paths);
-		}
-	}
-
-	/**
-	 * Checks that a live restart will read a published checkpoint that includes the relabel.
-	 */
-	private static void assertCheckpointReached(
-		@Nonnull EvitaConfiguration configuration, @Nonnull CatalogState state, long committedVersion
-	) {
-		if (state == CatalogState.ALIVE) {
-			final long publishedVersion = lastBootstrap(configuration, TEST_CATALOG).catalogVersion();
-			assertTrue(
-				publishedVersion >= committedVersion,
-				() -> "Expected a checkpoint at version " + committedVersion + " or later, but was " + publishedVersion
-			);
 		}
 	}
 
@@ -624,37 +613,5 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 			assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "Catalog state after restart");
 			evita.queryCatalog(TEST_CATALOG, verify);
 		}
-	}
-
-	/**
-	 * Appends and syncs a single rename transaction after the engine that produced the checkpoint has closed.
-	 */
-	private static long appendRenameToWal(
-		@Nonnull EvitaConfiguration configuration,
-		@Nonnull CatalogSchemaContract catalogSchema,
-		@Nonnull EntitySchemaContract renamedSchema,
-		@Nonnull String newName
-	) {
-		return withOfflineCatalog(configuration, TEST_CATALOG, service -> {
-			final long version = service.getLastCatalogVersion();
-			assertEquals(version, service.getLastCatalogVersionInMutationStream(), "The fixture must be checkpointed");
-			final long renameVersion = version + 1;
-			final UUID transactionId = UUIDUtil.randomUUID();
-			try (IsolatedWalPersistenceService log = service.createIsolatedWalPersistenceService(
-				transactionId, catalogSchema, name -> renamedSchema.getName().equals(name) ? renamedSchema : null
-			)) {
-				log.write(version, new ModifyEntitySchemaNameMutation(renamedSchema.getName(), newName, false));
-				service.appendWalAndDiscardDeferringSync(
-					version,
-					new TransactionMutation(
-						transactionId, renameVersion, log.getMutationCount(), log.getMutationSizeInBytes(),
-						OffsetDateTime.now()
-					),
-					log.getWalReference()
-				);
-			}
-			service.syncWal();
-			return renameVersion;
-		});
 	}
 }

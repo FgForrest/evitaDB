@@ -41,13 +41,17 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.util.Arrays;
 import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.collection;
 import static io.evitadb.api.query.QueryConstraints.entityFetchAllContent;
 import static io.evitadb.api.functional.indexing.ReflectedReferenceGroupRenameTest.assertGroupedBinding;
-import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
+import static io.evitadb.store.catalog.OfflineCatalogImages.assertCheckpointReached;
 import static io.evitadb.test.TestTags.HISTOGRAM;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.REFERENCE;
@@ -112,35 +116,24 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
 	@DisplayName("Keeps a renamed managed reference group after restart")
 	void shouldRetainRenamedReferenceGroupAfterRestart(@Nonnull CatalogState state) {
-		final TestPaths paths = createTestPaths(getClass().getSimpleName());
-		try {
-			final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
-			final String groupBeforeRestart;
-			final long versionBeforeClose;
-			try (Evita evita = new Evita(configuration)) {
-				evita.defineCatalog(TEST_CATALOG);
-				evita.updateCatalog(TEST_CATALOG, session -> {
-					session.defineEntitySchema(CATEGORY).updateVia(session);
-					session.defineEntitySchema(CATEGORY_GROUP).updateVia(session);
-					session.defineEntitySchema(PRODUCT)
-						.withReferenceToEntity(CATEGORY, CATEGORY, Cardinality.ZERO_OR_MORE, reference -> reference
-							.withGroupTypeRelatedToEntity(CATEGORY_GROUP)
-							.indexedForFiltering())
-						.updateVia(session);
-				});
-				if (state == CatalogState.ALIVE) {
-					evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
-				}
-				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "Catalog state before rename");
+		runAndRestart(
+			state,
+			session -> {
+				session.defineEntitySchema(CATEGORY).updateVia(session);
+				session.defineEntitySchema(CATEGORY_GROUP).updateVia(session);
+				session.defineEntitySchema(PRODUCT)
+					.withReferenceToEntity(CATEGORY, CATEGORY, Cardinality.ZERO_OR_MORE, reference -> reference
+						.withGroupTypeRelatedToEntity(CATEGORY_GROUP)
+						.indexedForFiltering())
+					.updateVia(session);
+			},
+			evita -> {
 				evita.updateCatalog(TEST_CATALOG, session -> {
 					assertTrue(session.renameCollection(CATEGORY_GROUP, LABEL), "Renaming the group must succeed");
 				});
-				groupBeforeRestart = getProductReferenceGroup(evita);
-				versionBeforeClose = evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
-			}
-
-			assertCheckpointReached(configuration, state, versionBeforeClose);
-			try (Evita evita = new Evita(configuration)) {
+				return getProductReferenceGroup(evita);
+			},
+			(groupBeforeRestart, evita) -> {
 				evita.waitUntilFullyInitialized();
 				assertAll(
 					() -> assertEquals(LABEL, groupBeforeRestart, "Before restart, the group must target label"),
@@ -149,9 +142,7 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 					)
 				);
 			}
-		} finally {
-			cleanupTestPaths(paths);
-		}
+		);
 	}
 
 	/**
@@ -164,51 +155,36 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
 	@DisplayName("Keeps both the renamed target and the renamed group of the same type after restart")
 	void shouldRetainRenamedTargetThatIsAlsoReferenceGroupAfterRestart(@Nonnull CatalogState state) {
-		final TestPaths paths = createTestPaths(getClass().getSimpleName());
-		try {
-			final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
-			final String targetBeforeRestart;
-			final String groupBeforeRestart;
-			final long versionBeforeClose;
-			try (Evita evita = new Evita(configuration)) {
-				evita.defineCatalog(TEST_CATALOG);
-				evita.updateCatalog(TEST_CATALOG, session -> {
-					session.defineEntitySchema(CATEGORY).updateVia(session);
-					session.defineEntitySchema(PRODUCT)
-						.withReferenceToEntity(CATEGORY, CATEGORY, Cardinality.ZERO_OR_MORE, reference -> reference
-							.withGroupTypeRelatedToEntity(CATEGORY)
-							.indexedForFiltering())
-						.updateVia(session);
-				});
-				if (state == CatalogState.ALIVE) {
-					evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
-				}
-				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "Catalog state before rename");
+		runAndRestart(
+			state,
+			session -> {
+				session.defineEntitySchema(CATEGORY).updateVia(session);
+				session.defineEntitySchema(PRODUCT)
+					.withReferenceToEntity(CATEGORY, CATEGORY, Cardinality.ZERO_OR_MORE, reference -> reference
+						.withGroupTypeRelatedToEntity(CATEGORY)
+						.indexedForFiltering())
+					.updateVia(session);
+			},
+			evita -> {
 				evita.updateCatalog(TEST_CATALOG, session -> {
 					assertTrue(session.renameCollection(CATEGORY, LABEL), "Renaming the category must succeed");
 				});
-				targetBeforeRestart = getProductReferenceTarget(evita);
-				groupBeforeRestart = getProductReferenceGroup(evita);
-				versionBeforeClose = evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
-			}
-
-			assertCheckpointReached(configuration, state, versionBeforeClose);
-			try (Evita evita = new Evita(configuration)) {
+				return getProductReferenceTargetAndGroup(evita);
+			},
+			(targetAndGroupBeforeRestart, evita) -> {
 				evita.waitUntilFullyInitialized();
 				assertAll(
-					() -> assertEquals(LABEL, targetBeforeRestart, "Before restart, the reference must target label"),
-					() -> assertEquals(LABEL, groupBeforeRestart, "Before restart, the group must target label"),
 					() -> assertEquals(
-						LABEL, getProductReferenceTarget(evita), "After restart, the stored reference must target label"
+						List.of(LABEL, LABEL), targetAndGroupBeforeRestart,
+						"Before restart, the reference and its group must target label"
 					),
 					() -> assertEquals(
-						LABEL, getProductReferenceGroup(evita), "After restart, the stored group must target label"
+						List.of(LABEL, LABEL), getProductReferenceTargetAndGroup(evita),
+						"After restart, the stored reference and its group must target label"
 					)
 				);
 			}
-		} finally {
-			cleanupTestPaths(paths);
-		}
+		);
 	}
 
 	/**
@@ -220,34 +196,26 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
 	@DisplayName("Keeps the renamed source of a reflected reference and allows later schema changes")
 	void shouldRetainRenamedReflectionSourceAfterRestart(@Nonnull CatalogState state) {
-		final TestPaths paths = createTestPaths(getClass().getSimpleName());
-		try {
-			final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
-			final String sourceBeforeRestart;
-			final long versionBeforeClose;
-			try (Evita evita = new Evita(configuration)) {
-				evita.defineCatalog(TEST_CATALOG);
-				evita.updateCatalog(TEST_CATALOG, session -> {
-					session.defineEntitySchema(CATEGORY_GROUP).updateVia(session);
-					session.defineEntitySchema(PRODUCT)
-						.withReferenceToEntity(CATEGORY, CATEGORY, Cardinality.ZERO_OR_MORE,
-							reference -> reference.withGroupTypeRelatedToEntity(CATEGORY_GROUP).indexedForFiltering()
-								.withDescription("Categorization").withAttribute("priority", Integer.class))
-						.updateVia(session);
-					session.defineEntitySchema(CATEGORY)
-						.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, CATEGORY,
-							reference -> reference.withAttributesInherited())
-						.updateVia(session);
-				});
-				if (state == CatalogState.ALIVE) {
-					evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
-				}
-				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "State before rename");
+		runAndRestart(
+			state,
+			session -> {
+				session.defineEntitySchema(CATEGORY_GROUP).updateVia(session);
+				session.defineEntitySchema(PRODUCT)
+					.withReferenceToEntity(CATEGORY, CATEGORY, Cardinality.ZERO_OR_MORE,
+						reference -> reference.withGroupTypeRelatedToEntity(CATEGORY_GROUP).indexedForFiltering()
+							.withDescription("Categorization").withAttribute("priority", Integer.class))
+					.updateVia(session);
+				session.defineEntitySchema(CATEGORY)
+					.withReflectedReferenceToEntity(PRODUCTS, PRODUCT, CATEGORY,
+						reference -> reference.withAttributesInherited())
+					.updateVia(session);
+			},
+			evita -> {
 				evita.updateCatalog(TEST_CATALOG, session -> {
 					assertTrue(session.renameCollection(PRODUCT, LABEL), "Renaming the source must succeed");
 					assertGroupedBinding(session, LABEL, CATEGORY, CATEGORY, PRODUCTS);
 				});
-				sourceBeforeRestart = getReflectionSource(evita);
+				final String sourceBeforeRestart = getReflectionSource(evita);
 				assertDoesNotThrow(
 					() -> evita.updateCatalog(TEST_CATALOG, session -> {
 						// Update an unrelated schema so the change cannot write the reflected reference.
@@ -255,11 +223,9 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 					}),
 					"A later schema change must succeed"
 				);
-				versionBeforeClose = evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
-			}
-
-			assertCheckpointReached(configuration, state, versionBeforeClose);
-			try (Evita evita = new Evita(configuration)) {
+				return sourceBeforeRestart;
+			},
+			(sourceBeforeRestart, evita) -> {
 				evita.waitUntilFullyInitialized();
 				assertAll(
 					() -> assertEquals(LABEL, sourceBeforeRestart, "Before restart, the reflection must target label"),
@@ -268,9 +234,7 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 					)
 				);
 			}
-		} finally {
-			cleanupTestPaths(paths);
-		}
+		);
 	}
 
 	/**
@@ -283,29 +247,21 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
 	@DisplayName("Keeps the renamed self-reference and its reflection on the renamed collection after restart")
 	void shouldRetainRenamedSelfReflectionAfterRestart(@Nonnull CatalogState state) {
-		final TestPaths paths = createTestPaths(getClass().getSimpleName());
-		try {
-			final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
-			final List<String> targetsBeforeRestart;
-			final long versionBeforeClose;
-			try (Evita evita = new Evita(configuration)) {
-				evita.defineCatalog(TEST_CATALOG);
-				evita.updateCatalog(TEST_CATALOG, session -> {
-					session.defineEntitySchema(CATEGORY_GROUP).updateVia(session);
-					session.defineEntitySchema(CATEGORY)
-						.withReferenceToEntity(PARENT, CATEGORY, Cardinality.ZERO_OR_MORE,
-							reference -> reference.withGroupTypeRelatedToEntity(CATEGORY_GROUP).indexedForFiltering()
-								.withDescription("Hierarchy").withAttribute("priority", Integer.class))
-						.updateVia(session);
-					session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
-						.withReflectedReferenceToEntity(CHILDREN, CATEGORY, PARENT,
-							reference -> reference.withAttributesInherited())
-						.updateVia(session);
-				});
-				if (state == CatalogState.ALIVE) {
-					evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
-				}
-				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "State before rename");
+		runAndRestart(
+			state,
+			session -> {
+				session.defineEntitySchema(CATEGORY_GROUP).updateVia(session);
+				session.defineEntitySchema(CATEGORY)
+					.withReferenceToEntity(PARENT, CATEGORY, Cardinality.ZERO_OR_MORE,
+						reference -> reference.withGroupTypeRelatedToEntity(CATEGORY_GROUP).indexedForFiltering()
+							.withDescription("Hierarchy").withAttribute("priority", Integer.class))
+					.updateVia(session);
+				session.getEntitySchemaOrThrowException(CATEGORY).openForWrite()
+					.withReflectedReferenceToEntity(CHILDREN, CATEGORY, PARENT,
+						reference -> reference.withAttributesInherited())
+					.updateVia(session);
+			},
+			evita -> {
 				assertEquals(
 					List.of(CATEGORY, CATEGORY), getSelfReflectionTargets(evita, CATEGORY),
 					"Before the rename, the reference and its reflection must target category"
@@ -314,12 +270,9 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 					assertTrue(session.renameCollection(CATEGORY, LABEL), "Renaming the category must succeed");
 					assertGroupedBinding(session, LABEL, PARENT, LABEL, CHILDREN);
 				});
-				targetsBeforeRestart = getSelfReflectionTargets(evita, LABEL);
-				versionBeforeClose = evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
-			}
-
-			assertCheckpointReached(configuration, state, versionBeforeClose);
-			try (Evita evita = new Evita(configuration)) {
+				return getSelfReflectionTargets(evita, LABEL);
+			},
+			(targetsBeforeRestart, evita) -> {
 				evita.waitUntilFullyInitialized();
 				assertAll(
 					() -> assertEquals(
@@ -332,9 +285,7 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 					)
 				);
 			}
-		} finally {
-			cleanupTestPaths(paths);
-		}
+		);
 	}
 
 	/**
@@ -346,40 +297,29 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
 	@DisplayName("Keeps the incoming collection and retargets references after replacing an occupied name")
 	void shouldRetainIncomingCollectionWhenReplacingOccupiedName(@Nonnull CatalogState state) {
-		final TestPaths paths = createTestPaths(getClass().getSimpleName());
-		try {
-			final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
-			final long versionBeforeClose;
-			try (Evita evita = new Evita(configuration)) {
-				evita.defineCatalog(TEST_CATALOG);
-				evita.updateCatalog(TEST_CATALOG, session -> {
-					createFixture(session, ReferenceSchemaShape.PLAIN);
-					session.defineEntitySchema(LABEL)
-						.withoutGeneratedPrimaryKey()
-						.withReferenceToEntity(CATEGORY, CATEGORY, Cardinality.ZERO_OR_MORE,
-							reference -> reference.indexedForFiltering())
-						.updateVia(session);
-					session.createNewEntity(LABEL, 3).setReference(CATEGORY, 1).upsertVia(session);
-				});
-				if (state == CatalogState.ALIVE) {
-					evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
-				}
-				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "State before replacement");
+		runAndRestart(
+			state,
+			session -> {
+				createFixture(session, ReferenceSchemaShape.PLAIN);
+				session.defineEntitySchema(LABEL)
+					.withoutGeneratedPrimaryKey()
+					.withReferenceToEntity(CATEGORY, CATEGORY, Cardinality.ZERO_OR_MORE,
+						reference -> reference.indexedForFiltering())
+					.updateVia(session);
+				session.createNewEntity(LABEL, 3).setReference(CATEGORY, 1).upsertVia(session);
+			},
+			evita -> {
 				evita.updateCatalog(TEST_CATALOG, session -> {
 					assertTrue(session.replaceCollection(LABEL, CATEGORY), "Replacing the occupied label must succeed");
 				});
 				assertOccupiedReplacement(evita);
-				versionBeforeClose = evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
-			}
-
-			assertCheckpointReached(configuration, state, versionBeforeClose);
-			try (Evita evita = new Evita(configuration)) {
+				return null;
+			},
+			(ignored, evita) -> {
 				evita.waitUntilFullyInitialized();
 				assertOccupiedReplacement(evita);
 			}
-		} finally {
-			cleanupTestPaths(paths);
-		}
+		);
 	}
 
 	/**
@@ -391,39 +331,22 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
 	@DisplayName("Keeps the new reference target after replacing a collection onto a free name")
 	void shouldRetainReplacementReferenceTargetAfterRestart(@Nonnull CatalogState state) {
-		final TestPaths paths = createTestPaths(getClass().getSimpleName());
-		try {
-			final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
-			final String targetBeforeRestart;
-			final long versionBeforeClose;
-			try (Evita evita = new Evita(configuration)) {
-				evita.defineCatalog(TEST_CATALOG);
-				evita.updateCatalog(TEST_CATALOG, session -> {
-					createFixture(session, ReferenceSchemaShape.PLAIN);
-				});
-				if (state == CatalogState.ALIVE) {
-					evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
-				}
-				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "State before replacement");
+		runAndRestart(
+			state,
+			session -> createFixture(session, ReferenceSchemaShape.PLAIN),
+			evita -> {
 				evita.updateCatalog(TEST_CATALOG, session -> {
 					assertTrue(session.replaceCollection(LABEL, CATEGORY), "Replacing onto label must succeed");
 				});
-				targetBeforeRestart = getProductReferenceTarget(evita);
-				versionBeforeClose = evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
-			}
-
-			assertCheckpointReached(configuration, state, versionBeforeClose);
-			try (Evita evita = new Evita(configuration)) {
-				assertAll(
-					() -> assertEquals(
-						LABEL, targetBeforeRestart, "Before restart, the product reference must target label"
-					),
-					() -> assertRestartedCatalog(evita, ReferenceSchemaShape.PLAIN)
-				);
-			}
-		} finally {
-			cleanupTestPaths(paths);
-		}
+				return getProductReferenceTarget(evita);
+			},
+			(targetBeforeRestart, evita) -> assertAll(
+				() -> assertEquals(
+					LABEL, targetBeforeRestart, "Before restart, the product reference must target label"
+				),
+				() -> assertRestartedCatalog(evita, ReferenceSchemaShape.PLAIN)
+			)
+		);
 	}
 
 	/**
@@ -439,61 +362,67 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 		@Nonnull CatalogState state,
 		@Nonnull ReferenceSchemaShape shape
 	) {
-		final TestPaths paths = createTestPaths(getClass().getSimpleName());
-		try {
-			final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
-			// read before the restart but asserted together with the restart checks, so that a rename that is already
-			// wrong in memory does not hide what the restarted engine loads from disk
-			final String targetBeforeRestart;
-			final long versionBeforeClose;
-			try (Evita evita = new Evita(configuration)) {
-				evita.defineCatalog(TEST_CATALOG);
-				evita.updateCatalog(TEST_CATALOG, session -> {
-					createFixture(session, shape);
-				});
-				if (state == CatalogState.ALIVE) {
-					evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
-				}
-				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "Catalog state before rename");
-
+		runAndRestart(
+			state,
+			session -> createFixture(session, shape),
+			evita -> {
 				evita.updateCatalog(TEST_CATALOG, session -> {
 					assertTrue(session.renameCollection(CATEGORY, LABEL), "Renaming category to label must succeed");
 				});
-				targetBeforeRestart = getProductReferenceTarget(evita);
-				versionBeforeClose = evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
-			}
-
-			assertCheckpointReached(configuration, state, versionBeforeClose);
-			try (Evita evita = new Evita(configuration)) {
-				assertAll(
-					() -> assertEquals(
-						LABEL, targetBeforeRestart, "Before restart, the product reference must target label"
-					),
-					() -> assertRestartedCatalog(evita, shape)
-				);
-			}
-		} finally {
-			cleanupTestPaths(paths);
-		}
+				return getProductReferenceTarget(evita);
+			},
+			(targetBeforeRestart, evita) -> assertAll(
+				() -> assertEquals(
+					LABEL, targetBeforeRestart, "Before restart, the product reference must target label"
+				),
+				() -> assertRestartedCatalog(evita, shape)
+			)
+		);
 	}
 
 	/**
-	 * Checks the bootstrap after the engine closes so the live restart reads a checkpoint covering the schema change.
+	 * Seeds the catalog, applies the change in the requested state and opens a new engine over the same files.
 	 *
-	 * @param configuration the configuration of the stopped engine
-	 * @param state the catalog state before closing
-	 * @param versionBeforeClose the catalog version visible before closing
+	 * The value read before the engine closes is handed to the assertion on the restarted engine instead of being
+	 * asserted at once, so that a change that is already wrong in memory does not hide what the restarted engine
+	 * loads from disk. The restart assertion therefore waits for the engine to initialize itself.
+	 *
+	 * @param state the catalog state at the time of the change
+	 * @param fixture the schema and data to seed before the change
+	 * @param changeAndRead applies the change and reads the value to assert together with the restarted engine
+	 * @param afterRestart asserts the value read before closing and the restarted engine
+	 * @param <T> the type of the value read before closing
 	 */
-	private static void assertCheckpointReached(
-		@Nonnull EvitaConfiguration configuration, @Nonnull CatalogState state, long versionBeforeClose
+	private <T> void runAndRestart(
+		@Nonnull CatalogState state,
+		@Nonnull Consumer<EvitaSessionContract> fixture,
+		@Nonnull Function<Evita, T> changeAndRead,
+		@Nonnull BiConsumer<T, Evita> afterRestart
 	) {
-		if (state == CatalogState.ALIVE) {
-			final long publishedVersion = lastBootstrap(configuration, TEST_CATALOG).catalogVersion();
-			assertTrue(
-				publishedVersion >= versionBeforeClose,
-				() -> "The checkpoint after close must reach version " + versionBeforeClose +
-					", but published version was " + publishedVersion
-			);
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		try {
+			final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+			final T beforeRestart;
+			final long versionBeforeClose;
+			try (Evita evita = new Evita(configuration)) {
+				evita.defineCatalog(TEST_CATALOG);
+				evita.updateCatalog(TEST_CATALOG, fixture);
+				if (state == CatalogState.ALIVE) {
+					evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+				}
+				assertEquals(state, evita.getCatalogState(TEST_CATALOG).orElseThrow(), "Catalog state before change");
+				beforeRestart = changeAndRead.apply(evita);
+				versionBeforeClose = evita.getCatalogInstance(TEST_CATALOG).orElseThrow().getVersion();
+			}
+
+			if (state == CatalogState.ALIVE) {
+				assertCheckpointReached(configuration, TEST_CATALOG, versionBeforeClose);
+			}
+			try (Evita evita = new Evita(configuration)) {
+				afterRestart.accept(beforeRestart, evita);
+			}
+		} finally {
+			cleanupTestPaths(paths);
 		}
 	}
 
@@ -603,6 +532,17 @@ class ReferencedCollectionRenameRestartTest implements EvitaTestSupport {
 				.orElseThrow(() -> new AssertionError("The product schema must retain its category reference"))
 				.getReferencedEntityType();
 		});
+	}
+
+	/**
+	 * Reads the target entity type and the managed group type of the product's category reference.
+	 *
+	 * @param evita the running engine
+	 * @return the referenced entity type, followed by the referenced group type
+	 */
+	@Nonnull
+	private static List<String> getProductReferenceTargetAndGroup(@Nonnull Evita evita) {
+		return Arrays.asList(getProductReferenceTarget(evita), getProductReferenceGroup(evita));
 	}
 
 	/**
