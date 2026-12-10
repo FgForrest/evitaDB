@@ -29,8 +29,11 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.evitadb.api.CatalogContract;
+import io.evitadb.api.CommitProgress;
+import io.evitadb.api.CommitProgress.CommitVersions;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.CatalogState;
+import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.TransactionOptions;
 import io.evitadb.api.exception.EntityTypeAlreadyPresentInCatalogSchemaException;
@@ -59,7 +62,9 @@ import io.evitadb.api.requestResponse.schema.mutation.entity.AllowLocaleInEntity
 import io.evitadb.core.Evita;
 import io.evitadb.core.buffer.DataStoreMemoryBuffer;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.core.session.SessionRegistry;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.fulltext.analysis.CompiledFulltextAnalyzer;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzer;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerBehaviourCheck;
@@ -77,6 +82,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.slf4j.LoggerFactory;
@@ -98,6 +104,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -116,6 +123,7 @@ import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.test.TestTags.*;
 import static io.evitadb.test.utils.ReflectionUtils.getNonnullFieldValue;
 import static io.evitadb.test.utils.ReflectionUtils.setFieldValue;
+import static io.evitadb.utils.ExceptionUtils.unwrapCompletionWrappers;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -1217,6 +1225,74 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 			assertTrue(catalog().getSchema().getFulltextAnalyzer("plain").isEmpty());
 		}
 
+		/** Reentrant closes fail immediately during termination and during inline progress notification. */
+		@ParameterizedTest
+		@EnumSource(RefusedCloseCaller.class)
+		@DisplayName("A close reentering refused go-live fails without waiting on itself")
+		void shouldFailReentrantCloseWhenGoLiveIsRefused(@Nonnull RefusedCloseCaller caller) throws Exception {
+			final AtomicReference<EvitaSessionContract> writer = new AtomicReference<>();
+			final AtomicReference<UUID> writerId = new AtomicReference<>();
+			final AtomicReference<Throwable> reentrantFailure = new AtomicReference<>();
+			final AtomicInteger terminations = new AtomicInteger();
+			engine.close();
+			engine = new Evita(configuration(paths), null, plain -> {
+				if (plain.getId().equals(writerId.get())) {
+					terminations.incrementAndGet();
+					if (caller != RefusedCloseCaller.STAGE_LISTENER) {
+						final Throwable failure = assertReentrantCloseFails(
+							caller == RefusedCloseCaller.PLAIN_SESSION ? plain : writer.get(),
+							EvitaInvalidUsageException.class
+						);
+						assertTrue(failure.getMessage().contains("being closed by a refused go-live"));
+						reentrantFailure.set(failure);
+					}
+				}
+			});
+			engine.waitUntilFullyInitialized();
+			final Path bootstrap;
+			try (final Stream<Path> files = Files.walk(paths.storage())) {
+				bootstrap = files.filter(path -> path.getFileName().toString().equals(TEST_CATALOG + ".boot"))
+					.findFirst().orElseThrow();
+			}
+			final byte[] published = Files.readAllBytes(bootstrap);
+			final EvitaInternalSessionContract proxy = (EvitaInternalSessionContract)
+				engine.createReadWriteSession(TEST_CATALOG);
+			writer.set(proxy);
+			writerId.set(proxy.getId());
+			declareFailingAnalyzer(proxy);
+			final CommitProgress progress = proxy.getCommitProgress();
+			final CompletableFuture<Throwable> listener = caller == RefusedCloseCaller.STAGE_LISTENER
+				? progress.onConflictResolved().handle((versions, failure) -> {
+					assertNull(versions);
+					assertInstanceOf(InvalidSchemaMutationException.class, failure);
+					return assertReentrantCloseFails(proxy, InvalidSchemaMutationException.class);
+				}).toCompletableFuture()
+				: null;
+			final CompletableFuture<InvalidSchemaMutationException> goLive = CompletableFuture.supplyAsync(
+				() -> assertThrowsExactly(InvalidSchemaMutationException.class, proxy::goLiveAndClose)
+			);
+			final InvalidSchemaMutationException refusal;
+			try {
+				refusal = goLive.get(5, TimeUnit.SECONDS);
+			} catch (TimeoutException timeout) {
+				// Release the same-thread join on a broken implementation so engine teardown can run.
+				progress.onChangesVisible().toCompletableFuture().completeExceptionally(timeout);
+				goLive.handle((result, failure) -> null).get(5, TimeUnit.SECONDS);
+				throw new AssertionError("Reentrant close timed out waiting for refused go-live: " + caller, timeout);
+			}
+			if (listener == null) {
+				assertNotNull(reentrantFailure.get());
+			} else {
+				assertSame(refusal, listener.get(5, TimeUnit.SECONDS));
+			}
+			assertSame(refusal, assertReentrantCloseFails(proxy, InvalidSchemaMutationException.class));
+			assertEquals(1, terminations.get());
+			assertFalse(proxy.isActive());
+			reopen();
+			assertArrayEquals(published, Files.readAllBytes(bootstrap));
+			assertTrue(catalog().getSchema().getFulltextAnalyzer("plain").isEmpty());
+		}
+
 		/** Refused go-live and subsequent closes report one terminal failure and leave the bootstrap unchanged. */
 		@ParameterizedTest
 		@ValueSource(booleans = {false, true})
@@ -1934,6 +2010,38 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 	@Nonnull
 	private Catalog catalog() {
 		return (Catalog) this.engine.getCatalogInstanceOrThrowException(TEST_CATALOG);
+	}
+
+	/** Verifies that every close entry point delivers a failure without returning commit versions. */
+	@Nonnull
+	private static Throwable assertReentrantCloseFails(
+		@Nonnull EvitaSessionContract session,
+		@Nonnull Class<? extends RuntimeException> expectedFailure
+	) {
+		final CommitBehavior behavior = CommitBehavior.WAIT_FOR_CHANGES_VISIBLE;
+		final Throwable failure = assertInstanceOf(
+			expectedFailure, unwrapCompletionWrappers(assertThrows(RuntimeException.class, session::close))
+		);
+		assertInstanceOf(expectedFailure, unwrapCompletionWrappers(
+			assertThrows(RuntimeException.class, () -> session.closeWhen(behavior))
+		));
+		final CompletableFuture<CommitVersions> stage = session.closeNow(behavior).toCompletableFuture();
+		assertInstanceOf(expectedFailure, assertThrows(CompletionException.class, stage::join).getCause());
+		final CommitProgress progress = session.closeNowWithProgress();
+		assertInstanceOf(expectedFailure, assertThrows(
+			CompletionException.class, progress.onChangesVisible().toCompletableFuture()::join
+		).getCause());
+		return failure;
+	}
+
+	/** Places where the writer can reenter its close sequence on the go-live thread. */
+	private enum RefusedCloseCaller {
+		/** The termination callback uses the session passed to it by the engine. */
+		PLAIN_SESSION,
+		/** The termination callback uses the proxy captured when the writer was created. */
+		CAPTURED_PROXY,
+		/** A synchronous listener for the earliest stage attempts to close at the last stage. */
+		STAGE_LISTENER
 	}
 
 	/** Restarts over the same storage and reactivates a catalog whose refusal-driven deactivation completed. */

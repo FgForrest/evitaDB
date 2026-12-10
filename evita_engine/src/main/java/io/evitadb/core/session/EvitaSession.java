@@ -244,10 +244,12 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * When the future is non-null any calls after {@link #close()} method has been called.
 	 */
 	private volatile CompletionStage<CommitVersions> closedFuture;
+	/** Thread settling a refused go-live, including its synchronous progress listeners. */
+	@Nullable private volatile Thread goLiveCloseOwner;
 	/**
-	 * Terminal failure of a refused go-live that already executed termination itself.
+	 * Terminal failure and settled close progress of a refused go-live that already executed termination itself.
 	 */
-	@Nullable private volatile Throwable goLiveCloseFailure;
+	@Nullable private volatile GoLiveCloseFailure goLiveCloseFailure;
 	/**
 	 * What the logic `Evita#updateCatalogAsync` ran in this session of a warming-up catalog threw, once it has. From
 	 * then on every completion of the warm-up close ends {@link #commitProgress} with it rather than with the outcome
@@ -579,8 +581,16 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * @return whether the close is reporting the go-live failure
 	 */
 	boolean isGoLiveCloseFailure(@Nonnull CompletionException failure) {
-		final Throwable storedFailure = this.goLiveCloseFailure;
-		return storedFailure != null && (storedFailure == failure || storedFailure == failure.getCause());
+		final GoLiveCloseFailure storedFailure = this.goLiveCloseFailure;
+		return storedFailure != null &&
+			(storedFailure.cause() == failure || storedFailure.cause() == failure.getCause());
+	}
+
+	/**
+	 * @return whether the calling thread owns the refused go-live settlement for this session
+	 */
+	boolean isGoLiveCloseOwner() {
+		return this.goLiveCloseOwner == Thread.currentThread();
 	}
 
 	@Nonnull
@@ -598,6 +608,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	@Nonnull
 	@Override
 	public CommitProgress closeNowAfterFailure(@Nonnull CommitBehavior commitBehavior, @Nonnull Throwable failure) {
+		final CommitProgress refusedClose = getRefusedGoLiveCloseProgress();
+		if (refusedClose != null) {
+			return refusedClose;
+		}
 		if (this.catalog.getCatalogState() == CatalogState.WARMING_UP) {
 			// Failing the progress here would run the termination, and free the warm-up slot, while the close below
 			// still flushes the logic's earlier changes - and a next session admitted then writes into storage that
@@ -1997,6 +2011,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 */
 	@Nonnull
 	private CommitProgress closeInternal(@Nonnull CommitBehavior commitBehavior) {
+		final CommitProgress refusedClose = getRefusedGoLiveCloseProgress();
+		if (refusedClose != null) {
+			return refusedClose;
+		}
 		if (this.closedFuture == null && this.closingSequenceFuture.get() == null) {
 			if (this.closingSequenceFuture.compareAndSet(null, new CompletableFuture<>())) {
 				closeReturnedStreams();
@@ -2150,6 +2168,37 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
+	 * Provides an immediate failed close for the settlement owner and for callers once the final outcome is known.
+	 * The original progress can still be notifying its listeners when a close observes that final outcome.
+	 *
+	 * @return failed progress when the refusal is settled or the owner reenters, otherwise null
+	 */
+	@Nullable
+	private CommitProgress getRefusedGoLiveCloseProgress() {
+		final GoLiveCloseFailure settled = this.goLiveCloseFailure;
+		if (settled != null) {
+			return settled.progress();
+		}
+		if (isGoLiveCloseOwner()) {
+			return failedCloseProgress(new EvitaInvalidUsageException("Session is being closed by a refused go-live."));
+		}
+		return null;
+	}
+
+	/**
+	 * Creates failed progress independent of the session's milestone notifications and termination callback.
+	 *
+	 * @param cause the reason the close failed
+	 * @return progress with all milestones already failed with the supplied cause
+	 */
+	@Nonnull
+	private static CommitProgress failedCloseProgress(@Nonnull Throwable cause) {
+		final CommitProgressRecord failed = new CommitProgressRecord();
+		failed.completeExceptionally(cause);
+		return failed;
+	}
+
+	/**
 	 * Completes the commit progress of a warm-up close that has finished, or that a go-live made unnecessary - with
 	 * `commitVersions`, unless the logic this session ran has failed ({@link #logicFailure}). The progress then ends
 	 * with that failure even when the close or the go-live has published: the caller is owed the failure of its own
@@ -2194,8 +2243,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Claims the close sequence before raising the barrier and releasing the warm-up slot. Every close then shares
-	 * the same progress, which is failed after teardown with the final outcome of go-live.
+	 * Claims the close sequence before raising the barrier and releasing the warm-up slot. Publishes the final
+	 * failure after teardown, before the original progress notifies its listeners.
 	 *
 	 * @param theCatalog the warming-up catalog whose final schema was refused
 	 * @param refusal the failure that prevented schema validation
@@ -2208,6 +2257,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			// A close already in progress owns termination and settlement.
 			return;
 		}
+		this.goLiveCloseOwner = Thread.currentThread();
 		try {
 			closeReturnedStreams();
 		} catch (Throwable streamFailure) {
@@ -2225,11 +2275,25 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			}
 			throw terminationFailure;
 		} finally {
-			this.goLiveCloseFailure = failure;
-			this.closedFuture = this.commitProgress.on(this.commitBehaviour);
-			sequence.complete(this.closedFuture);
-			this.commitProgress.completeExceptionally(failure);
+			try {
+				final CommitProgress failed = failedCloseProgress(failure);
+				this.goLiveCloseFailure = new GoLiveCloseFailure(failure, failed);
+				this.closedFuture = failed.on(this.commitBehaviour);
+				sequence.complete(this.closedFuture);
+				this.commitProgress.completeExceptionally(failure);
+			} finally {
+				this.goLiveCloseOwner = null;
+			}
 		}
+	}
+
+	/**
+	 * The refused go-live outcome available while the original stages are still notifying their listeners.
+	 *
+	 * @param cause final refusal or termination failure with the refusal suppressed
+	 * @param progress fully failed progress returned to close callers
+	 */
+	private record GoLiveCloseFailure(@Nonnull Throwable cause, @Nonnull CommitProgress progress) {
 	}
 
 	/**
