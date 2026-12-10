@@ -1,11 +1,11 @@
 ---
 title: Pin Netty and tcnative with the Netty BOM until Armeria catches up
 date: 2026-12-10
-updated: 2026-12-10 08:54
+updated: 2026-12-10 09:58
 status: accepted
 kind: infrastructure
 issues: []
-prs: []
+prs: [2256]
 areas: [pom.xml, evita_external_api/evita_external_api_grpc/shared/pom.xml]
 supersedes: [2026-08-31-netty-override-removal]
 superseded-by: []

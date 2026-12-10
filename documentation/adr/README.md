@@ -33,7 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
-| 2026-12-10 | [Pin Netty and tcnative with the Netty BOM until Armeria catches up](2026-12-10-netty-pinned-by-bom-ahead-of-armeria.md) | infrastructure | accepted | — |
+| 2026-12-10 | [Pin Netty and tcnative with the Netty BOM until Armeria catches up](2026-12-10-netty-pinned-by-bom-ahead-of-armeria.md) | infrastructure | accepted | PR #2256 |
 | 2026-12-09 | [Share source-controlled contributor instructions and checks across coding agents](2026-12-09-share-agent-harness.md) | infrastructure | accepted | PR #2250 |
 | 2026-12-08 | [Price sorting takes prices from the admitting `or` arm where executed filters prove it](2026-12-08-price-sorting-by-admitting-filter-arm.md) | fix | accepted | #2228, #2224, PR #2244, PR #2252 |
 | 2026-12-08 | [A scope change and reference edits in one upsert reconcile the reflected ends inside that upsert, gated on the move](2026-12-08-reflected-reference-scope-change-reconciled-in-one-upsert.md) | fix | accepted | #2223, PR #2243 |
