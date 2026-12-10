@@ -74,7 +74,6 @@ class NumericOperatorTest {
 		new MultiVariableEvaluationContext(
 			Map.of(
 				"value", Map.of(
-					"title", "amber",
 					"large", new BigDecimal(BigInteger.ONE, Integer.MIN_VALUE),
 					"small", new BigDecimal(BigInteger.ONE, Integer.MAX_VALUE)
 				)
@@ -104,13 +103,12 @@ class NumericOperatorTest {
 	class AdditionOperatorTests {
 
 		/**
-		 * Coalescing evaluates an addition whose operand scales cannot be aligned.
+		 * Addition fails when the scales of its operands cannot be aligned.
 		 */
 		@Test
 		@DisplayName("should retain the arithmetic cause when addition exceeds decimal limits")
 		void shouldThrowWhenAdditionExceedsDecimalLimits() {
-			final ExpressionNode expression =
-				ExpressionFactory.parse("$value['title'] ?? ($value['large'] + $value['small'])");
+			final ExpressionNode expression = ExpressionFactory.parse("$value['large'] + $value['small']");
 			final ExpressionEvaluationException exception = assertThrows(
 				ExpressionEvaluationException.class, () -> expression.compute(DECIMAL_LIMITS_CONTEXT)
 			);
@@ -187,13 +185,12 @@ class NumericOperatorTest {
 	class SubtractionOperatorTests {
 
 		/**
-		 * Coalescing evaluates a subtraction whose operand scales cannot be aligned.
+		 * Subtraction fails when the scales of its operands cannot be aligned.
 		 */
 		@Test
 		@DisplayName("should retain the arithmetic cause when subtraction exceeds decimal limits")
 		void shouldThrowWhenSubtractionExceedsDecimalLimits() {
-			final ExpressionNode expression =
-				ExpressionFactory.parse("$value['title'] ?? ($value['large'] - $value['small'])");
+			final ExpressionNode expression = ExpressionFactory.parse("$value['large'] - $value['small']");
 			final ExpressionEvaluationException exception = assertThrows(
 				ExpressionEvaluationException.class, () -> expression.compute(DECIMAL_LIMITS_CONTEXT)
 			);
@@ -245,13 +242,12 @@ class NumericOperatorTest {
 	class MultiplicationOperatorTests {
 
 		/**
-		 * Coalescing evaluates a multiplication whose result scale exceeds the decimal limits.
+		 * Multiplication fails when the scale of its result exceeds the decimal limits.
 		 */
 		@Test
 		@DisplayName("should retain the arithmetic cause when multiplication exceeds decimal limits")
 		void shouldThrowWhenMultiplicationExceedsDecimalLimits() {
-			final ExpressionNode expression =
-				ExpressionFactory.parse("$value['title'] ?? ($value['large'] * $value['large'])");
+			final ExpressionNode expression = ExpressionFactory.parse("$value['large'] * $value['large']");
 			final ExpressionEvaluationException exception = assertThrows(
 				ExpressionEvaluationException.class, () -> expression.compute(DECIMAL_LIMITS_CONTEXT)
 			);

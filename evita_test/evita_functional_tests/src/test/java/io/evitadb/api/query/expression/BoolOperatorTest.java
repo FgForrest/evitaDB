@@ -51,6 +51,8 @@ import io.evitadb.exception.ExpressionEvaluationException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
@@ -81,7 +83,6 @@ class BoolOperatorTest {
 		new MultiVariableEvaluationContext(
 			Map.of(
 				"value", Map.of(
-					"title", "amber",
 					"parts", new DataItemArray(new DataItem[]{new DataItemValue("amber")})
 				)
 			)
@@ -325,13 +326,12 @@ class BoolOperatorTest {
 	class EqualsOperatorTests {
 
 		/**
-		 * An array node reaches the equality comparison during evaluation of the coalescing operand.
+		 * An array node is not comparable, so the equality comparison rejects it during evaluation.
 		 */
 		@Test
 		@DisplayName("should report a non-comparable operand during equality evaluation")
 		void shouldThrowWhenEqualityOperandIsAnArrayNode() {
-			final ExpressionNode expression =
-				ExpressionFactory.parse("$value['title'] ?? ($value['parts'] == 1)");
+			final ExpressionNode expression = ExpressionFactory.parse("$value['parts'] == 1");
 			final ExpressionEvaluationException exception = assertThrows(
 				ExpressionEvaluationException.class, () -> expression.compute(ARRAY_CONTEXT)
 			);
@@ -443,13 +443,12 @@ class BoolOperatorTest {
 	class NotEqualsOperatorTests {
 
 		/**
-		 * An array node reaches the inequality comparison during evaluation of the coalescing operand.
+		 * An array node is not comparable, so the inequality comparison rejects it during evaluation.
 		 */
 		@Test
 		@DisplayName("should report a non-comparable operand during inequality evaluation")
 		void shouldThrowWhenInequalityOperandIsAnArrayNode() {
-			final ExpressionNode expression =
-				ExpressionFactory.parse("$value['title'] ?? ($value['parts'] != 1)");
+			final ExpressionNode expression = ExpressionFactory.parse("$value['parts'] != 1");
 			final ExpressionEvaluationException exception = assertThrows(
 				ExpressionEvaluationException.class, () -> expression.compute(ARRAY_CONTEXT)
 			);
@@ -792,6 +791,32 @@ class BoolOperatorTest {
 				new LesserThanEqualsOperator(num(5), num(10));
 
 			assertEquals("5 <= 10", op.toString());
+		}
+	}
+
+	@Nested
+	@DisplayName("Ordering comparison operand conversion")
+	class OrderingComparisonConversionTests {
+
+		/**
+		 * The remaining ordering operators convert their right operand the same way as `>` and keep the cause of
+		 * a range validation failure.
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {">=", "<", "<="})
+		@DisplayName("should retain the cause when a converted date-time range is reversed")
+		void shouldThrowWhenConvertedDateTimeRangeIsReversed(@Nonnull String operator) {
+			final DateTimeRange range = DateTimeRange.since(OffsetDateTime.parse("2026-01-01T00:00:00Z"));
+			final ExpressionEvaluationContext context = new MultiVariableEvaluationContext(Map.of("range", range));
+			final ExpressionNode expression =
+				ExpressionFactory.parse("$range " + operator + " '[2026-01-03T00:00:00Z,2026-01-02T00:00:00Z]'");
+
+			final ExpressionEvaluationException exception = assertThrows(
+				ExpressionEvaluationException.class, () -> expression.compute(context)
+			);
+
+			assertEquals(EvitaInvalidUsageException.class, exception.getCause().getClass());
+			assertEquals("From must be before or equals to to!", exception.getPublicMessage());
 		}
 	}
 }

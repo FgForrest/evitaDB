@@ -35,6 +35,10 @@ import java.io.Serializable;
  * checks, and operand conversion failures such as inconvertible values, invalid ranges, or arithmetic errors during
  * conversion. Wrapped failures retain their original cause.
  *
+ * Other checks, such as function argument counts, report through this type as well. Not every evaluation failure
+ * does: an undefined variable keeps the plain {@link EvitaInvalidUsageException}, and other failures may still
+ * surface as other exception types.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2024
  */
 public class ExpressionEvaluationException extends EvitaInvalidUsageException {
