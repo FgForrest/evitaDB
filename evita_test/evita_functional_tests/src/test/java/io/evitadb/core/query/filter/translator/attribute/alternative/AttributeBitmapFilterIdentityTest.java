@@ -553,7 +553,8 @@ class AttributeBitmapFilterIdentityTest {
 	}
 
 	/** Executes alternatives with precision-only schema differences against one unchanged integer-range entity. */
-	private static <T extends FilterConstraint & AttributeConstraint<FilterConstraint>> void assertIntegerRangePrecision(
+	private static <T extends FilterConstraint
+		& AttributeConstraint<FilterConstraint>> void assertIntegerRangePrecision(
 		@Nonnull AttributeValueMatchingTranslator<T> translator, @Nonnull T constraint, boolean deferred
 	) {
 		final OffsetDateTime now = OffsetDateTime.parse("2026-01-01T00:00:00Z");
@@ -566,7 +567,8 @@ class AttributeBitmapFilterIdentityTest {
 		final AttributeBitmapFilter[] alternatives = new AttributeBitmapFilter[2];
 		for (int precision = 0; precision < alternatives.length; precision++) {
 			final GlobalAttributeSchemaContract schema = GlobalAttributeSchema._internalBuild(
-				"a", NamingConvention.generate("a"), null, null, null, null, Set.of(), null, Set.of(), false, false, false,
+				"a", NamingConvention.generate("a"), null, null, null, null, Set.of(), null, Set.of(),
+				false, false, false,
 				IntegerNumberRange.class, null, precision, ConflictResolutionOverride.INHERITED);
 			final TestVisitor visitor = new TestVisitor(
 				schema, now, deferred ? null : "product", Set.of(Scope.LIVE), catalogSchema(Map.of("a", schema)));
@@ -615,8 +617,10 @@ class AttributeBitmapFilterIdentityTest {
 		final ServerEntityDecorator decorated = ServerEntityDecorator.decorate(
 			entity, entity.getSchema(), null,
 			LocaleSerializablePredicate.DEFAULT_INSTANCE, HierarchySerializablePredicate.DEFAULT_INSTANCE,
-			AttributeValueSerializablePredicate.DEFAULT_INSTANCE, AssociatedDataValueSerializablePredicate.DEFAULT_INSTANCE,
-			ReferenceContractSerializablePredicate.DEFAULT_INSTANCE, PriceContractSerializablePredicate.DEFAULT_INSTANCE,
+			AttributeValueSerializablePredicate.DEFAULT_INSTANCE,
+			AssociatedDataValueSerializablePredicate.DEFAULT_INSTANCE,
+			ReferenceContractSerializablePredicate.DEFAULT_INSTANCE,
+			PriceContractSerializablePredicate.DEFAULT_INSTANCE,
 			now, null, ServerEntityDecorator.UNKNOWN_CATALOG_VERSION, 0, 0
 		);
 		// This request-only context never accesses a catalog, a session or an index.

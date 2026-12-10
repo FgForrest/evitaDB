@@ -53,7 +53,8 @@ public class MockEntityIdsFormulaIdentityFixture implements IdentityFixture<Mock
 		return Map.of("benchmark output", new ConstructionMode<>(null, Map.of(),
 			Map.of("price records", () -> new MockEntityIdsFormula(new BaseBitmap(1), records),
 				"large bitmap", () -> new MockEntityIdsFormula(opaque, records)),
-			Map.of(), Map.of("inner formulas", new ClonePath<>(formula -> formula.getCloneWithInnerFormulas(), REJECTED)),
+			Map.of(), Map.of("inner formulas", new ClonePath<>(
+				formula -> formula.getCloneWithInnerFormulas(), REJECTED)),
 			Set.of(), Set.of(), Set.of()));
 	}
 }

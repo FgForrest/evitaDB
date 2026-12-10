@@ -52,7 +52,8 @@ import io.evitadb.core.query.algebra.price.termination.PriceEvaluationContext;
 import io.evitadb.core.query.extraResult.EvitaResponseExtraResultComputer;
 import io.evitadb.core.query.extraResult.translator.histogram.cache.CacheableHistogramContract;
 import io.evitadb.core.query.extraResult.translator.histogram.producer.AttributeHistogramComputer;
-import io.evitadb.core.query.extraResult.translator.histogram.producer.AttributeHistogramProducer.AttributeHistogramRequest;
+import io.evitadb.core.query.extraResult.translator.histogram.producer.AttributeHistogramProducer
+	.AttributeHistogramRequest;
 import io.evitadb.core.query.extraResult.translator.histogram.producer.PriceHistogramComputer;
 import io.evitadb.core.session.EvitaSession;
 import io.evitadb.core.transaction.Transaction;

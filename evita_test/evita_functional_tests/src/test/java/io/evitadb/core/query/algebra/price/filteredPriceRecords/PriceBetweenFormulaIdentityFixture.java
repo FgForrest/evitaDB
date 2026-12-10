@@ -45,6 +45,7 @@ public class PriceBetweenFormulaIdentityFixture implements IdentityFixture<Price
 		return Map.of("constructor", new ConstructionMode<>(() -> new PriceBetweenFormula(leaf(1)),
 				Map.of(), Map.of(), Map.of(),
 				Map.of("equal children", new ClonePath<>(
-				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)), Set.of(), Set.of(), Set.of()));
+				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)),
+				Set.of(), Set.of(), Set.of()));
 	}
 }

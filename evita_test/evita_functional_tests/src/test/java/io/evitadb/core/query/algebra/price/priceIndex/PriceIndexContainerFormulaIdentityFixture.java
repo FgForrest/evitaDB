@@ -46,11 +46,13 @@ public class PriceIndexContainerFormulaIdentityFixture implements IdentityFixtur
 		final PriceListAndCurrencyPriceSuperIndex index = index();
 		final PriceListAndCurrencyPriceSuperIndex source = index();
 		final PriceListAndCurrencyPriceSuperIndex other = index();
-		return Map.of("constructor", new ConstructionMode<>(() -> new PriceIndexContainerFormula(index, source, leaf(1)),
+		return Map.of("constructor",
+			new ConstructionMode<>(() -> new PriceIndexContainerFormula(index, source, leaf(1)),
 				Map.of("index version", () -> new PriceIndexContainerFormula(other, source, leaf(1)),
 					"source version", () -> new PriceIndexContainerFormula(index, other, leaf(1))), Map.of(), Map.of(),
 				Map.of("equal children", new ClonePath<>(
-				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)), Set.of(), Set.of("priceIndex",
+				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)),
+				Set.of(), Set.of("priceIndex",
 					"lowestPriceRecordsSource"), Set.of()));
 	}
 }

@@ -67,7 +67,8 @@ public class SumPriceTerminationFormulaIdentityFixture implements IdentityFixtur
 						PricePredicate.ALL_RECORD_FILTER),
 					"mode", () -> new SumPriceTerminationFormula(leaf(1), context(0), QueryPriceMode.WITHOUT_TAX,
 						PricePredicate.ALL_RECORD_FILTER),
-					"selling predicate", () -> new SumPriceTerminationFormula(leaf(1), context(0), QueryPriceMode.WITH_TAX,
+					"selling predicate", () -> new SumPriceTerminationFormula(leaf(1), context(0),
+						QueryPriceMode.WITH_TAX,
 						predicate())
 				), Map.of(), Map.of(),
 				Map.of("equal children", new ClonePath<>(

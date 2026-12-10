@@ -67,7 +67,8 @@ import java.util.Collection;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
-public class PriceIdToEntityIdTranslateFormula extends AbstractCacheableFormula implements FilteredPriceRecordAccessor, Formula {
+public class PriceIdToEntityIdTranslateFormula extends AbstractCacheableFormula
+	implements FilteredPriceRecordAccessor, Formula {
 	/**
 	 * Unique identifier of this formula used in {@link AbstractFormula#getClassId()} as the identity discriminator.
 	 */

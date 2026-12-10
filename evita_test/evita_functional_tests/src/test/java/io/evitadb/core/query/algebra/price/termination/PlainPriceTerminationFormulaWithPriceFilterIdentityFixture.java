@@ -44,13 +44,16 @@ public class PlainPriceTerminationFormulaWithPriceFilterIdentityFixture
 	@Nonnull
 	@Override
 	public Map<String, ConstructionMode<PlainPriceTerminationFormulaWithPriceFilter>> modes() {
-		return Map.of("constructor", new ConstructionMode<>(() -> new PlainPriceTerminationFormulaWithPriceFilter(leaf(1),
+		return Map.of("constructor",
+			new ConstructionMode<>(() -> new PlainPriceTerminationFormulaWithPriceFilter(leaf(1),
 			context(0), PricePredicate.ALL_RECORD_FILTER),
 				Map.of("context", () -> new PlainPriceTerminationFormulaWithPriceFilter(leaf(1), context(1),
 					PricePredicate.ALL_RECORD_FILTER),
-					"predicate", () -> new PlainPriceTerminationFormulaWithPriceFilter(leaf(1), context(0), predicate())), Map.of(),
+					"predicate", () -> new PlainPriceTerminationFormulaWithPriceFilter(
+						leaf(1), context(0), predicate())), Map.of(),
 						Map.of(),
 				Map.of("equal children", new ClonePath<>(
-				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)), Set.of(), Set.of(), Set.of()));
+				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)),
+				Set.of(), Set.of(), Set.of()));
 	}
 }

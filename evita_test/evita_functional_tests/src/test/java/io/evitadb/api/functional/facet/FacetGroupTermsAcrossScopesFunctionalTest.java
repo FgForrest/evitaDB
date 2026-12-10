@@ -185,7 +185,9 @@ public class FacetGroupTermsAcrossScopesFunctionalTest {
 				final Set<Integer> archivedProducts = queryProductsSelectingBothTags(session, Scope.ARCHIVED);
 				final Set<Integer> expectedProducts = new HashSet<>(liveProducts);
 				expectedProducts.addAll(archivedProducts);
-				assertEquals(Set.of(1, 5), expectedProducts, "each scope alone selects its product referencing both terms");
+				assertEquals(
+					Set.of(1, 5), expectedProducts, "each scope alone selects its product referencing both terms"
+				);
 
 				assertEquals(
 					expectedProducts,

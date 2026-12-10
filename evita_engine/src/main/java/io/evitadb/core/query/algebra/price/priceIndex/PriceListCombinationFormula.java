@@ -84,7 +84,13 @@ public class PriceListCombinationFormula extends NotFormula {
 	 * @param subtractedFormula the retained formula computing entities already covered by the higher-priority lists
 	 * @param supersetFormula the retained formula computing fallback candidates before subtraction
 	 */
-	public PriceListCombinationFormula(@Nonnull String subtractedPriceListName, @Nonnull String priceListName, @Nonnull PriceEvaluationContext priceEvaluationContext, @Nonnull Formula subtractedFormula, @Nonnull Formula supersetFormula) {
+	public PriceListCombinationFormula(
+		@Nonnull String subtractedPriceListName,
+		@Nonnull String priceListName,
+		@Nonnull PriceEvaluationContext priceEvaluationContext,
+		@Nonnull Formula subtractedFormula,
+		@Nonnull Formula supersetFormula
+	) {
 		super(subtractedFormula, supersetFormula);
 		this.subtractedPriceListName = subtractedPriceListName;
 		this.priceListName = priceListName;

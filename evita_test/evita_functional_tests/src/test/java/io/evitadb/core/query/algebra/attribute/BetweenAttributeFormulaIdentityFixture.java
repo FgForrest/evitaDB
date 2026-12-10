@@ -49,29 +49,38 @@ public class BetweenAttributeFormulaIdentityFixture implements IdentityFixture<B
 		return Map.of(
 			"without predicate", new ConstructionMode<>(
 				() -> new BetweenAttributeFormula(false, new AttributeKey("Aa", Locale.ENGLISH), leaf(1)),
-				Map.of("global index", () -> new BetweenAttributeFormula(true, new AttributeKey("Aa", Locale.ENGLISH), leaf(1)),
-					"attribute name", () -> new BetweenAttributeFormula(false, new AttributeKey("BB", Locale.ENGLISH), leaf(1)),
-					"attribute locale", () -> new BetweenAttributeFormula(false, new AttributeKey("Aa", Locale.FRENCH), leaf(1))),
+				Map.of("global index", () -> new BetweenAttributeFormula(true, new AttributeKey("Aa", Locale.ENGLISH),
+					leaf(1)),
+					"attribute name", () -> new BetweenAttributeFormula(false, new AttributeKey("BB", Locale.ENGLISH),
+						leaf(1)),
+					"attribute locale", () -> new BetweenAttributeFormula(false, new AttributeKey("Aa", Locale.FRENCH),
+						leaf(1))),
 				Map.of(), Map.of(),
 				Map.of("equal children", new ClonePath<>(
 					formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL),
 					"no children", new ClonePath<>(formula -> formula.getCloneWithInnerFormulas(), REJECTED),
-					"two children", new ClonePath<>(formula -> formula.getCloneWithInnerFormulas(leaf(1), leaf(2)), REJECTED)),
+					"two children", new ClonePath<>(
+						formula -> formula.getCloneWithInnerFormulas(leaf(1), leaf(2)), REJECTED)),
 				Set.of("localeImplied", "requestedPredicate"), Set.of(), Set.of()),
 			"with predicate", new ConstructionMode<>(
 				() -> new BetweenAttributeFormula(false, new AttributeKey("Aa", Locale.ENGLISH), leaf(1),
 					new ThresholdRange(BigDecimal.ONE, BigDecimal.TEN)),
 				Map.of("global index", () -> new BetweenAttributeFormula(true, new AttributeKey("Aa", Locale.ENGLISH),
 					leaf(1), new ThresholdRange(BigDecimal.ONE, BigDecimal.TEN)),
-					"attribute name", () -> new BetweenAttributeFormula(false, new AttributeKey("BB", Locale.ENGLISH), leaf(1),
+					"attribute name", () -> new BetweenAttributeFormula(false, new AttributeKey("BB", Locale.ENGLISH),
+						leaf(1),
 						new ThresholdRange(BigDecimal.ONE, BigDecimal.TEN)),
-					"attribute locale", () -> new BetweenAttributeFormula(false, new AttributeKey("Aa", Locale.FRENCH), leaf(1),
+					"attribute locale", () -> new BetweenAttributeFormula(false, new AttributeKey("Aa", Locale.FRENCH),
+						leaf(1),
 						new ThresholdRange(BigDecimal.ONE, BigDecimal.TEN)),
-					"requested predicate", () -> new BetweenAttributeFormula(false, new AttributeKey("Aa", Locale.ENGLISH),
+					"requested predicate", () -> new BetweenAttributeFormula(false,
+						new AttributeKey("Aa", Locale.ENGLISH),
 						leaf(1), new ThresholdRange(BigDecimal.ZERO, BigDecimal.TEN)),
-					"upper bound", () -> new BetweenAttributeFormula(false, new AttributeKey("Aa", Locale.ENGLISH), leaf(1),
+					"upper bound", () -> new BetweenAttributeFormula(false, new AttributeKey("Aa", Locale.ENGLISH),
+						leaf(1),
 						new ThresholdRange(BigDecimal.ONE, new BigDecimal("20"))),
-					"operator", () -> new BetweenAttributeFormula(false, new AttributeKey("Aa", Locale.ENGLISH), leaf(1),
+					"operator", () -> new BetweenAttributeFormula(false, new AttributeKey("Aa", Locale.ENGLISH),
+						leaf(1),
 						new ThresholdComparison(ThresholdOperator.GREATER_THAN, BigDecimal.ONE)),
 					"absent predicate", () -> new BetweenAttributeFormula(false, new AttributeKey("Aa", Locale.ENGLISH),
 						leaf(1), null)),
@@ -79,7 +88,8 @@ public class BetweenAttributeFormulaIdentityFixture implements IdentityFixture<B
 				Map.of("equal children", new ClonePath<>(
 					formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL),
 					"no children", new ClonePath<>(formula -> formula.getCloneWithInnerFormulas(), REJECTED),
-					"two children", new ClonePath<>(formula -> formula.getCloneWithInnerFormulas(leaf(1), leaf(2)), REJECTED)),
+					"two children", new ClonePath<>(
+						formula -> formula.getCloneWithInnerFormulas(leaf(1), leaf(2)), REJECTED)),
 				Set.of("localeImplied"), Set.of(), Set.of())
 		);
 	}

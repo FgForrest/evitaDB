@@ -143,12 +143,16 @@ public class AbstractAttributeComparisonTranslator extends AbstractAttributeTran
 					attributeSchema,
 					index -> this.filterIndexResolver.apply(index, comparableValue)
 				),
-				createHistogramRequestedPredicate(attributeType, Objects.requireNonNull(comparableValue), this.comparisonOperator)
+				createHistogramRequestedPredicate(
+					attributeType, Objects.requireNonNull(comparableValue), this.comparisonOperator
+				)
 			);
 			if (filterByVisitor.isPrefetchPossible()) {
 				return new SelectionFormula(
 					filteringFormula,
-					translator.createAlternativeBitmapFilter(attributeConstraint, filterByVisitor, attributeSchema, matcher)
+					translator.createAlternativeBitmapFilter(
+						attributeConstraint, filterByVisitor, attributeSchema, matcher
+					)
 				);
 			} else {
 				return filteringFormula;

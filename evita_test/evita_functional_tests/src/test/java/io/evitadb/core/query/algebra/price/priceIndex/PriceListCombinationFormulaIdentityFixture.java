@@ -44,12 +44,15 @@ public class PriceListCombinationFormulaIdentityFixture implements IdentityFixtu
 	public Map<String, ConstructionMode<PriceListCombinationFormula>> modes() {
 		return Map.of("constructor", new ConstructionMode<>(() -> new PriceListCombinationFormula("first", "second",
 			context(0), leaf(1), leaf(2)),
-				Map.of("subtracted name", () -> new PriceListCombinationFormula("other", "second", context(0), leaf(1), leaf(2)),
+				Map.of("subtracted name", () -> new PriceListCombinationFormula("other", "second",
+					context(0), leaf(1), leaf(2)),
 					"name", () -> new PriceListCombinationFormula("first", "other", context(0), leaf(1), leaf(2)),
-					"context", () -> new PriceListCombinationFormula("first", "second", context(1), leaf(1), leaf(2))), Map.of(),
+					"context", () -> new PriceListCombinationFormula("first", "second",
+						context(1), leaf(1), leaf(2))), Map.of(),
 						Map.of(),
 				Map.of("equal children", new ClonePath<>(
-				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)), Set.of("subtractedBitmap",
+				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)),
+				Set.of("subtractedBitmap",
 					"supersetBitmap"), Set.of("subtractedBitmap", "supersetBitmap"), Set.of()));
 	}
 }

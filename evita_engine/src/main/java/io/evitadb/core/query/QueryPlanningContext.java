@@ -205,7 +205,10 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * the metrics point of view and must not be reported as one.
 	 */
 	@Nullable @Getter private final FinishedEvent queryFinishedEvent;
-	/** Shared execution state for plan verification and sampled cache recomputation; absent on ordinary bypassed roots. */
+	/**
+	 * Shared execution state for plan verification and sampled cache recomputation;
+	 * absent on ordinary bypassed roots.
+	 */
 	@Nullable private final VerificationState verificationState;
 	/**
 	 * Contains reference to the catalog that is targeted by {@link #evitaRequest}.
@@ -603,7 +606,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *                           the parent context is verifying plans
 	 * @param indexes            indexes available for the query, keyed by their {@link IndexKey}
 	 * @param indexesByPk        the very same indexes keyed by their primary key
-	 * @param cacheSupervisor    the supervisor the engine offers; ignored by a nested context, which takes its parent's,
+	 * @param cacheSupervisor    the supervisor the engine offers; ignored by a nested context,
+	 *                           which takes its parent's,
 	 *                           and by a verification sibling, which never caches; a root resolves its formula cache
 	 *                           gate from a `FormulaCacheSupervisor`
 	 * @param event              metric event to be completed when the query finishes, NULL for nested and
@@ -752,7 +756,9 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 			null, this.catalog, collection, this.evitaSession, request,
 			!verifying && request.isQueryTelemetryRequested() ? QueryTelemetry.root(QueryPhase.OVERALL) : null,
 			indexes, indexesByPk, supervisor,
-			verifying ? null : new FinishedEvent(this.catalog.getName(), collection.getEntityType(), request.getLabels()),
+			verifying ? null : new FinishedEvent(
+				this.catalog.getName(), collection.getEntityType(), request.getLabels()
+			),
 			!verifying, this.verificationSibling, this.verificationState, null, false
 		);
 	}
@@ -2076,7 +2082,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 
 	/**
 	 * Binds eligible canonical instances after formula deduplication and preserves the supplied graph.
-	 * The effective supervisor is already resolved for this planning root; disabled and ineligible roots do no key work.
+	 * The effective supervisor is already resolved for this planning root;
+	 * disabled and ineligible roots do no key work.
 	 *
 	 * @param formula canonical formula graph to analyse
 	 * @return the original formula graph

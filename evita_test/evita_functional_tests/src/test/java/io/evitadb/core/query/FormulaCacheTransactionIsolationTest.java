@@ -139,7 +139,8 @@ class FormulaCacheTransactionIsolationTest implements EvitaTestSupport {
 			assertTrue(oracle.response().getRecordData().contains(new EntityReference("product", 7)));
 			assertEquals(oracle.response().getRecordData(), actual.response().getRecordData());
 			assertTrue(QueryResponseComparator.matches(oracle.response(), actual.response()));
-			for (int i = 0; i < 2; i++) assertTrue(QueryResponseComparator.matches(committed, read(actualSession, query)));
+			for (int i = 0; i < 2; i++)
+				assertTrue(QueryResponseComparator.matches(committed, read(actualSession, query)));
 			try (final EvitaSessionContract fresh = this.enabled.createReadOnlySession("transactionCache")) {
 				for (int i = 0; i < 2; i++) assertTrue(QueryResponseComparator.matches(committed, read(fresh, query)));
 			}
@@ -206,7 +207,9 @@ class FormulaCacheTransactionIsolationTest implements EvitaTestSupport {
 			final FormulaCacheSupervisor.Statistics before = evita.getFormulaCacheStatistics();
 			writer.upsertEntity(writer.getEntity("product", 7, attributeContentAll(), priceContentAll())
 				.orElseThrow().openForWrite().setAttribute("amount", 300)
-				.setPrice(1, "basic", CURRENCY, BigDecimal.valueOf(300), BigDecimal.ZERO, BigDecimal.valueOf(300), true));
+				.setPrice(
+					1, "basic", CURRENCY, BigDecimal.valueOf(300), BigDecimal.ZERO, BigDecimal.valueOf(300), true
+				));
 			final EvitaResponse<EntityReference> response = read(reader, query);
 			result.set(new NestedResult(response, before, evita.getFormulaCacheStatistics()));
 			writer.setRollbackOnly();

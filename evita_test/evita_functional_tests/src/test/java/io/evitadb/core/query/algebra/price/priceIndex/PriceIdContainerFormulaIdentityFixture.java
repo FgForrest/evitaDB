@@ -48,7 +48,8 @@ public class PriceIdContainerFormulaIdentityFixture implements IdentityFixture<P
 		return Map.of("constructor", new ConstructionMode<>(() -> new PriceIdContainerFormula(index, leaf(1)),
 				Map.of("index version", () -> new PriceIdContainerFormula(other, leaf(1))), Map.of(), Map.of(),
 				Map.of("equal children", new ClonePath<>(
-				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)), Set.of(), Set.of("priceIndex"),
+				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)),
+				Set.of(), Set.of("priceIndex"),
 					Set.of()));
 	}
 }

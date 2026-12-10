@@ -136,7 +136,9 @@ public class AttributeBitmapFilterIdentityFixture implements IdentityFixture<Att
 					matcher = AttributeValueMatcher.equalToAny(new AttributeIndexKey(null, name, locale),
 						schema.getPlainType(), schema.getIndexedDecimalPlaces(), new Serializable[]{value});
 				}
-				return values -> values.anyMatch(attribute -> attribute.isPresent() && matcher.matches(attribute.get().value()));
+				return values -> values.anyMatch(
+					attribute -> attribute.isPresent() && matcher.matches(attribute.get().value())
+				);
 			},
 			locale, perEntityType, moment, executionContext, traits
 		);

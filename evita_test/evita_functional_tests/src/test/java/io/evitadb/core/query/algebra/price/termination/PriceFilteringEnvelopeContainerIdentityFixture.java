@@ -47,10 +47,12 @@ public class PriceFilteringEnvelopeContainerIdentityFixture
 	public Map<String, ConstructionMode<PriceFilteringEnvelopeContainer>> modes() {
 		final Currency currency = Currency.getInstance("CZK");
 		final OffsetDateTime moment = OffsetDateTime.parse("2026-01-01T00:00:00Z");
-		return Map.of("constructor", new ConstructionMode<>(() -> new PriceFilteringEnvelopeContainer(new String[]{"basic"},
+		return Map.of("constructor",
+			new ConstructionMode<>(() -> new PriceFilteringEnvelopeContainer(new String[]{"basic"},
 			currency, moment, leaf(1), leaf(2)),
 				Map.of(
-					"lists", () -> new PriceFilteringEnvelopeContainer(new String[]{"other"}, currency, moment, leaf(1), leaf(2)),
+					"lists", () -> new PriceFilteringEnvelopeContainer(new String[]{"other"},
+						currency, moment, leaf(1), leaf(2)),
 					"no lists", () -> new PriceFilteringEnvelopeContainer(null, currency, moment, leaf(1), leaf(2)),
 					"currency", () -> new PriceFilteringEnvelopeContainer(new String[]{"basic"},
 						Currency.getInstance("EUR"), moment, leaf(1), leaf(2)),
@@ -59,7 +61,8 @@ public class PriceFilteringEnvelopeContainerIdentityFixture
 				), Map.of(), Map.of(),
 				Map.of("equal children", new ClonePath<>(
 					formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL),
-					"no children", new ClonePath<>(formula -> formula.getCloneWithInnerFormulas(), UNEQUAL)), Set.of(), Set.of(),
+					"no children", new ClonePath<>(formula -> formula.getCloneWithInnerFormulas(),
+						UNEQUAL)), Set.of(), Set.of(),
 						Set.of()));
 	}
 }

@@ -366,7 +366,9 @@ public class SumPriceTerminationFormula extends AbstractCacheableFormula impleme
 							}
 						}
 						// now include selling prices of those components, that were not found in current price lists
-						cumulatedPrice += individualPricePredicate.getMissingComponentsPrice(includedInnerRecordIds.keys());
+						cumulatedPrice += individualPricePredicate.getMissingComponentsPrice(
+							includedInnerRecordIds.keys()
+						);
 
 						// if the cumulated price was calculated from at least one price record
 						if (!includedInnerRecordIds.isEmpty()) {

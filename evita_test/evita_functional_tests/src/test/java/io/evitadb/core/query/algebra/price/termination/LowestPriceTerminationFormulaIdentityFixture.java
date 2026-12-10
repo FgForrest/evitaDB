@@ -48,16 +48,19 @@ public class LowestPriceTerminationFormulaIdentityFixture implements IdentityFix
 	public Map<String, ConstructionMode<LowestPriceTerminationFormula>> modes() {
 		final Predicate<PriceRecordContract> individual =
 			record -> true;
-		return Map.of("unrestricted individuals", new ConstructionMode<>(() -> new LowestPriceTerminationFormula(leaf(1),
+		return Map.of("unrestricted individuals",
+			new ConstructionMode<>(() -> new LowestPriceTerminationFormula(leaf(1),
 			context(0), QueryPriceMode.WITH_TAX, PricePredicate.ALL_RECORD_FILTER, false),
 				Map.of(
 					"context", () -> new LowestPriceTerminationFormula(leaf(1), context(1), QueryPriceMode.WITH_TAX,
 						PricePredicate.ALL_RECORD_FILTER, false),
 					"mode", () -> new LowestPriceTerminationFormula(leaf(1), context(0), QueryPriceMode.WITHOUT_TAX,
 						PricePredicate.ALL_RECORD_FILTER, false),
-					"selling predicate", () -> new LowestPriceTerminationFormula(leaf(1), context(0), QueryPriceMode.WITH_TAX,
+					"selling predicate", () -> new LowestPriceTerminationFormula(leaf(1), context(0),
+						QueryPriceMode.WITH_TAX,
 						predicate(), false),
-					"histogram records", () -> new LowestPriceTerminationFormula(leaf(1), context(0), QueryPriceMode.WITH_TAX,
+					"histogram records", () -> new LowestPriceTerminationFormula(leaf(1), context(0),
+						QueryPriceMode.WITH_TAX,
 						PricePredicate.ALL_RECORD_FILTER, true)
 				), Map.of(), Map.of(),
 				Map.of("equal children", new ClonePath<>(

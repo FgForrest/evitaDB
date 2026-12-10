@@ -64,7 +64,8 @@ public final class FormulaCacheTestSessions {
 			.supportsTransaction(), pinnedCatalog -> {
 			final EvitaSession concrete = new EvitaSession(evita, pinnedCatalog, ReflectionLookup.NO_CACHE_INSTANCE,
 				closed -> registry.removeSession((EvitaSession) closed), CommitBehavior.defaultBehaviour(),
-				new SessionTraits(catalogName, writing ? new SessionTraits.SessionFlags[]{SessionTraits.SessionFlags.READ_WRITE} :
+				new SessionTraits(catalogName, writing
+					? new SessionTraits.SessionFlags[]{SessionTraits.SessionFlags.READ_WRITE} :
 					new SessionTraits.SessionFlags[0]), registry::createCatalogConsumerControl);
 			session.set(concrete);
 			return concrete;

@@ -48,7 +48,8 @@ public class UserFilterFormulaIdentityFixture implements IdentityFixture<UserFil
 			Map.of(), Map.of(), Map.of(),
 			Map.of("equal children", new ClonePath<>(
 					formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL),
-				"no children", new ClonePath<>(formula -> formula.getCloneWithInnerFormulas(), UNEQUAL)), Set.of(), Set.of(),
+				"no children", new ClonePath<>(formula -> formula.getCloneWithInnerFormulas(),
+					UNEQUAL)), Set.of(), Set.of(),
 					Set.of()));
 	}
 

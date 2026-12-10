@@ -194,7 +194,8 @@ public class AttributeBitmapFilter implements EntityToBitmapFilter {
 	private AttributeBitmapFilter(
 		@Nonnull String attributeName,
 		@Nonnull EntityContentRequire requirements,
-		@Nonnull TriFunction<EntitySchemaContract, String, AttributeTrait[], AttributeSchemaContract> attributeSchemaAccessor,
+		@Nonnull TriFunction<EntitySchemaContract, String,
+			AttributeTrait[], AttributeSchemaContract> attributeSchemaAccessor,
 		@Nonnull BiFunction<EntityContract, String, Stream<Optional<AttributeValue>>> attributeValueAccessor,
 		@Nonnull Function<AttributeSchemaContract, Predicate<Stream<Optional<AttributeValue>>>> filterFactory,
 		@Nonnull Identity declaredIdentity,
@@ -231,7 +232,8 @@ public class AttributeBitmapFilter implements EntityToBitmapFilter {
 		@Nonnull FilterConstraint constraint,
 		@Nonnull String attributeName,
 		@Nonnull EntityContentRequire requirements,
-		@Nonnull TriFunction<EntitySchemaContract, String, AttributeTrait[], AttributeSchemaContract> attributeSchemaAccessor,
+		@Nonnull TriFunction<EntitySchemaContract, String,
+			AttributeTrait[], AttributeSchemaContract> attributeSchemaAccessor,
 		@Nonnull BiFunction<EntityContract, String, Stream<Optional<AttributeValue>>> attributeValueAccessor,
 		@Nonnull Function<AttributeSchemaContract, Predicate<Stream<Optional<AttributeValue>>>> filterFactory,
 		@Nullable Locale locale,
@@ -295,7 +297,9 @@ public class AttributeBitmapFilter implements EntityToBitmapFilter {
 	public static AttributeSchemaContract resolveSchemaOverride(
 		@Nonnull FilterByVisitor visitor, @Nonnull String attributeName
 	) {
-		final AttributeSchemaContract globalSchema = visitor.getCatalogSchema().getAttribute(attributeName).orElse(null);
+		final AttributeSchemaContract globalSchema = visitor.getCatalogSchema()
+			.getAttribute(attributeName)
+			.orElse(null);
 		if (globalSchema != null) {
 			return globalSchema;
 		}

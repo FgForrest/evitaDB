@@ -45,9 +45,11 @@ public class PriceHandlingContainerFormulaIdentityFixture implements IdentityFix
 	public Map<String, ConstructionMode<PriceHandlingContainerFormula>> modes() {
 		return Map.of("constructor",
 			new ConstructionMode<>(() -> new PriceHandlingContainerFormula(PriceInnerRecordHandling.NONE, leaf(1)),
-				Map.of("handling", () -> new PriceHandlingContainerFormula(PriceInnerRecordHandling.SUM, leaf(1))), Map.of(),
+				Map.of("handling", () -> new PriceHandlingContainerFormula(PriceInnerRecordHandling.SUM, leaf(1))),
+				Map.of(),
 					Map.of(),
 				Map.of("equal children", new ClonePath<>(
-				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)), Set.of(), Set.of(), Set.of()));
+				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)),
+				Set.of(), Set.of(), Set.of()));
 	}
 }

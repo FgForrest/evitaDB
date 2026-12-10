@@ -45,6 +45,7 @@ public class PlainPriceTerminationFormulaIdentityFixture implements IdentityFixt
 		return Map.of("constructor", new ConstructionMode<>(() -> new PlainPriceTerminationFormula(leaf(1), context(0)),
 				Map.of("context", () -> new PlainPriceTerminationFormula(leaf(1), context(1))), Map.of(), Map.of(),
 				Map.of("equal children", new ClonePath<>(
-				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)), Set.of(), Set.of(), Set.of()));
+				formula -> formula.getCloneWithInnerFormulas(formula.getInnerFormulas()), EQUAL)),
+				Set.of(), Set.of(), Set.of()));
 	}
 }

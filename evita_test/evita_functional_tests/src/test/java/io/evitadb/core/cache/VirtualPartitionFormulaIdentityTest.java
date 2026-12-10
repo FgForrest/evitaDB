@@ -249,7 +249,9 @@ class VirtualPartitionFormulaIdentityTest implements EvitaTestSupport {
 	}
 
 	@Test
-	@DisplayName("(i) a write in the matched bucket of the type index that changes no answer preserves the ancestor identity")
+	@DisplayName(
+		"(i) a write in the matched bucket of the type index that changes no answer preserves the ancestor identity"
+	)
 	void shouldKeepTheAncestorUnderAWriteInTheSameTypeIndexBucket() {
 		final Query query = relatedAccessoriesUpTo(RANK_BOUND, Scope.LIVE);
 		final AndFormula previous = computeAncestor(query, accessoryOwnersReadVirtually());
@@ -389,7 +391,9 @@ class VirtualPartitionFormulaIdentityTest implements EvitaTestSupport {
 	}
 
 	@Test
-	@DisplayName("(vi) the bidirectional rewrite preserves answers across unrelated writes and reacts to a matching write")
+	@DisplayName(
+		"(vi) the bidirectional rewrite preserves answers across unrelated writes and reacts to a matching write"
+	)
 	void shouldPreserveAnswersAcrossUnrelatedWritesAndReactToAMatchingWrite() {
 		final MaterializedPartitionTwin twin = objectTwin();
 		final Query query = categoriesWithPriorityAbove(1);

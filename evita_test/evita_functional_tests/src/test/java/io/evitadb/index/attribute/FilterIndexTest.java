@@ -642,7 +642,9 @@ class FilterIndexTest {
 		@Test
 		@DisplayName("Large memo uses the filter-index derivation token and stays exact")
 		void shouldIdentifyLargeMemoByOwnerAndRole() {
-			final OwnerFilterIndex index = new OwnerFilterIndex(new AttributeIndexKey(null, "memo", null), String.class);
+			final OwnerFilterIndex index = new OwnerFilterIndex(
+				new AttributeIndexKey(null, "memo", null), String.class
+			);
 			for (int i = 1; i <= IdentityToken.CONTENT_LIMIT + 1; i++) {
 				index.addRecord(i, i % 2 == 0 ? "A" : "B");
 			}
@@ -692,7 +694,9 @@ class FilterIndexTest {
 		@Test
 		@DisplayName("Shared-tree mutation changes a view key while a clean merge preserves it")
 		void shouldFollowSharedTreeVersionAcrossMerges() {
-			final OwnerFilterIndex owner = new OwnerFilterIndex(new AttributeIndexKey(null, "memo", null), String.class);
+			final OwnerFilterIndex owner = new OwnerFilterIndex(
+				new AttributeIndexKey(null, "memo", null), String.class
+			);
 			final InvertedIndex[] clean = new InvertedIndex[1];
 			assertStateAfterCommit(owner.getInvertedIndex(), original -> {
 				original.addRecord("A", 1);
@@ -756,7 +760,8 @@ class FilterIndexTest {
 			for (int i = 0; i < indexes.length; i++) {
 				indexes[i].insertFilterAttribute(null, schema, Set.of(), null, "A", 1, false);
 				indexes[i].insertFilterAttribute(null, schema, Set.of(), null, "B", 2, false);
-				formulas[i] = indexes[i].getFilterIndex(new AttributeIndexKey(null, "memo", null)).getAllRecordsFormula();
+				formulas[i] = indexes[i].getFilterIndex(new AttributeIndexKey(null, "memo", null))
+					.getAllRecordsFormula();
 			}
 			for (int i = 0; i < formulas.length; i++) {
 				for (int j = i + 1; j < formulas.length; j++) {
@@ -771,7 +776,9 @@ class FilterIndexTest {
 		@Test
 		@DisplayName("An empty memo returns EmptyFormula")
 		void shouldKeepEmptyMemoFormula() {
-			final OwnerFilterIndex index = new OwnerFilterIndex(new AttributeIndexKey(null, "memo", null), String.class);
+			final OwnerFilterIndex index = new OwnerFilterIndex(
+				new AttributeIndexKey(null, "memo", null), String.class
+			);
 			assertSame(EmptyFormula.INSTANCE, index.getAllRecordsFormula());
 		}
 

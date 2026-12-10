@@ -236,7 +236,9 @@ public class AttributeFormula extends AbstractFormula implements ChildrenDepende
 	@Nonnull
 	@Override
 	protected IdentityRecord identity() {
-		return new Identity(this.targetsGlobalAttribute, this.attributeKey, this.requestedPredicate, this.localeImplied);
+		return new Identity(
+			this.targetsGlobalAttribute, this.attributeKey, this.requestedPredicate, this.localeImplied
+		);
 	}
 
 	/**
