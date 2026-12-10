@@ -24,6 +24,7 @@
 package io.evitadb.api.functional.indexing;
 
 import io.evitadb.api.CatalogState;
+import io.evitadb.api.CommitProgress;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.StorageOptions;
@@ -35,6 +36,7 @@ import io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.data.EntityReferenceContract;
 import io.evitadb.api.requestResponse.progress.ProgressingFuture;
+import io.evitadb.api.requestResponse.schema.AttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -42,6 +44,7 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuil
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.ReflectedReferenceSchema;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.attribute.CreateAttributeSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.entity.ModifyEntitySchemaDescriptionMutation;
@@ -61,6 +64,7 @@ import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.attribute.FilterIndex;
 import io.evitadb.spi.store.catalog.header.model.CatalogHeader;
 import io.evitadb.spi.store.catalog.header.model.EntityCollectionHeader;
+import io.evitadb.store.catalog.OfflineCatalogImages.CatalogReadMode;
 import io.evitadb.store.catalog.model.CatalogBootstrap;
 import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.test.EvitaTestSupport;
@@ -105,6 +109,7 @@ import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.WAL;
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -691,7 +696,132 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 		});
 	}
 
-	/** Defines an unchanged histogram owner and two possible target schemas with different values. */
+	/**
+	 * Replaces the histogram target and adds its missing attribute in one schema call.
+	 *
+	 * @param mode how to read the repaired histogram
+	 */
+	@ParameterizedTest
+	@EnumSource(CatalogReadMode.class)
+	@Tag(HISTOGRAM)
+	@Tag(WAL)
+	@DisplayName("Rebuilds an unchanged owner's histogram after the replacement is repaired in the same schema call")
+	void shouldRebuildHistogramWhenReplacementIsRepairedInTheSameSchemaCall(@Nonnull CatalogReadMode mode) {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		final LocalCatalogSchemaMutation[] mutations = {
+			new ModifyEntitySchemaNameMutation(SOURCE, DESTINATION, true),
+			new ModifyEntitySchemaMutation(
+				DESTINATION, new CreateAttributeSchemaMutation(
+					WEIGHT, null, null, AttributeUniquenessType.NOT_UNIQUE,
+					true, false, false, true, false, Integer.class, null, 0
+				)
+			)
+		};
+		try {
+			final long version;
+			final CatalogSchemaContract catalogSchema;
+			final Map<String, EntitySchemaContract> schemas;
+			try (Evita evita = new Evita(configuration)) {
+				evita.defineCatalog(TEST_CATALOG);
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					defineHistogramTargetReplacement(session, false);
+					session.goLiveAndClose();
+				});
+				evita.updateCatalog(TEST_CATALOG, session -> {
+					session.createNewEntity(DESTINATION, 5).setAttribute(WEIGHT, 50).upsertVia(session);
+				});
+				try (EvitaSessionContract read = evita.createReadOnlySession(TEST_CATALOG)) {
+					catalogSchema = read.getCatalogSchema();
+					schemas = Map.of(
+						SOURCE, read.getEntitySchemaOrThrowException(SOURCE),
+						DESTINATION, read.getEntitySchemaOrThrowException(DESTINATION),
+						CATEGORY, read.getEntitySchemaOrThrowException(CATEGORY)
+					);
+				}
+				version = mode == CatalogReadMode.WAL_TAIL ? getCatalog(evita).getVersion() :
+					commitReplacementAndRepair(evita, mutations);
+				if (mode == CatalogReadMode.LIVE) {
+					assertRepairedHistogram(evita, version);
+					return;
+				}
+			}
+			assertCheckpointReached(configuration, TEST_CATALOG, version);
+			final long expectedVersion;
+			if (mode == CatalogReadMode.WAL_TAIL) {
+				expectedVersion = appendSchemaTransactionToWal(
+					configuration, TEST_CATALOG, catalogSchema, schemas::get, mutations
+				);
+				assertTrue(lastBootstrap(configuration, TEST_CATALOG).catalogVersion() < expectedVersion);
+			} else {
+				expectedVersion = version;
+			}
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				assertEquals(CatalogState.ALIVE, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				assertRepairedHistogram(evita, expectedVersion);
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Commits the replacement and its repair, observing the WAL append and visibility separately.
+	 *
+	 * @param evita the fixture engine
+	 * @param mutations the mutations of one schema call
+	 * @return the committed catalog version
+	 */
+	private static long commitReplacementAndRepair(
+		@Nonnull Evita evita, @Nonnull LocalCatalogSchemaMutation[] mutations
+	) {
+		final long walTip = getCatalog(evita).getLastCatalogVersionInMutationStream();
+		try (EvitaSessionContract session = evita.createReadWriteSession(TEST_CATALOG)) {
+			session.updateCatalogSchema(mutations);
+			final CommitProgress progress = session.closeNowWithProgress();
+			final long appendedVersion = assertDoesNotThrow(
+				() -> progress.onWalAppended().toCompletableFuture().get(30, TimeUnit.SECONDS).catalogVersion()
+			);
+			assertTrue(walTip < appendedVersion);
+			final long visibleVersion = assertDoesNotThrow(
+				() -> progress.onChangesVisible().toCompletableFuture().get(30, TimeUnit.SECONDS).catalogVersion(),
+				() -> "The replacement and repair must become visible after WAL append at " + appendedVersion
+			);
+			assertEquals(appendedVersion, visibleVersion);
+			return visibleVersion;
+		}
+	}
+
+	/**
+	 * Checks the repaired schema and indexes an owner against an entity in the new target.
+	 *
+	 * @param evita the running engine
+	 * @param version the version that applied the replacement
+	 */
+	private static void assertRepairedHistogram(@Nonnull Evita evita, long version) {
+		evita.queryCatalog(TEST_CATALOG, read -> {
+			assertEquals(version, read.getCatalogVersion());
+			assertEquals(Set.of(DESTINATION, CATEGORY), read.getAllEntityTypes());
+			assertTrue(read.getEntitySchemaOrThrowException(DESTINATION).getAttribute(WEIGHT).isPresent());
+			assertEquals(
+				DESTINATION, read.getEntitySchemaOrThrowException(CATEGORY)
+					.getReferenceOrThrowException(PARENT).getReferencedEntityType()
+			);
+		});
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.createNewEntity(DESTINATION, 7).setAttribute(WEIGHT, 30).upsertVia(session);
+			session.createNewEntity(CATEGORY, 2).setReference(PARENT, 7).upsertVia(session);
+		});
+		assertTrue(isInWeightBucket(getCatalog(evita), CATEGORY, 30), "The repaired histogram must bucket owner 2");
+	}
+
+	/**
+	 * Defines an unchanged histogram owner and two possible target schemas with different values.
+	 *
+	 * @param session the fixture session
+	 * @param compatible whether the incoming collection already declares weight
+	 */
 	private static void defineHistogramTargetReplacement(@Nonnull EvitaSessionContract session, boolean compatible) {
 		session.defineEntitySchema(DESTINATION)
 			.withAttribute(WEIGHT, Integer.class, attr -> attr.filterable().nullable())

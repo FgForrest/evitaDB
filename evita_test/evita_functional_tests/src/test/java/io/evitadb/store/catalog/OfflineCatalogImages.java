@@ -100,6 +100,20 @@ public final class OfflineCatalogImages {
 	}
 
 	/**
+	 * Selects how a test reads an applied schema change.
+	 *
+	 * @author Jan Novotný, FG Forrest a.s. (c) 2026
+	 */
+	public enum CatalogReadMode {
+		/** A new session reads the result of a live commit. */
+		LIVE,
+		/** A restarted engine reads the checkpoint published by a live commit. */
+		CHECKPOINT,
+		/** A restarted engine replays records beyond the published checkpoint. */
+		WAL_TAIL
+	}
+
+	/**
 	 * Opens the catalog with the engine stopped, through the same persistence service the engine loads it with, runs
 	 * `work` on it and closes it again, together with the scheduler and export service it needs. The open is the load
 	 * path of the engine: a catalog of an older storage protocol is migrated by it, and one of a refused protocol is
@@ -302,30 +316,58 @@ public final class OfflineCatalogImages {
 		@Nonnull Function<String, EntitySchemaContract> entitySchemas,
 		@Nonnull LocalCatalogSchemaMutation... mutations
 	) {
+		return appendSchemaTransactionsToWal(
+			configuration, catalogName, catalogSchema, entitySchemas, new LocalCatalogSchemaMutation[][]{mutations}
+		);
+	}
+
+	/**
+	 * Appends consecutive schema transactions beyond the published checkpoint of a stopped engine and syncs the WAL
+	 * once, so the next start replays all of them in one round. Each transaction is bound to the catalog version the
+	 * previous one produced. The catalog must be checkpointed: its WAL may hold nothing beyond the published version.
+	 *
+	 * @param configuration the configuration of the stopped engine
+	 * @param catalogName   the catalog
+	 * @param catalogSchema the catalog schema the mutations are written against
+	 * @param entitySchemas looks up the entity schemas the mutations are written against, returning `null` for others
+	 * @param transactions  the mutations of each transaction, in commit order
+	 * @return the catalog version of the last appended transaction
+	 */
+	public static long appendSchemaTransactionsToWal(
+		@Nonnull EvitaConfiguration configuration,
+		@Nonnull String catalogName,
+		@Nonnull CatalogSchemaContract catalogSchema,
+		@Nonnull Function<String, EntitySchemaContract> entitySchemas,
+		@Nonnull LocalCatalogSchemaMutation[]... transactions
+	) {
 		return withOfflineCatalog(configuration, catalogName, service -> {
-			final long version = service.getLastCatalogVersion();
+			final long publishedVersion = service.getLastCatalogVersion();
 			assertEquals(
-				version, service.getLastCatalogVersionInMutationStream(), "The fixture must be checkpointed"
+				publishedVersion, service.getLastCatalogVersionInMutationStream(), "The fixture must be checkpointed"
 			);
-			final UUID transactionId = UUIDUtil.randomUUID();
-			try (IsolatedWalPersistenceService log = service.createIsolatedWalPersistenceService(
-				transactionId, catalogSchema, entitySchemas
-			)) {
-				for (final LocalCatalogSchemaMutation mutation : mutations) {
-					log.write(version, mutation);
+			long version = publishedVersion;
+			for (final LocalCatalogSchemaMutation[] mutations : transactions) {
+				final UUID transactionId = UUIDUtil.randomUUID();
+				try (IsolatedWalPersistenceService log = service.createIsolatedWalPersistenceService(
+					transactionId, catalogSchema, entitySchemas
+				)) {
+					for (final LocalCatalogSchemaMutation mutation : mutations) {
+						log.write(version, mutation);
+					}
+					assertEquals(mutations.length, log.getMutationCount(), "Every mutation must reach the WAL");
+					service.appendWalAndDiscardDeferringSync(
+						version,
+						new TransactionMutation(
+							transactionId, version + 1, log.getMutationCount(), log.getMutationSizeInBytes(),
+							OffsetDateTime.now()
+						),
+						log.getWalReference()
+					);
 				}
-				assertEquals(mutations.length, log.getMutationCount(), "Every mutation must reach the WAL");
-				service.appendWalAndDiscardDeferringSync(
-					version,
-					new TransactionMutation(
-						transactionId, version + 1, log.getMutationCount(), log.getMutationSizeInBytes(),
-						OffsetDateTime.now()
-					),
-					log.getWalReference()
-				);
+				version++;
 			}
 			service.syncWal();
-			return version + 1;
+			return version;
 		});
 	}
 

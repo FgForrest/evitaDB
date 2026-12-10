@@ -43,8 +43,11 @@ import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchema
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.RemoveEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReflectedReferenceSchemaMutation;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceSchemaRelatedEntityMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation;
 import io.evitadb.core.Evita;
+import io.evitadb.core.catalog.Catalog;
+import io.evitadb.store.catalog.OfflineCatalogImages.CatalogReadMode;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.NamingConvention;
 import org.junit.jupiter.api.DisplayName;
@@ -59,11 +62,15 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import static io.evitadb.api.query.QueryConstraints.entityGroupFetch;
 import static io.evitadb.api.query.QueryConstraints.referenceContent;
 import static io.evitadb.store.catalog.OfflineCatalogImages.appendSchemaTransactionToWal;
+import static io.evitadb.store.catalog.OfflineCatalogImages.appendSchemaTransactionsToWal;
 import static io.evitadb.store.catalog.OfflineCatalogImages.assertCheckpointReached;
 import static io.evitadb.store.catalog.OfflineCatalogImages.lastBootstrap;
 import static io.evitadb.store.catalog.OfflineCatalogImages.rewriteEntitySchema;
@@ -76,6 +83,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -96,6 +104,8 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 	private static final String SOURCE_REFERENCE = "category";
 	/** Name of the reference on the reflection owner. */
 	private static final String PRODUCTS = "products";
+	/** The reflection that survives a legacy replacement. */
+	private static final String OTHER_PRODUCTS = "otherProducts";
 	/** Original name of the managed group collection. */
 	private static final String CATEGORY_GROUP = "categoryGroup";
 	/** Destination name for the rename and replacement. */
@@ -305,7 +315,7 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 				originalKey = categoryCollectionKey(evita);
 				evita.queryCatalog(TEST_CATALOG, ReflectedReferenceGroupRenameTest::assertLegacyChain);
 				evita.updateCatalog(TEST_CATALOG, session -> {
-					session.updateCatalogSchema(recreateCategory());
+					session.updateCatalogSchema(recreateReflectionOwner(CATEGORY));
 					assertLegacyChain(session);
 				});
 				recreatedKey = categoryCollectionKey(evita);
@@ -351,7 +361,7 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 			}
 			final long appendedVersion = appendSchemaTransactionToWal(
 				configuration, TEST_CATALOG, catalogSchema, name -> CATEGORY.equals(name) ? categorySchema : null,
-				recreateCategory()
+				recreateReflectionOwner(CATEGORY)
 			);
 			assertTrue(
 				lastBootstrap(configuration, TEST_CATALOG).catalogVersion() < appendedVersion,
@@ -367,6 +377,277 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 			assertCheckpointReached(configuration, TEST_CATALOG, appendedVersion);
 		} finally {
 			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Replays a recreation and a rename of the same chain participant as two transactions. Without a restart between
+	 * them, startup replays both in one round. A restart between them replays each in a round of its own.
+	 */
+	@ParameterizedTest
+	@CsvSource({
+		"RECREATE_THEN_RENAME, false", "RENAME_THEN_RECREATE, false",
+		"RECREATE_THEN_RENAME, true", "RENAME_THEN_RECREATE, true"
+	})
+	@Tag(WAL)
+	@DisplayName("Replays a legacy-chain participant recreated and renamed in separate transactions")
+	void shouldReplayParticipantRecreatedAndRenamedInSeparateTransactions(
+		@Nonnull RecreateAndRename order, boolean restartBetween
+	) {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		try {
+			prepareLegacyChain(configuration, CatalogState.ALIVE);
+			final int originalKey;
+			final CatalogSchemaContract catalogSchema;
+			final EntitySchemaContract categorySchema;
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				originalKey = categoryCollectionKey(evita);
+				try (EvitaSessionContract session = evita.createReadOnlySession(TEST_CATALOG)) {
+					catalogSchema = session.getCatalogSchema();
+					categorySchema = session.getEntitySchemaOrThrowException(CATEGORY);
+				}
+			}
+			final Function<String, EntitySchemaContract> entitySchemas =
+				name -> CATEGORY.equals(name) ? categorySchema : null;
+			final LocalCatalogSchemaMutation[][] transactions = order.transactions();
+			final long appendedVersion;
+			if (restartBetween) {
+				appendSchemaTransactionToWal(
+					configuration, TEST_CATALOG, catalogSchema, entitySchemas, transactions[0]
+				);
+				try (Evita evita = new Evita(configuration)) {
+					evita.waitUntilFullyInitialized();
+					assertEquals(CatalogState.ALIVE, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				}
+				appendedVersion = appendSchemaTransactionToWal(
+					configuration, TEST_CATALOG, catalogSchema, entitySchemas, transactions[1]
+				);
+			} else {
+				appendedVersion = appendSchemaTransactionsToWal(
+					configuration, TEST_CATALOG, catalogSchema, entitySchemas, transactions
+				);
+			}
+			assertTrue(
+				lastBootstrap(configuration, TEST_CATALOG).catalogVersion() < appendedVersion,
+				"The last transaction must be beyond the published checkpoint"
+			);
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				assertEquals(CatalogState.ALIVE, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				assertTrue(evita.getCatalogInstanceOrThrowException(TEST_CATALOG).getVersion() >= appendedVersion);
+				assertNotEquals(
+					originalKey,
+					evita.getCatalogInstanceOrThrowException(TEST_CATALOG)
+						.getCollectionForEntityOrThrowException(LABEL_GROUP).getEntityTypePrimaryKey(),
+					"Replay must recreate the participant with a fresh key"
+				);
+				evita.queryCatalog(TEST_CATALOG, session -> {
+					assertRenamedChain(session, CATEGORY);
+				});
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Replays a replacement that temporarily retargets two reflections to the same source. A later record removes
+	 * the duplicate. A live session still refuses the collision before writing it to the shared WAL.
+	 *
+	 * @param mode how to read the catalog after the replacement attempt
+	 */
+	@ParameterizedTest
+	@EnumSource(CatalogReadMode.class)
+	@Tag(WAL)
+	@DisplayName("Replays a replacement with a temporary reflection collision")
+	void shouldHandleReplacementWithTemporaryReflectionCollision(@Nonnull CatalogReadMode mode) {
+		if (mode == CatalogReadMode.WAL_TAIL) {
+			assertAll(() -> replayReplacementWithCollision(false), () -> replayReplacementWithCollision(true));
+			return;
+		}
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		try {
+			final long version;
+			try (Evita evita = new Evita(configuration)) {
+				prepareReplacementWithCollision(evita);
+				final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+				final long walTip = catalog.getLastCatalogVersionInMutationStream();
+				final InvalidSchemaMutationException refusal = assertThrows(
+					InvalidSchemaMutationException.class, () -> evita.updateCatalog(TEST_CATALOG, session -> {
+						session.updateCatalogSchema(replacementWithCollision(false));
+					})
+				);
+				assertTrue(refusal.getMessage().contains("cannot be retargeted because"), refusal::getMessage);
+				assertEquals(walTip, catalog.getLastCatalogVersionInMutationStream());
+				version = catalog.getVersion();
+				if (mode == CatalogReadMode.LIVE) {
+					evita.queryCatalog(TEST_CATALOG, ReflectedReferenceGroupRenameTest::assertReplacementRefused);
+					return;
+				}
+			}
+			assertCheckpointReached(configuration, TEST_CATALOG, version);
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				assertEquals(CatalogState.ALIVE, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				evita.queryCatalog(TEST_CATALOG, ReflectedReferenceGroupRenameTest::assertReplacementRefused);
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Replays the legacy order or the control that removes the reflection before replacing its collection.
+	 *
+	 * @param removeFirst whether this is the control order
+	 */
+	private void replayReplacementWithCollision(boolean removeFirst) {
+		final TestPaths paths = createTestPaths(getClass().getSimpleName());
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(paths).build();
+		try {
+			final CatalogSchemaContract catalogSchema;
+			final Map<String, EntitySchemaContract> schemas;
+			try (Evita evita = new Evita(configuration)) {
+				prepareReplacementWithCollision(evita);
+				try (EvitaSessionContract read = evita.createReadOnlySession(TEST_CATALOG)) {
+					catalogSchema = read.getCatalogSchema();
+					schemas = Map.of(
+						PRODUCT, read.getEntitySchemaOrThrowException(PRODUCT),
+						CATEGORY, read.getEntitySchemaOrThrowException(CATEGORY)
+					);
+				}
+			}
+			final long version = appendSchemaTransactionToWal(
+				configuration, TEST_CATALOG, catalogSchema, schemas::get, replacementWithCollision(removeFirst)
+			);
+			assertTrue(lastBootstrap(configuration, TEST_CATALOG).catalogVersion() < version);
+			try (Evita evita = new Evita(configuration)) {
+				evita.waitUntilFullyInitialized();
+				assertEquals(CatalogState.ALIVE, evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				evita.queryCatalog(TEST_CATALOG, session -> {
+					assertEquals(version, session.getCatalogVersion());
+					assertEquals(Set.of(CATEGORY, PRODUCT), session.getAllEntityTypes());
+					assertTrue(session.getEntitySchemaOrThrowException(PRODUCT).getReferences().isEmpty());
+					final EntitySchemaContract survivor = session.getEntitySchemaOrThrowException(CATEGORY);
+					assertEquals(Set.of(SOURCE_REFERENCE, OTHER_PRODUCTS), survivor.getReferences().keySet());
+					final ReflectedReferenceSchema reflection = assertInstanceOf(
+						ReflectedReferenceSchema.class, survivor.getReferenceOrThrowException(OTHER_PRODUCTS)
+					);
+					final ReferenceSchemaContract source = survivor.getReferenceOrThrowException(SOURCE_REFERENCE);
+					assertEquals(CATEGORY, reflection.getReferencedEntityType());
+					assertEquals(CATEGORY, source.getReferencedEntityType());
+					assertEquals(SOURCE_REFERENCE, reflection.getReflectedReferenceName());
+					assertTrue(reflection.isBoundTo(source));
+				});
+			}
+		} finally {
+			cleanupTestPaths(paths);
+		}
+	}
+
+	/**
+	 * Creates a self-reflection and another reflection of a reference with the same name on the destination.
+	 *
+	 * @param evita the fixture engine
+	 */
+	private static void prepareReplacementWithCollision(@Nonnull Evita evita) {
+		evita.defineCatalog(TEST_CATALOG);
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema(PRODUCT)
+				.withReferenceToEntity(
+					SOURCE_REFERENCE, PRODUCT, Cardinality.ZERO_OR_MORE, reference -> reference.indexedForFiltering()
+				)
+				.updateVia(session);
+			session.defineEntitySchema(CATEGORY)
+				.withReferenceToEntity(
+					SOURCE_REFERENCE, PRODUCT, Cardinality.ZERO_OR_MORE, reference -> reference.indexedForFiltering()
+				)
+				.updateVia(session);
+			session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
+				.withReflectedReferenceToEntity(
+					PRODUCTS, PRODUCT, SOURCE_REFERENCE, reference -> reference.withAttributesInherited()
+				)
+				.updateVia(session);
+			session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
+				.withReflectedReferenceToEntity(OTHER_PRODUCTS, CATEGORY, SOURCE_REFERENCE)
+				.updateVia(session);
+			session.goLiveAndClose();
+		});
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			session.getEntitySchemaOrThrowException(PRODUCT).openForWrite()
+				.withDescription("Published before replacement").updateVia(session);
+		});
+	}
+
+	/**
+	 * Builds the legacy replacement records, with the control order optionally removing the reflection first.
+	 *
+	 * @param removeFirst whether to remove the reflection before the replacement
+	 * @return the records of one transaction
+	 */
+	@Nonnull
+	private static LocalCatalogSchemaMutation[] replacementWithCollision(boolean removeFirst) {
+		final ModifyEntitySchemaNameMutation replace = new ModifyEntitySchemaNameMutation(PRODUCT, CATEGORY, true);
+		final CreateEntitySchemaMutation recreate = new CreateEntitySchemaMutation(PRODUCT);
+		final RemoveReferenceSchemaMutation remove = new RemoveReferenceSchemaMutation(PRODUCTS);
+		final ModifyReferenceSchemaRelatedEntityMutation retarget =
+			new ModifyReferenceSchemaRelatedEntityMutation(SOURCE_REFERENCE, CATEGORY, true);
+		return removeFirst ?
+			new LocalCatalogSchemaMutation[]{
+				new ModifyEntitySchemaMutation(PRODUCT, remove), replace,
+				new ModifyEntitySchemaMutation(CATEGORY, retarget), recreate
+			} :
+			new LocalCatalogSchemaMutation[]{
+				replace, new ModifyEntitySchemaMutation(CATEGORY, remove, retarget), recreate
+			};
+	}
+
+	/**
+	 * Checks that the refused live replacement kept the two original schema declarations.
+	 *
+	 * @param session the original catalog state
+	 */
+	private static void assertReplacementRefused(@Nonnull EvitaSessionContract session) {
+		assertEquals(Set.of(CATEGORY, PRODUCT), session.getAllEntityTypes());
+		final EntitySchemaContract product = session.getEntitySchemaOrThrowException(PRODUCT);
+		assertEquals(Set.of(SOURCE_REFERENCE, PRODUCTS, OTHER_PRODUCTS), product.getReferences().keySet());
+		assertEquals(
+			Set.of(SOURCE_REFERENCE), session.getEntitySchemaOrThrowException(CATEGORY).getReferences().keySet()
+		);
+		final ReflectedReferenceSchema reflection = assertInstanceOf(
+			ReflectedReferenceSchema.class, product.getReferenceOrThrowException(PRODUCTS)
+		);
+		assertTrue(reflection.isBoundTo(product.getReferenceOrThrowException(SOURCE_REFERENCE)));
+	}
+
+	/** Orders the two transactions that recreate the chain's reflection owner and rename it. */
+	private enum RecreateAndRename {
+		/** Recreates the category collection, then renames the recreated collection. */
+		RECREATE_THEN_RENAME,
+		/** Renames the category collection, then recreates the collection under its new name. */
+		RENAME_THEN_RECREATE;
+
+		/**
+		 * Returns the mutations of both transactions in commit order.
+		 *
+		 * @return the recreation and the rename, each as the mutations of one transaction
+		 */
+		@Nonnull
+		LocalCatalogSchemaMutation[][] transactions() {
+			final LocalCatalogSchemaMutation[] rename = {
+				new ModifyEntitySchemaNameMutation(CATEGORY, LABEL_GROUP, false)
+			};
+			return switch (this) {
+				case RECREATE_THEN_RENAME -> new LocalCatalogSchemaMutation[][]{
+					recreateReflectionOwner(CATEGORY), rename
+				};
+				case RENAME_THEN_RECREATE -> new LocalCatalogSchemaMutation[][]{
+					rename, recreateReflectionOwner(LABEL_GROUP)
+				};
+			};
 		}
 	}
 
@@ -434,14 +715,14 @@ class ReflectedReferenceGroupRenameTest implements EvitaTestSupport {
 		storeLegacyChain(configuration);
 	}
 
-	/** Returns the three catalog mutations that restore the same reflection on a fresh Category collection. */
+	/** Returns the three catalog mutations that restore the same reflection on a fresh collection of that name. */
 	@Nonnull
-	private static LocalCatalogSchemaMutation[] recreateCategory() {
+	private static LocalCatalogSchemaMutation[] recreateReflectionOwner(@Nonnull String entityType) {
 		return new LocalCatalogSchemaMutation[]{
-			new RemoveEntitySchemaMutation(CATEGORY),
-			new CreateEntitySchemaMutation(CATEGORY),
+			new RemoveEntitySchemaMutation(entityType),
+			new CreateEntitySchemaMutation(entityType),
 			new ModifyEntitySchemaMutation(
-				CATEGORY, new CreateReflectedReferenceSchemaMutation(
+				entityType, new CreateReflectedReferenceSchemaMutation(
 					PRODUCTS, null, null, null, PRODUCT, SOURCE_REFERENCE, null,
 					AttributeInheritanceBehavior.INHERIT_ALL_EXCEPT, null
 				)

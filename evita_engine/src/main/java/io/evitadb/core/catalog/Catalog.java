@@ -1210,11 +1210,54 @@ public final class Catalog
 		return Objects.requireNonNull(this.schema.get());
 	}
 
+	/**
+	 * Applies all the mutations of a schema call and rebuilds its triggers before returning to the caller.
+	 *
+	 * @param evita the engine applying the schema changes
+	 * @param sessionId the originating session, or null when the change has no session
+	 * @param schemaMutation the ordered schema changes
+	 * @return the resulting catalog schema
+	 */
 	@Nonnull
 	@Override
 	public SealedCatalogSchema updateSchema(
 		@Nonnull EvitaContract evita,
 		@Nullable UUID sessionId,
+		@Nonnull LocalCatalogSchemaMutation... schemaMutation
+	) throws SchemaAlteringException {
+		return updateSchema(evita, sessionId, null, schemaMutation);
+	}
+
+	/**
+	 * Applies one schema WAL record in sequence and collects its trigger rebuilds for the end of the schema run.
+	 *
+	 * @param evita the engine replaying the transaction
+	 * @param mutation the WAL record to apply
+	 * @param pendingTriggerRebuilds the replay transaction's pending owners
+	 */
+	public void replaySchemaMutation(
+		@Nonnull EvitaContract evita,
+		@Nonnull LocalCatalogSchemaMutation mutation,
+		@Nonnull Set<String> pendingTriggerRebuilds
+	) {
+		updateSchema(evita, null, pendingTriggerRebuilds, mutation);
+	}
+
+	/**
+	 * Applies the schema mutations in order, either rebuilding the caller's triggers on completion or collecting
+	 * the owners in a replay frame shared with subsequent schema records.
+	 *
+	 * @param evita the engine applying the schema changes
+	 * @param sessionId the originating session, or null when the change has no session
+	 * @param replayFrame the shared trigger rebuild frame during replay, or null for a self-contained schema call
+	 * @param schemaMutation the ordered schema changes
+	 * @return the resulting catalog schema
+	 */
+	@Nonnull
+	private SealedCatalogSchema updateSchema(
+		@Nonnull EvitaContract evita,
+		@Nullable UUID sessionId,
+		@Nullable Set<String> replayFrame,
 		@Nonnull LocalCatalogSchemaMutation... schemaMutation
 	) throws SchemaAlteringException {
 		final OffsetDateTime start = OffsetDateTime.now();
@@ -1225,15 +1268,10 @@ public final class Catalog
 		// whether a mutation of the batch reached the transaction, which cannot take it back
 		boolean mutationRegistered = false;
 		// collect entity types whose cross-entity trigger registry must be rebuilt, deferring
-		// the rebuild until the entire batch is applied — intermediate states may be transiently
-		// inconsistent (e.g. entity B declares a histogram referencing an attribute on entity A
-		// that a later mutation in the same batch will add). The cascades of a catalog mutation are
-		// a batch of their own: the nested call applying them drains its own frame, so the entity
-		// types they touch are rebuilt right after that mutation, before the rest of this batch.
-		// `LazyHashSet` avoids allocating the backing `HashSet` for batches that touch no entity
-		// schemas (single-mutation catalog-level calls), which is the common case.
+		// the rebuild until the batch finishes. In a session a cascade owns its own frame. During replay
+		// even cascades contribute to the shared frame, since later records may repair a dependency.
 		final Deque<Set<String>> rebuildStack = PENDING_TRIGGER_REBUILDS.get();
-		final Set<String> rebuildFrame = new LazyHashSet<>(4);
+		final Set<String> rebuildFrame = replayFrame == null ? new LazyHashSet<>(4) : replayFrame;
 		rebuildStack.push(rebuildFrame);
 		try {
 			// refuse the whole batch before a single schema is exchanged - see the method's own documentation for why
@@ -1304,11 +1342,10 @@ public final class Catalog
 
 				// apply what the catalog mutation cascades into the entity schemas - for example a removed global
 				// attribute leaving every entity schema that uses it - right away, before the mutations that follow:
-				// the replay of the WAL applies every mutation as an update of its own, so the session must see the
-				// same order; cascades applied at the end of the batch let a session accept a batch its replay then
-				// refused, and could hit an attribute or an entity the batch had replaced or renamed meanwhile
+				// WAL replay applies schema mutations in the same order. A cascade delayed until the end of the
+				// batch could hit an attribute or collection the batch had replaced or renamed in the meantime.
 				if (!ArrayUtils.isEmpty(cascadedMutations)) {
-					updateSchema(evita, sessionId, cascadedMutations);
+					updateSchema(evita, sessionId, replayFrame, cascadedMutations);
 					currentSchema = getInternalSchema();
 					updatedSchema = currentSchema;
 				}
@@ -1316,7 +1353,9 @@ public final class Catalog
 			// drain deferred trigger rebuilds inside the try block; a refused build is handled like any refusal below,
 			// and in warm-up the drain has already raised the unpublishable barrier, because nothing here reverts the
 			// entity schemas the batch exchanged
-			drainTriggerRebuildFrame(rebuildFrame);
+			if (replayFrame == null) {
+				drainTriggerRebuildFrame(rebuildFrame);
+			}
 			// store the updated catalog schema inside the try, so that a failed write is handled like any refusal
 			final CatalogSchema schemaToStore = getInternalSchema();
 			if (schemaToStore.version() > originalSchema.version()) {
@@ -1340,11 +1379,10 @@ public final class Catalog
 
 			throw ex;
 		} finally {
-			// always pop our own frame; if no exception was thrown the frame was already drained and is empty. If an
-			// exception was thrown, the pending rebuilds are discarded: in a transaction the rollback discards the
-			// exchanged schemas with them; in warm-up a refused build has raised the barrier, while a batch that failed
-			// before its drain keeps its exchanged schemas with their previous triggers (a known limitation, see ADR
-			// `2026-11-16-warm-up-trigger-build-refusal-raises-the-barrier`)
+			// The replay caller retains its shared frame until the end of the schema run. On failure a rollback
+			// discards the transactional changes. In warm-up, a refused build raises the barrier, while a batch
+			// failing before the drain keeps its exchanged schemas with their previous triggers (see ADR
+			// `2026-11-16-warm-up-trigger-build-refusal-raises-the-barrier`).
 			rebuildStack.pop();
 			if (rebuildStack.isEmpty()) {
 				PENDING_TRIGGER_REBUILDS.remove();
@@ -1354,11 +1392,8 @@ public final class Catalog
 	}
 
 	/**
-	 * Rebuilds expression triggers for every entity type collected in the given batch frame.
-	 * Called at the end of a `updateSchema(...)` batch, after every mutation in the batch has
-	 * been applied and before exceptions can escape the enclosing `try` block. The cascades of a
-	 * catalog mutation are applied as a nested batch, so their frame is drained right after that
-	 * mutation, before the enclosing batch goes on.
+	 * Rebuilds expression triggers for every entity type collected in the given frame. A session drains its frame
+	 * at the end of the schema call. WAL replay drains between schema and entity records and at transaction end.
 	 *
 	 * **In a warming-up catalog a refused build raises the unpublishable barrier** through
 	 * {@link #markUnpublishableDueToInvalidSchema(Throwable)} before the exception leaves. The `catch` of
@@ -1371,7 +1406,7 @@ public final class Catalog
 	 *
 	 * @param frame the batch frame holding deferred entity type names
 	 */
-	private void drainTriggerRebuildFrame(@Nonnull Set<String> frame) {
+	public void drainTriggerRebuildFrame(@Nonnull Set<String> frame) {
 		if (frame.isEmpty()) {
 			return;
 		}
@@ -2716,8 +2751,11 @@ public final class Catalog
 	/**
 	 * Unlike the inherited contract, returns this catalog itself when the transaction left no layer of its own on the
 	 * catalog and merging hands back the very instances this catalog already holds - catalog indexes, collections and
-	 * expression trigger registry alike. The `layer` argument is not read - the catalog resolves its own layer from
-	 * `transactionalLayer`.
+	 * expression trigger registry alike. The catalog resolves its layer from `transactionalLayer`.
+	 *
+	 * @param layer the layer supplied by the transactional memory interface
+	 * @param transactionalLayer the layers to merge
+	 * @return the committed catalog
 	 */
 	@Nonnull
 	@Override
@@ -2776,16 +2814,21 @@ public final class Catalog
 			for (Entry<String, EntityCollection> updatedKey : collectionChanges.getModifiedKeys().entrySet()) {
 				final EntityCollection updatedCollection = updatedKey.getValue();
 				final String newEntityType = updatedKey.getKey();
-				final String originalEntityType = originalNamesByPrimaryKey.get(updatedCollection.getEntityTypePrimaryKey());
-				if (originalEntityType == null) {
-					// a collection created by this transaction
-					producedHeaders.put(newEntityType, updatedCollection.getEntityCollectionHeader());
-				} else if (!originalEntityType.equals(newEntityType)) {
-					final EntityCollectionPersistenceService<StorageDescriptor, EntityCollectionHeader> newPersistenceService =
+				final int collectionKey = updatedCollection.getEntityTypePrimaryKey();
+				final String originalEntityType = originalNamesByPrimaryKey.get(collectionKey);
+				// A collection created in this round has no source entry in the previous catalog header. Its flush
+				// identifies the file by the name and generation under which it was originally opened.
+				final EntityCollectionHeader createdHeader = originalEntityType == null ?
+					lastKnownHeader(newCatalogVersionId, updatedCollection, flushedHeaders) : null;
+				final String storedEntityType = createdHeader == null ? originalEntityType : createdHeader.entityType();
+				if (!newEntityType.equals(storedEntityType)) {
+					final EntityCollectionPersistenceService<StorageDescriptor, EntityCollectionHeader>
+						newPersistenceService = createdHeader == null ?
 						this.persistenceService.replaceCollectionWith(
-							newCatalogVersionId, originalEntityType,
-							updatedCollection.getEntityTypePrimaryKey(),
-							newEntityType
+							newCatalogVersionId, storedEntityType, collectionKey, newEntityType
+						) :
+						this.persistenceService.replaceCollectionWith(
+							newCatalogVersionId, createdHeader, newEntityType
 						);
 					final EntityCollection renamedCollection = updatedCollection.createCopyWithNewPersistenceService(
 						newCatalogVersionId, CatalogState.ALIVE, newPersistenceService
@@ -2888,22 +2931,63 @@ public final class Catalog
 	 * Refuses schema changes in the transactional layer that add a reflection chain - a reflected reference whose
 	 * source is itself a reflected reference - to the schema the layer started from.
 	 *
-	 * A live transaction is checked before its changes reach the shared WAL, against the schema it started from. WAL
-	 * replay checks every replayed transaction that changed the schema, but the transactions of one replay round share
-	 * a single transactional memory, so there the round's cumulative schema is compared with the schema before the
-	 * round. A layer that did not touch the schema index returns at once, so a data-only commit pays one lookup.
-	 * Each schema graph is paired with its own collection name lookup, so a surviving primary key can be followed
-	 * to its current name. The schema map contains immutable values, so reading its merged view leaves its diff
-	 * layer available.
+	 * A live transaction is checked before its changes reach the shared WAL, against the schema it started from. Trunk
+	 * incorporation checks every transaction that changed the schema again, but the transactions of one incorporation
+	 * round share a single transactional memory, so there the round's cumulative schema is compared with the schema
+	 * before the round. Startup replay compares each transaction with the one before it instead, see
+	 * {@link #createReplayReflectionChainValidator()}. A layer that did not touch the schema index returns at once, so
+	 * a data-only commit pays one lookup. Each schema graph is paired with its own collection name lookup, so a
+	 * surviving primary key can be followed to its current name. The schema map contains immutable values, so reading
+	 * its merged view leaves its diff layer available.
 	 *
 	 * @param transactionalLayer the transaction's schema changes and original schema
 	 * @throws InvalidSchemaMutationException when the changes add a reflection chain
 	 */
 	public void validateReflectionChains(@Nonnull TransactionalLayerMaintainer transactionalLayer) {
+		validateReflectionChainsAgainst(transactionalLayer, null);
+	}
+
+	/**
+	 * Creates the reflection chain check for one round of startup WAL replay. The round replays every transaction
+	 * beyond the checkpoint in one shared transactional memory, and the schema before the round cannot tell a
+	 * collection recreated in one transaction and renamed in a later one from a removed collection and an unrelated
+	 * new one. The check therefore compares each transaction that changed the schema with the chains the previous
+	 * such transaction of the round left, as the live path compares each transaction with the schema it started from.
+	 * The check holds only the chains it collected, and the round discards it when it ends.
+	 *
+	 * @return the check to run on the round's transactional layer after each transaction that changed the schema
+	 */
+	@Nonnull
+	public Consumer<TransactionalLayerMaintainer> createReplayReflectionChainValidator() {
+		return new Consumer<>() {
+			/** Chains after the round's previous schema transaction, or `null` while the round has none. */
+			@Nullable private ReflectionChains previousChains;
+
+			@Override
+			public void accept(@Nonnull TransactionalLayerMaintainer transactionalLayer) {
+				this.previousChains = validateReflectionChainsAgainst(transactionalLayer, this.previousChains);
+			}
+		};
+	}
+
+	/**
+	 * Refuses reflection chains that the schema changes in the transactional layer add to the supplied chains, or to
+	 * the schema the layer started from when no chains are supplied.
+	 *
+	 * @param transactionalLayer the schema changes and original schema
+	 * @param previousChains     the chains to compare with, or `null` to compare with the schema the layer started from
+	 * @return the chains of the changed schema, or `previousChains` when the layer did not touch the schema index
+	 * @throws InvalidSchemaMutationException when the changes add a reflection chain
+	 */
+	@Nullable
+	private ReflectionChains validateReflectionChainsAgainst(
+		@Nonnull TransactionalLayerMaintainer transactionalLayer,
+		@Nullable ReflectionChains previousChains
+	) {
 		final MapChanges<String, EntitySchemaContract> changes =
 			transactionalLayer.getTransactionalMemoryLayerIfExists(this.entitySchemaIndex);
 		if (changes == null) {
-			return;
+			return previousChains;
 		}
 		final MapChanges<String, EntityCollection> collectionChanges =
 			transactionalLayer.getTransactionalMemoryLayerIfExists(this.entityCollections);
@@ -2919,13 +3003,16 @@ public final class Catalog
 			currentCollectionLookup = name -> removedCollections.contains(name) ?
 				null : modifiedCollections.getOrDefault(name, originalCollections.get(name));
 		}
-		ReflectionChainValidator.refuseNewChains(
-			ReflectionChainValidator.collect(
-				this.entitySchemaIndex.createCopyWithMergedTransactionalMemory(changes, transactionalLayer),
-				currentCollectionLookup
-			),
-			ReflectionChainValidator.collect(changes.getMapDelegate(), originalCollections::get)
+		final ReflectionChains currentChains = ReflectionChainValidator.collect(
+			this.entitySchemaIndex.createCopyWithMergedTransactionalMemory(changes, transactionalLayer),
+			currentCollectionLookup
 		);
+		ReflectionChainValidator.refuseNewChains(
+			currentChains,
+			previousChains == null ?
+				ReflectionChainValidator.collect(changes.getMapDelegate(), originalCollections::get) : previousChains
+		);
+		return currentChains;
 	}
 
 	/**
@@ -4630,22 +4717,28 @@ public final class Catalog
 
 	/**
 	 * Relabels managed entity targets and declared managed group targets. A reflected reference gets its group
-	 * from its source during binding.
+	 * from its source during binding. During replay, leave a colliding reflection at its original target so that
+	 * the later records of a legacy replacement can remove it.
 	 *
 	 * @param schema the schema whose reference targets may need to change
 	 * @param oldName the previous name of the entity type
 	 * @param newName the new name of the entity type
+	 * @param replay whether an accepted mutation is being reapplied outside a session
 	 * @return the relabeled schema, or the input if no references were relabeled
 	 */
 	@Nonnull
 	private static EntitySchema relabelReferenceTargets(
-		@Nonnull EntitySchema schema, @Nonnull String oldName, @Nonnull String newName
+		@Nonnull EntitySchema schema, @Nonnull String oldName, @Nonnull String newName, boolean replay
 	) {
 		final List<ReferenceSchemaContract> relabeledReferences = new ArrayList<>();
 		for (final ReferenceSchemaContract contract : schema.getReferences().values()) {
 			if (contract instanceof ReferenceSchema reference) {
 				ReferenceSchemaContract relabeled = reference;
 				if (reference.isReferencedEntityTypeManaged() && oldName.equals(reference.getReferencedEntityType())) {
+					if (replay && reference instanceof ReflectedReferenceSchema reflection &&
+						schema.getReflectedReferenceFor(newName, reflection.getReflectedReferenceName()).isPresent()) {
+						continue;
+					}
 					relabeled = reference.withUpdatedReferencedEntityType(newName);
 				}
 				if (!(reference instanceof ReflectedReferenceSchema) && reference.isReferencedGroupTypeManaged() &&
@@ -4668,7 +4761,7 @@ public final class Catalog
 	 * @param rename the name mutation to plan
 	 * @param source the collection taking the destination name
 	 * @param displaced the distinct collection that will be replaced, or null for a free destination
-	 * @param validateNamespace whether the rename is applied by a session
+	 * @param fromSession whether to check reflection collisions and effective namespaces during live admission
 	 * @return the relabels, bindings and destination dependencies to apply
 	 */
 	@Nonnull
@@ -4676,7 +4769,7 @@ public final class Catalog
 		@Nonnull ModifyEntitySchemaNameMutation rename,
 		@Nonnull EntityCollection source,
 		@Nullable EntityCollection displaced,
-		boolean validateNamespace
+		boolean fromSession
 	) {
 		final String oldName = rename.getName();
 		final String newName = rename.getNewName();
@@ -4691,11 +4784,12 @@ public final class Catalog
 				continue;
 			}
 			final EntitySchema original = collection.getInternalSchema();
-			if (nameChanges) {
+			if (nameChanges && fromSession) {
 				original.assertReflectionsCanBeRetargeted(oldName, newName);
 			}
 			final EntitySchema named = collection == source ? namedSource : original;
-			final EntitySchema relabeled = nameChanges ? relabelReferenceTargets(named, oldName, newName) : named;
+			final EntitySchema relabeled =
+				nameChanges ? relabelReferenceTargets(named, oldName, newName, !fromSession) : named;
 			survivors.put(relabeled.getName(), collection);
 			if (relabeled != original) {
 				relabels.put(relabeled.getName(), relabeled);
@@ -4704,7 +4798,7 @@ public final class Catalog
 		}
 		final List<ReflectedReferenceRebind> rebindings =
 			planReflectedReferenceBindings(survivors, relabels::get, addressed);
-		if (validateNamespace) {
+		if (fromSession) {
 			checkReflectedReferenceNamespaces(rebindings, null, Map.of());
 		}
 
