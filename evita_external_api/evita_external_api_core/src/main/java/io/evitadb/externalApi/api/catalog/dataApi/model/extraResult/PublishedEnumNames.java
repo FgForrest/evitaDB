@@ -23,6 +23,9 @@
 
 package io.evitadb.externalApi.api.catalog.dataApi.model.extraResult;
 
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.OrderingStatus;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.StepKind;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.WeightOrigin;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.*;
 
 import javax.annotation.Nonnull;
@@ -35,15 +38,18 @@ import java.util.Map;
 public final class PublishedEnumNames {
 
 	/** Explicit schema names declared alongside the descriptors that publish the enums. */
-	private static final Map<Class<? extends Enum<?>>, String> PUBLISHED_ENUM_NAMES = Map.of(
-		SearchOutcome.class, "TextMatchingSearchOutcome",
-		EmptyReason.class, "TextMatchingEmptyReason",
-		SkipReason.class, "TextMatchingSkipReason",
-		WordOutcome.class, "TextMatchingWordOutcome",
-		VariantLane.class, "TextMatchingVariantLane",
-		TermFate.class, "TextMatchingTermFate",
-		BudgetUnit.class, "TextMatchingBudgetUnit",
-		BudgetStop.class, "TextMatchingBudgetStop"
+	private static final Map<Class<? extends Enum<?>>, String> PUBLISHED_ENUM_NAMES = Map.ofEntries(
+		Map.entry(SearchOutcome.class, "TextMatchingSearchOutcome"),
+		Map.entry(EmptyReason.class, "TextMatchingEmptyReason"),
+		Map.entry(SkipReason.class, "TextMatchingSkipReason"),
+		Map.entry(WordOutcome.class, "TextMatchingWordOutcome"),
+		Map.entry(VariantLane.class, "TextMatchingVariantLane"),
+		Map.entry(TermFate.class, "TextMatchingTermFate"),
+		Map.entry(BudgetUnit.class, "TextMatchingBudgetUnit"),
+		Map.entry(BudgetStop.class, "TextMatchingBudgetStop"),
+		Map.entry(OrderingStatus.class, "TextRankingOrderingStatus"),
+		Map.entry(StepKind.class, "TextRankingStepKind"),
+		Map.entry(WeightOrigin.class, "TextRankingWeightOrigin")
 	);
 
 	/** Prevents instantiation of the enum naming utility. */

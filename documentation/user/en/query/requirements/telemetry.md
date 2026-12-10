@@ -30,6 +30,7 @@ queryTelemetry(
 		are constraints of their own so that later parts can carry parameters and parts can be combined.
 		<LS to="e,j,r">The `textMatching` part adds the [text-matching record](#text-matching).</LS>
 		<LS to="e,j">`textRanking()` adds the [ranking record](#text-ranking).</LS>
+		<LS to="r">`"textRanking": true` adds the [ranking record](#text-ranking).</LS>
 	</dd>
 </dl>
 
@@ -156,6 +157,13 @@ the following data:
 		did not request the record.</LS>
 		<LS to="r">Other steps omit this property. The root omits it when the query did not request the
 		record.</LS>
+	</dd>
+	</LS>
+	<LS to="r">
+	<dt>textRanking</dt>
+	<dd>
+		The [ranking record](#text-ranking) appears on the <code>EXECUTION_SORT_AND_SLICE</code> step when
+		that step carries the record. REST omits it on every other step and when the query did not request it.
 	</dd>
 	</LS>
 </dl>
@@ -443,19 +451,75 @@ field views were never lifted. An `owners` value of `0` means the row cannot mat
 
 </LS>
 
-<LS to="e,j">
+<LS to="e,j,r">
 
 ## Text ranking
+
+The ranking record explains how the query's `relevanceText` orderings ranked the entities they placed on the page.
+It reports the execution of each ordering segment, the scoring policies, and the placement of returned entities.
+Only queries that request the record incur the cost of collecting it.
+
+<LS to="e,j">
 
 ```evitaql-syntax
 textRanking()
 ```
 
 The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryTextRanking.java</SourceClass>
-requirement adds the ranking record to the query telemetry. It explains how the query's `relevanceText` orderings
-ranked the entities they placed on the page. Only queries that ask for it pay the cost. If the engine finds
-inconsistent data while assembling the requested record, the query fails. Use `textRanking()` as a direct child of
-`queryTelemetry`, where it can be combined with `textMatching()`. Elsewhere it is ignored.
+requirement adds the ranking record to the query telemetry. If the engine finds inconsistent data while assembling
+the requested record, the query fails. Use `textRanking()` as a direct child of `queryTelemetry`, where it can be
+combined with `textMatching()`. Elsewhere it is ignored.
+
+</LS>
+
+<LS to="r">
+
+Put `"textRanking": true` inside `require.queryTelemetry` in the REST query body. Add `"textMatching": true` to
+the same object to include the text-matching record alongside the ranking record and timings.
+
+```json
+{
+	"filterBy": {
+		"entityLocaleEquals": "en",
+		"textMatches": {"text": "quartz "}
+	},
+	"orderBy": [{"relevanceText": []}],
+	"require": {"queryTelemetry": {"textRanking": true}}
+}
+```
+
+Walk the `extraResults.queryTelemetry` tree through its `steps` arrays to find the `EXECUTION_SORT_AND_SLICE` step
+that carries `textRanking`. This response excerpt shows where to find the rank of the first returned entity.
+
+```json
+{
+	"extraResults": {
+		"queryTelemetry": {
+			"steps": [
+				{
+					"operation": "EXECUTION",
+					"steps": [
+						{
+							"operation": "EXECUTION_SORT_AND_SLICE",
+							"textRanking": {
+								"entities": [
+									{"primaryKey": 1, "position": 1, "ordering": 0, "text": {"rank": 1}}
+								]
+							}
+						}
+					]
+				}
+			]
+		}
+	}
+}
+```
+
+Result positions and ranks start at 1. Segment, ordering, source, place, and word IDs start at 0. Place and word
+IDs refer to the first enclosing source's text-matching record. Scores, weights, and shares are decimal strings.
+An attribute position's `value` uses that attribute's usual REST encoding. REST omits properties that have no value.
+
+</LS>
 
 </LS>
 

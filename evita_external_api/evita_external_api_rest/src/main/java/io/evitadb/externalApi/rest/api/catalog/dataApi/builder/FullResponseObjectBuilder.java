@@ -45,12 +45,15 @@ import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemet
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FormulaPlanDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryMetricsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.FacetStatisticsDescriptor;
+import io.evitadb.externalApi.api.model.ObjectDescriptor;
 import io.evitadb.externalApi.rest.api.catalog.dataApi.builder.extraResult.ReferenceHistogramObjectBuilder;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.EntityFacetStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.FacetRequestImpactDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.HistogramStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.ReferenceGroupStatisticsDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.RankingExplanationDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.RankingExplanationDescriptor.*;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.TextMatchingExplanationDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.TextMatchingExplanationDescriptor.*;
 import io.evitadb.externalApi.rest.api.catalog.builder.CatalogRestBuildingContext;
@@ -155,6 +158,26 @@ public class FullResponseObjectBuilder {
 		this.buildingContext.registerType(
 			TextMatchingExplanationDescriptor.THIS.to(this.objectBuilderTransformer).build()
 		);
+		// Register ranking evidence before the objects that reference it.
+		for (final ObjectDescriptor descriptor : List.of(
+			RankingSegmentDescriptor.THIS,
+			PolicyPlaceDescriptor.THIS,
+			TextPolicyDescriptor.THIS,
+			RankingStepDescriptor.THIS,
+			RankingOrderingDescriptor.THIS,
+			AttributePositionDescriptor.THIS,
+			WordMatchDescriptor.THIS,
+			TextQualityDescriptor.THIS,
+			PlaceTermDescriptor.THIS,
+			PlaceStrengthDescriptor.THIS,
+			SourceStrengthDescriptor.THIS,
+			TextStrengthDescriptor.THIS,
+			TextRankDescriptor.THIS,
+			RankingEntityDescriptor.THIS,
+			RankingExplanationDescriptor.THIS
+		)) {
+			this.buildingContext.registerType(descriptor.to(this.objectBuilderTransformer).build());
+		}
 		this.buildingContext.registerType(QueryTelemetryDescriptor.THIS.to(this.objectBuilderTransformer).build());
 		this.buildingContext.registerType(FacetRequestImpactDescriptor.THIS.to(this.objectBuilderTransformer).build());
 	}

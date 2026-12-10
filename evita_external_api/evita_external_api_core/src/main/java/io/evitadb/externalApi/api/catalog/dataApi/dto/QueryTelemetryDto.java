@@ -71,6 +71,7 @@ import java.util.List;
  * @param plan               structure of the formula this phase built or ran, or `null` when the query did not ask
  *                           for it - which is every phase of every query that used a plain `queryTelemetry()`
  * @param textMatching       recorded text searches on the root when requested, omitted from JSON otherwise
+ * @param textRanking        ranking record on the sort-and-slice step when requested, omitted otherwise
  * @param startedAt          wall-clock instant the query began in ISO-8601 offset date-time form, carried by the
  *                           root step only and `null` on every other node
  * @author Lukáš Hornych, FG Forrest a.s. (c) 2022
@@ -87,7 +88,42 @@ public record QueryTelemetryDto(@Nonnull String operation,
 								@Nullable QueryTelemetryMetricsDto metrics,
 								@Nullable FormulaPlanDto plan,
 								@Nullable TextMatchingExplanationDto textMatching,
+								@Nullable RankingExplanationDto textRanking,
                                 @Nullable String startedAt) {
+
+	/**
+	 * Creates a telemetry node with no ranking record using the original constructor signature.
+	 *
+	 * @param operation query phase this node represents
+	 * @param start nanosecond offset from the start of the root node
+	 * @param steps child phases
+	 * @param arguments descriptions of the work performed
+	 * @param spentTime duration in nanoseconds, including child phases
+	 * @param formattedSpentTime human-readable duration
+	 * @param selfTime duration in nanoseconds spent outside the child phases
+	 * @param formattedSelfTime human-readable duration spent outside the child phases
+	 * @param metrics recorded measurements, or null when absent
+	 * @param plan formula plan, or null when absent
+	 * @param textMatching text-matching record, or null when absent
+	 * @param startedAt wall-clock start on the root node, or null on other nodes
+	 */
+	public QueryTelemetryDto(
+		@Nonnull String operation,
+		long start,
+		@Nonnull List<QueryTelemetryDto> steps,
+		@Nonnull List<String> arguments,
+		long spentTime,
+		@Nonnull String formattedSpentTime,
+		long selfTime,
+		@Nonnull String formattedSelfTime,
+		@Nullable QueryTelemetryMetricsDto metrics,
+		@Nullable FormulaPlanDto plan,
+		@Nullable TextMatchingExplanationDto textMatching,
+		@Nullable String startedAt
+	) {
+		this(operation, start, steps, arguments, spentTime, formattedSpentTime, selfTime, formattedSelfTime,
+			metrics, plan, textMatching, null, startedAt);
+	}
 
 	/**
 	 * Converts the passed telemetry tree to its DTO form.
@@ -132,6 +168,7 @@ public record QueryTelemetryDto(@Nonnull String operation,
 			FormulaPlanDto.from(queryTelemetry.getPlan()),
 			// null unless the query requested the text-matching record, and then only on the root step
 			TextMatchingExplanationDto.from(queryTelemetry.getTextMatching()),
+			RankingExplanationDto.from(queryTelemetry.getRanking()),
 			// only the root step carries the wall-clock stamp that anchors the whole tree in time
 			queryTelemetry.getStartedAt() == null ?
 				null : DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(queryTelemetry.getStartedAt())
