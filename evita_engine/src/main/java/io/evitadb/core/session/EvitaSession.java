@@ -247,7 +247,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	/** Thread settling a refused go-live, including its synchronous progress listeners. */
 	@Nullable private volatile Thread goLiveCloseOwner;
 	/**
-	 * Terminal failure and settled close progress of a refused go-live that already executed termination itself.
+	 * Terminal failure of a refused go-live and the progress available to reentrant closes during settlement.
 	 */
 	@Nullable private volatile GoLiveCloseFailure goLiveCloseFailure;
 	/**
@@ -2168,16 +2168,17 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Provides an immediate failed close for the settlement owner and for callers once the final outcome is known.
-	 * The original progress can still be notifying its listeners when a close observes that final outcome.
+	 * Returns the original progress once a refused go-live has stored its terminal failure. A reentrant close on
+	 * the settlement thread receives already-failed progress while any original milestones are still pending,
+	 * so it can observe a failure without waiting on its own settlement.
 	 *
-	 * @return failed progress when the refusal is settled or the owner reenters, otherwise null
+	 * @return progress to return directly, or null to follow the normal close path
 	 */
 	@Nullable
 	private CommitProgress getRefusedGoLiveCloseProgress() {
 		final GoLiveCloseFailure settled = this.goLiveCloseFailure;
 		if (settled != null) {
-			return settled.progress();
+			return isGoLiveCloseOwner() && !this.commitProgress.isDone() ? settled.progress() : this.commitProgress;
 		}
 		if (isGoLiveCloseOwner()) {
 			return failedCloseProgress(new EvitaInvalidUsageException("Session is being closed by a refused go-live."));
@@ -2278,7 +2279,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			try {
 				final CommitProgress failed = failedCloseProgress(failure);
 				this.goLiveCloseFailure = new GoLiveCloseFailure(failure, failed);
-				this.closedFuture = failed.on(this.commitBehaviour);
+				this.closedFuture = this.commitProgress.on(this.commitBehaviour);
 				sequence.complete(this.closedFuture);
 				this.commitProgress.completeExceptionally(failure);
 			} finally {
@@ -2291,7 +2292,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * The refused go-live outcome available while the original stages are still notifying their listeners.
 	 *
 	 * @param cause final refusal or termination failure with the refusal suppressed
-	 * @param progress fully failed progress returned to close callers
+	 * @param progress fully failed progress for reentrant close calls
 	 */
 	private record GoLiveCloseFailure(@Nonnull Throwable cause, @Nonnull CommitProgress progress) {
 	}

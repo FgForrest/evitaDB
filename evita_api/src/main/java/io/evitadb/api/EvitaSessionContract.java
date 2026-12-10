@@ -370,7 +370,12 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * 2. catalog is in transactional mode and no changes were made: immediately
 	 * 3. catalog is in transactional mode and changes were made: when the change processing reaches the given state
 	 *
-	 * This method is idempotent and may be called multiple times, it always returns the same future.
+	 * This method is idempotent. Repeated calls for the same commit behavior return the same future. While the
+	 * thread settling a refused go-live runs termination or notifies progress listeners, a close reentered on
+	 * that thread may return a different, already-failed future to avoid waiting on its own settlement.
+	 *
+	 * @param commitBehaviour the commit milestone to await
+	 * @return the future for the requested commit milestone
 	 */
 	@Nonnull
 	CompletionStage<CommitVersions> closeNow(@Nonnull CommitBehavior commitBehaviour);
@@ -383,7 +388,9 @@ public interface EvitaSessionContract extends Comparable<EvitaSessionContract>, 
 	 * an object with futures for each significant transaction commit milestone that a client might be
 	 * interested in.
 	 *
-	 * This method is idempotent; repeated calls return the same progress object.
+	 * This method is idempotent. Repeated calls return the same progress object. While the thread settling a
+	 * refused go-live runs termination or notifies progress listeners, a close reentered on that thread may
+	 * return different, already-failed progress to avoid waiting on its own settlement.
 	 *
 	 * @return a {@link CommitProgress} for observing commit milestones
 	 */

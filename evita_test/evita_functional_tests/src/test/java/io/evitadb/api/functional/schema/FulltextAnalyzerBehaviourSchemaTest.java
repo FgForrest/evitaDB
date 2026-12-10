@@ -1293,6 +1293,56 @@ class FulltextAnalyzerBehaviourSchemaTest implements EvitaTestSupport {
 			assertTrue(catalog().getSchema().getFulltextAnalyzer("plain").isEmpty());
 		}
 
+		/** A helper closing the plain session across refused go-live observes the same progress and stage. */
+		@Test
+		@DisplayName("A helper's repeated closes preserve progress identity across refused go-live")
+		void shouldKeepCloseProgressIdentityWhenGoLiveIsRefused() throws Exception {
+			final AtomicReference<UUID> writerId = new AtomicReference<>();
+			final CompletableFuture<EvitaSessionContract> plainSession = new CompletableFuture<>();
+			final CompletableFuture<Void> firstCloseReturned = new CompletableFuture<>();
+			final CompletableFuture<InvalidSchemaMutationException> goLiveRefusal = new CompletableFuture<>();
+			engine.close();
+			engine = new Evita(configuration(paths), null, plain -> {
+				if (plain.getId().equals(writerId.get())) {
+					plainSession.complete(plain);
+					firstCloseReturned.orTimeout(5, TimeUnit.SECONDS).join();
+				}
+			});
+			engine.waitUntilFullyInitialized();
+			final EvitaSessionContract writer = engine.createReadWriteSession(TEST_CATALOG);
+			writerId.set(writer.getId());
+			declareFailingAnalyzer(writer);
+			final CompletableFuture<Void> helper = plainSession.thenAcceptAsync(plain -> {
+				final CommitBehavior behavior = CommitBehavior.WAIT_FOR_CHANGES_VISIBLE;
+				final CommitProgress progress;
+				final CompletableFuture<CommitVersions> stage;
+				try {
+					progress = plain.closeNowWithProgress();
+					stage = plain.closeNow(behavior).toCompletableFuture();
+					assertFalse(progress.isDone());
+					assertFalse(stage.isDone());
+				} finally {
+					firstCloseReturned.complete(null);
+				}
+				final Throwable refusal = goLiveRefusal.orTimeout(5, TimeUnit.SECONDS).join();
+				final CommitProgress settledProgress = plain.closeNowWithProgress();
+				final CompletableFuture<CommitVersions> settledStage = plain.closeNow(behavior).toCompletableFuture();
+				assertAll(
+					() -> assertSame(progress, settledProgress, "Repeated closeNowWithProgress changed identity"),
+					() -> assertSame(stage, settledStage, "Repeated closeNow changed identity"),
+					() -> assertSame(refusal, assertThrows(CompletionException.class, stage::join).getCause()),
+					() -> assertSame(refusal, assertThrows(CompletionException.class, settledStage::join).getCause())
+				);
+				for (final CommitBehavior milestone : CommitBehavior.values()) {
+					assertSame(refusal, assertThrows(
+						CompletionException.class, settledProgress.on(milestone).toCompletableFuture()::join
+					).getCause());
+				}
+			});
+			goLiveRefusal.complete(assertThrowsExactly(InvalidSchemaMutationException.class, writer::goLiveAndClose));
+			helper.get(5, TimeUnit.SECONDS);
+		}
+
 		/** Refused go-live and subsequent closes report one terminal failure and leave the bootstrap unchanged. */
 		@ParameterizedTest
 		@ValueSource(booleans = {false, true})
