@@ -110,7 +110,6 @@ import io.evitadb.utils.ReflectionLookup;
 import io.evitadb.utils.UUIDUtil;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
-import lombok.Lombok;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
@@ -1948,7 +1947,6 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	private CommitProgress closeInternal(@Nonnull CommitBehavior commitBehavior) {
 		if (this.closedFuture == null && this.closingSequenceFuture.get() == null) {
 			if (this.closingSequenceFuture.compareAndSet(null, new CompletableFuture<>())) {
-				Throwable streamCloseFailure = null;
 				// forcefully close all opened stateful streams
 				if (this.returnedStreams != null) {
 					// take a snapshot because closing a stream unregisters it
@@ -1958,11 +1956,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 							try {
 								stream.close();
 							} catch (Throwable ex) {
-								if (streamCloseFailure == null) {
-									streamCloseFailure = ex;
-								} else if (streamCloseFailure != ex) {
-									streamCloseFailure.addSuppressed(ex);
-								}
+								// Like CommitProgressRecord#invokeTerminationSequence, log the failure and continue.
+								log.error(
+									"Failed to close a returned stream for session {} in catalog {}.",
+									this.id, this.catalog.getName(), ex
+								);
 							}
 						}
 					}
@@ -2028,7 +2026,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						flushFuture = this.catalog.flush();
 					} catch (Throwable ex) {
 						failWarmUpClose(ex);
-						finishClosingSequence(commitBehavior, streamCloseFailure);
+						this.closedFuture = this.commitProgress.on(commitBehavior);
+						this.closingSequenceFuture.get().complete(this.closedFuture);
 						return this.commitProgress;
 					}
 					// register the completion callback BEFORE dispatching to the executor — otherwise a
@@ -2089,7 +2088,12 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						);
 					}
 				}
-				finishClosingSequence(commitBehavior, streamCloseFailure);
+				// join both futures together and apply termination callback
+				this.closedFuture = this.commitProgress
+					// complete session on desired commit behaviour
+					.on(commitBehavior);
+
+				this.closingSequenceFuture.get().complete(this.closedFuture);
 			} else {
 				// wait until the closed future is finally created
 				this.closingSequenceFuture.get().join();
@@ -2108,23 +2112,6 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			completeWarmUpClose(this.closedFuture.toCompletableFuture().getNow(null));
 		}
 		return this.commitProgress;
-	}
-
-	/**
-	 * Publishes the closing sequence before surfacing any returned stream close failure.
-	 *
-	 * @param commitBehavior the commit stage at which the session closes
-	 * @param streamCloseFailure the first failure while closing returned streams, if any
-	 */
-	private void finishClosingSequence(
-		@Nonnull CommitBehavior commitBehavior,
-		@Nullable Throwable streamCloseFailure
-	) {
-		this.closedFuture = this.commitProgress.on(commitBehavior);
-		this.closingSequenceFuture.get().complete(this.closedFuture);
-		if (streamCloseFailure != null) {
-			throw Lombok.sneakyThrow(streamCloseFailure);
-		}
 	}
 
 	/**

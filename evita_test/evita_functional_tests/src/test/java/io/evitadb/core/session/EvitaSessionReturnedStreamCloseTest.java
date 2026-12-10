@@ -23,11 +23,17 @@
 
 package io.evitadb.core.session;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxy;
+import ch.qos.logback.core.read.ListAppender;
+import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
 import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
 import io.evitadb.core.Evita;
-import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.core.catalog.Catalog;
 import io.evitadb.test.Entities;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.AfterEach;
@@ -35,21 +41,23 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
-import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.SESSION;
 import static io.evitadb.test.TestTags.STREAM;
-import static org.junit.jupiter.api.Assertions.assertAll;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies session cleanup for streams returned by the mutation history API.
@@ -59,23 +67,19 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 @Tag(SESSION)
 @Tag(STREAM)
 class EvitaSessionReturnedStreamCloseTest implements EvitaTestSupport {
-	private static final Duration REPEATED_CLOSE_TIMEOUT = Duration.ofSeconds(3);
+	private static final ChangeCatalogCaptureRequest HISTORY = ChangeCatalogCaptureRequest.builder().build();
+	private static final int CLOSE_TIMEOUT_SECONDS = 3;
 	private TestPaths paths;
 	private Evita evita;
 
 	/**
-	 * Starts a live catalog with one committed entity mutation in its history.
+	 * Creates a catalog in warm-up mode.
 	 */
 	@BeforeEach
 	void setUp() {
 		this.paths = createTestPaths(EvitaSessionReturnedStreamCloseTest.class.getSimpleName());
 		this.evita = new Evita(newTestEvitaConfigurationBuilder(this.paths).build());
 		this.evita.defineCatalog(TEST_CATALOG);
-		this.evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
-		this.evita.updateCatalog(TEST_CATALOG, session -> {
-			session.defineEntitySchema(Entities.PRODUCT).withoutGeneratedPrimaryKey().updateVia(session);
-			session.createNewEntity(Entities.PRODUCT, 1).upsertVia(session);
-		});
 	}
 
 	/**
@@ -97,62 +101,127 @@ class EvitaSessionReturnedStreamCloseTest implements EvitaTestSupport {
 	 */
 	@Test
 	@DisplayName("should finish closing after the first stream close fails")
-	void shouldFinishClosingWhenFirstStreamCloseFails() {
+	void shouldFinishClosingWhenFirstStreamCloseFails() throws Exception {
+		startLiveCatalog();
 		final EvitaSessionContract session = this.evita.createReadOnlySession(TEST_CATALOG);
-		final ChangeCatalogCaptureRequest request = ChangeCatalogCaptureRequest.builder().build();
-		final IllegalStateException failure = new IllegalStateException("Stream close failed");
 		final AtomicInteger closeAttempts = new AtomicInteger();
 		final Runnable closeHandler = () -> {
 			// The registry has no iteration order. Fail whichever stream the session closes first.
 			if (closeAttempts.incrementAndGet() == 1) {
-				throw failure;
+				throw new AssertionError("First stream close failed");
 			}
 		};
 
 		try (
 			final Stream<ChangeCatalogCapture> forward =
-				session.getMutationsHistoryForward(request).onClose(closeHandler);
+				session.getMutationsHistoryForward(HISTORY).onClose(closeHandler);
 			final Stream<ChangeCatalogCapture> reversed =
-				session.getMutationsHistoryReversed(request).onClose(closeHandler)
+				session.getMutationsHistoryReversed(HISTORY).onClose(closeHandler)
 		) {
-			assertSame(failure, assertThrows(GenericEvitaInternalError.class, session::close).getCause());
-			assertAll(
-				() -> assertEquals(2, closeAttempts.get(), "The second stream must be closed"),
-				() -> assertFalse(session.isActive(), "The session must be inactive"),
-				() -> assertTimeoutPreemptively(REPEATED_CLOSE_TIMEOUT, session::close)
-			);
+			session.close();
+			assertEquals(2, closeAttempts.get(), "Both stream close handlers must run");
+			assertFalse(session.isActive());
+			session.closeNow(session.getCommitBehavior()).toCompletableFuture().get(CLOSE_TIMEOUT_SECONDS, SECONDS);
+			session.close();
 		}
 	}
 
 	/**
-	 * Later failures are suppressed on the original failure reported to the caller.
+	 * A transactional close commits the upsert and closes the other stream.
 	 */
 	@Test
-	@DisplayName("should suppress a later stream close failure on the first failure")
-	void shouldSuppressLaterStreamCloseFailureWhenBothFail() {
-		final EvitaSessionContract session = this.evita.createReadOnlySession(TEST_CATALOG);
-		final ChangeCatalogCaptureRequest request = ChangeCatalogCaptureRequest.builder().build();
-		final IllegalStateException firstFailure = new IllegalStateException("First stream close failed");
-		final AssertionError secondFailure = new AssertionError("Second stream close failed");
-		final AtomicInteger closeAttempts = new AtomicInteger();
-		final Runnable closeHandler = () -> {
-			if (closeAttempts.incrementAndGet() == 1) {
-				throw firstFailure;
-			}
-			throw secondFailure;
-		};
+	@DisplayName("should commit the upsert and close the other stream when a stream close fails")
+	void shouldCommitUpsertWhenStreamCloseFails() throws Exception {
+		startLiveCatalog();
+		final EvitaSessionContract session = this.evita.createReadWriteSession(TEST_CATALOG);
+		session.createNewEntity(Entities.PRODUCT, 2).upsertVia(session);
+		final AtomicInteger otherStreamCloses = new AtomicInteger();
 
 		try (
-			final Stream<ChangeCatalogCapture> forward =
-				session.getMutationsHistoryForward(request).onClose(closeHandler);
 			final Stream<ChangeCatalogCapture> reversed =
-				session.getMutationsHistoryReversed(request).onClose(closeHandler)
+				session.getMutationsHistoryReversed(HISTORY).onClose(() -> {
+					throw new IllegalStateException("Transactional stream close failed");
+				});
+			final Stream<ChangeCatalogCapture> forward =
+				session.getMutationsHistoryForward(HISTORY).onClose(otherStreamCloses::incrementAndGet)
 		) {
-			final Throwable failure = assertThrows(GenericEvitaInternalError.class, session::close).getCause();
-			assertSame(firstFailure, failure);
-			assertArrayEquals(new Throwable[]{secondFailure}, failure.getSuppressed());
-			assertFalse(session.isActive());
+			session.closeNow(session.getCommitBehavior()).toCompletableFuture().get(CLOSE_TIMEOUT_SECONDS, SECONDS);
+			session.close();
+			assertEquals(1, otherStreamCloses.get());
+			try (final EvitaSessionContract reader = this.evita.createReadOnlySession(TEST_CATALOG)) {
+				assertTrue(reader.getEntity(Entities.PRODUCT, 2).isPresent());
+			}
 		}
+	}
+
+	/**
+	 * A warm-up close flushes the dirty collection before a new session reads it.
+	 */
+	@Test
+	@DisplayName("should flush the dirty warm-up collection when a stream close fails")
+	void shouldFlushWarmUpChangesWhenStreamCloseFails() throws Exception {
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema(Entities.PRODUCT).withoutGeneratedPrimaryKey().updateVia(session);
+		});
+		final Catalog catalog = assertInstanceOf(
+			Catalog.class, this.evita.getCatalogInstance(TEST_CATALOG).orElseThrow()
+		);
+		final long collectionVersion = catalog.getCollectionForEntityOrThrowException(Entities.PRODUCT).getVersion();
+		final EvitaSessionContract session = this.evita.createReadWriteSession(TEST_CATALOG);
+		assertEquals(CatalogState.WARMING_UP, session.getCatalogState());
+		session.createNewEntity(Entities.PRODUCT, 1).upsertVia(session);
+
+		try (
+			final Stream<ChangeCatalogCapture> reversed =
+				session.getMutationsHistoryReversed(HISTORY).onClose(() -> {
+					throw new IllegalStateException("Warm-up stream close failed");
+				})
+		) {
+			session.closeNow(session.getCommitBehavior()).toCompletableFuture().get(CLOSE_TIMEOUT_SECONDS, SECONDS);
+			assertTrue(
+				catalog.getCollectionForEntityOrThrowException(Entities.PRODUCT).getVersion() > collectionVersion,
+				"Closing the warm-up session must flush the collection"
+			);
+			try (final EvitaSessionContract reader = this.evita.createReadOnlySession(TEST_CATALOG)) {
+				assertTrue(reader.getEntity(Entities.PRODUCT, 1).isPresent());
+			}
+		}
+	}
+
+	/**
+	 * The original completion exception is logged with the session and catalog.
+	 */
+	@Test
+	@DisplayName("should log the original completion exception when a stream close fails")
+	void shouldLogCompletionExceptionWhenStreamCloseFails() {
+		startLiveCatalog();
+		final EvitaSessionContract session = this.evita.createReadOnlySession(TEST_CATALOG);
+		final UUID sessionId = session.getId();
+		final CompletionException failure = new CompletionException(new IllegalStateException("Stream close failed"));
+		final Logger logger = (Logger) LoggerFactory.getLogger(EvitaSession.class);
+		final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try (
+			final Stream<ChangeCatalogCapture> reversed =
+				session.getMutationsHistoryReversed(HISTORY).onClose(() -> {
+					throw failure;
+				})
+		) {
+			session.close();
+		} finally {
+			logger.detachAppender(appender);
+			appender.stop();
+		}
+
+		final List<ILoggingEvent> events = appender.list.stream()
+			.filter(event -> event.getFormattedMessage().contains(sessionId.toString()))
+			.toList();
+		assertEquals(1, events.size());
+		final ILoggingEvent event = events.getFirst();
+		assertEquals(Level.ERROR, event.getLevel());
+		assertTrue(event.getFormattedMessage().contains(TEST_CATALOG));
+		assertSame(failure, assertInstanceOf(ThrowableProxy.class, event.getThrowableProxy()).getThrowable());
 	}
 
 	/**
@@ -160,22 +229,34 @@ class EvitaSessionReturnedStreamCloseTest implements EvitaTestSupport {
 	 */
 	@Test
 	@DisplayName("should close both streams once when their close handlers succeed")
-	void shouldCloseBothStreamsOnceWhenTheirCloseHandlersSucceed() {
+	void shouldCloseBothStreamsOnceWhenTheirCloseHandlersSucceed() throws Exception {
+		startLiveCatalog();
 		final EvitaSessionContract session = this.evita.createReadOnlySession(TEST_CATALOG);
-		final ChangeCatalogCaptureRequest request = ChangeCatalogCaptureRequest.builder().build();
 		final AtomicInteger closeAttempts = new AtomicInteger();
 
 		try (
 			final Stream<ChangeCatalogCapture> forward =
-				session.getMutationsHistoryForward(request).onClose(closeAttempts::incrementAndGet);
+				session.getMutationsHistoryForward(HISTORY).onClose(closeAttempts::incrementAndGet);
 			final Stream<ChangeCatalogCapture> reversed =
-				session.getMutationsHistoryReversed(request).onClose(closeAttempts::incrementAndGet)
+				session.getMutationsHistoryReversed(HISTORY).onClose(closeAttempts::incrementAndGet)
 		) {
 			session.close();
 			assertEquals(2, closeAttempts.get());
 			assertFalse(session.isActive());
-			assertTimeoutPreemptively(REPEATED_CLOSE_TIMEOUT, session::close);
+			session.closeNow(session.getCommitBehavior()).toCompletableFuture().get(CLOSE_TIMEOUT_SECONDS, SECONDS);
+			session.close();
 			assertEquals(2, closeAttempts.get());
 		}
+	}
+
+	/**
+	 * Starts a live catalog with one committed entity mutation in its history.
+	 */
+	private void startLiveCatalog() {
+		this.evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+		this.evita.updateCatalog(TEST_CATALOG, session -> {
+			session.defineEntitySchema(Entities.PRODUCT).withoutGeneratedPrimaryKey().updateVia(session);
+			session.createNewEntity(Entities.PRODUCT, 1).upsertVia(session);
+		});
 	}
 }
