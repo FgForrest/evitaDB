@@ -71,6 +71,11 @@ private static final long serialVersionUID = 0L;
   @SuppressWarnings("serial")
   private java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode> modes_;
   /**
+   * <pre>
+   * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+   * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   @java.lang.Override
@@ -78,6 +83,11 @@ private static final long serialVersionUID = 0L;
     return modes_;
   }
   /**
+   * <pre>
+   * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+   * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   @java.lang.Override
@@ -86,6 +96,11 @@ private static final long serialVersionUID = 0L;
     return modes_;
   }
   /**
+   * <pre>
+   * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+   * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   @java.lang.Override
@@ -93,6 +108,11 @@ private static final long serialVersionUID = 0L;
     return modes_.size();
   }
   /**
+   * <pre>
+   * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+   * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   @java.lang.Override
@@ -100,6 +120,11 @@ private static final long serialVersionUID = 0L;
     return modes_.get(index);
   }
   /**
+   * <pre>
+   * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+   * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   @java.lang.Override
@@ -499,6 +524,11 @@ private static final long serialVersionUID = 0L;
         io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode, io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode.Builder, io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchModeOrBuilder> modesBuilder_;
 
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode> getModesList() {
@@ -509,6 +539,11 @@ private static final long serialVersionUID = 0L;
       }
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public int getModesCount() {
@@ -519,6 +554,11 @@ private static final long serialVersionUID = 0L;
       }
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode getModes(int index) {
@@ -529,6 +569,11 @@ private static final long serialVersionUID = 0L;
       }
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public Builder setModes(
@@ -546,6 +591,11 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public Builder setModes(
@@ -560,6 +610,11 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public Builder addModes(io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode value) {
@@ -576,6 +631,11 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public Builder addModes(
@@ -593,6 +653,11 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public Builder addModes(
@@ -607,6 +672,11 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public Builder addModes(
@@ -621,6 +691,11 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public Builder addAllModes(
@@ -636,6 +711,11 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public Builder clearModes() {
@@ -649,6 +729,11 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public Builder removeModes(int index) {
@@ -662,6 +747,11 @@ private static final long serialVersionUID = 0L;
       return this;
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode.Builder getModesBuilder(
@@ -669,6 +759,11 @@ private static final long serialVersionUID = 0L;
       return getModesFieldBuilder().getBuilder(index);
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchModeOrBuilder getModesOrBuilder(
@@ -679,6 +774,11 @@ private static final long serialVersionUID = 0L;
       }
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public java.util.List<? extends io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchModeOrBuilder> 
@@ -690,6 +790,11 @@ private static final long serialVersionUID = 0L;
       }
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode.Builder addModesBuilder() {
@@ -697,6 +802,11 @@ private static final long serialVersionUID = 0L;
           io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode.getDefaultInstance());
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode.Builder addModesBuilder(
@@ -705,6 +815,11 @@ private static final long serialVersionUID = 0L;
           index, io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode.getDefaultInstance());
     }
     /**
+     * <pre>
+     * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+     * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+     * </pre>
+     *
      * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
      */
     public java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode.Builder> 

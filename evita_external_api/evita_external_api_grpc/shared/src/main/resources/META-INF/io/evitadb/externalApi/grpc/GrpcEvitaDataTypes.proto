@@ -630,11 +630,17 @@ message GrpcAnalysisStep {
 
 // Reference fulltext composition mode in one scope.
 message GrpcScopedReferenceSearchMode {
+	// Scope of the owner's reference, defaulting to SCOPE_LIVE when omitted. The reference must index
+	// the referenced entity component in this scope and the target must be managed by evitaDB.
   GrpcEntityScope scope = 1;
+	// How the target's searchable text participates in the owner's search in this scope.
+	// Omission in a declared entry defaults to REFERENCE_SEARCH_COMPOSITION.
   GrpcReferenceSearchMode mode = 2;
 }
 
 // Presence distinguishes an omitted declaration from an explicit empty replacement.
 message GrpcReferenceSearchModes {
+	// Complete list of scopes enabled for search through this reference. Scopes absent from the list
+	// are disabled. The list defaults to empty, disabling search through the reference in every scope.
   repeated GrpcScopedReferenceSearchMode modes = 1;
 }

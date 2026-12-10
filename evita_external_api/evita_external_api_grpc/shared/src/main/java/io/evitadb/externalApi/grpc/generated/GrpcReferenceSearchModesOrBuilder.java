@@ -32,24 +32,49 @@ public interface GrpcReferenceSearchModesOrBuilder extends
     com.google.protobuf.MessageOrBuilder {
 
   /**
+   * <pre>
+   * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+   * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   java.util.List<io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode> 
       getModesList();
   /**
+   * <pre>
+   * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+   * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode getModes(int index);
   /**
+   * <pre>
+   * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+   * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   int getModesCount();
   /**
+   * <pre>
+   * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+   * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   java.util.List<? extends io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchModeOrBuilder> 
       getModesOrBuilderList();
   /**
+   * <pre>
+   * Complete list of scopes enabled for search through this reference. Scopes absent from the list
+   * are disabled. The list defaults to empty, disabling search through the reference in every scope.
+   * </pre>
+   *
    * <code>repeated .io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode modes = 1;</code>
    */
   io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchModeOrBuilder getModesOrBuilder(

@@ -1336,6 +1336,8 @@ enum GrpcStoragePartGroup {
 
 // How referenced text participates in the owner's fulltext search.
 enum GrpcReferenceSearchMode {
+	// Counts the searchable text of the referenced entity as the owner's own text at query time.
+	// This is the default mode for a declared scope and does not rebuild the index.
   REFERENCE_SEARCH_COMPOSITION = 0;
 }
 

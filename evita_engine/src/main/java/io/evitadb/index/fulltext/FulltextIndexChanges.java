@@ -24,6 +24,7 @@
 package io.evitadb.index.fulltext;
 
 import io.evitadb.core.transaction.memory.Snapshotable;
+import io.evitadb.core.transaction.memory.TransactionalLayerMaintainer;
 import io.evitadb.index.fulltext.FulltextIndex.Field;
 
 import javax.annotation.Nonnull;
@@ -38,8 +39,8 @@ import java.util.List;
  * ids of the fields it retired - committed ones and its own alike. Its mere existence is also what marks the index as
  * written - a commit merge finding no layer carries the index forward as the same instance.
  *
- * Registration and retirement only ever append, so a savepoint memento is just the two counts when it was taken, and
- * restoring it is a truncation of both - an absolute restore, repeatable at will.
+ * Registration and retirement only append. A savepoint memento captures both counts so the
+ * {@link TransactionalLayerMaintainer} can roll back its active savepoint by truncating both sequences.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
@@ -122,6 +123,8 @@ final class FulltextIndexChanges implements Snapshotable<FulltextIndexChanges.Fu
 
 	@Override
 	public void restore(@Nonnull FulltextIndexChangesMemento memento) {
+		// TransactionalLayerMaintainer allows one active savepoint and checks its rollback handle.
+		// Both sequences only append while it is active, so truncating to the captured counts is sufficient.
 		final List<Field> fields = this.addedFields;
 		if (fields != null) {
 			while (fields.size() > memento.addedFieldCount()) {

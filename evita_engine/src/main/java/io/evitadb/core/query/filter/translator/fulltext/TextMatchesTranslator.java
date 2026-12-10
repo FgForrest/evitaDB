@@ -661,6 +661,8 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 				}
 				final EntitySchemaContract target = catalog.getEntitySchema(reference.getReferencedEntityType())
 					.orElse(null);
+				// Warm-up sessions and ALIVE write transactions can query staged schemas before close validation.
+				// Plain searches skip a missing target. Explicit `inEntity` selections reject it.
 				Assert.isTrue(!explicit || target != null,
 					() -> new EvitaInvalidUsageException("Reference `" + reference.getName() +
 						"` selects no target collection for `inEntity`!"));

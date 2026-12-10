@@ -252,6 +252,8 @@ public final class FulltextIndexMapLoader implements ComponentLoader {
 		int lengthStreamId = -1;
 		for (int fieldId = 0; fieldId < fieldEntries.length; fieldId++) {
 			final FieldEntry entry = fieldEntries[fieldId];
+			// The manifest must list every length block. Checking completeness would require an independent
+			// scan beyond these manifest-directed reads.
 			final int[] blockKeys = entry.lengthBlocks();
 			if (blockKeys.length > 0 && lengthStreamId == -1) {
 				lengthStreamId = keyCompressor.getId(

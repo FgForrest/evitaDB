@@ -62,8 +62,13 @@ public class TestGrpcClientBuilderCreator {
 	 * @param externalApiServer where gRPC service listens on
 	 */
 	public static GrpcClientBuilder getBuilder(@Nonnull ClientSessionInterceptor interceptor, @Nonnull ExternalApiServer externalApiServer) {
+		return getBuilder(interceptor, externalApiServer, createClientFactory(externalApiServer));
+	}
+
+	/** Creates a dedicated transport configured for the server. The caller owns and closes it. */
+	@Nonnull
+	public static ClientFactory createClientFactory(@Nonnull ExternalApiServer externalApiServer) {
 		final ApiOptions apiOptions = externalApiServer.getApiOptions();
-		final int grpcPort = apiOptions.getEndpointConfiguration(GrpcProvider.CODE).getHost()[0].port();
 		final CertificateOptions certificate = apiOptions.certificate();
 		final ClientCertificateManager.Builder builder = new ClientCertificateManager.Builder()
 			.certificateClientFolderPath(Path.of(externalApiServer.getApiOptions().certificate().folderPath()));
@@ -83,16 +88,24 @@ public class TestGrpcClientBuilderCreator {
 			.maxNumRequestsPerConnection(1000)
 			.maxNumEventLoopsPerEndpoint(10);
 
-		final String uriScheme;
 		if (grpcConfig.getTlsMode() != TlsMode.FORCE_NO_TLS) {
 			clientFactoryBuilder = builder.build().buildClientSslContext(null, clientFactoryBuilder);
-			uriScheme = "https";
-		} else {
-			uriScheme = "http";
 		}
+		return clientFactoryBuilder.build();
+	}
 
+	/** Configures a gRPC builder with the caller's transport. */
+	@Nonnull
+	public static GrpcClientBuilder getBuilder(
+		@Nonnull ClientSessionInterceptor interceptor,
+		@Nonnull ExternalApiServer externalApiServer,
+		@Nonnull ClientFactory clientFactory
+	) {
+		final GrpcOptions grpcConfig = externalApiServer.getApiOptions().getEndpointConfiguration(GrpcProvider.CODE);
+		final int grpcPort = grpcConfig.getHost()[0].port();
+		final String uriScheme = grpcConfig.getTlsMode() == TlsMode.FORCE_NO_TLS ? "http" : "https";
 		return GrpcClients.builder(uriScheme + "://" + "localhost:" + grpcPort + "/")
-			.factory(clientFactoryBuilder.build())
+			.factory(clientFactory)
 			.serializationFormat(GrpcSerializationFormats.PROTO)
 			.responseTimeoutMillis(100000)
 			.intercept(interceptor);

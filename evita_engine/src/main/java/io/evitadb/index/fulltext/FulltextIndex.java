@@ -1527,6 +1527,8 @@ public class FulltextIndex implements TransactionalLayerProducer<FulltextIndexCh
 			termFrequencies.clear();
 			length[0] = 0;
 			Assert.isPremiseValid(value != null, "A fulltext value must not contain a null element!");
+			// We rely on analysis extensions to start each stream with a positive position increment
+			// and avoid tracking the first token in this per-token callback.
 			analyzer.indexSurface().analyzeIndexed(value, (term, folded, surface, start, end, increment) -> {
 				if (increment > 0) {
 					length[0]++;

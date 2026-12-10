@@ -32,11 +32,19 @@ public interface GrpcSetReferenceSchemaSearchableThroughMutationOrBuilder extend
     com.google.protobuf.MessageOrBuilder {
 
   /**
+   * <pre>
+   * Name of the existing reference to update in the owning entity schema. Supply a non-empty name.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    * @return The name.
    */
   java.lang.String getName();
   /**
+   * <pre>
+   * Name of the existing reference to update in the owning entity schema. Supply a non-empty name.
+   * </pre>
+   *
    * <code>string name = 1;</code>
    * @return The bytes for name.
    */
@@ -44,31 +52,73 @@ public interface GrpcSetReferenceSchemaSearchableThroughMutationOrBuilder extend
       getNameBytes();
 
   /**
+   * <pre>
+   * Complete replacement of the scopes searched through this reference. Leave unset to keep the current
+   * declaration or send an empty message to disable composition in every scope.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
    * @return Whether the searchableThroughInScopes field is set.
    */
   boolean hasSearchableThroughInScopes();
   /**
+   * <pre>
+   * Complete replacement of the scopes searched through this reference. Leave unset to keep the current
+   * declaration or send an empty message to disable composition in every scope.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
    * @return The searchableThroughInScopes.
    */
   io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes getSearchableThroughInScopes();
   /**
+   * <pre>
+   * Complete replacement of the scopes searched through this reference. Leave unset to keep the current
+   * declaration or send an empty message to disable composition in every scope.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes searchableThroughInScopes = 2;</code>
    */
   io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModesOrBuilder getSearchableThroughInScopesOrBuilder();
 
   /**
+   * <pre>
+   * Unitless multiplier for each target place's default ranking weight, shared by all scopes.
+   * Zero preserves matching and gives zero strength unless the ordering supplies a place override
+   * via `referenceWeight(..., entityWeight(...))`.
+   * Supply a non-negative decimal with at most 100 significant digits and a stripped scale in [-100, 100].
+   * A nonzero value must convert to a finite, nonzero float. Leave unset to keep the current weight,
+   * which defaults to 0.5 when the reference is created without a weight.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
    * @return Whether the weight field is set.
    */
   boolean hasWeight();
   /**
+   * <pre>
+   * Unitless multiplier for each target place's default ranking weight, shared by all scopes.
+   * Zero preserves matching and gives zero strength unless the ordering supplies a place override
+   * via `referenceWeight(..., entityWeight(...))`.
+   * Supply a non-negative decimal with at most 100 significant digits and a stripped scale in [-100, 100].
+   * A nonzero value must convert to a finite, nonzero float. Leave unset to keep the current weight,
+   * which defaults to 0.5 when the reference is created without a weight.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
    * @return The weight.
    */
   io.evitadb.externalApi.grpc.generated.GrpcBigDecimal getWeight();
   /**
+   * <pre>
+   * Unitless multiplier for each target place's default ranking weight, shared by all scopes.
+   * Zero preserves matching and gives zero strength unless the ordering supplies a place override
+   * via `referenceWeight(..., entityWeight(...))`.
+   * Supply a non-negative decimal with at most 100 significant digits and a stripped scale in [-100, 100].
+   * A nonzero value must convert to a finite, nonzero float. Leave unset to keep the current weight,
+   * which defaults to 0.5 when the reference is created without a weight.
+   * </pre>
+   *
    * <code>.io.evitadb.externalApi.grpc.generated.GrpcBigDecimal weight = 3;</code>
    */
   io.evitadb.externalApi.grpc.generated.GrpcBigDecimalOrBuilder getWeightOrBuilder();
