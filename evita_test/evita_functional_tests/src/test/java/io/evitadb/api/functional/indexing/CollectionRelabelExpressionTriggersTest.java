@@ -130,8 +130,12 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 	static final String SOURCE = "source";
 	/** The name the surviving collection takes. */
 	static final String DESTINATION = "destination";
-	/** The description applied alongside a same-name child. */
+	/** The description applied alongside nested renames that preserve the collection name. */
 	private static final String UPDATED_DESCRIPTION = "Updated source description";
+	/** The collection whose name is restored by the second nested rename. */
+	private static final String NODE = "Node";
+	/** The intermediate name used by the first nested rename. */
+	private static final String TEMPORARY_NODE = "TemporaryNode";
 	/** The target collection of the conditional facet. */
 	static final String CATEGORY = "category";
 	/** The facet reference of the source collection. */
@@ -409,6 +413,7 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 	@DisplayName("Replays a same-name child alongside a description change")
 	void shouldReplaySameNameChildWithDescriptionChange() {
 		replayFromWal(
+			SOURCE,
 			session -> session.defineEntitySchema(SOURCE).withoutGeneratedPrimaryKey().updateVia(session),
 			CatalogState.ALIVE,
 			CollectionRelabelExpressionTriggersTest::assertDescriptionAndOriginalKey,
@@ -436,6 +441,61 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 			assertOriginalName(session);
 			assertEquals(UPDATED_DESCRIPTION, session.getEntitySchemaOrThrowException(SOURCE).getDescription());
 		});
+	}
+
+	/** Checks the restored name and updated description during the session and after publication. */
+	@ParameterizedTest
+	@EnumSource(value = CatalogState.class, names = {"WARMING_UP", "ALIVE"})
+	@DisplayName("Accepts nested renames that restore the collection name")
+	void shouldAcceptNestedRenamesThatRestoreCollectionName(@Nonnull CatalogState state) {
+		final AtomicInteger originalKey = new AtomicInteger();
+		final Consumer<Evita> verify = evita -> assertNodeDescriptionAndOriginalKey(evita, originalKey.get());
+		runAndRestart(state, session -> session.defineEntitySchema(NODE).updateVia(session), evita -> {
+			originalKey.set(getCatalog(evita).toEntityTypePrimaryKey(NODE));
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.updateCatalogSchema(roundTripRenameWithDescriptionChange());
+				final EntitySchemaContract updated = session.getEntitySchemaOrThrowException(NODE);
+				assertEquals(NODE, updated.getName());
+				assertEquals(UPDATED_DESCRIPTION, updated.getDescription());
+			});
+		}, verify, verify);
+	}
+
+	/** Replays the three-child wrapper from a checkpoint predating the nested renames and description change. */
+	@Test
+	@Tag(WAL)
+	@DisplayName("Replays nested renames that restore the collection name")
+	void shouldReplayNestedRenamesThatRestoreCollectionName() {
+		replayFromWal(
+			NODE,
+			session -> session.defineEntitySchema(NODE).withoutGeneratedPrimaryKey().updateVia(session),
+			CatalogState.ALIVE,
+			CollectionRelabelExpressionTriggersTest::assertNodeDescriptionAndOriginalKey,
+			roundTripRenameWithDescriptionChange()
+		);
+	}
+
+	/** Constructs the ordered mutation wrapper with an intermediate rename and a final description change. */
+	@Nonnull
+	private static ModifyEntitySchemaMutation roundTripRenameWithDescriptionChange() {
+		return new ModifyEntitySchemaMutation(
+			NODE,
+			new ModifyEntitySchemaNameMutation(NODE, TEMPORARY_NODE, false),
+			new ModifyEntitySchemaNameMutation(TEMPORARY_NODE, NODE, false),
+			new ModifyEntitySchemaDescriptionMutation(UPDATED_DESCRIPTION)
+		);
+	}
+
+	/** Verifies the restored collection name and key, the schema index and the updated description. */
+	private static void assertNodeDescriptionAndOriginalKey(@Nonnull Evita evita, int originalKey) {
+		final Catalog catalog = getCatalog(evita);
+		final EntityCollection collection = catalog.getCollectionForEntityOrThrowException(NODE);
+		assertEquals(NODE, collection.getEntityType());
+		assertEquals(originalKey, collection.getEntityTypePrimaryKey());
+		assertSame(collection, catalog.getCollectionForEntityPrimaryKeyOrThrowException(originalKey));
+		assertFalse(catalog.getCollectionForEntity(TEMPORARY_NODE).isPresent());
+		assertEquals(Set.of(NODE), catalog.getEntitySchemaIndex().keySet());
+		assertEquals(UPDATED_DESCRIPTION, catalog.getEntitySchemaIndex().get(NODE).getDescription());
 	}
 
 	/** Refuses the raw nested rename before changing either the collection lookups or the schema index. */
@@ -475,6 +535,7 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 	@DisplayName("Refuses a collection rename nested inside a replayed entity schema update")
 	void shouldRefuseNestedCollectionRenameOnReplay() {
 		replayFromWal(
+			SOURCE,
 			session -> session.defineEntitySchema(SOURCE).withoutGeneratedPrimaryKey().updateVia(session),
 			CatalogState.CORRUPTED,
 			(evita, originalKey) -> {
@@ -1079,19 +1140,23 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 		@Nonnull Consumer<Evita> afterReplay,
 		@Nonnull LocalCatalogSchemaMutation... mutations
 	) {
-		replayFromWal(fixture, CatalogState.ALIVE, (evita, originalKey) -> afterReplay.accept(evita), mutations);
+		replayFromWal(
+			SOURCE, fixture, CatalogState.ALIVE, (evita, originalKey) -> afterReplay.accept(evita), mutations
+		);
 	}
 
 	/**
 	 * Appends the schema mutations beyond the published checkpoint and starts an engine that must replay them.
 	 * The append is done offline so incorporation during the original engine's shutdown cannot publish the change.
 	 *
+	 * @param entityType the collection to use for initializing the WAL and resolving the original key
 	 * @param fixture the schema and data to publish before appending
 	 * @param expectedState the catalog state after startup attempts to replay
 	 * @param afterReplay assertions on the recovered catalog or replay failure, with the original collection key
 	 * @param mutations the mutations to commit together in the WAL
 	 */
 	private void replayFromWal(
+		@Nonnull String entityType,
 		@Nonnull Consumer<EvitaSessionContract> fixture,
 		@Nonnull CatalogState expectedState,
 		@Nonnull ObjIntConsumer<Evita> afterReplay,
@@ -1109,12 +1174,12 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 				evita.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
 				// Initialize the live WAL with a data transaction.
 				evita.updateCatalog(TEST_CATALOG, session -> {
-					session.createNewEntity(SOURCE, 10).upsertVia(session);
+					session.createNewEntity(entityType, 10).upsertVia(session);
 				});
-				originalKey = getCatalog(evita).toEntityTypePrimaryKey(SOURCE);
+				originalKey = getCatalog(evita).toEntityTypePrimaryKey(entityType);
 				try (EvitaSessionContract session = evita.createReadOnlySession(TEST_CATALOG)) {
 					catalogSchema = session.getCatalogSchema();
-					sourceSchema = session.getEntitySchemaOrThrowException(SOURCE);
+					sourceSchema = session.getEntitySchemaOrThrowException(entityType);
 				}
 			}
 			final long appendedVersion = withOfflineCatalog(configuration, TEST_CATALOG, service -> {
@@ -1124,7 +1189,7 @@ class CollectionRelabelExpressionTriggersTest implements EvitaTestSupport {
 				);
 				final UUID transactionId = UUIDUtil.randomUUID();
 				try (IsolatedWalPersistenceService log = service.createIsolatedWalPersistenceService(
-					transactionId, catalogSchema, name -> SOURCE.equals(name) ? sourceSchema : null
+					transactionId, catalogSchema, name -> entityType.equals(name) ? sourceSchema : null
 				)) {
 					for (final LocalCatalogSchemaMutation mutation : mutations) {
 						log.write(version, mutation);

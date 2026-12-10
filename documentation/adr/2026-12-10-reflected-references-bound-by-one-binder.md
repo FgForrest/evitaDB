@@ -1,7 +1,7 @@
 ---
 title: Bind reflected references through one catalog step
 date: 2026-12-10
-updated: 2026-12-10 01:24
+updated: 2026-12-10 01:36
 status: accepted
 kind: fix
 issues: [2253, 2109, 2112]
@@ -122,8 +122,9 @@ catalog operation that may already have published in warm-up before the entity s
 - `EntityCollection#initSchema`, `Migration_2026_3` and `LegacyRepresentativeKeyPreflight` use the stored binding.
   `CreateReflectedReferenceSchemaMutation` previews a binding against the catalog schema. Child mutations use
   the preview's inherited compounds for name checks. The engine binds the finished schema.
-- Catalog preflight accepts same-name children and directs name changes to catalog-level renames in sessions
-  and WAL replay.
+- In sessions and WAL replay, catalog preflight follows nested renames in order. A wrapper whose final name
+  matches the targeted collection's name is accepted by the name check. A different final name requires a
+  catalog-level rename.
 - The warm-up relabel copies the generation identified by the source flush and installs a shell derived from that
   flush result, including after compaction.
 
