@@ -93,7 +93,89 @@ public final class Release2026_2ReferenceFixtureRecipes {
 	public static List<ReleaseFixtureRecipe> all() {
 		return Arrays.asList(
 			d6(), d7(), d8(), d16(), d16n(), d17(), d17a(), d5r(), dK1h(), dGrp(), groupedHistogram(), dUw(), drf(),
-			dRR(), dRng(), sharedReferencedEntityPredecessor(), partitionedReferencedEntityPredecessor()
+			dRR(), dRng(), sharedReferencedEntityPredecessor(), partitionedReferencedEntityPredecessor(),
+			uniquePagedGroupRanges(), uniqueUnboundReflectedGroupRanges()
+		);
+	}
+
+	/**
+	 * Writes a group-only unique FILTER with open-bound twins separated by enough release-distinct values to page
+	 * the tree. The extra values use U2's offset, so they sort between U2 and U1 in the release.
+	 *
+	 * @return the recipe for the released engine
+	 */
+	@Nonnull
+	private static ReleaseFixtureRecipe uniquePagedGroupRanges() {
+		return ReleaseFixtureRecipe.writtenBy2026_2(
+			"uniquePagedGroupRangeCollision",
+			"paged unique date-time ranges of a group-only reference",
+			session -> {
+				session.defineEntitySchema(BRAND).updateVia(session);
+				session.defineEntitySchema(GROUP).updateVia(session);
+				session.defineEntitySchema(PRODUCT)
+					.withReferenceToEntity("manufacturer", BRAND, Cardinality.ZERO_OR_MORE, reference -> reference
+						.withGroupTypeRelatedToEntity(GROUP)
+						.indexedForFilteringAndPartitioning()
+						.indexedWithComponents(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY)
+						.withAttribute("validity", DateTimeRange.class, attribute -> attribute.unique()))
+					.updateVia(session);
+				for (int pk = 1; pk <= 300; pk++) {
+					final int group = pk;
+					final DateTimeRange value = pk == 1 ? U1 : pk == 2 ? U2 :
+						DateTimeRange.until(U2.getPreciseTo().plusDays(pk));
+					session.createNewEntity(BRAND, pk).upsertVia(session);
+					session.createNewEntity(GROUP, pk).upsertVia(session);
+					session.createNewEntity(PRODUCT, pk)
+						.setReference("manufacturer", pk, ref -> ref.setGroup(group).setAttribute("validity", value))
+						.upsertVia(session);
+				}
+			}
+		);
+	}
+
+	/**
+	 * Writes open-bound unique date-time twins into the group index of a reflected reference and then deletes the
+	 * collection the reflection reads, so the upgrade finds the reflection unbound. The group type comes from the
+	 * original reference, but each product sets its group itself.
+	 *
+	 * @return the recipe for the released engine
+	 */
+	@Nonnull
+	private static ReleaseFixtureRecipe uniqueUnboundReflectedGroupRanges() {
+		return ReleaseFixtureRecipe.writtenBy2026_2(
+			"uniqueUnboundReflectedGroupRangeCollision",
+			"unique date-time ranges in the group index of a reflected reference whose source collection is gone",
+			session -> {
+				session.defineEntitySchema(GROUP).updateVia(session);
+				session.defineEntitySchema(PRODUCT).updateVia(session);
+				session.defineEntitySchema(BRAND)
+					.withReferenceToEntity("products", PRODUCT, Cardinality.ZERO_OR_MORE, reference -> reference
+						.withGroupTypeRelatedToEntity(GROUP)
+						.indexedForFilteringAndPartitioning())
+					.updateVia(session);
+				session.defineEntitySchema(PRODUCT)
+					.withReflectedReferenceToEntity("manufacturer", BRAND, "products", reference -> reference
+						.withCardinality(Cardinality.ZERO_OR_MORE)
+						.indexedForFilteringAndPartitioning()
+						.indexedWithComponents(
+							ReferenceIndexedComponents.REFERENCED_ENTITY,
+							ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY
+						)
+						.nonFaceted()
+						.withAttribute("validity", DateTimeRange.class, attribute -> attribute.unique()))
+					.updateVia(session);
+				final List<DateTimeRange> ranges = List.of(U1, U2);
+				for (int pk = 1; pk <= ranges.size(); pk++) {
+					final int group = pk;
+					final DateTimeRange value = ranges.get(pk - 1);
+					session.createNewEntity(GROUP, pk).upsertVia(session);
+					session.createNewEntity(BRAND, pk).upsertVia(session);
+					session.createNewEntity(PRODUCT, pk)
+						.setReference("manufacturer", pk, ref -> ref.setGroup(group).setAttribute("validity", value))
+						.upsertVia(session);
+				}
+				session.deleteCollection(BRAND);
+			}
 		);
 	}
 
@@ -629,12 +711,13 @@ public final class Release2026_2ReferenceFixtureRecipes {
 	}
 
 	/**
-	 * Healthy unique reference attribute with a withdrawn release representative: the reference is indexed with group
+	 * Unique reference attribute with a withdrawn release representative: the reference is indexed with group
 	 * partitions only and has a non-localized unique `DateTimeRange` attribute. Group 10 receives
 	 * {@link ReleaseFixtureValues#UNTIL_100_PLUS_ONE} (product 1) and {@link ReleaseFixtureValues#UNTIL_900_PLUS_ONE}
 	 * (product 2), release-equal; product 1's contribution is then removed, and only afterwards group 20 receives
-	 * {@link ReleaseFixtureValues#UNTIL_100_PLUS_TWO} (product 3), equal today to the withdrawn value only. No two
-	 * owners ever shared a value under today's rules, so the catalog is healthy and must not be refused.
+	 * {@link ReleaseFixtureValues#UNTIL_100_PLUS_TWO} (product 3), equal today to the withdrawn value only. The
+	 * source values are distinct, but the retained withdrawn FILTER key folds onto the live key, so the upgrade is
+	 * refused.
 	 *
 	 * @return the recipe
 	 */
@@ -642,7 +725,7 @@ public final class Release2026_2ReferenceFixtureRecipes {
 	public static ReleaseFixtureRecipe dUw() {
 		return ReleaseFixtureRecipe.writtenBy2026_2(
 				"dUw",
-				"healthy group-only unique DateTimeRange reference attribute whose folded release key was withdrawn",
+				"distinct unique group-only DateTimeRange values; a retained withdrawn key folds onto a live one",
 				session -> {
 					session.defineEntitySchema(GROUP).updateVia(session);
 					session.defineEntitySchema(BRAND).updateVia(session);

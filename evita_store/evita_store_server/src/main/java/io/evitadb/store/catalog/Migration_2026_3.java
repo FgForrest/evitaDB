@@ -142,6 +142,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntFunction;
 import java.util.stream.Collectors;
 
 /**
@@ -2310,10 +2311,15 @@ public interface Migration_2026_3 {
 		return !resolved;
 	}
 
-	/** Identifies the plain types whose unique range buckets require a whole-tree collision check. */
+	/** Identifies range keys that can merge on upgrade. Integer and long ranges retain their comparison values. */
 	private static boolean isCheckedRangeType(@Nonnull Class<?> plainType) {
 		return DateTimeRange.class.isAssignableFrom(plainType) ||
 			BigDecimalNumberRange.class.isAssignableFrom(plainType);
+	}
+
+	/** Identifies the reference index families whose FILTER buckets hold partition ids. */
+	private static boolean isTypeLevelReferenceIndex(@Nonnull EntityIndexType type) {
+		return type == EntityIndexType.REFERENCED_ENTITY_TYPE || type == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE;
 	}
 
 	/**
@@ -2395,13 +2401,14 @@ public interface Migration_2026_3 {
 	/**
 	 * Finds equal current range keys across a complete owner FILTER tree, preserving each owner's original value.
 	 * Release ordering need not keep today's equal keys adjacent. Repeated contributions of one owner are harmless.
-	 * A key is compared in the form the tree's normalizer gives it at the root's frozen scale: a date-time range as
-	 * stored, a decimal range rescaled - release 2026.1 kept a decimal range at its own scale, and
+	 * The current tree compares date-time ranges rehydrated with offset-independent open bounds and decimal ranges
+	 * rescaled to the root's frozen scale. Release 2026.1 kept a decimal range at its own scale, and
 	 * {@link LegacyDecimalRangeFilterIndexCorrection} unions the owners of keys that meet once rescaled.
 	 * When that frozen scale differs from the schema scale, the owners meeting at one key are compared at the schema
 	 * scale as well: a pair equal there is reported for correction in the source, any other with the key's first owner.
-	 * Type-level reference indexes carry partition ids and may retain a withdrawn owner's representative spelling;
-	 * those buckets cannot establish a collision between current owners and are excluded.
+	 * In a type-level reference index the owners are partition ids, and two of them meeting at one range key always
+	 * get rebuild-from-source advice, whatever the schema-scale comparison says. This also refuses healthy catalogs
+	 * when a bucket retains a withdrawn spelling that folds onto a live key.
 	 */
 	private static void findUniqueRangeFilterCollisions(
 		long catalogVersion,
@@ -2411,11 +2418,8 @@ public interface Migration_2026_3 {
 		@Nonnull EntityIndexStoragePart indexPart,
 		@Nonnull List<UniqueKeyCollision> collisions
 	) {
-		final EntityIndexType indexType = indexPart.getEntityIndexKey().type();
-		if (indexType == EntityIndexType.REFERENCED_ENTITY_TYPE ||
-			indexType == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE) {
-			return;
-		}
+		final EntityIndexKey indexKey = indexPart.getEntityIndexKey();
+		final boolean typeLevelReference = isTypeLevelReferenceIndex(indexKey.type());
 		final Map<Serializable, ValueToRecord> firstBuckets = new HashMap<>();
 		final Class<?> plainType = plainTypeOf(root.getAttributeType());
 		final int indexScale = root.getIndexedDecimalPlaces();
@@ -2430,7 +2434,10 @@ public interface Migration_2026_3 {
 			entityType + "` (scope " + indexPart.getEntityIndexKey().scope() + ")" +
 			(scaleMismatch ? ", with keys equal at the index's inherited " + indexScale +
 				" decimal places while the schema declares " + schemaScale.getAsInt() : "");
-		final boolean global = indexPart.getEntityIndexKey().type() == EntityIndexType.GLOBAL;
+		final boolean global = indexKey.type() == EntityIndexType.GLOBAL;
+		final String targetDescription = describeTargetType(schema, indexKey);
+		final IntFunction<String> describeOwner = owner ->
+			describeOwnerRecord(entityType, indexPart, global, owner) + targetDescription;
 		// per stored key, the first spelling and owner of every key a fresh load would build at the schema scale
 		final Map<Serializable, Map<Serializable, ValueToRecordPrimitive>> firstAtSchemaScale = new HashMap<>();
 		final Consumer<ValueToRecord> inspect = bucket -> {
@@ -2444,18 +2451,21 @@ public interface Migration_2026_3 {
 					firstAtSchemaScale.computeIfAbsent(key, ignored -> new HashMap<>())
 						.putIfAbsent(schemaKey, new ValueToRecordPrimitive(bucket.getValue(), owner));
 				if (twin != null && twin.getRecordId() != owner) {
-					// a fresh load would refuse this pair as well
+					// a fresh load would refuse this pair as well, unless one value is a withdrawn spelling that only a
+					// type-level reference index still retains and no live entity carries
 					collisions.add(new UniqueKeyCollision(
 						structure,
-						twin.getValue(), describeOwnerRecord(entityType, indexPart, global, twin.getRecordId()),
-						bucket.getValue(), describeOwnerRecord(entityType, indexPart, global, owner),
-						UniqueCollisionRecovery.CORRECT_SOURCE_AND_REBUILD
+						twin.getValue(), describeOwner.apply(twin.getRecordId()),
+						bucket.getValue(), describeOwner.apply(owner),
+						typeLevelReference ? UniqueCollisionRecovery.REBUILD_FROM_SOURCE :
+							UniqueCollisionRecovery.CORRECT_SOURCE_AND_REBUILD
 					));
 				} else if (owner != firstOwner) {
 					collisions.add(new UniqueKeyCollision(
-						structure, original.getValue(), describeOwnerRecord(entityType, indexPart, global, firstOwner),
-						bucket.getValue(), describeOwnerRecord(entityType, indexPart, global, owner),
-						recoveryAtSchemaScale(schemaNormalizer, original.getValue(), bucket.getValue())
+						structure, original.getValue(), describeOwner.apply(firstOwner),
+						bucket.getValue(), describeOwner.apply(owner),
+						typeLevelReference ? UniqueCollisionRecovery.REBUILD_FROM_SOURCE :
+							recoveryAtSchemaScale(schemaNormalizer, original.getValue(), bucket.getValue())
 					));
 				}
 			}
@@ -2846,7 +2856,7 @@ public interface Migration_2026_3 {
 		throw new ObsoleteStorageProtocolException(
 			message,
 			"Catalog `" + catalogName + "` holds unique values that are equal once compared like filtered values and " +
-				"cannot be upgraded until they are made distinct - see the server log."
+				"cannot be upgraded in place - see the server log for recovery instructions."
 		);
 	}
 
@@ -2908,7 +2918,8 @@ public interface Migration_2026_3 {
 
 	/**
 	 * Names the owner of one stored key of an owner unique index. In the collection's global entity index the record
-	 * id is the entity primary key; in any other index it is only meaningful together with that index.
+	 * id is the entity primary key. Type-level reference indexes hold partition ids, and other indexes identify
+	 * records within the index.
 	 */
 	@Nonnull
 	private static String describeOwnerRecord(
@@ -2917,9 +2928,34 @@ public interface Migration_2026_3 {
 		boolean globalIndex,
 		int recordId
 	) {
+		final String recordKind = isTypeLevelReferenceIndex(indexPart.getEntityIndexKey().type()) ?
+			"reference partition " : "record ";
 		return globalIndex ?
 			"`" + entityType + "` " + recordId :
-			"record " + recordId + " of index " + indexPart.getEntityIndexKey() + " of `" + entityType + "`";
+			recordKind + recordId + " of index " + indexPart.getEntityIndexKey() + " of `" + entityType + "`";
+	}
+
+	/**
+	 * Names the entity type the partitions of a type-level reference index point to, empty for any other index.
+	 * A reflection whose source is gone cannot tell its group type, so its group index names no target.
+	 */
+	@Nonnull
+	private static String describeTargetType(@Nonnull EntitySchema schema, @Nonnull EntityIndexKey indexKey) {
+		final String referenceName = indexKey.referenceName();
+		if (referenceName == null || !isTypeLevelReferenceIndex(indexKey.type())) {
+			return "";
+		}
+		final Optional<ReferenceSchemaContract> reference = schema.getReference(referenceName);
+		final Optional<String> target;
+		if (indexKey.type() == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE) {
+			target = reference
+				.filter(it -> !(it instanceof ReflectedReferenceSchema reflected) ||
+					reflected.isReflectedReferenceAvailable())
+				.map(ReferenceSchemaContract::getReferencedGroupType);
+		} else {
+			target = reference.map(ReferenceSchemaContract::getReferencedEntityType);
+		}
+		return target.map(type -> " targeting `" + type + "`").orElse("");
 	}
 
 	/**
@@ -3196,7 +3232,11 @@ public interface Migration_2026_3 {
 			"Start the evitaDB version that wrote this catalog on it, change or remove one value of every pair, " +
 				"and then start this version again."
 		),
-		/** Keys distinct at the schema scale can be built directly from the source; equal ones are refused there. */
+		/**
+		 * Keys distinct at the schema scale can be built directly from the source; equal ones are refused there. Every
+		 * range-key collision in a type-level reference index gets this advice too, because its live values may be
+		 * distinct and only a withdrawn spelling the index still retains collides.
+		 */
 		REBUILD_FROM_SOURCE(
 			"Load the affected collections from source into a new catalog on this version, which builds indexes " +
 				"at their schema scales; values that are equal at the schema scale are refused there as unique " +
