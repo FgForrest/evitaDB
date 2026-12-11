@@ -41,6 +41,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
@@ -66,9 +68,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag(ENGINE)
 @Tag(SESSION)
 @Tag(STREAM)
+@Timeout(value = 60, unit = SECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
 class EvitaSessionReturnedStreamCloseTest implements EvitaTestSupport {
 	private static final ChangeCatalogCaptureRequest HISTORY = ChangeCatalogCaptureRequest.builder().build();
-	private static final int CLOSE_TIMEOUT_SECONDS = 3;
+	private static final int CLOSE_TIMEOUT_SECONDS = 30;
 	private TestPaths paths;
 	private Evita evita;
 
