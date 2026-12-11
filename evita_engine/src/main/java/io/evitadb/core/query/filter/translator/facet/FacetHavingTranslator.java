@@ -261,7 +261,9 @@ public class FacetHavingTranslator implements FilteringConstraintTranslator<Face
 	}
 
 	/**
-	 * Translates the facet selection or checks its predicates against the schemas in the visitor's scopes.
+	 * In a check the facet filter is translated over empty stand-ins and the hierarchy node filter of the facets is
+	 * checked against the target schema, so the query is refused and asks for capabilities as it does over data, but
+	 * {@link EmptyFormula} is returned without reading a facet index.
 	 */
 	@Nonnull
 	@Override

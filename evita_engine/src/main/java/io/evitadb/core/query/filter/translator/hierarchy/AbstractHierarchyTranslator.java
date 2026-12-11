@@ -31,7 +31,6 @@ import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.filter.HierarchyFilterConstraint;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
-import io.evitadb.core.exception.ReferenceNotIndexedException;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.EmptyFormula;
@@ -72,31 +71,22 @@ import static io.evitadb.api.query.QueryConstraints.*;
 public abstract class AbstractHierarchyTranslator<T extends FilterConstraint> implements FilteringConstraintTranslator<T>, SelfTraversingTranslator {
 
 	/**
-	 * Resolves the reference leading to the hierarchy. A schema-only translation takes over the reference index
-	 * prerequisite normally checked by index selection, before it translates the hierarchy's node filters.
+	 * Resolves the reference leading to the hierarchy. Its index prerequisite is not checked here: index selection
+	 * checks it only for a hierarchy it visits, and a hierarchy it does not visit - under `or`, or in a segment
+	 * filter - is translated over data without it, so the translation must not refuse it either.
 	 *
 	 * @param constraint hierarchy constraint naming the reference, if any
 	 * @param entitySchema schema of the entity that declares the reference
-	 * @param checkOnly whether index selection is bypassed for the check
-	 * @param scope scope in which the hierarchy is searched
 	 * @return the reference schema, NULL for a hierarchy of the queried entity itself
-	 * @throws ReferenceNotIndexedException when a managed hierarchy reference has no index in the checked scope
 	 */
 	@Nullable
 	protected static ReferenceSchemaContract resolveHierarchyReferenceSchema(
 		@Nonnull HierarchyFilterConstraint constraint,
-		@Nonnull EntitySchemaContract entitySchema,
-		boolean checkOnly,
-		@Nonnull Scope scope
+		@Nonnull EntitySchemaContract entitySchema
 	) {
-		final ReferenceSchemaContract referenceSchema = constraint.getReferenceName()
+		return constraint.getReferenceName()
 			.map(entitySchema::getReferenceOrThrowException)
 			.orElse(null);
-		if (checkOnly && referenceSchema != null && referenceSchema.isReferencedEntityTypeManaged() &&
-			!referenceSchema.isIndexedInScope(scope)) {
-			throw new ReferenceNotIndexedException(referenceSchema.getName(), entitySchema, scope);
-		}
-		return referenceSchema;
 	}
 
 	/**

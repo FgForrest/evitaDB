@@ -674,6 +674,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * @param targetIndexes       all candidate index sets of the query
 	 * @param indexSetToUse       the index set to translate against
 	 * @param constraintCheckOnly whether the translation checks the constraints of a discarded plan
+	 * @param <T>                 type of the supplied indexes
 	 */
 	public <T extends Index<?>> FilterByVisitor(
 		@Nonnull QueryPlanningContext queryContext,
@@ -690,6 +691,13 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	/**
 	 * Returns whether the current translation checks constraints and discards its result.
 	 * Reference filters in this mode use empty type indexes and check nested filters against their target schemas.
+	 *
+	 * A check refuses what the same translation over data refuses and requests the same schema capabilities, but
+	 * reads no index holding data: type indexes and the global indexes of nested queries are empty stand-ins, while
+	 * the target collections are still resolved, so an unknown collection is refused alike. A refusal that depends on
+	 * stored data rather than on the schema is therefore not raised.
+	 *
+	 * @return true while the translation only checks constraints
 	 */
 	public boolean isConstraintCheckOnly() {
 		return this.constraintCheckOnly || this.constraintCheckDepth > 0;
@@ -1168,9 +1176,10 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * partition as a row of the split instead of resolving it; a route that needs the index objects of every candidate
 	 * calls {@link ReducedIndexCandidates#resolve()} instead.
 	 *
-	 * When an indexed reference has no type index, its body is checked against the schemas.
-	 *
-	 * A schema-only check splits empty candidates without opening the real reference type indexes.
+	 * A scope where an indexed reference has no type index gets an empty one in its place, so the body is checked
+	 * against the schemas there as well, whether or not an entity references anything. A schema-only check uses the
+	 * empty stand-in in every scope and splits its empty candidates without consulting the partition registry, so it
+	 * never raises {@link ReferencePartitionReindexRequiredException}.
 	 *
 	 * @param referenceHaving the constraint whose reference is being discovered
 	 * @param scope           scopes to discover in
@@ -1592,9 +1601,9 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 						);
 					}
 					final EntityIndexKey entityIndexKey = new EntityIndexKey(indexType, scope, referenceName);
-					final boolean checking = isConstraintCheckOnly();
+					final boolean checkOnly = isConstraintCheckOnly();
 					final Optional<ReferencedTypeEntityIndex> entityIndex;
-					if (checking) {
+					if (checkOnly) {
 						getEntityCollectionOrThrowException(entitySchema.getName(), "access entity index");
 						entityIndex = Optional.empty();
 					} else {
@@ -1639,7 +1648,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 								.stream()
 								.map(it -> it.getAttributeValue(attributeName, locale)),
 						() -> {
-							if (referencesMissing && !checking) {
+							if (referencesMissing && !checkOnly) {
 								runInConstraintCheckMode(() -> filterBy.accept(this));
 							} else {
 								filterBy.accept(this);

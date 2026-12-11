@@ -112,13 +112,11 @@ public class HierarchyWithinTranslator extends AbstractHierarchyTranslator<Hiera
 	 * @param hierarchyWithin the translated constraint
 	 * @param filterByVisitor the visitor translating the constraint
 	 * @param scope           the scope to select the nodes in
-	 * @return the formula of the nodes selected in the scope, {@link EmptyFormula} when the scope has no index - the
-	 *         parent and node filters are then checked over an empty index, as in check mode
+	 * @return the formula of the selected nodes, {@link EmptyFormula} for a check or for a scope with no index - the
+	 *         parent and node filters are then checked over an empty index
 	 * @throws EntityIsNotHierarchicalException when the target entity is not hierarchical
 	 * @throws HierarchyNotIndexedException when the hierarchy is not indexed in the scope, whether or not the scope
 	 *                                      holds an index of the target entity
-	 * @throws io.evitadb.core.exception.ReferenceNotIndexedException when a managed reference has no index in the
-	 *                                                               checked scope
 	 */
 	@Nonnull
 	public static Formula createFormulaFromHierarchyIndex(
@@ -129,9 +127,7 @@ public class HierarchyWithinTranslator extends AbstractHierarchyTranslator<Hiera
 		final QueryPlanningContext queryContext = filterByVisitor.getQueryContext();
 		final boolean checkOnly = filterByVisitor.isConstraintCheckOnly();
 		final EntitySchemaContract entitySchema = filterByVisitor.getSchema();
-		final ReferenceSchemaContract referenceSchema = resolveHierarchyReferenceSchema(
-			hierarchyWithin, entitySchema, checkOnly, scope
-		);
+		final ReferenceSchemaContract referenceSchema = resolveHierarchyReferenceSchema(hierarchyWithin, entitySchema);
 		final EntitySchemaContract targetEntitySchema = ofNullable(referenceSchema)
 			.map(it -> filterByVisitor.getSchema(it.getReferencedEntityType()))
 			.orElse(entitySchema);

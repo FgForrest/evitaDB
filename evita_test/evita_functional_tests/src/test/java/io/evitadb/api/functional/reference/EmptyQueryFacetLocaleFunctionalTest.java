@@ -26,8 +26,6 @@ package io.evitadb.api.functional.reference;
 import io.evitadb.api.CatalogContract;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
-import io.evitadb.api.requestResponse.EvitaResponse;
-import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics;
@@ -52,6 +50,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import static io.evitadb.api.functional.reference.EmptyQueryTestSupport.assertSameRefusal;
+import static io.evitadb.api.functional.reference.EmptyQueryTestSupport.execute;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
@@ -59,20 +59,39 @@ import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FACET;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Exercises schema checks of facet target predicates in queries that match nothing. */
+/**
+ * Exercises schema checks of facet target predicates in queries that match nothing.
+ *
+ * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+ */
 @DisplayName("Facet target filters in empty queries")
 @ExtendWith(EvitaParameterResolver.class)
 @Tag(ENGINE)
 @Tag(FACET)
 class EmptyQueryFacetLocaleFunctionalTest {
+	/** Dataset whose product collection holds no rows. */
+	private static final String EMPTY = "facetLocaleEmptyProducts";
+	/** Dataset whose product references the brand. */
+	private static final String POPULATED = "facetLocaleLiveProducts";
+	private static final String PRODUCT = "Product";
+	private static final String BRAND = "Brand";
+	private static final String TAG = "Tag";
+	/** Faceted reference of the brand to the hierarchical tag. */
+	private static final String TAG_REFERENCE = "tag";
+	private static final String CODE = "code";
+	private static final String NOTE = "note";
+	private static final String MATCH = "match";
+	/** Refusal fragment naming the non-filterable tag attribute. */
+	private static final String NOTE_REFUSAL = "Attribute with name `" + NOTE + "` in entity `" + TAG + "`";
+
 	/** Builds an empty product collection pointing to populated brands and tags. */
-	@DataSet(value = "facetLocaleEmptyProducts", destroyAfterClass = true)
+	@DataSet(value = EMPTY, destroyAfterClass = true)
 	void setUpEmpty(@Nonnull Evita evita) {
 		setUp(evita, false);
 	}
 
 	/** Adds a product with a brand reference to the same fixture. */
-	@DataSet(value = "facetLocaleLiveProducts", destroyAfterClass = true)
+	@DataSet(value = POPULATED, destroyAfterClass = true)
 	void setUpPopulated(@Nonnull Evita evita) {
 		setUp(evita, true);
 	}
@@ -81,60 +100,49 @@ class EmptyQueryFacetLocaleFunctionalTest {
 	@Test
 	@DisplayName("Refuses the same nested facet predicate on both owner collections")
 	void shouldRefuseNestedFacetPredicateWhenOwnerCollectionIsEmpty(
-		@Nonnull @UseDataSet("facetLocaleEmptyProducts") Evita empty,
-		@Nonnull @UseDataSet("facetLocaleLiveProducts") Evita populated
+		@Nonnull @UseDataSet(EMPTY) Evita empty,
+		@Nonnull @UseDataSet(POPULATED) Evita populated
 	) {
-		final Query query = productQuery("note");
-		final String expected = assertThrowsExactly(
-			AttributeNotFilterableException.class, () -> execute(populated, query)
-		).getMessage();
-		assertTrue(expected.contains("Attribute with name `note` in entity `Tag`"), expected);
-		assertEquals(expected, assertThrowsExactly(
-			AttributeNotFilterableException.class, () -> execute(empty, query)
-		).getMessage());
+		assertSameRefusal(empty, populated, productQuery(NOTE), AttributeNotFilterableException.class, NOTE_REFUSAL);
 	}
 
 	/** The empty pass must refuse an invalid facet filter on a populated collection. */
-	@ParameterizedTest
+	@ParameterizedTest(name = "locale and target filter conjunctive: {0}")
 	@ValueSource(booleans = {true, false})
 	@DisplayName("Refuses the facet predicate after a mandatory sibling proves the query empty")
 	void shouldRefuseFacetPredicateWhenSiblingReferenceHasNoMatches(
-		boolean localeMatches,
-		@Nonnull @UseDataSet("facetLocaleLiveProducts") Evita evita
+		boolean conjunctive,
+		@Nonnull @UseDataSet(POPULATED) Evita evita
 	) {
-		final FilterConstraint facet = localeMatches ? localeFacet("note") : facetHaving(
-			"tag", or(entityLocaleEquals(Locale.ENGLISH), entityHaving(attributeEquals("note", "match")))
+		final FilterConstraint facet = conjunctive ? localeFacet(NOTE) : facetHaving(
+			TAG_REFERENCE, or(entityLocaleEquals(Locale.ENGLISH), entityHaving(attributeEquals(NOTE, MATCH)))
 		);
-		final Query populated = query(collection("Brand"), filterBy(facet), require(entityFetch()));
-		final Query empty = query(
-			collection("Brand"),
+		final Query withoutSibling = query(collection(BRAND), filterBy(facet), require(entityFetch()));
+		final Query withMandatorySibling = query(
+			collection(BRAND),
 			filterBy(referenceHaving("unused", entityPrimaryKeyInSet(1)), facet),
 			require(entityFetch())
 		);
-		final String expected = assertThrowsExactly(
-			AttributeNotFilterableException.class, () -> execute(evita, populated)
-		).getMessage();
-		assertTrue(expected.contains("Attribute with name `note` in entity `Tag`"), expected);
-		assertEquals(expected, assertThrowsExactly(
-			AttributeNotFilterableException.class, () -> execute(evita, empty)
-		).getMessage());
+		assertSameRefusal(
+			evita, withoutSibling, evita, withMandatorySibling, AttributeNotFilterableException.class, NOTE_REFUSAL
+		);
 	}
 
 	/** The valid nested predicate must contribute the same whole deltas to each collection. */
 	@Test
 	@DisplayName("Records the same capability requests with and without product rows")
 	void shouldCountNestedFacetCapabilityWhenOwnerCollectionIsEmpty(
-		@Nonnull @UseDataSet("facetLocaleEmptyProducts") Evita empty,
-		@Nonnull @UseDataSet("facetLocaleLiveProducts") Evita populated
+		@Nonnull @UseDataSet(EMPTY) Evita empty,
+		@Nonnull @UseDataSet(POPULATED) Evita populated
 	) {
 		final Map<CapabilityKey, Long> emptyBefore = requestedCounts(empty);
 		final Map<CapabilityKey, Long> liveBefore = requestedCounts(populated);
-		assertEquals(1, execute(populated, productQuery("code")).getTotalRecordCount());
-		assertEquals(0, execute(empty, productQuery("code")).getTotalRecordCount());
+		assertEquals(1, execute(populated, productQuery(CODE)).getTotalRecordCount());
+		assertEquals(0, execute(empty, productQuery(CODE)).getTotalRecordCount());
 
 		final Map<CapabilityKey, Long> liveDelta = requestedDelta(populated, liveBefore);
 		assertEquals(1L, liveDelta.get(new CapabilityKey(
-			"Tag", ElementKind.ATTRIBUTE, null, "code", Capability.FILTERABLE, Scope.LIVE
+			TAG, ElementKind.ATTRIBUTE, null, CODE, Capability.FILTERABLE, Scope.LIVE
 		)));
 		assertEquals(liveDelta, requestedDelta(empty, emptyBefore));
 	}
@@ -145,50 +153,43 @@ class EmptyQueryFacetLocaleFunctionalTest {
 	@DisplayName("Refuses a hierarchical facet child filter when the owner collection is empty")
 	void shouldRefuseFacetChildPredicateWhenOwnerCollectionIsEmpty(
 		boolean include,
-		@Nonnull @UseDataSet("facetLocaleEmptyProducts") Evita empty,
-		@Nonnull @UseDataSet("facetLocaleLiveProducts") Evita populated
+		@Nonnull @UseDataSet(EMPTY) Evita empty,
+		@Nonnull @UseDataSet(POPULATED) Evita populated
 	) {
-		final FilterConstraint childPredicate = attributeEquals("note", "match");
+		final FilterConstraint childPredicate = attributeEquals(NOTE, MATCH);
 		final FilterConstraint facet = facetHaving(
-			"tag",
-			entityHaving(attributeEquals("code", "match")),
+			TAG_REFERENCE,
+			entityHaving(attributeEquals(CODE, MATCH)),
 			include ? includingChildrenHaving(childPredicate) : includingChildrenExcept(childPredicate)
 		);
-		final Query query = productQuery(facet);
-		final String expected = assertThrowsExactly(
-			AttributeNotFilterableException.class, () -> execute(populated, query)
-		).getMessage();
-		assertTrue(expected.contains("Attribute with name `note` in entity `Tag`"), expected);
-		assertEquals(expected, assertThrowsExactly(
-			AttributeNotFilterableException.class, () -> execute(empty, query)
-		).getMessage());
+		assertSameRefusal(empty, populated, productQuery(facet), AttributeNotFilterableException.class, NOTE_REFUSAL);
 	}
 
 	/** Defines the shared schemas and populates the facet indexes. */
 	private static void setUp(@Nonnull Evita evita, boolean withProduct) {
 		evita.updateCatalog(TEST_CATALOG, session -> {
-			session.defineEntitySchema("Tag").withoutGeneratedPrimaryKey().withHierarchy()
-				.withAttribute("code", String.class, AttributeSchemaEditor::filterable)
-				.withAttribute("note", String.class, AttributeSchemaEditor::nullable)
+			session.defineEntitySchema(TAG).withoutGeneratedPrimaryKey().withHierarchy()
+				.withAttribute(CODE, String.class, AttributeSchemaEditor::filterable)
+				.withAttribute(NOTE, String.class, AttributeSchemaEditor::nullable)
 				.updateVia(session);
-			session.upsertEntity(session.createNewEntity("Tag", 1).setAttribute("code", "match"));
+			session.upsertEntity(session.createNewEntity(TAG, 1).setAttribute(CODE, MATCH));
 
-			session.defineEntitySchema("Brand").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+			session.defineEntitySchema(BRAND).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
 				.withAttribute("label", String.class, AttributeSchemaEditor::localized)
-				.withReferenceToEntity("tag", "Tag", Cardinality.ZERO_OR_ONE,
+				.withReferenceToEntity(TAG_REFERENCE, TAG, Cardinality.ZERO_OR_ONE,
 					ref -> ref.indexedForFilteringAndPartitioning().faceted())
-				.withReferenceToEntity("unused", "Tag", Cardinality.ZERO_OR_ONE,
+				.withReferenceToEntity("unused", TAG, Cardinality.ZERO_OR_ONE,
 					ref -> ref.indexedForFilteringAndPartitioning())
 				.updateVia(session);
-			session.upsertEntity(session.createNewEntity("Brand", 1)
-				.setAttribute("label", Locale.ENGLISH, "brand").setReference("tag", 1));
+			session.upsertEntity(session.createNewEntity(BRAND, 1)
+				.setAttribute("label", Locale.ENGLISH, "brand").setReference(TAG_REFERENCE, 1));
 
-			session.defineEntitySchema("Product").withoutGeneratedPrimaryKey()
-				.withReferenceToEntity("brand", "Brand", Cardinality.ZERO_OR_ONE,
+			session.defineEntitySchema(PRODUCT).withoutGeneratedPrimaryKey()
+				.withReferenceToEntity("brand", BRAND, Cardinality.ZERO_OR_ONE,
 					ref -> ref.indexedForFilteringAndPartitioning())
 				.updateVia(session);
 			if (withProduct) {
-				session.upsertEntity(session.createNewEntity("Product", 1).setReference("brand", 1));
+				session.upsertEntity(session.createNewEntity(PRODUCT, 1).setReference("brand", 1));
 			}
 		});
 	}
@@ -203,7 +204,7 @@ class EmptyQueryFacetLocaleFunctionalTest {
 	@Nonnull
 	private static Query productQuery(@Nonnull FilterConstraint facet) {
 		return query(
-			collection("Product"),
+			collection(PRODUCT),
 			filterBy(referenceHaving("brand", entityHaving(scope(Scope.LIVE), facet))),
 			require(entityFetch())
 		);
@@ -213,16 +214,8 @@ class EmptyQueryFacetLocaleFunctionalTest {
 	@Nonnull
 	private static FilterConstraint localeFacet(@Nonnull String attribute) {
 		return facetHaving(
-			"tag", entityLocaleEquals(Locale.ENGLISH), entityHaving(attributeEquals(attribute, "match"))
+			TAG_REFERENCE, entityLocaleEquals(Locale.ENGLISH), entityHaving(attributeEquals(attribute, MATCH))
 		);
-	}
-
-	/** Runs the query through the public session API. */
-	@Nonnull
-	private static EvitaResponse<SealedEntity> execute(@Nonnull Evita evita, @Nonnull Query query) {
-		return evita.queryCatalog(TEST_CATALOG, session -> {
-			return session.query(query, SealedEntity.class);
-		});
 	}
 
 	/** Reads all request counters from the public capability statistics. */
@@ -230,7 +223,7 @@ class EmptyQueryFacetLocaleFunctionalTest {
 	private static Map<CapabilityKey, Long> requestedCounts(@Nonnull Evita evita) {
 		final CatalogContract catalog = evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
 		final Map<CapabilityKey, Long> counts = new HashMap<>();
-		for (final String type : List.of("Product", "Brand", "Tag")) {
+		for (final String type : List.of(PRODUCT, BRAND, TAG)) {
 			for (final SchemaCapabilityUsageStatistics stat : catalog.getCollectionForEntity(type)
 				.orElseThrow().listCapabilityUsage()) {
 				counts.put(new CapabilityKey(

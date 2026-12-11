@@ -94,12 +94,16 @@ public class IndexSelectionVisitor implements ConstraintVisitor {
 	private final QueryPlanningContext queryContext;
 	@Getter private final List<TargetIndexes<? extends Index<?>>> targetIndexes = new LinkedList<>();
 	private final int mainIndexCardinality;
+	private final boolean constraintCheckOnly;
 	private FilterByVisitor filterByVisitor;
 
 	public IndexSelectionVisitor(@Nonnull QueryPlanningContext queryContext) {
 		this.queryContext = queryContext;
+		this.constraintCheckOnly = queryContext.isConstraintCheckOnly();
 		final Set<Scope> allowedScopes = this.queryContext.getScopes();
-		if (this.queryContext.hasEntityGlobalIndex()) {
+		if (this.constraintCheckOnly) {
+			this.mainIndexCardinality = 0;
+		} else if (this.queryContext.hasEntityGlobalIndex()) {
 			final List<GlobalEntityIndex> indexes = Arrays.stream(Scope.values())
 				.filter(allowedScopes::contains)
 				.map(this.queryContext::getGlobalEntityIndexIfExists)
@@ -213,6 +217,9 @@ public class IndexSelectionVisitor implements ConstraintVisitor {
 					} else {
 						//sanity check only
 						throw new GenericEvitaInternalError("Should never happen");
+					}
+					if (this.constraintCheckOnly) {
+						return;
 					}
 					if (requestedHierarchyNodesFormula instanceof EmptyFormula) {
 						if (partialScopeCoverage) {
@@ -338,6 +345,7 @@ public class IndexSelectionVisitor implements ConstraintVisitor {
 		// this rewrite exists to avoid. The decision uses schemas and O(1) bitmap cardinalities only, so it can be
 		// taken here, before anything is materialised.
 		if (
+			!this.constraintCheckOnly &&
 			BidirectionalReferenceRewriter.isApplicable(
 				this.queryContext, entitySchema, referenceSchema, constraint, scopes
 			)
@@ -350,6 +358,9 @@ public class IndexSelectionVisitor implements ConstraintVisitor {
 		// catalog) and most candidates are rejected without ever needing them.
 		final ReducedIndexCandidates candidates = theFilterByVisitor
 			.getReferencedRecordEntityIndexCandidates(constraint, scopes);
+		if (this.constraintCheckOnly) {
+			return;
+		}
 		final int candidateCount = candidates.size();
 		final boolean partialScopeCoverage = coversFewerScopesThanQuery(scopes, theFilterByVisitor);
 

@@ -73,8 +73,8 @@ import java.util.stream.Stream;
 public class EntityPrimaryKeyInSetTranslator implements FilteringConstraintTranslator<EntityPrimaryKeyInSet> {
 
 	/**
-	 * Translates primary-key membership. A check over a reference type index verifies reference indexing and
-	 * resolves the managed target collection without reading its primary-key superset.
+	 * In a check over a reference type index a managed target is resolved only as a collection, so an unknown one is
+	 * refused alike, and its global index holding the primary-key superset is not read.
 	 */
 	@Nonnull
 	@Override

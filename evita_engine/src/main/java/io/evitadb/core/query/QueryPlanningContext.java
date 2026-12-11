@@ -2246,7 +2246,9 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 
 	/**
 	 * Runs a schema-only translation with the query's planning memos suspended. Nested contexts of the same
-	 * query inherit the mode, including those created during the check.
+	 * query inherit the mode, including those created during the check. The memos are keyed by indexes that hold
+	 * data, while the check translates over empty stand-ins - a formula it memoized would answer a later data plan
+	 * with nothing, and a formula it found would make it read data. The mode the call found is restored afterwards.
 	 *
 	 * @param translation the discarded translation
 	 */
@@ -2267,7 +2269,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	/**
 	 * Reports the mode inherited by visitors created within a schema-only translation.
 	 *
-	 * @return true while the query checks constraints for a discarded translation
+	 * @return true while the query checks constraints for a discarded translation, false while such a check resolves
+	 *         the data for its refusal - the planning memos stay suspended even then
 	 */
 	public boolean isConstraintCheckOnly() {
 		return this.parentContext == null ?
@@ -2319,6 +2322,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param filterBy nested filter being checked
 	 * @param checkedScopes scopes searched by this pass
 	 * @param requestedScopes scopes admitting `inScope` in the nested filter
+	 * @param checkIndexSelection whether this pass includes the validation performed during index selection
 	 * @param check translation over empty indexes that returns the capabilities it requested
 	 */
 	public void checkNestedFilterOnce(
@@ -2326,6 +2330,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nonnull FilterBy filterBy,
 		@Nonnull Set<Scope> checkedScopes,
 		@Nonnull Set<Scope> requestedScopes,
+		boolean checkIndexSelection,
 		@Nonnull Supplier<List<SchemaCapabilityUsage>> check
 	) {
 		QueryPlanningContext rootContext = this;
@@ -2337,7 +2342,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		}
 		final Locale locale = ofNullable(QueryUtils.resolveLocale(filterBy)).orElseGet(this::getLocale);
 		final NestedFilterCheckKey key = new NestedFilterCheckKey(
-			targetEntityType, filterBy, Set.copyOf(checkedScopes), Set.copyOf(requestedScopes), locale
+			targetEntityType, filterBy, Set.copyOf(checkedScopes), Set.copyOf(requestedScopes), locale,
+			checkIndexSelection
 		);
 		final Map<NestedFilterCheckKey, List<SchemaCapabilityUsage>> checks = rootContext.nestedFilterChecks;
 		List<SchemaCapabilityUsage> capabilities = checks.get(key);
@@ -2958,7 +2964,10 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * relies on that: it asks about a facet without a group at the level each constraint declares, to plan every
 	 * declared filter up front.
 	 *
-	 * In check mode the declaration is translated without testing a group or memoizing a predicate.
+	 * In check mode the declaration is translated without testing a group or memoizing a predicate, and the answer is
+	 * `false` whatever the group. {@link #getFacetRelationType} and {@link #isFacetGroupRelationType} memoize what
+	 * this method answers in {@link #facetGroupRelations}, which a check does not suspend - they must never run in
+	 * check mode on a context that later plans over data, or the check's `false` would decide the relations there.
 	 *
 	 * @param relationType    the type of the facet relation to be checked
 	 * @param referenceSchema the schema of the reference to which the facet group belongs
@@ -3323,6 +3332,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * @param checkedScopes scopes searched by this pass
 	 * @param requestedScopes scopes admitting `inScope` in the nested filter
 	 * @param locale resolved filter locale, NULL when absent
+	 * @param checkIndexSelection whether the memoized check includes validation during index selection
 	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
 	 */
 	private record NestedFilterCheckKey(
@@ -3330,7 +3340,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nonnull FilterBy filterBy,
 		@Nonnull Set<Scope> checkedScopes,
 		@Nonnull Set<Scope> requestedScopes,
-		@Nullable Locale locale
+		@Nullable Locale locale,
+		boolean checkIndexSelection
 	) {
 	}
 

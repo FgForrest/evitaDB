@@ -110,7 +110,9 @@ public class FilteringFormulaHierarchyEntityPredicate implements HierarchyFilter
 
 	/**
 	 * This constructor should be used from filtering translators that need to take the attributes on references
-	 * into account. A schema-only translation checks both predicates with stand-in indexes.
+	 * into account. A schema-only translation translates both `filterBy` and `anyChildFilter` over an empty global
+	 * index of the searched tree - the nested query of a referenced tree plans over empty indexes as well - so the
+	 * filters are checked against the schema without reading an index that holds data.
 	 *
 	 * @param parent          identification of the root node this predicate relates to
 	 * @param queryContext    current query context

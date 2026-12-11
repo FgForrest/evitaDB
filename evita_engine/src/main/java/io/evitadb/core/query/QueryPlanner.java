@@ -324,7 +324,11 @@ public class QueryPlanner {
 	 * entities exist, so that the query does not fail or pass depending on the data.
 	 *
 	 * The check-only filter visitor starts with an empty global index per requested scope. Sorting and extra-result
-	 * translation use the same visitor. A query without an entity type has no schema to check.
+	 * translation use the same visitor. A query without an entity type has no schema to check. The check reads no index
+	 * holding data, so a refusal that depends on the stored state of a target rather than on its schema - a stale
+	 * partition row awaiting a reindex, a histogram group selector matching no group or several - is not raised here.
+	 * The one exception is the group a histogram selector picks, which is read when its refusal of a missing group
+	 * component has to name that group.
 	 *
 	 * The plan is thrown away, but the schema capabilities its translation requested stay accumulated in the context,
 	 * and {@link QueryPlanBuilder#empty(QueryPlanningContext)} counts them: a valid query that matches nothing asks the
@@ -367,6 +371,21 @@ public class QueryPlanner {
 			.map(scope -> GlobalEntityIndex.createEmptyIndex(entityType, scope))
 			.toList();
 		return List.of(new TargetIndexes<>(CONSTRAINT_CHECK_INDEX_DESCRIPTION, GlobalEntityIndex.class, emptyIndexes));
+	}
+
+	/**
+	 * Checks the schema prerequisites of nested index candidates in the order they are selected over data.
+	 *
+	 * @param context planning context targeting the nested collection
+	 */
+	public static void checkNestedQueryIndexSelection(@Nonnull QueryPlanningContext context) {
+		context.runInConstraintCheckMode(() -> {
+			context.getLocale();
+			final FilterBy filterBy = context.getFilterBy();
+			if (filterBy != null) {
+				new IndexSelectionVisitor(context).visit(filterBy);
+			}
+		});
 	}
 
 	/**
@@ -451,7 +470,8 @@ public class QueryPlanner {
 	 * @param targetIndexes       candidate index sets to build a formula for
 	 * @param filterBy            filter to translate into a formula tree, NULL when the query has none
 	 * @param constraintCheckOnly whether to translate constraints for a discarded plan without formula optimization,
-	 *                            prefetch analysis or cache analysis
+	 *                            prefetch analysis or cache analysis - its builders carry no prefetch visitor and
+	 *                            cannot be built into a plan
 	 * @return plan builders ordered cheapest first - a single element unless a debug mode asked for all of them
 	 */
 	@Nonnull

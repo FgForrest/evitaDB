@@ -218,7 +218,8 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 * @param stepDescriptionSupplier description of the ordering for telemetry
 	 * @param queryContext context that receives the capabilities requested during translation
 	 * @param scopes scopes in which ordering applies
-	 * @return a nested sorter, empty when the contexts only check constraints
+	 * @return a nested sorter; in a schema-only check it holds no sorter, the ordering having been translated only for
+	 *         its refusals and capability requests
 	 */
 	@Nonnull
 	public static NestedContextSorter createSorter(
@@ -628,13 +629,13 @@ public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {
 	 * Returns the primary keys of the records of the ordered scopes when a sorter needs its input restricted to them:
 	 * when an `inScope` container narrows the queried scopes, and with `constrainNestedInput` also in a nested query
 	 * whose ordering covers all of its scopes, because a nested sorter can receive reference keys selected outside
-	 * its planning scopes.
+	 * its planning scopes. A schema-only check reads no scope records and restricts the input to an empty bitmap -
+	 * its sorter is thrown away unused.
 	 *
 	 * @param constrainNestedInput whether a nested query restricts the input of its sorter to the ordered scopes
 	 *                             even when they are not narrowed
-	 * A schema-only translation has no scope records to read.
-	 *
-	 * @return the ordered scope keys, or `null` when no restriction applies or the query has no collection
+	 * @return the ordered scope keys, an empty bitmap in a schema-only check, or `null` when no restriction applies or
+	 *         the query has no collection
 	 */
 	@Nullable
 	public Bitmap getRecordsOfNarrowedScopes(boolean constrainNestedInput) {

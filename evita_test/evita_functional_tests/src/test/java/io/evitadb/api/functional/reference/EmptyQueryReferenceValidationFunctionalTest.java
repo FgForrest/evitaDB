@@ -45,17 +45,22 @@ import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import javax.annotation.Nonnull;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import static io.evitadb.api.SessionTraits.SessionFlags.DRY_RUN;
+import static io.evitadb.api.functional.reference.EmptyQueryTestSupport.assertSameRefusal;
+import static io.evitadb.api.functional.reference.EmptyQueryTestSupport.execute;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.require.FacetStatisticsDepth.COUNTS;
@@ -71,6 +76,7 @@ import static org.junit.jupiter.api.Assertions.*;
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
+@DisplayName("Reference checks and histogram slots of queries that match nothing")
 @ExtendWith(EvitaParameterResolver.class)
 @Tag(ENGINE)
 @Tag(FACET)
@@ -105,62 +111,69 @@ class EmptyQueryReferenceValidationFunctionalTest {
 	}
 
 	/**
-	 * Index selection in the nested leaf query must refuse its unindexed hierarchy reference.
+	 * Index selection visits only conjunctions, so a hierarchy under `or` or in a segment filter is translated over
+	 * data without its reference index prerequisite. A query proven empty by a sibling must accept it as well.
+	 *
+	 * @param evita database whose leaf collection holds the referencing leaf
+	 */
+	@Test
+	@DisplayName("Accepts an unindexed hierarchy reference that index selection does not visit")
+	void shouldAcceptUnindexedHierarchyOutsideIndexSelection(@Nonnull @UseDataSet(POPULATED) Evita evita) {
+		final FilterConstraint matching = entityPrimaryKeyInSet(1);
+		final FilterConstraint matchingNothing = referenceHaving("goodTree", entityPrimaryKeyInSet(2));
+		final FilterConstraint disjunction = or(hierarchyWithinRoot("badTree"), entityPrimaryKeyInSet(1));
+		final OrderConstraint segmented = segmentedBy(hierarchyWithinRoot("badTree"));
+
+		final List<Query> overData = List.of(
+			query(collection("Leaf"), filterBy(matching, disjunction), require(entityFetch())),
+			query(collection("Leaf"), filterBy(matching), orderBy(segmented), require(entityFetch()))
+		);
+		final List<Query> provenEmpty = List.of(
+			query(collection("Leaf"), filterBy(matchingNothing, disjunction), require(entityFetch())),
+			query(collection("Leaf"), filterBy(matchingNothing), orderBy(segmented), require(entityFetch()))
+		);
+
+		assertAll(overData.stream().map(query -> () -> assertEquals(
+			List.of(1), execute(evita, query).getRecordData().stream().map(SealedEntity::getPrimaryKey).toList(),
+			query::toString
+		)));
+		assertAll(provenEmpty.stream().map(query -> () -> assertEquals(
+			0, execute(evita, query).getTotalRecordCount(), query::toString
+		)));
+	}
+
+	/**
+	 * A nested leaf filter whose unindexed hierarchy sits under `or` is planned over data without a refusal, so the
+	 * check of an empty owner must accept it in every clause that carries it.
 	 *
 	 * @param surface query clause containing the nested predicate
 	 * @param empty database without owner rows
 	 * @param populated database with matching owner rows
 	 */
 	@ParameterizedTest(name = "{0}")
-	@ValueSource(strings = {
-		"summary", "summary group", "facet declaration", "segment", "summary order", "hierarchy parent",
-		"hierarchy root", "hierarchy statistics", "hierarchy content", "histogram selector",
-		"traversal ordering", "pick-first predicate", "summary group order"
-	})
-	void shouldRefuseNestedUnindexedHierarchy(
+	@MethodSource("nestedSurfaces")
+	@DisplayName("Accepts a nested unindexed hierarchy reference inside a disjunction")
+	void shouldAcceptNestedUnindexedHierarchyInDisjunction(
 		@Nonnull String surface,
 		@Nonnull @UseDataSet(EMPTY) Evita empty,
 		@Nonnull @UseDataSet(POPULATED) Evita populated
 	) {
-		final FilterConstraint invalid = hierarchyWithinRoot("badTree");
-		final FilterConstraint valid = hierarchyWithinRoot("goodTree");
-		final Query control = surfaceQuery(surface, valid);
-		assertEquals(0, execute(empty, control).getTotalRecordCount());
-		assertTrue(execute(populated, control).getTotalRecordCount() > 0);
-		final Query query = surfaceQuery(surface, invalid);
-		final ReferenceNotIndexedException populatedRefusal = assertThrowsExactly(
-			ReferenceNotIndexedException.class, () -> execute(populated, query)
-		);
-		assertEquals(UNINDEXED_TREE_MESSAGE, populatedRefusal.getMessage());
-		final ReferenceNotIndexedException emptyRefusal = assertThrowsExactly(
-			ReferenceNotIndexedException.class, () -> execute(empty, query)
-		);
-		assertEquals(UNINDEXED_TREE_MESSAGE, emptyRefusal.getMessage());
-	}
+		final Query query = surfaceQuery(surface, or(hierarchyWithinRoot("badTree"), entityPrimaryKeyInSet(1)));
 
-	/**
-	 * An empty owner's histogram must report the same missing schema component.
-	 *
-	 * @param empty database without owner rows
-	 * @param populated database with matching owner rows
-	 */
-	@Test
-	void shouldKeepHistogramGroupComponentRefusal(
-		@Nonnull @UseDataSet(EMPTY) Evita empty,
-		@Nonnull @UseDataSet(POPULATED) Evita populated
-	) {
-		final Query query = query(collection("Product"), filterBy(
-			referenceHaving("brand", entityPrimaryKeyInSet(1, 2)),
-			histogramHaving(
-				"componentCheckedHistogram", "score", 1, 10, groupHaving(attributeEquals("slot", "same"))
-			)
-		), require(entityFetch()));
+		final EvitaResponse<SealedEntity> populatedAnswer = execute(populated, query);
+		assertTrue(populatedAnswer.getTotalRecordCount() > 0);
+		if ("segment".equals(surface)) {
+			// The matched segment sorts in descending order. The fallback would return these owners in ascending order.
+			assertEquals(List.of(11, 10), populatedAnswer.getRecordData().stream()
+				.map(SealedEntity::getPrimaryKey).toList());
+		} else if ("summary".equals(surface) || "summary group".equals(surface)) {
+			final ReferenceSummary summary = populatedAnswer.getExtraResult(ReferenceSummary.class);
+			assertNotNull(summary);
+			final ReferenceSummary.ReferenceGroupStatistics group = summary.getReferenceGroupStatistics("brand", 7);
+			assertNotNull(group);
+			assertEquals(2, group.getFacetStatistics().size());
+		}
 		assertEquals(0, execute(empty, query).getTotalRecordCount());
-		assertEquals(2, execute(populated, query).getTotalRecordCount());
-		final String populatedMessage = histogramRefusalWithoutGroupComponent(populated, query);
-		assertTrue(populatedMessage.contains("`groupHaving(entityPrimaryKeyInSet(7))`"));
-		assertTrue(populatedMessage.contains("REFERENCED_GROUP_ENTITY"));
-		assertEquals(populatedMessage, histogramRefusalWithoutGroupComponent(empty, query));
 	}
 
 	/**
@@ -170,6 +183,7 @@ class EmptyQueryReferenceValidationFunctionalTest {
 	 * @param populated database with matching owner rows
 	 */
 	@Test
+	@DisplayName("Accepts one histogram group selector addressing a different group in each scope")
 	void shouldAcceptSameHistogramGroupSelectorForDifferentScopedGroups(
 		@Nonnull @UseDataSet(EMPTY) Evita empty,
 		@Nonnull @UseDataSet(POPULATED) Evita populated
@@ -196,56 +210,160 @@ class EmptyQueryReferenceValidationFunctionalTest {
 	}
 
 	/**
-	 * Refuses a hierarchy reference used in an explicitly admitted scope in which it lacks an index.
-	 *
-	 * @param empty database without owner rows
-	 * @param populated database with matching owner rows
+	 * Requires an empty owner to refuse exactly what the same query refuses over owner rows.
 	 */
-	@Test
-	void shouldRefuseNestedHierarchyInUnindexedScope(
-		@Nonnull @UseDataSet(EMPTY) Evita empty,
-		@Nonnull @UseDataSet(POPULATED) Evita populated
-	) {
-		final FilterConstraint nested = referenceHaving("leaf", entityHaving(
-			scope(Scope.LIVE, Scope.ARCHIVED), inScope(Scope.ARCHIVED, hierarchyWithinRoot("goodTree"))
-		));
-		final Query query = query(collection("Product"),
-			filterBy(referenceHaving("brand", entityPrimaryKeyInSet(1, 2))),
-			require(entityFetch(), referenceSummaryOfReference("brand", COUNTS, filterBy(nested))));
-		final String expected = UNINDEXED_TREE_MESSAGE.replace("badTree", "goodTree").replace("LIVE", "ARCHIVED");
-		assertEquals(expected, assertThrowsExactly(ReferenceNotIndexedException.class,
-			() -> execute(populated, query)).getMessage());
-		assertEquals(expected, assertThrowsExactly(ReferenceNotIndexedException.class,
-			() -> execute(empty, query)).getMessage());
-	}
+	@Nested
+	@DisplayName("Schema refusals")
+	class Refusals {
 
-	/**
-	 * Two equal selectors in one scope address the same histogram slot.
-	 *
-	 * @param empty database without owner rows
-	 * @param populated database with matching owner rows
-	 */
-	@Test
-	void shouldRefuseDuplicateHistogramGroupSelectorsInSameScope(
-		@Nonnull @UseDataSet(EMPTY) Evita empty,
-		@Nonnull @UseDataSet(POPULATED) Evita populated
-	) {
-		final GroupHaving group = groupHaving(attributeEquals("slot", "same"));
-		final Query query = query(collection("Product"), filterBy(
-			scope(Scope.LIVE, Scope.ARCHIVED),
-			referenceHaving("scopedHistogram", attributeBetween("scopedValue", 0, 10)),
-			inScope(Scope.LIVE, histogramHaving("scopedHistogram", "value", 1, 6, group)),
-			inScope(Scope.LIVE, histogramHaving("scopedHistogram", "value", 3, 5, group))
-		), require(entityFetch(), referenceSummaryOfReferenceWithHistograms(
-			"scopedHistogram", COUNTS, null, null, histogramStatistics(5, "value")
-		)));
-		final String expected = assertThrowsExactly(
-			EvitaInvalidUsageException.class, () -> execute(populated, query)
-		).getMessage();
-		assertTrue(expected.contains("multiple `histogramHaving` siblings addressing the same group slot"));
-		assertEquals(expected, assertThrowsExactly(
-			EvitaInvalidUsageException.class, () -> execute(empty, query)
-		).getMessage());
+		/**
+		 * Index selection in the nested leaf query must refuse its unindexed hierarchy reference.
+		 *
+		 * @param surface query clause containing the nested predicate
+		 * @param empty database without owner rows
+		 * @param populated database with matching owner rows
+		 */
+		@ParameterizedTest(name = "{0}")
+		@MethodSource("io.evitadb.api.functional.reference.EmptyQueryReferenceValidationFunctionalTest#nestedSurfaces")
+		@DisplayName("Refuses a nested unindexed hierarchy reference in every clause")
+		void shouldRefuseNestedUnindexedHierarchy(
+			@Nonnull String surface,
+			@Nonnull @UseDataSet(EMPTY) Evita empty,
+			@Nonnull @UseDataSet(POPULATED) Evita populated
+		) {
+			final FilterConstraint invalid = hierarchyWithinRoot("badTree");
+			final FilterConstraint valid = hierarchyWithinRoot("goodTree");
+			final Query control = surfaceQuery(surface, valid);
+			assertEquals(0, execute(empty, control).getTotalRecordCount());
+			assertTrue(execute(populated, control).getTotalRecordCount() > 0);
+			assertSameRefusal(
+				empty, populated, surfaceQuery(surface, invalid), ReferenceNotIndexedException.class,
+				UNINDEXED_TREE_MESSAGE
+			);
+		}
+
+		/**
+		 * Index selection of the nested leaf query refuses the unindexed hierarchy before any constraint is
+		 * translated, so an invalid sibling preceding it must not change the refusal of an empty owner.
+		 *
+		 * @param empty database without owner rows
+		 * @param populated database with matching owner rows
+		 */
+		@Test
+		@DisplayName("Refuses a nested unindexed hierarchy reference before an invalid sibling preceding it")
+		void shouldRefuseNestedUnindexedHierarchyBeforeInvalidSibling(
+			@Nonnull @UseDataSet(EMPTY) Evita empty,
+			@Nonnull @UseDataSet(POPULATED) Evita populated
+		) {
+			final FilterConstraint nested = referenceHaving("leaf", entityHaving(
+				and(attributeEquals("missing", "x"), hierarchyWithinRoot("badTree"))
+			));
+			final Query query = query(collection("Product"),
+				filterBy(referenceHaving("brand", entityPrimaryKeyInSet(1, 2))),
+				require(entityFetch(), referenceSummaryOfReference("brand", COUNTS, filterBy(nested))));
+
+			assertSameRefusal(empty, populated, query, ReferenceNotIndexedException.class, UNINDEXED_TREE_MESSAGE);
+		}
+
+		/**
+		 * An empty owner's histogram must report the same missing schema component.
+		 *
+		 * @param empty database without owner rows
+		 * @param populated database with matching owner rows
+		 */
+		@Test
+		@DisplayName("Refuses a histogram group selector of a reference indexed without its group component")
+		void shouldRefuseHistogramGroupWhenGroupComponentIsNotIndexedForEmptyOwner(
+			@Nonnull @UseDataSet(EMPTY) Evita empty,
+			@Nonnull @UseDataSet(POPULATED) Evita populated
+		) {
+			final Query query = query(collection("Product"), filterBy(
+				referenceHaving("brand", entityPrimaryKeyInSet(1, 2)),
+				histogramHaving(
+					"componentCheckedHistogram", "score", 1, 10, groupHaving(attributeEquals("slot", "same"))
+				)
+			), require(entityFetch()));
+			assertEquals(0, execute(empty, query).getTotalRecordCount());
+			assertEquals(2, execute(populated, query).getTotalRecordCount());
+			final String populatedMessage = histogramRefusalWithoutGroupComponent(populated, query);
+			assertTrue(populatedMessage.contains("`groupHaving(entityPrimaryKeyInSet(7))`"), populatedMessage);
+			assertTrue(populatedMessage.contains("REFERENCED_GROUP_ENTITY"), populatedMessage);
+			assertEquals(populatedMessage, histogramRefusalWithoutGroupComponent(empty, query));
+		}
+
+		/**
+		 * Refuses a hierarchy reference used in an explicitly admitted scope in which it lacks an index.
+		 *
+		 * @param empty database without owner rows
+		 * @param populated database with matching owner rows
+		 */
+		@Test
+		@DisplayName("Refuses a nested hierarchy reference in an admitted scope that does not index it")
+		void shouldRefuseNestedHierarchyInUnindexedScope(
+			@Nonnull @UseDataSet(EMPTY) Evita empty,
+			@Nonnull @UseDataSet(POPULATED) Evita populated
+		) {
+			final FilterConstraint nested = referenceHaving("leaf", entityHaving(
+				scope(Scope.LIVE, Scope.ARCHIVED), inScope(Scope.ARCHIVED, hierarchyWithinRoot("goodTree"))
+			));
+			final Query query = query(collection("Product"),
+				filterBy(referenceHaving("brand", entityPrimaryKeyInSet(1, 2))),
+				require(entityFetch(), referenceSummaryOfReference("brand", COUNTS, filterBy(nested))));
+			final String expected = UNINDEXED_TREE_MESSAGE.replace("badTree", "goodTree").replace("LIVE", "ARCHIVED");
+			assertSameRefusal(empty, populated, query, ReferenceNotIndexedException.class, expected);
+		}
+
+		/**
+		 * A hierarchy reference unindexed in both scopes must be refused in the first requested scope.
+		 *
+		 * @param empty database without owner rows
+		 * @param populated database with matching owner rows
+		 */
+		@Test
+		@DisplayName("Refuses a nested hierarchy reference in the first requested scope")
+		void shouldRefuseNestedHierarchyInFirstRequestedScope(
+			@Nonnull @UseDataSet(EMPTY) Evita empty,
+			@Nonnull @UseDataSet(POPULATED) Evita populated
+		) {
+			final FilterConstraint nested = referenceHaving("leaf", entityHaving(
+				scope(Scope.ARCHIVED, Scope.LIVE), hierarchyWithinRoot("badTree")
+			));
+			final Query query = query(collection("Product"),
+				filterBy(referenceHaving("brand", entityPrimaryKeyInSet(1, 2))),
+				require(entityFetch(), referenceSummaryOfReference("brand", COUNTS, filterBy(nested))));
+
+			assertSameRefusal(
+				empty, populated, query, ReferenceNotIndexedException.class,
+				UNINDEXED_TREE_MESSAGE.replace("LIVE", "ARCHIVED")
+			);
+		}
+
+		/**
+		 * Two equal selectors in one scope address the same histogram slot.
+		 *
+		 * @param empty database without owner rows
+		 * @param populated database with matching owner rows
+		 */
+		@Test
+		@DisplayName("Refuses two equal histogram group selectors in the same scope")
+		void shouldRefuseDuplicateHistogramGroupSelectorsInSameScope(
+			@Nonnull @UseDataSet(EMPTY) Evita empty,
+			@Nonnull @UseDataSet(POPULATED) Evita populated
+		) {
+			final GroupHaving group = groupHaving(attributeEquals("slot", "same"));
+			final Query query = query(collection("Product"), filterBy(
+				scope(Scope.LIVE, Scope.ARCHIVED),
+				referenceHaving("scopedHistogram", attributeBetween("scopedValue", 0, 10)),
+				inScope(Scope.LIVE, histogramHaving("scopedHistogram", "value", 1, 6, group)),
+				inScope(Scope.LIVE, histogramHaving("scopedHistogram", "value", 3, 5, group))
+			), require(entityFetch(), referenceSummaryOfReferenceWithHistograms(
+				"scopedHistogram", COUNTS, null, null, histogramStatistics(5, "value")
+			)));
+			assertSameRefusal(
+				empty, populated, query, EvitaInvalidUsageException.class,
+				"multiple `histogramHaving` siblings addressing the same group slot"
+			);
+		}
 	}
 
 	/**
@@ -326,6 +444,20 @@ class EmptyQueryReferenceValidationFunctionalTest {
 	}
 
 	/**
+	 * Lists the query clauses {@link #surfaceQuery(String, FilterConstraint)} can place a nested leaf predicate in.
+	 *
+	 * @return the clause names
+	 */
+	@Nonnull
+	static Stream<String> nestedSurfaces() {
+		return Stream.of(
+			"summary", "summary group", "facet declaration", "segment", "summary order", "hierarchy parent",
+			"hierarchy node", "hierarchy root", "hierarchy statistics", "hierarchy content", "histogram selector",
+			"traversal ordering", "pick-first predicate", "summary group order"
+		);
+	}
+
+	/**
 	 * Places a nested leaf predicate in the selected query clause.
 	 *
 	 * @param surface query clause containing the nested predicate
@@ -337,7 +469,10 @@ class EmptyQueryReferenceValidationFunctionalTest {
 		final FilterConstraint nested = referenceHaving("leaf", entityHaving(leafPredicate));
 		final FilterConstraint mandatory = referenceHaving("brand", entityPrimaryKeyInSet(1, 2));
 		final FilterConstraint extraFilter = switch (surface) {
-			case "hierarchy parent" -> or(hierarchyWithin("brand", nested, having(nested)), entityPrimaryKeyInSet(99));
+			case "hierarchy parent" -> or(hierarchyWithin("brand", nested), entityPrimaryKeyInSet(99));
+			case "hierarchy node" -> or(
+				hierarchyWithin("brand", entityPrimaryKeyInSet(1, 2), having(nested)), entityPrimaryKeyInSet(99)
+			);
 			case "hierarchy root" -> or(hierarchyWithinRoot("brand", having(nested)), entityPrimaryKeyInSet(99));
 			case "histogram selector" -> histogramHaving("brand", "score", 1, 10, groupHaving(nested));
 			default -> null;
@@ -383,20 +518,6 @@ class EmptyQueryReferenceValidationFunctionalTest {
 			segment(entityHaving(predicate), orderBy(entityPrimaryKeyNatural(OrderDirection.DESC))),
 			segment(orderBy(entityPrimaryKeyNatural(OrderDirection.ASC)))
 		);
-	}
-
-	/**
-	 * Reads records and extra results via the public session.
-	 *
-	 * @param evita database to query
-	 * @param query owner query
-	 * @return query response
-	 */
-	@Nonnull
-	private static EvitaResponse<SealedEntity> execute(@Nonnull Evita evita, @Nonnull Query query) {
-		return evita.queryCatalog(TEST_CATALOG, session -> {
-			return session.query(query, SealedEntity.class);
-		});
 	}
 
 	/**

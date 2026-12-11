@@ -244,7 +244,7 @@ public class ReferenceHistogramStatisticsTranslator implements RequireConstraint
 	 * @return per-group map of resolved ranges; empty when no registered `histogramHaving` targets the slot
 	 */
 	@Nonnull
-	private static Map<Integer, RequestedBucketRange> extractRequestedBucketRanges(
+	static Map<Integer, RequestedBucketRange> extractRequestedBucketRanges(
 		@Nonnull List<ResolvedHistogramHaving> resolvedHistogramHavings,
 		@Nonnull String referenceName,
 		@Nonnull String histogramName,

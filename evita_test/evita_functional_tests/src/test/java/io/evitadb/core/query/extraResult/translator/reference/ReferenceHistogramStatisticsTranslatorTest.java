@@ -33,6 +33,7 @@ import io.evitadb.core.query.extraResult.ExtraResultPlanningVisitor.ProcessingSc
 import io.evitadb.core.query.extraResult.translator.reference.producer.ReferenceSummaryProducer.HistogramRequest;
 import io.evitadb.core.query.extraResult.translator.reference.producer.ReferenceSummaryProducer.RequestedBucketRange;
 import io.evitadb.core.query.filter.translator.histogram.ResolvedHistogramHaving;
+import io.evitadb.core.query.filter.translator.histogram.ResolvedHistogramHaving.CheckedGroupSelector;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
@@ -61,6 +62,8 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
+import static io.evitadb.api.query.QueryConstraints.attributeEquals;
+import static io.evitadb.api.query.QueryConstraints.groupHaving;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -180,38 +183,24 @@ class ReferenceHistogramStatisticsTranslatorTest {
 	}
 
 	/**
-	 * Reflectively invokes the private static `extractRequestedBucketRanges` helper. The helper now
-	 * takes the planning-context's pre-resolved `histogramHaving` registry directly — no filter tree,
-	 * no resolver — so tests construct the registry list in the shape the filter translator would have
-	 * produced.
+	 * Extracts the ranges as data planning does, which leaves out the group selectors that were only checked. The
+	 * helper takes the planning-context's pre-resolved `histogramHaving` registry directly — no filter tree, no
+	 * resolver — so tests construct the registry list in the shape the filter translator would have produced.
 	 *
 	 * @param resolvedHistogramHavings the pre-resolved registry entries
 	 * @param referenceName            the reference the histogram belongs to
 	 * @param histogramName            the histogram slot name
 	 * @return the per-group range map (empty when no registered entry targets the slot)
 	 */
-	@SuppressWarnings("unchecked")
 	@Nonnull
-	private static Map<Integer, RequestedBucketRange> invokeExtractRequestedBucketRanges(
+	private static Map<Integer, RequestedBucketRange> extractRanges(
 		@Nonnull List<ResolvedHistogramHaving> resolvedHistogramHavings,
 		@Nonnull String referenceName,
 		@Nonnull String histogramName
-	) throws Exception {
-		final Method method = ReferenceHistogramStatisticsTranslator.class.getDeclaredMethod(
-			"extractRequestedBucketRanges",
-			List.class, String.class, String.class, boolean.class
+	) {
+		return ReferenceHistogramStatisticsTranslator.extractRequestedBucketRanges(
+			resolvedHistogramHavings, referenceName, histogramName, false
 		);
-		method.setAccessible(true);
-		try {
-			return (Map<Integer, RequestedBucketRange>) method.invoke(
-				null, resolvedHistogramHavings, referenceName, histogramName, false
-			);
-		} catch (final InvocationTargetException ite) {
-			if (ite.getCause() instanceof RuntimeException re) {
-				throw re;
-			}
-			throw ite;
-		}
 	}
 
 	@Nested
@@ -378,8 +367,8 @@ class ReferenceHistogramStatisticsTranslatorTest {
 
 		@Test
 		@DisplayName("should return an empty map when the resolved-histogramHaving registry is empty")
-		void shouldReturnEmptyMapWhenRegistryIsEmpty() throws Exception {
-			final Map<Integer, RequestedBucketRange> result = invokeExtractRequestedBucketRanges(
+		void shouldReturnEmptyMapWhenRegistryIsEmpty() {
+			final Map<Integer, RequestedBucketRange> result = extractRanges(
 				List.of(), REF_NAME, HIST_NAME
 			);
 			assertNotNull(result);
@@ -388,8 +377,8 @@ class ReferenceHistogramStatisticsTranslatorTest {
 
 		@Test
 		@DisplayName("should return an empty map when no registry entry matches the (reference, histogram) slot")
-		void shouldReturnEmptyMapWhenNoRegistryEntryMatchesSlot() throws Exception {
-			final Map<Integer, RequestedBucketRange> result = invokeExtractRequestedBucketRanges(
+		void shouldReturnEmptyMapWhenNoRegistryEntryMatchesSlot() {
+			final Map<Integer, RequestedBucketRange> result = extractRanges(
 				List.of(ungrouped("otherRef", "otherHist", new BigDecimal("10"), new BigDecimal("50"))),
 				REF_NAME, HIST_NAME
 			);
@@ -399,8 +388,8 @@ class ReferenceHistogramStatisticsTranslatorTest {
 
 		@Test
 		@DisplayName("should extract the [from, to] range of a matching ungrouped entry under the sentinel key")
-		void shouldExtractRangeFromMatchingUngroupedEntryUnderSentinelKey() throws Exception {
-			final Map<Integer, RequestedBucketRange> result = invokeExtractRequestedBucketRanges(
+		void shouldExtractRangeFromMatchingUngroupedEntryUnderSentinelKey() {
+			final Map<Integer, RequestedBucketRange> result = extractRanges(
 				List.of(ungrouped(REF_NAME, HIST_NAME, new BigDecimal("10"), new BigDecimal("50"))),
 				REF_NAME, HIST_NAME
 			);
@@ -413,8 +402,8 @@ class ReferenceHistogramStatisticsTranslatorTest {
 
 		@Test
 		@DisplayName("should surface a null `to` when the registry entry has an open-ended upper bound")
-		void shouldSurfaceNullUpperBoundWhenRegistryEntryIsOpenEnded() throws Exception {
-			final Map<Integer, RequestedBucketRange> result = invokeExtractRequestedBucketRanges(
+		void shouldSurfaceNullUpperBoundWhenRegistryEntryIsOpenEnded() {
+			final Map<Integer, RequestedBucketRange> result = extractRanges(
 				List.of(ungrouped(REF_NAME, HIST_NAME, new BigDecimal("10"), null)),
 				REF_NAME, HIST_NAME
 			);
@@ -426,8 +415,8 @@ class ReferenceHistogramStatisticsTranslatorTest {
 
 		@Test
 		@DisplayName("should surface a null `from` when the registry entry has an open-ended lower bound")
-		void shouldSurfaceNullLowerBoundWhenRegistryEntryIsOpenEnded() throws Exception {
-			final Map<Integer, RequestedBucketRange> result = invokeExtractRequestedBucketRanges(
+		void shouldSurfaceNullLowerBoundWhenRegistryEntryIsOpenEnded() {
+			final Map<Integer, RequestedBucketRange> result = extractRanges(
 				List.of(ungrouped(REF_NAME, HIST_NAME, null, new BigDecimal("50"))),
 				REF_NAME, HIST_NAME
 			);
@@ -439,8 +428,8 @@ class ReferenceHistogramStatisticsTranslatorTest {
 
 		@Test
 		@DisplayName("should skip registry entries whose reference name does not match the queried slot")
-		void shouldSkipRegistryEntriesWithMismatchingReferenceName() throws Exception {
-			final Map<Integer, RequestedBucketRange> result = invokeExtractRequestedBucketRanges(
+		void shouldSkipRegistryEntriesWithMismatchingReferenceName() {
+			final Map<Integer, RequestedBucketRange> result = extractRanges(
 				List.of(ungrouped("otherRef", HIST_NAME, new BigDecimal("10"), new BigDecimal("50"))),
 				REF_NAME, HIST_NAME
 			);
@@ -450,8 +439,8 @@ class ReferenceHistogramStatisticsTranslatorTest {
 
 		@Test
 		@DisplayName("should skip registry entries whose histogram name does not match the queried slot")
-		void shouldSkipRegistryEntriesWithMismatchingHistogramName() throws Exception {
-			final Map<Integer, RequestedBucketRange> result = invokeExtractRequestedBucketRanges(
+		void shouldSkipRegistryEntriesWithMismatchingHistogramName() {
+			final Map<Integer, RequestedBucketRange> result = extractRanges(
 				List.of(ungrouped(REF_NAME, "otherHist", new BigDecimal("10"), new BigDecimal("50"))),
 				REF_NAME, HIST_NAME
 			);
@@ -468,7 +457,7 @@ class ReferenceHistogramStatisticsTranslatorTest {
 			);
 			final EvitaInvalidUsageException error = assertThrows(
 				EvitaInvalidUsageException.class,
-				() -> invokeExtractRequestedBucketRanges(registry, REF_NAME, HIST_NAME),
+				() -> extractRanges(registry, REF_NAME, HIST_NAME),
 				"Two registry entries addressing the same slot must be rejected"
 			);
 			assertNotNull(error.getMessage());
@@ -502,7 +491,7 @@ class ReferenceHistogramStatisticsTranslatorTest {
 		 */
 		@Test
 		@DisplayName("should key ranges by resolved group PK when sibling entries target different groups")
-		void shouldKeyRangesByResolvedGroupPkWhenSiblingEntriesTargetDifferentGroups() throws Exception {
+		void shouldKeyRangesByResolvedGroupPkWhenSiblingEntriesTargetDifferentGroups() {
 			// two registry entries address different group slots — extractor must surface a per-group
 			// map keyed by resolved PK so each group's histogram gets its OWN range applied
 			final List<ResolvedHistogramHaving> registry = List.of(
@@ -511,7 +500,7 @@ class ReferenceHistogramStatisticsTranslatorTest {
 			);
 
 			final Map<Integer, RequestedBucketRange> rangesByGroupPk =
-				invokeExtractRequestedBucketRanges(registry, REF_NAME, HIST_NAME);
+				extractRanges(registry, REF_NAME, HIST_NAME);
 
 			assertNotNull(rangesByGroupPk, "Per-group extraction must yield a map, not null");
 			assertEquals(2, rangesByGroupPk.size(),
@@ -530,6 +519,100 @@ class ReferenceHistogramStatisticsTranslatorTest {
 				"Weight slider lower bound must be 90 — no cross-contamination from height");
 			assertEquals(new BigDecimal("140"), weightRange.to(),
 				"Weight slider upper bound must be 140 — no cross-contamination from height");
+		}
+	}
+
+	/**
+	 * Pins how group selectors that were only checked enter the extraction. A schema check does not resolve a group
+	 * selector to a group key, so such an entry contributes no range: data planning skips it, and a check detects
+	 * two equal selectors searching the same scopes as the same group slot.
+	 */
+	@Nested
+	@DisplayName("extractRequestedBucketRanges — group selectors that were only checked")
+	class ExtractRequestedBucketRangesOfCheckedSelectors {
+
+		/**
+		 * Creates an entry whose group selector was checked in the given scopes without resolving a group key.
+		 *
+		 * @param scopes scopes the selector searched
+		 * @return the checked entry
+		 */
+		@Nonnull
+		private static ResolvedHistogramHaving checked(@Nonnull Set<Scope> scopes) {
+			return new ResolvedHistogramHaving(
+				REF_NAME, HIST_NAME, ResolvedHistogramHaving.NON_GROUPED_SENTINEL,
+				new CheckedGroupSelector(groupHaving(attributeEquals("slot", "same")), scopes),
+				new BigDecimal("10"), new BigDecimal("50")
+			);
+		}
+
+		@Test
+		@DisplayName("should skip checked selectors, even equal ones, when planning over data")
+		void shouldSkipCheckedSelectorsWhenPlanningOverData() {
+			final List<ResolvedHistogramHaving> registry = List.of(
+				checked(Set.of(Scope.LIVE)), checked(Set.of(Scope.LIVE))
+			);
+
+			final Map<Integer, RequestedBucketRange> result = extractRanges(registry, REF_NAME, HIST_NAME);
+
+			assertTrue(result.isEmpty(), "A selector that was only checked contributes no range");
+		}
+
+		@Test
+		@DisplayName("should refuse two equal checked selectors searching the same scopes")
+		void shouldRefuseEqualCheckedSelectorsInSameScopes() {
+			final List<ResolvedHistogramHaving> registry = List.of(
+				checked(Set.of(Scope.LIVE)), checked(Set.of(Scope.LIVE))
+			);
+
+			final EvitaInvalidUsageException error = assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> ReferenceHistogramStatisticsTranslator.extractRequestedBucketRanges(
+					registry, REF_NAME, HIST_NAME, true
+				)
+			);
+
+			assertEquals(
+				"Histogram `" + HIST_NAME + "` on reference `" + REF_NAME + "` has multiple `histogramHaving` " +
+					"siblings addressing the same group slot — a single `[from, to]` range per slot is required.",
+				error.getMessage()
+			);
+		}
+
+		@Test
+		@DisplayName("should accept equal checked selectors searching different scopes")
+		void shouldAcceptEqualCheckedSelectorsInDifferentScopes() {
+			final List<ResolvedHistogramHaving> registry = List.of(
+				checked(Set.of(Scope.LIVE)), checked(Set.of(Scope.ARCHIVED))
+			);
+
+			final Map<Integer, RequestedBucketRange> result = ReferenceHistogramStatisticsTranslator
+				.extractRequestedBucketRanges(registry, REF_NAME, HIST_NAME, true);
+
+			assertTrue(result.isEmpty(), "Checked selectors in different scopes address different slots");
+		}
+
+		@Test
+		@DisplayName("should keep the range of an ungrouped sibling of a checked selector")
+		void shouldKeepUngroupedRangeNextToCheckedSelector() {
+			final List<ResolvedHistogramHaving> registry = List.of(
+				checked(Set.of(Scope.LIVE)),
+				new ResolvedHistogramHaving(
+					REF_NAME, HIST_NAME, ResolvedHistogramHaving.NON_GROUPED_SENTINEL, null,
+					new BigDecimal("20"), new BigDecimal("60")
+				)
+			);
+
+			final Map<Integer, RequestedBucketRange> result = ReferenceHistogramStatisticsTranslator
+				.extractRequestedBucketRanges(registry, REF_NAME, HIST_NAME, true);
+
+			assertEquals(
+				Map.of(
+					HistogramRequest.NON_GROUPED_SENTINEL,
+					new RequestedBucketRange(new BigDecimal("20"), new BigDecimal("60"))
+				),
+				result
+			);
 		}
 	}
 }

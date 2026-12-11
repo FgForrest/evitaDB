@@ -23,6 +23,8 @@
 
 package io.evitadb.api.functional.reference;
 
+import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.SessionTraits;
 import io.evitadb.api.exception.EntityCollectionRequiredException;
 import io.evitadb.api.exception.RollbackException;
 import io.evitadb.api.index.EntityIndexType;
@@ -51,7 +53,7 @@ import io.evitadb.core.exception.AttributeNotSortableException;
 import io.evitadb.core.exception.ReferenceNotIndexedException;
 import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
-import io.evitadb.core.session.EvitaSession;
+import io.evitadb.core.session.EvitaInternalSessionContract;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.EntityIndexKey;
@@ -80,9 +82,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static io.evitadb.api.SessionTraits.SessionFlags.DRY_RUN;
+import static io.evitadb.api.SessionTraits.SessionFlags.READ_WRITE;
+import static io.evitadb.api.functional.reference.EmptyQueryTestSupport.assertSameRefusal;
+import static io.evitadb.api.functional.reference.EmptyQueryTestSupport.execute;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.require.EmptyHierarchicalEntityBehaviour.LEAVE_EMPTY;
@@ -98,6 +104,8 @@ import static org.mockito.Mockito.*;
  * Exercises schema checks of the same reference chain with and without owner rows. The target collections always
  * contain a live brand, tag and marker linked in that order. The populated fixture adds a linked live product and an
  * archived product without reference rows.
+ *
+ * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @DisplayName("Constraint checking for queries with no matches")
 @ExtendWith(EvitaParameterResolver.class)
@@ -205,21 +213,32 @@ class EmptyQueryConstraintCheckFunctionalTest {
 		 */
 		@Test
 		@DisplayName("Checks the nested row filter of fetched references on empty products")
-		void shouldOnlyCheckReferenceContentFilterWhenOwnerCollectionIsEmpty(@Nonnull @UseDataSet(EMPTY) Evita evita) {
+		void shouldOnlyCheckReferenceContentFilterWhenOwnerCollectionIsEmpty(
+			@Nonnull @UseDataSet(EMPTY) Evita empty,
+			@Nonnull @UseDataSet(POPULATED) Evita populated
+		) {
 			final Query query = query(
 				collection(PRODUCT),
 				filterBy(scope(Scope.LIVE), referenceHaving(BRAND, entityPrimaryKeyInSet(1))),
 				require(entityFetch(referenceContent(BRAND, filterBy(brandHierarchyFilter()))), queryTelemetry())
 			);
-			final QueryTelemetry telemetry = emptyPlanTelemetry(execute(evita, query));
+			final QueryTelemetry telemetry = emptyPlanTelemetry(execute(empty, query));
 			assertTrue(hasPhase(step(telemetry, QueryPhase.PLANNING_EXTRA_RESULT_FABRICATION),
 				QueryPhase.PLANNING_FILTER_NESTED_QUERY), telemetry::toString);
 			assertNoNestedDataWork(telemetry);
+
+			final EvitaResponse<SealedEntity> populatedResponse = execute(populated, query);
+			assertEquals(1, populatedResponse.getTotalRecordCount());
+			final QueryTelemetry populatedTelemetry = telemetry(populatedResponse);
+			assertTrue(hasPhase(populatedTelemetry, QueryPhase.PLANNING_NESTED_QUERY), populatedTelemetry::toString);
 		}
 
 		/**
 		 * The summary's nested tag filter names the archive, which has no tags. Its checked reference filter still
-		 * reaches a live marker, and the marker filter must also be checked without a data plan.
+		 * reaches a live marker, and the marker filter must also be checked without a data plan. The query over product
+		 * rows plans no nested data query for this filter either - the archive holds no tag index to plan over - so
+		 * there is no data-path counterpart to compare with; the test pins that a level below a checked one is never
+		 * planned over data.
 		 */
 		@Test
 		@DisplayName("Checks the nested filter of a reference summary through a scope without rows")
@@ -367,29 +386,31 @@ class EmptyQueryConstraintCheckFunctionalTest {
 			collection(PRODUCT), filterBy(emptyFilter, hierarchy), orderBy(order), require(extra, queryTelemetry())
 		);
 		final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
-		final EntityCollection target = spy(catalog.getCollectionForEntityInternal(BRAND).orElseThrow());
-		final QueryPlanningContext context = spy(planningContext(catalog, query));
-		doReturn(Optional.of(target)).when(context).getEntityCollection(BRAND);
-		QueryPlanner.planQuery(context);
-		if (discard) {
-			emptyAlternative(context.getTelemetryRoot());
-		}
+		inEngineSession(evita, session -> {
+			final EntityCollection target = spy(catalog.getCollectionForEntityInternal(BRAND).orElseThrow());
+			final QueryPlanningContext context = spy(planningContext(catalog, query, session));
+			doReturn(Optional.of(target)).when(context).getEntityCollection(BRAND);
+			QueryPlanner.planQuery(context);
+			if (discard) {
+				emptyAlternative(context.getTelemetryRoot());
+			}
 
-		switch (surface) {
-			case "hierarchy filter" -> verify(context, reads).resolvePartitionsOfTargetsForRead(
-				any(), any(), eq(Set.of(Scope.LIVE)), any()
-			);
-			case "traversal order" -> verify(context, reads).splitPartitionsForRead(
-				eq(PRODUCT), eq(BRAND), any(), eq(Scope.LIVE)
-			);
-			case "pick-first order" -> verify(context, reads).getIndexIfExists(
-				new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, Scope.LIVE, BRAND),
-				ReferencedTypeEntityIndex.class
-			);
-			case "hierarchy statistics", "hierarchy content", "summary order" -> verify(target, reads)
-				.getIndexByKeyIfExists(new EntityIndexKey(EntityIndexType.GLOBAL, Scope.LIVE));
-			default -> throw new IllegalArgumentException("Unsupported query clause " + surface);
-		}
+			switch (surface) {
+				case "hierarchy filter" -> verify(context, reads).resolvePartitionsOfTargetsForRead(
+					any(), any(), eq(Set.of(Scope.LIVE)), any()
+				);
+				case "traversal order" -> verify(context, reads).splitPartitionsForRead(
+					eq(PRODUCT), eq(BRAND), any(), eq(Scope.LIVE)
+				);
+				case "pick-first order" -> verify(context, reads).getIndexIfExists(
+					new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, Scope.LIVE, BRAND),
+					ReferencedTypeEntityIndex.class
+				);
+				case "hierarchy statistics", "hierarchy content", "summary order" -> verify(target, reads)
+					.getIndexByKeyIfExists(new EntityIndexKey(EntityIndexType.GLOBAL, Scope.LIVE));
+				default -> throw new IllegalArgumentException("Unsupported query clause " + surface);
+			}
+		});
 	}
 
 
@@ -441,13 +462,9 @@ class EmptyQueryConstraintCheckFunctionalTest {
 			),
 			require(referenceSummaryOfReferenceWithHistograms(BRAND, COUNTS, null, null, histogramStatistics(5, SCORE)))
 		);
-		final String message = assertThrowsExactly(
-			EvitaInvalidUsageException.class, () -> execute(populated, query)
-		).getMessage();
-		assertTrue(message.contains("multiple `histogramHaving` siblings"), message);
-		assertEquals(message, assertThrowsExactly(
-			EvitaInvalidUsageException.class, () -> execute(empty, query)
-		).getMessage());
+		assertSameRefusal(
+			empty, populated, query, EvitaInvalidUsageException.class, "multiple `histogramHaving` siblings"
+		);
 	}
 
 	/**
@@ -464,7 +481,9 @@ class EmptyQueryConstraintCheckFunctionalTest {
 			require(entityFetch(), hierarchyOfReference(BRAND, LEAVE_EMPTY, fromRoot("tree")), queryTelemetry())
 		);
 		final Catalog catalog = (Catalog) empty.getCatalogInstanceOrThrowException(TEST_CATALOG);
-		assertFalse(planningContext(catalog, query).hasEntityGlobalIndex());
+		inEngineSession(empty, session -> {
+			assertFalse(planningContext(catalog, query, session).hasEntityGlobalIndex());
+		});
 		final EvitaResponse<SealedEntity> response = execute(empty, query);
 		assertEquals(0, response.getTotalRecordCount());
 		final Hierarchy hierarchy = response.getExtraResult(Hierarchy.class);
@@ -473,17 +492,34 @@ class EmptyQueryConstraintCheckFunctionalTest {
 	}
 
 	/**
+	 * Runs the logic in the engine's own session, which a planning context requires. Only the transaction callback of
+	 * a read-write session hands it over, so the session runs dry and keeps nothing.
+	 *
+	 * @param evita catalog to open the session on
+	 * @param logic code planning queries in the session
+	 */
+	private static void inEngineSession(@Nonnull Evita evita, @Nonnull Consumer<EvitaSessionContract> logic) {
+		try (final EvitaSessionContract dryRun = evita.createSession(
+			new SessionTraits(TEST_CATALOG, READ_WRITE, DRY_RUN)
+		)) {
+			((EvitaInternalSessionContract) dryRun).execute(logic);
+		}
+	}
+
+	/**
 	 * Creates a planning context with the collection's real indexes.
 	 *
 	 * @param catalog catalog supplying the collection and indexes
 	 * @param query query whose plan is inspected
+	 * @param session open session the context plans in
 	 * @return the planning context of the product collection
 	 */
 	@Nonnull
-	private static QueryPlanningContext planningContext(@Nonnull Catalog catalog, @Nonnull Query query) {
+	private static QueryPlanningContext planningContext(
+		@Nonnull Catalog catalog, @Nonnull Query query, @Nonnull EvitaSessionContract session
+	) {
 		return catalog.getCollectionForEntityInternal(PRODUCT).orElseThrow().createQueryContext(
-			new EvitaRequest(query.normalizeQuery(), OffsetDateTime.now(), SealedEntity.class, null),
-			mock(EvitaSession.class)
+			new EvitaRequest(query.normalizeQuery(), OffsetDateTime.now(), SealedEntity.class, null), session
 		);
 	}
 
@@ -535,7 +571,7 @@ class EmptyQueryConstraintCheckFunctionalTest {
 					filterBy(scope(Scope.LIVE), referenceHaving(BRAND, nestedEntityFilter(depth, NOTE))),
 					require(entityFetch())
 				),
-				AttributeNotFilterableException.class, ENTITY_TYPES.get(depth)
+				AttributeNotFilterableException.class, "entity `" + ENTITY_TYPES.get(depth) + "`"
 			);
 		}
 
@@ -557,7 +593,7 @@ class EmptyQueryConstraintCheckFunctionalTest {
 					filterBy(scope(Scope.LIVE), referenceHaving(BRAND, entityPrimaryKeyInSet(1))),
 					require(entityFetch(referenceContent(BRAND, filterBy(nestedEntityFilter(depth, NOTE)))))
 				),
-				AttributeNotFilterableException.class, ENTITY_TYPES.get(depth)
+				AttributeNotFilterableException.class, "entity `" + ENTITY_TYPES.get(depth) + "`"
 			);
 		}
 
@@ -592,7 +628,7 @@ class EmptyQueryConstraintCheckFunctionalTest {
 						)
 					)
 				),
-				AttributeNotSortableException.class, TAG
+				AttributeNotSortableException.class, "entity `" + TAG + "`"
 			);
 		}
 
@@ -614,12 +650,10 @@ class EmptyQueryConstraintCheckFunctionalTest {
 				filterBy(attributeEquals(NOTE, MATCH), hierarchyWithin(UNINDEXED_BRAND, entityPrimaryKeyInSet(1))),
 				require(entityFetch())
 			);
-			final String message = assertThrowsExactly(
-				ReferenceNotIndexedException.class, () -> execute(populated, query)
-			).getMessage();
-			assertEquals(message, assertThrowsExactly(
-				ReferenceNotIndexedException.class, () -> execute(empty, query)
-			).getMessage());
+			assertSameRefusal(
+				empty, populated, query, ReferenceNotIndexedException.class,
+				"Reference with name `" + UNINDEXED_BRAND + "` in entity `" + PRODUCT + "` is not indexed"
+			);
 		}
 
 		/**
@@ -640,13 +674,10 @@ class EmptyQueryConstraintCheckFunctionalTest {
 			@Nonnull @UseDataSet(EMPTY) Evita empty,
 			@Nonnull @UseDataSet(POPULATED) Evita populated
 		) {
-			final Query query = predicateQuery(surface, NOTE);
-			final String message = assertThrowsExactly(
-				AttributeNotFilterableException.class, () -> execute(populated, query)
-			).getMessage();
-			assertEquals(message, assertThrowsExactly(
-				AttributeNotFilterableException.class, () -> execute(empty, query)
-			).getMessage());
+			assertSameRefusal(
+				empty, populated, predicateQuery(surface, NOTE), AttributeNotFilterableException.class,
+				"Attribute with name `" + NOTE + "` in entity `" + predicateTarget(surface) + "`"
+			);
 		}
 
 	}
@@ -895,6 +926,23 @@ class EmptyQueryConstraintCheckFunctionalTest {
 	}
 
 	/**
+	 * Names the entity whose attribute the predicate placed by {@link #predicateQuery(String, String)} filters.
+	 *
+	 * @param surface query clause where the predicate is evaluated
+	 * @return the entity type the clause's predicate reaches
+	 */
+	@Nonnull
+	private static String predicateTarget(@Nonnull String surface) {
+		return switch (surface) {
+			case "summary", "hierarchy node", "hierarchy content", "hierarchy parent filter", "hierarchy root filter",
+				"summary order" -> TAG;
+			case "summary group", "facet relation", "histogram group" -> MARKER;
+			case "segment" -> BRAND;
+			default -> throw new IllegalArgumentException("Unsupported query clause " + surface);
+		};
+	}
+
+	/**
 	 * Orders the matching segment first and keeps the remaining owners sortable by their keys.
 	 *
 	 * @param predicate filter selecting the first segment
@@ -931,16 +979,6 @@ class EmptyQueryConstraintCheckFunctionalTest {
 	}
 
 	/**
-	 * Executes a query including its entity fetch and extra results.
-	 */
-	@Nonnull
-	private static EvitaResponse<SealedEntity> execute(@Nonnull Evita evita, @Nonnull Query query) {
-		return evita.queryCatalog(TEST_CATALOG, session -> {
-			return session.query(query, SealedEntity.class);
-		});
-	}
-
-	/**
 	 * Reads the query refusal from the dry-run transaction and verifies that rolling back restores the collection.
 	 */
 	@Nonnull
@@ -963,21 +1001,6 @@ class EmptyQueryConstraintCheckFunctionalTest {
 		assertNotNull(exception, "Expected the query to refuse a missing managed target collection");
 		assertEquals(EntityCollectionRequiredException.class, exception.getClass());
 		return exception.getMessage();
-	}
-
-	/**
-	 * Compares the exact exception type and message and verifies that the named schema is the intended target.
-	 */
-	private static void assertSameRefusal(
-		@Nonnull Evita empty,
-		@Nonnull Evita populated,
-		@Nonnull Query query,
-		@Nonnull Class<? extends EvitaInvalidUsageException> type,
-		@Nonnull String entityType
-	) {
-		final String populatedMessage = assertThrowsExactly(type, () -> execute(populated, query)).getMessage();
-		assertTrue(populatedMessage.contains("entity `" + entityType + "`"), populatedMessage);
-		assertEquals(populatedMessage, assertThrowsExactly(type, () -> execute(empty, query)).getMessage());
 	}
 
 	/**

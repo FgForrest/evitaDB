@@ -50,7 +50,6 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 import static java.util.Optional.ofNullable;
 
@@ -98,8 +97,6 @@ public class HierarchyWithinRootTranslator extends AbstractHierarchyTranslator<H
 	 * @param filterByVisitor     the visitor translating the constraint
 	 * @param scope               the scope to select the nodes in
 	 * @return the formula of the selected nodes, {@link EmptyFormula} for a check or for a scope with no index
-	 * @throws io.evitadb.core.exception.ReferenceNotIndexedException when a managed reference has no index in the
-	 *                                                               checked scope
 	 */
 	@Nonnull
 	public static Formula createFormulaFromHierarchyIndex(
@@ -110,9 +107,8 @@ public class HierarchyWithinRootTranslator extends AbstractHierarchyTranslator<H
 		final QueryPlanningContext queryContext = filterByVisitor.getQueryContext();
 		final boolean checkOnly = filterByVisitor.isConstraintCheckOnly();
 		final EntitySchemaContract entitySchema = filterByVisitor.getSchema();
-		final ReferenceSchemaContract referenceSchema = resolveHierarchyReferenceSchema(
-			hierarchyWithinRoot, entitySchema, checkOnly, scope
-		);
+		final ReferenceSchemaContract referenceSchema =
+			resolveHierarchyReferenceSchema(hierarchyWithinRoot, entitySchema);
 		final EntitySchemaContract targetEntitySchema = ofNullable(referenceSchema)
 			.map(it -> filterByVisitor.getSchema(it.getReferencedEntityType()))
 			.orElse(entitySchema);
@@ -125,23 +121,15 @@ public class HierarchyWithinRootTranslator extends AbstractHierarchyTranslator<H
 		);
 
 		final Set<Scope> scopeToLookup = EnumSet.of(scope);
-		final Supplier<HierarchyFilteringPredicate> nodePredicateFactory = () -> createAndStoreHavingPredicate(
-			hierarchyWithinRoot,
-			null,
-			queryContext,
-			scopeToLookup,
-			hierarchyWithinRoot.getHavingChildrenFilter(),
-			hierarchyWithinRoot.getHavingAnyChildFilter(),
-			hierarchyWithinRoot.getExcludedChildrenFilter(),
-			referenceSchema
-		);
 		if (checkOnly) {
 			queryContext.getEntityCollectionOrThrowException(targetEntitySchema.getName(), "access entity index");
-			nodePredicateFactory.get();
+			createNodePredicate(hierarchyWithinRoot, queryContext, scopeToLookup, referenceSchema);
 			return EmptyFormula.INSTANCE;
 		}
 		final Function<EntityIndex, Formula> nodesFormulaFactory = targetEntityIndex -> createFormulaFromHierarchyIndex(
-			nodePredicateFactory.get(), hierarchyWithinRoot.isDirectRelation(), targetEntityIndex
+			createNodePredicate(hierarchyWithinRoot, queryContext, scopeToLookup, referenceSchema),
+			hierarchyWithinRoot.isDirectRelation(),
+			targetEntityIndex
 		);
 		final Formula nodes = queryContext.getEntityIndex(
 				targetEntitySchema.getName(), new EntityIndexKey(EntityIndexType.GLOBAL, scope), EntityIndex.class
@@ -167,6 +155,29 @@ public class HierarchyWithinRootTranslator extends AbstractHierarchyTranslator<H
 			);
 		queryContext.setResolvedHierarchyNodes(entitySchema, hierarchyWithinRoot, scope, nodes);
 		return nodes;
+	}
+
+	/**
+	 * Translates the hierarchy's node filters in the locale of the hierarchy and its selected tree.
+	 *
+	 * @param hierarchyWithinRoot constraint declaring the node filters
+	 * @param queryContext context carrying the hierarchy's capability requests
+	 * @param scopes scopes of the searched tree
+	 * @param referenceSchema reference owning the tree, NULL for an owner's own hierarchy
+	 * @return the node predicate, NULL when there are no node filters
+	 */
+	@Nullable
+	private static HierarchyFilteringPredicate createNodePredicate(
+		@Nonnull HierarchyWithinRoot hierarchyWithinRoot,
+		@Nonnull QueryPlanningContext queryContext,
+		@Nonnull Set<Scope> scopes,
+		@Nullable ReferenceSchemaContract referenceSchema
+	) {
+		return createAndStoreHavingPredicate(
+			hierarchyWithinRoot, null, queryContext, scopes, hierarchyWithinRoot.getHavingChildrenFilter(),
+			hierarchyWithinRoot.getHavingAnyChildFilter(), hierarchyWithinRoot.getExcludedChildrenFilter(),
+			referenceSchema
+		);
 	}
 
 	@Nonnull

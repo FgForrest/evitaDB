@@ -322,7 +322,9 @@ public class HistogramHavingTranslator
 	 * contain exactly one primary key — otherwise an {@link EvitaInvalidUsageException} is thrown.
 	 *
 	 * In check mode the selector is translated over empty indexes. Its cardinality is evaluated during data
-	 * planning and when the check needs the actual group key for a missing group component refusal.
+	 * planning and when the check needs the actual group key for a missing group component refusal. Otherwise a check
+	 * does not refuse a selector matching no group or several: the match depends on stored groups, which a check never
+	 * reads, while the missing component is a schema fact whose refusal names the selected group.
 	 *
 	 * @param groupSelector   the optional group selector from the {@link HistogramHaving} constraint
 	 * @param referenceSchema the reference schema whose `referencedGroupType` identifies the target entity type
