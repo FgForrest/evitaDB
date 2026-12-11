@@ -589,7 +589,14 @@ public final class ContainerizedLocalMutationExecutor
 	 * unmarked, because ordinary attribute propagation is what carries their attribute edits to the counterpart.
 	 * When the upsert moves an existing entity, rows the explicit reconciliation already handled are skipped as well:
 	 * a mirror queued for removal or paired with a replacement primary, and a self primary queued for removal or
-	 * already paired with a replacement mirror.
+	 * already paired with a replacement mirror. A row of a reference allowing duplicates that only
+	 * `removedRepresentativeReferenceKeyPredicate` selected is skipped too while its exact counterpart exists and no
+	 * removal of it is queued: the removed row carried the same representative values only because this upsert
+	 * edited it before removing it.
+	 *
+	 * Without a scope change, a duplicate reference the upsert inserted is selected whenever no counterpart has its
+	 * exact key, even if the counterpart entity holds a row with the same representative values. That row mirrors
+	 * another reference the upsert edits away from those values, and its edit or removal reaches the counterpart later.
 	 *
 	 * @param entityPrimaryKey           The primary key of the entity for which the missing
 	 *                                    references need to be generated.
@@ -611,7 +618,9 @@ public final class ContainerizedLocalMutationExecutor
 	 *                                    key matches the criteria for insertion.
 	 * @param removedRepresentativeReferenceKeyPredicate A predicate selecting the representative reference keys
 	 *                                    removed earlier in this upsert, which are processed regardless of
-	 *                                    `entityPrimaryKeyPredicate`.
+	 *                                    `entityPrimaryKeyPredicate`. On a scope change, a duplicate row selected
+	 *                                    only by it gets its counterpart recreated only when the exact counterpart is
+	 *                                    missing or queued for removal.
 	 * @param implicitMutations          A set of implicit mutation behaviors to be used for
 	 *                                    generated external entity mutation.
 	 * @throws GenericEvitaInternalError if a selected reference has no assigned key or cannot be rekeyed
@@ -758,26 +767,52 @@ public final class ContainerizedLocalMutationExecutor
 			} else {
 				// if we work with the standard reference schema,
 				// we will look up for reference internal PKs in the current referenceStoragePart
+				// a duplicate inserted at the representative values of a row this upsert edits away still lacks its
+				// counterpart although the counterpart entity holds one with those values - see the method doc
+				final boolean checkInsertedDuplicates =
+					!scopeChanged && referenceSchema.getCardinality().allowsDuplicates();
 				for (ReferencePartition partition : partitions) {
 					final Serializable[] representativeAttributeValues = partition
 						.getRepresentativeReferenceKey()
 						.representativeAttributeValues();
 					final ReferenceKey referenceKey = new ReferenceKey(referenceSchema.getName(), ownerEntityPrimaryKey);
 					final RepresentativeReferenceKey rrk = new RepresentativeReferenceKey(referenceKey, representativeAttributeValues);
-					if (
-						entityPrimaryKeyPredicate.test(ownerEntityPrimaryKey, representativeAttributeValues) ||
-							removedRepresentativeReferenceKeyPredicate.test(rrk)
-					) {
+					// the counterpart entity holds no counterpart with these representative values
+					final boolean counterpartMissing =
+						entityPrimaryKeyPredicate.test(ownerEntityPrimaryKey, representativeAttributeValues);
+					final boolean partitionSelected =
+						counterpartMissing || removedRepresentativeReferenceKeyPredicate.test(rrk);
+					if (partitionSelected || checkInsertedDuplicates) {
 						this.referencesStorageContainer.findReference(
 							referenceSchema, new ReferenceKey(referenceSchema.getName(), ownerEntityPrimaryKey),
 							representativeAttributeValues
 						).ifPresent(
 							reference -> {
 								final ReferenceKey refKey = reference.getReferenceKey();
-								if (this.changingExistingEntityScope && scopeChanged &&
-									isSelfCounterpart(ownerEntityPrimaryKey, entityPrimaryKey, referencedEntityType) &&
-									getReferenceKeyManager().isSelfPrimaryHandled(refKey)) {
+								if (!partitionSelected && !isInsertedWithoutExactCounterpart(
+									referencedSchemaName, referencedEntityType, ownerEntityPrimaryKey, entityPrimaryKey,
+									refKey
+								)) {
 									return;
+								}
+								if (this.changingExistingEntityScope && scopeChanged) {
+									final boolean selfCounterpart = isSelfCounterpart(
+										ownerEntityPrimaryKey, entityPrimaryKey, referencedEntityType
+									);
+									if (selfCounterpart && getReferenceKeyManager().isSelfPrimaryHandled(refKey)) {
+										return;
+									}
+									// A dropped row may have briefly taken this rank, so the counterpart found by
+									// rank may be its mirror. Recreate only a counterpart whose exact key is missing
+									// or queued for removal - the internal key tells this row's counterpart apart
+									// from another row's counterpart with the same rank.
+									if (!counterpartMissing && referenceSchema.getCardinality().allowsDuplicates() &&
+										hasSurvivingExactCounterpart(
+											referencedSchemaName, referencedEntityType, ownerEntityPrimaryKey,
+											entityPrimaryKey, refKey, selfCounterpart
+										)) {
+										return;
+									}
 								}
 								Assert.isPremiseValid(
 									refKey.isKnownInternalPrimaryKey(),
@@ -812,6 +847,66 @@ public final class ContainerizedLocalMutationExecutor
 				);
 			}
 		}
+	}
+
+	/**
+	 * Checks whether a duplicate reference inserted by this upsert still lacks its own counterpart. The counterpart
+	 * entity may still hold a row with the same representative attribute values that mirrors another reference - one
+	 * this upsert edits away from those values, and possibly removes - because its edit and removal reach the
+	 * counterpart later. A presence check by representative values therefore cannot tell whether the inserted
+	 * reference is mirrored.
+	 *
+	 * @param referencedSchemaName  name of the counterpart reference
+	 * @param referencedEntityType  collection containing the counterpart entity
+	 * @param ownerEntityPrimaryKey primary key of the counterpart entity
+	 * @param entityPrimaryKey      primary key of the currently mutated entity
+	 * @param refKey                full key of the local reference row
+	 * @return true when the row was inserted by this upsert and no live counterpart has its exact key
+	 */
+	private boolean isInsertedWithoutExactCounterpart(
+		@Nonnull String referencedSchemaName,
+		@Nonnull String referencedEntityType,
+		int ownerEntityPrimaryKey,
+		int entityPrimaryKey,
+		@Nonnull ReferenceKey refKey
+	) {
+		return getReferenceKeyManager().isReferenceMarkedForCreationPropagation(refKey) &&
+			!containsExactReference(
+				getReferencesStoragePart(referencedEntityType, ownerEntityPrimaryKey),
+				new ReferenceKey(referencedSchemaName, entityPrimaryKey, refKey.internalPrimaryKey())
+			);
+	}
+
+	/**
+	 * Checks whether the counterpart entity still holds the exact counterpart of a local row and no removal of it is
+	 * queued in this upsert.
+	 *
+	 * @param referencedSchemaName  name of the counterpart reference
+	 * @param referencedEntityType  collection containing the counterpart entity
+	 * @param ownerEntityPrimaryKey primary key of the counterpart entity
+	 * @param entityPrimaryKey      primary key of the currently mutated entity
+	 * @param refKey                full key of the local reference row
+	 * @param selfCounterpart       whether the counterpart lives on the currently mutated entity itself
+	 * @return true when the exact counterpart exists and stays
+	 */
+	private boolean hasSurvivingExactCounterpart(
+		@Nonnull String referencedSchemaName,
+		@Nonnull String referencedEntityType,
+		int ownerEntityPrimaryKey,
+		int entityPrimaryKey,
+		@Nonnull ReferenceKey refKey,
+		boolean selfCounterpart
+	) {
+		final ReferenceKey counterpartKey = new ReferenceKey(
+			referencedSchemaName, entityPrimaryKey, refKey.internalPrimaryKey()
+		);
+		final ReferenceKeyManager keyManager = getReferenceKeyManager();
+		final boolean removalPending = selfCounterpart ?
+			keyManager.isSelfRemovalPending(counterpartKey) :
+			keyManager.isCounterpartRemovalPending(referencedEntityType, ownerEntityPrimaryKey, counterpartKey);
+		return !removalPending && containsExactReference(
+			getReferencesStoragePart(referencedEntityType, ownerEntityPrimaryKey), counterpartKey
+		);
 	}
 
 	/**
@@ -924,7 +1019,10 @@ public final class ContainerizedLocalMutationExecutor
 	}
 
 	/**
-	 * Collects counterpart removals for local rows selected by the reference and counterpart predicates.
+	 * Queues removal of the counterparts of local rows, addressing each counterpart by its exact key. Scope changes use
+	 * it for rows whose relation the move stops maintaining and for rows the move retires; explicit removals of
+	 * references allowing duplicates use it because a dropped row's counterpart may still carry the representative
+	 * values from before an edit in this upsert.
 	 *
 	 * @param entityPrimaryKey     primary key of the currently mutated entity
 	 * @param mutationCollector    collector for generated mutations
@@ -932,10 +1030,11 @@ public final class ContainerizedLocalMutationExecutor
 	 * @param referenceName        name of the reference on the currently mutated entity
 	 * @param referencedSchemaName name of the counterpart reference
 	 * @param referencedEntityType collection containing the counterpart entities
-	 * @param referencePredicate   selects local rows eligible for removal propagation
-	 * @param counterpartPredicate tests a local row and the full key of its counterpart
+	 * @param referencePredicate   selects the local rows whose counterparts are considered
+	 * @param counterpartPredicate decides for a local row and the full key of its counterpart whether its removal is
+	 *                             queued; it may register the removal as pending, which later passes consult
 	 */
-	private void removeScopeCounterparts(
+	private void removeCounterparts(
 		int entityPrimaryKey,
 		@Nonnull MutationCollector mutationCollector,
 		@Nonnull PersistentRoaringBitmap existingEntityPks,
@@ -3326,7 +3425,7 @@ public final class ContainerizedLocalMutationExecutor
 									)) {
 									if (this.changingExistingEntityScope) {
 										final boolean sameCollection = this.entityType.equals(referencedEntityType);
-										removeScopeCounterparts(
+										removeCounterparts(
 											entityPrimaryKey, mutationCollector, pksInScope,
 											referenceName, referencedSchemaName, referencedEntityType,
 											Droppable::exists,
@@ -3363,7 +3462,7 @@ public final class ContainerizedLocalMutationExecutor
 						if (movedSelf && isRelationMaintained(
 							referenceSchema, referencedSchema, sourceEntityScope, sourceEntityScope
 						)) {
-							removeScopeCounterparts(
+							removeCounterparts(
 								entityPrimaryKey, mutationCollector, PersistentRoaringBitmap.bitmapOf(entityPrimaryKey),
 								referenceName, referencedSchemaName, referencedEntityType,
 								this::isScopeRetiredRow,
@@ -3389,7 +3488,7 @@ public final class ContainerizedLocalMutationExecutor
 								referenceSchema, referencedSchema, sourceEntityScope, counterpartScope
 							)) {
 								if (scopeMove) {
-									removeScopeCounterparts(
+									removeCounterparts(
 										entityPrimaryKey, mutationCollector, pksInScope,
 										referenceName, referencedSchemaName, referencedEntityType,
 										this::isScopeRetiredRow,
@@ -3401,6 +3500,21 @@ public final class ContainerizedLocalMutationExecutor
 												referencedEntityType, epk, counterpartKey
 											);
 										}
+									);
+								} else if (allowsDuplicates && !this.entityRemovedEntirely) {
+									// A dropped duplicate's counterpart keeps its internal key but may still carry the
+									// representative values from before an edit in this upsert, so a lookup by the
+									// dropped row's values (the branch below) could miss it or hit a sibling's
+									// counterpart. Remove it by its exact key instead.
+									removeCounterparts(
+										entityPrimaryKey, mutationCollector, pksInScope,
+										referenceName, referencedSchemaName, referencedEntityType, Droppable::dropped,
+										(reference, counterpartKey) -> containsExactReference(
+											getReferencesStoragePart(
+												referencedEntityType, reference.getReferencedPrimaryKey()
+											),
+											counterpartKey
+										)
 									);
 								} else {
 									removeExistingEntityPks(
@@ -3824,9 +3938,11 @@ public final class ContainerizedLocalMutationExecutor
 
 	/**
 	 * Replays reference attribute edits on surviving counterparts. If the batch removed an attribute, propagates
-	 * the owner's resolved value or absence once for that key.
+	 * the owner's resolved value or absence once for that key. Edits of a reference the batch removed are not
+	 * replayed where that removal already retires the counterpart.
 	 *
-	 * @param scope             The scope of the entity after the batch.
+	 * @param scope             The scope of the entity after the batch; differing from its initial scope means the
+	 *                          batch moved it.
 	 * @param catalogSchema     The schema of the catalog, containing metadata about the entire data catalog.
 	 * @param entitySchema      The schema of the entity, containing metadata about the specific entity type.
 	 * @param references        The owner's references after the explicit batch.
@@ -3855,6 +3971,17 @@ public final class ContainerizedLocalMutationExecutor
 			// and check if there are any reference attribute mutation
 			if (inputMutation instanceof ReferenceAttributeMutation ram) {
 				final ReferenceKey referenceKey = getReferenceKeyManager().getAssignedReferenceKey(ram.getReferenceKey());
+				// A removal in the same batch already retires the counterpart of a removed reference. That covers every
+				// removed reference when the entity ends the batch in another scope; otherwise only a known row that
+				// ends the batch dropped, as a removed key may also name a row re-inserted as live.
+				final boolean retiredByBatchRemoval =
+					!getReferenceKeyManager().isReferenceKeyNotRemoved(referenceKey) &&
+						((this.changingExistingEntityScope && this.initialEntityScope != scope) ||
+							(referenceKey.isKnownInternalPrimaryKey() &&
+								references.findReference(referenceKey).isEmpty()));
+				if (retiredByBatchRemoval) {
+					continue;
+				}
 				AttributeMutation attributeMutation = ram.getAttributeMutation();
 				if (!resolvedRemovals.isEmpty()) {
 					final Reference reference = referenceKey.isKnownInternalPrimaryKey() ?
@@ -3879,11 +4006,7 @@ public final class ContainerizedLocalMutationExecutor
 				}
 				final ReferenceSchema referenceSchema = lastResolvedReferenceSchema;
 				// Creation propagation already copies the attributes of inserted references and recreated counterparts.
-				// When the entity ends the batch in another scope, a reference the batch removed leaves no counterpart
-				// for its edits to reach.
-				if (!getReferenceKeyManager().isReferenceMarkedForCreationPropagation(referenceKey) &&
-					(!this.changingExistingEntityScope || this.initialEntityScope == scope ||
-						getReferenceKeyManager().isReferenceKeyNotRemoved(referenceKey))) {
+				if (!getReferenceKeyManager().isReferenceMarkedForCreationPropagation(referenceKey)) {
 					// access the data store reader of referenced collection
 					final DataStoreReader dataStoreReader =
 						this.dataStoreReaderAccessor.apply(referenceSchema.getReferencedEntityType());
