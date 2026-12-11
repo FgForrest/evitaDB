@@ -1,0 +1,226 @@
+/*
+ *
+ *                         _ _        ____  ____
+ *               _____   _(_) |_ __ _|  _ \| __ )
+ *              / _ \ \ / / | __/ _` | | | |  _ \
+ *             |  __/\ V /| | || (_| | |_| | |_) |
+ *              \___| \_/ |_|\__\__,_|____/|____/
+ *
+ *   Copyright (c) 2026
+ *
+ *   Licensed under the Business Source License, Version 1.1 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *   https://github.com/FgForrest/evitaDB/blob/master/LICENSE
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ */
+
+package io.evitadb.core.transaction;
+
+import io.evitadb.api.CommitProgress.CommitVersions;
+import io.evitadb.api.EvitaSessionContract;
+import io.evitadb.api.configuration.ServerOptions;
+import io.evitadb.api.configuration.ThreadPoolOptions;
+import io.evitadb.api.requestResponse.schema.mutation.engine.CreateCatalogSchemaMutation;
+import io.evitadb.core.Evita;
+import io.evitadb.test.EvitaTestSupport;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.parallel.Isolated;
+
+import javax.annotation.Nonnull;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.TRANSACTION;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Exercises engine shutdown requested by a session termination hook that holds the engine state lock.
+ *
+ * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+ */
+@DisplayName("Engine close from a session hook")
+@Tag(ENGINE)
+@Tag(TRANSACTION)
+@Isolated
+@Timeout(value = 2, unit = TimeUnit.MINUTES)
+class EngineCloseFromSessionHookTest implements EvitaTestSupport {
+
+	/** Catalog whose reader the rename closes. */
+	private static final String SOURCE = "orderSource";
+	/** New name for the source catalog. */
+	private static final String TARGET = "orderTarget";
+	/** Catalog created by an independent engine operation. */
+	private static final String OTHER = "orderOther";
+	/** Number of transaction workers, which also serve as the engine executor. */
+	private static final int TRANSACTION_WORKERS = 4;
+	/** Deadline that bounds each fixture wait. */
+	private static final long WAIT_SECONDS = 30L;
+
+	/** Signals that the rename is closing the reader session under the engine lock. */
+	private final CountDownLatch renameStarted = new CountDownLatch(1);
+
+	/** Unique paths for the engine's persistence. */
+	private TestPaths paths;
+	/** Engine with real request, transaction and service executors. */
+	private Evita evita;
+	/** Read-only session the rename closes under the engine lock. */
+	private volatile UUID renameReader;
+	/** Action run from the session hook of the rename reader. */
+	private volatile Runnable readerClosed = () -> {};
+
+	/**
+	 * Starts an engine with a fixed transaction pool and exactly one service worker.
+	 *
+	 * @throws IOException if the test storage directory cannot be created
+	 */
+	@BeforeEach
+	void setUp() throws IOException {
+		this.paths = createTestPaths(getClass().getSimpleName());
+		Files.createDirectories(this.paths.storage());
+		this.evita = new Evita(
+			newTestEvitaConfigurationBuilder(this.paths)
+				.server(ServerOptions.builder().transactionThreadPool(
+					ThreadPoolOptions.transactionThreadPoolBuilder()
+						.minThreadCount(TRANSACTION_WORKERS).maxThreadCount(TRANSACTION_WORKERS).build()
+				).serviceThreadPool(
+					ThreadPoolOptions.serviceThreadPoolBuilder().minThreadCount(1).maxThreadCount(1).build()
+				).build())
+				.build(),
+			true, null, this::sessionTerminated, false
+		);
+		this.evita.waitUntilFullyInitialized();
+	}
+
+	/** Closes the engine and removes its storage. */
+	@AfterEach
+	void tearDown() {
+		try {
+			if (this.evita != null) {
+				this.evita.close();
+			}
+		} finally {
+			cleanupTestPaths(this.paths);
+		}
+	}
+
+	/**
+	 * A reader closed under the rename's engine lock closes the engine while an independent catalog creation, accepted
+	 * before the rename, still needs that lock to finish.
+	 *
+	 * @throws Exception if the lifecycle gates cannot be reached
+	 */
+	@Test
+	@DisplayName("should return from a session hook closing the engine while another operation needs the engine lock")
+	void shouldReturnFromCloseWhenSessionHookHoldsTheEngineLock() throws Exception {
+		this.evita.defineCatalog(SOURCE);
+		try (final EvitaSessionContract session = this.evita.createReadWriteSession(SOURCE)) {
+			session.goLiveAndClose();
+		}
+		final CountDownLatch occupied = new CountDownLatch(TRANSACTION_WORKERS);
+		final CountDownLatch resume = new CountDownLatch(1);
+		final CountDownLatch returned = new CountDownLatch(1);
+		for (int i = 0; i < TRANSACTION_WORKERS; i++) {
+			this.evita.getTransactionExecutor().execute(() -> {
+				occupied.countDown();
+				await(resume);
+			});
+		}
+		try {
+			await(occupied);
+			// the engine executor is the transaction pool, so the creation is accepted and waits behind its workers
+			final CompletableFuture<CommitVersions> other = this.evita
+				.applyMutation(new CreateCatalogSchemaMutation(OTHER)).onCompletion().toCompletableFuture();
+			this.readerClosed = () -> {
+				resume.countDown();
+				this.evita.close();
+				returned.countDown();
+			};
+			final CompletableFuture<CommitVersions> rename = startRename();
+			try {
+				assertTrue(
+					returned.await(WAIT_SECONDS, TimeUnit.SECONDS),
+					"Session hook waited for the operator behind its lock"
+				);
+			} finally {
+				if (returned.getCount() != 0) {
+					// Stop teardown waiting for the outstanding progress on the failure path.
+					other.completeExceptionally(new IllegalStateException("Release the blocked shutdown"));
+				}
+			}
+			rename.handle((result, failure) -> null).get(WAIT_SECONDS, TimeUnit.SECONDS);
+			awaitExecutorsTerminated();
+		} finally {
+			resume.countDown();
+		}
+	}
+
+	/**
+	 * Starts the rename and waits until it holds the engine lock and closes the reader session.
+	 *
+	 * @return rename completion future
+	 */
+	@Nonnull
+	private CompletableFuture<CommitVersions> startRename() {
+		this.renameReader = this.evita.createReadOnlySession(SOURCE).getId();
+		final CompletableFuture<CommitVersions> rename = CompletableFuture
+			.supplyAsync(() -> this.evita.renameCatalogWithProgress(SOURCE, TARGET))
+			.thenCompose(progress -> progress.onCompletion().toCompletableFuture());
+		await(this.renameStarted);
+		return rename;
+	}
+
+	/**
+	 * Runs the close action when the rename terminates the reader session.
+	 *
+	 * @param session terminating session
+	 */
+	private void sessionTerminated(@Nonnull EvitaSessionContract session) {
+		if (session.getId().equals(this.renameReader)) {
+			this.renameStarted.countDown();
+			this.readerClosed.run();
+		}
+	}
+
+	/**
+	 * Waits until a close handed off to another thread has shut down every executor of the engine, so that the
+	 * storage is no longer in use when the test removes it.
+	 *
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	private void awaitExecutorsTerminated() throws InterruptedException {
+		assertTrue(this.evita.getRequestExecutor().awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
+		assertTrue(this.evita.getTransactionExecutor().awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
+		assertTrue(this.evita.getServiceExecutor().awaitTermination(WAIT_SECONDS, TimeUnit.SECONDS));
+	}
+
+	/**
+	 * Awaits a fixture gate with a bounded failure deadline.
+	 *
+	 * @param latch gate that must open
+	 */
+	private static void await(@Nonnull CountDownLatch latch) {
+		try {
+			assertTrue(latch.await(WAIT_SECONDS, TimeUnit.SECONDS), "Expected the pipeline gate to open");
+		} catch (final InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new AssertionError(ex);
+		}
+	}
+}
