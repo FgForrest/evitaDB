@@ -1935,6 +1935,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * termination callbacks. Ensures that the closing operation is executed only once
 	 * and performs cleanup, validation, and transaction operations if applicable.
 	 *
+	 * Returned streams the session can still reach are closed first, before any flush or commit. A stream whose close
+	 * fails is logged and skipped, so it neither leaves the other streams open nor stops the session from closing.
+	 *
 	 * A repeated call - the owner closing twice, or the session drain forcing a close on a session whose own close is
 	 * still running - returns the progress of the close already under way and never completes it ahead of that close.
 	 *
@@ -1949,14 +1952,21 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			if (this.closingSequenceFuture.compareAndSet(null, new CompletableFuture<>())) {
 				// forcefully close all opened stateful streams
 				if (this.returnedStreams != null) {
-					// rewrap collection so that we don't get concurrent modification exception
-					new ArrayList<>(this.returnedStreams)
-						.forEach(weakReference -> {
-							final Stream<?> stream = weakReference.get();
-							if (stream != null) {
+					// take a snapshot because closing a stream unregisters it
+					for (final WeakReference<Stream<?>> weakReference : new ArrayList<>(this.returnedStreams)) {
+						final Stream<?> stream = weakReference.get();
+						if (stream != null) {
+							try {
 								stream.close();
+							} catch (Throwable ex) {
+								// Like CommitProgressRecord#invokeTerminationSequence, log the failure and continue.
+								log.error(
+									"Failed to close a returned stream for session {} in catalog {}.",
+									this.id, this.catalog.getName(), ex
+								);
 							}
-						});
+						}
+					}
 				}
 				// flush changes if we're not in transactional mode
 				final Transaction transaction = this.transactionAccessor.get();
