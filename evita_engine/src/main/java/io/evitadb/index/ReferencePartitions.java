@@ -1051,25 +1051,55 @@ public final class ReferencePartitions {
 	/**
 	 * Finds the registered partition of a representative reference key for a write that writes the single-owner
 	 * partitions of the reference virtually - the partition whose registry row names the key's target and whose
-	 * representative values are the key's. The registry has no `(target, representative values) -> partition`
-	 * structure, so the target's family is scanned: one copy of it from the type index and one or two registry
-	 * lookups per member, `O(family)`. Nothing is remembered - the rows change while the root mutation writes.
+	 * representative values are the key's. For array-valued tuples, prefer the row of the writing owner and fall back
+	 * to the first matching row. The registry has no `(target, representative values) -> partition` structure, so the
+	 * lookup scans the target's family in `O(family)`. The type index supplies a copy of the family. For each member,
+	 * the lookup reads its registry row, its tuple id if it has a row, and its tuple contents for array comparisons.
+	 * No result is cached because the rows can change while the root mutation writes.
 	 *
 	 * @param typeIndex                  the referenced-type entity index of the reference in the key's scope
 	 * @param representativeReferenceKey the representative reference key of the partition
-	 * @return the virtual partition, or `null` when the registry holds no row of the key
+	 * @param ownerPrimaryKey             the writing owner's primary key
+	 * @return the virtual partition, or `null` when the registry holds no matching row
 	 * @throws GenericEvitaInternalError when a row of the target's family names another target
 	 */
 	@Nullable
 	public static VirtualReferencePartition findRegisteredForWrite(
 		@Nonnull ReferencedTypeEntityIndex typeIndex,
-		@Nonnull RepresentativeReferenceKey representativeReferenceKey
+		@Nonnull RepresentativeReferenceKey representativeReferenceKey,
+		int ownerPrimaryKey
 	) {
 		final VirtualReferencePartitionIndex registry = typeIndex.getVirtualReferencePartitionIndex();
 		if (registry.isEmpty()) {
 			return null;
 		}
 		final Serializable[] tuple = representativeReferenceKey.representativeAttributeValues();
+		if (containsArrayValue(tuple)) {
+			final int targetPrimaryKey = representativeReferenceKey.primaryKey();
+			VirtualReferencePartition firstMatch = null;
+			for (final int partitionPrimaryKey : typeIndex.getAllReferenceIndexes(targetPrimaryKey)) {
+				final OptionalLong row = readRowOfTarget(typeIndex, targetPrimaryKey, partitionPrimaryKey);
+				if (row.isEmpty()) {
+					continue;
+				}
+				final int registeredTupleId = registry.getRepresentativeTupleId(partitionPrimaryKey);
+				// Array values can have several dictionary ids. Compare against the tuple belonging to this row.
+				if (Arrays.deepEquals(tuple, registry.getTuple(registeredTupleId))) {
+					final int rowOwnerPrimaryKey = NumberUtils.unpackHigh(row.getAsLong());
+					if (rowOwnerPrimaryKey == ownerPrimaryKey) {
+						return toVirtualPartition(
+							typeIndex, partitionPrimaryKey, rowOwnerPrimaryKey, representativeReferenceKey
+						);
+					}
+					if (firstMatch == null) {
+						firstMatch = toVirtualPartition(
+							typeIndex, partitionPrimaryKey, rowOwnerPrimaryKey, representativeReferenceKey
+						);
+					}
+				}
+			}
+			return firstMatch;
+		}
 		final int tupleId = tupleIdOf(registry, tuple);
 		if (tuple.length > 0 && tupleId == VirtualReferencePartitionIndex.NO_TUPLE_ID) {
 			// no registered partition holds the tuple
@@ -1086,6 +1116,21 @@ public final class ReferencePartitions {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Checks whether a representative tuple needs array content equality.
+	 *
+	 * @param tuple the representative attribute values
+	 * @return whether the tuple contains an array-valued attribute
+	 */
+	private static boolean containsArrayValue(@Nonnull Serializable[] tuple) {
+		for (final Serializable value : tuple) {
+			if (value != null && value.getClass().isArray()) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

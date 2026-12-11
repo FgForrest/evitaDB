@@ -485,24 +485,24 @@ class VirtualPartitionIndexTypeChangeTest implements EvitaTestSupport {
 		assertEquals(ownerPartition, assertRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner), owner));
 
 		update(theEvita, updateProduct(owner, it -> it.removeReference(REFERENCE_CATEGORIES, owner)));
-		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner));
+		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner), owner);
 		assertNoPartitionObject(theEvita, ENTITY_PRODUCT, changedScope, category(owner));
 		assertNotAdvertised(theEvita, ENTITY_PRODUCT, REFERENCE_CATEGORIES, changedScope, ownerPartition);
 
 		update(theEvita, session -> session.deleteEntity(ENTITY_PRODUCT, other));
-		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(other));
+		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(other), other);
 		assertNotAdvertised(theEvita, ENTITY_PRODUCT, REFERENCE_CATEGORIES, changedScope, otherPartition);
 
 		// the mover leaves the changed scope through its row and enters it again as an index object holding everything
 		// the indexing for partitioning requires
 		final int moverPartition = assertRow(theEvita, ENTITY_PRODUCT, changedScope, category(mover), mover);
 		update(theEvita, moveTo(otherScope(changedScope), mover));
-		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(mover));
+		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(mover), mover);
 		assertNotAdvertised(theEvita, ENTITY_PRODUCT, REFERENCE_CATEGORIES, changedScope, moverPartition);
 		assertRow(theEvita, ENTITY_PRODUCT, otherScope(changedScope), category(mover), mover);
 		update(theEvita, moveTo(changedScope, mover));
-		assertNoRow(theEvita, ENTITY_PRODUCT, otherScope(changedScope), category(mover));
-		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(mover));
+		assertNoRow(theEvita, ENTITY_PRODUCT, otherScope(changedScope), category(mover), mover);
+		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(mover), mover);
 		assertPartitionObject(theEvita, ENTITY_PRODUCT, changedScope, category(mover), mover);
 
 		assertRowsAgreeWithBodies(theEvita, changedScope);
@@ -522,15 +522,15 @@ class VirtualPartitionIndexTypeChangeTest implements EvitaTestSupport {
 			ReferenceIndexType.FOR_FILTERING,
 			referenceSchema(theEvita, ENTITY_PRODUCT, REFERENCE_CATEGORIES).getReferenceIndexType(changedScope)
 		);
-		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner));
+		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner), owner);
 
 		// the index objects the former indexing left are what the catalog persisted - a reload brings them back as
 		// index objects, and no row is made of them
 		theEvita = restart(theEvita);
 		assertEquals(partition, assertPartitionObject(theEvita, ENTITY_PRODUCT, changedScope, category(owner), owner));
-		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner));
+		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner), owner);
 		assertPartitionObject(theEvita, ENTITY_PRODUCT, changedScope, category(other), other);
-		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(other));
+		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(other), other);
 
 		// read
 		assertEquals(
@@ -556,14 +556,14 @@ class VirtualPartitionIndexTypeChangeTest implements EvitaTestSupport {
 			)
 		);
 		assertEquals(partition, assertPartitionObject(theEvita, ENTITY_PRODUCT, changedScope, category(owner), owner));
-		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner));
+		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner), owner);
 
 		// 1 -> 2
 		update(theEvita, updateProduct(other, it -> it.setReference(REFERENCE_CATEGORIES, owner)));
 		assertEquals(
 			partition, assertPartitionObject(theEvita, ENTITY_PRODUCT, changedScope, category(owner), owner, other)
 		);
-		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner));
+		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner), owner);
 
 		// 2 -> 1
 		update(theEvita, updateProduct(owner, it -> it.removeReference(REFERENCE_CATEGORIES, owner)));
@@ -580,7 +580,7 @@ class VirtualPartitionIndexTypeChangeTest implements EvitaTestSupport {
 		);
 		update(theEvita, updateProduct(mover, it -> it.removeReference(REFERENCE_CATEGORIES, mover)));
 		assertNoPartitionObject(theEvita, ENTITY_PRODUCT, changedScope, category(mover));
-		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(mover));
+		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(mover), mover);
 		assertEquals(
 			partition, assertRow(theEvita, ENTITY_PRODUCT, changedScope, category(owner), other),
 			"vacating a partition without a row must leave the other rows alone"
@@ -630,7 +630,7 @@ class VirtualPartitionIndexTypeChangeTest implements EvitaTestSupport {
 		// the only owner leaves - the object is retired with it, nothing represents the partition any more
 		update(theEvita, updateProduct(mover, it -> it.removeReference(REFERENCE_CATEGORIES, mover)));
 		assertNoPartitionObject(theEvita, ENTITY_PRODUCT, changedScope, category(mover));
-		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(mover));
+		assertNoRow(theEvita, ENTITY_PRODUCT, changedScope, category(mover), mover);
 		assertNotAdvertised(theEvita, ENTITY_PRODUCT, REFERENCE_CATEGORIES, changedScope, moverPartition);
 
 		// an owner entering it in a later root mutation brings in a row only
@@ -685,9 +685,9 @@ class VirtualPartitionIndexTypeChangeTest implements EvitaTestSupport {
 				.removeReference(REFERENCE_PRODUCTS, product)
 				.upsertVia(session)
 		);
-		assertNoRow(theEvita, ENTITY_CATEGORY, Scope.LIVE, product(product));
+		assertNoRow(theEvita, ENTITY_CATEGORY, Scope.LIVE, product(product), product);
 		assertNotAdvertised(theEvita, ENTITY_CATEGORY, REFERENCE_PRODUCTS, Scope.LIVE, categoryPartition);
-		assertNoRow(theEvita, ENTITY_PRODUCT, Scope.LIVE, category(product));
+		assertNoRow(theEvita, ENTITY_PRODUCT, Scope.LIVE, category(product), product);
 		assertNotAdvertised(theEvita, ENTITY_PRODUCT, REFERENCE_CATEGORIES, Scope.LIVE, productPartition);
 		assertRowsAgreeWithBodies(theEvita, Scope.LIVE);
 	}
@@ -1690,7 +1690,7 @@ class VirtualPartitionIndexTypeChangeTest implements EvitaTestSupport {
 		int owner
 	) {
 		final int partition = SingleOwnerPartitionFixture.registeredPartitionOf(
-			theEvita, entityType, scope, key
+			theEvita, entityType, scope, key, owner
 		);
 		assertTrue(partition > 0, "the registry must hold the row of " + key + " in " + scope);
 		final EntityCollection collection = SingleOwnerPartitionFixture.findCollectionOf(theEvita, entityType);
@@ -1716,15 +1716,17 @@ class VirtualPartitionIndexTypeChangeTest implements EvitaTestSupport {
 	 * @param entityType the entity type owning the reference
 	 * @param scope      the scope
 	 * @param key        the key of the partition
+	 * @param owner      the primary key of the owner under test
 	 */
 	private static void assertNoRow(
 		@Nonnull Evita theEvita,
 		@Nonnull String entityType,
 		@Nonnull Scope scope,
-		@Nonnull RepresentativeReferenceKey key
+		@Nonnull RepresentativeReferenceKey key,
+		int owner
 	) {
 		assertEquals(
-			-1, SingleOwnerPartitionFixture.registeredPartitionOf(theEvita, entityType, scope, key),
+			-1, SingleOwnerPartitionFixture.registeredPartitionOf(theEvita, entityType, scope, key, owner),
 			"the registry must hold no row of " + key + " in " + scope
 		);
 	}
@@ -1879,10 +1881,11 @@ class VirtualPartitionIndexTypeChangeTest implements EvitaTestSupport {
 					if (product == null) {
 						continue;
 					}
+					final int owner = pk;
 					product.getReferences(REFERENCE_CATEGORIES).forEach(reference -> {
 						final RepresentativeReferenceKey key = category(reference.getReferencedPrimaryKey());
 						final int row = SingleOwnerPartitionFixture.registeredPartitionOf(
-							theEvita, ENTITY_PRODUCT, scope, key
+							theEvita, ENTITY_PRODUCT, scope, key, owner
 						);
 						final EntityCollection collection = SingleOwnerPartitionFixture.findCollectionOf(
 							theEvita, ENTITY_PRODUCT

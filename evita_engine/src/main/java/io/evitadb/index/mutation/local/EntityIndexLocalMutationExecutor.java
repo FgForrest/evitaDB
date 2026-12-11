@@ -2272,7 +2272,8 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * before.
 	 *
 	 * Unless the registry of the reference holds a row, the lookup costs a lookup of the referenced-type index; the
-	 * scan of the target's family runs only when it does.
+	 * scan of the target's family runs only when it does. When stored array tuples have equal contents, the row of this
+	 * executor's owner takes precedence.
 	 *
 	 * @param scope                      the scope of the partition
 	 * @param representativeReferenceKey the representative reference key of the partition, of a reference whose
@@ -2293,7 +2294,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		) {
 			return null;
 		}
-		return ReferencePartitions.findRegisteredForWrite(typeIndex, representativeReferenceKey);
+		return ReferencePartitions.findRegisteredForWrite(typeIndex, representativeReferenceKey, this.ownerPrimaryKey);
 	}
 
 	/**
@@ -2495,7 +2496,8 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	 * Looks up the partition of the representative reference key in the scope for a mutation that writes it virtually,
 	 * creating nothing: the index object when there is one - registered for modification tracking and for the
 	 * end-of-mutation sweep as {@link #getOrCreateIndex(EntityIndexKey)} registers it - and the virtual handle built
-	 * from the registry row of the key otherwise.
+	 * from the registry row of the key otherwise. When stored array tuples have equal contents, the row of this
+	 * executor's owner takes precedence.
 	 *
 	 * @param scope                      the scope of the partition
 	 * @param representativeReferenceKey the representative reference key of the partition
@@ -2514,7 +2516,9 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			scope, representativeReferenceKey.referenceName()
 		);
 		return typeIndex == null ?
-			null : ReferencePartitions.findRegisteredForWrite(typeIndex, representativeReferenceKey);
+			null : ReferencePartitions.findRegisteredForWrite(
+				typeIndex, representativeReferenceKey, this.ownerPrimaryKey
+			);
 	}
 
 	/**
