@@ -31,6 +31,7 @@ import io.evitadb.api.requestResponse.schema.SortableAttributeCompoundSchemaCont
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
 import io.evitadb.core.exception.ReferenceNotIndexedException;
 import io.evitadb.dataType.Scope;
+import io.evitadb.dataType.array.CompositeIntArray;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.attribute.FilterIndex;
 import io.evitadb.index.attribute.UniqueIndex;
@@ -402,6 +403,7 @@ class ReferencedTypeEntityIndexTest extends AbstractEntityIndexTest<ReferencedTy
 	/**
 	 * Tests for reference lookup methods:
 	 * {@link ReferencedTypeEntityIndex#getAllReferenceIndexes(int)},
+	 * {@link ReferencedTypeEntityIndex#getReferenceIndexPrimaryKeyIterator(int)},
 	 * {@link ReferencedTypeEntityIndex#getReferencedPrimaryKeysForIndexPks(Bitmap)},
 	 * and {@link ReferencedTypeEntityIndex#getIndexPrimaryKeys(PersistentRoaringBitmap)}.
 	 */
@@ -428,6 +430,27 @@ class ReferencedTypeEntityIndexTest extends AbstractEntityIndexTest<ReferencedTy
 			final int[] indexes = ReferencedTypeEntityIndexTest.this.index.getAllReferenceIndexes(999);
 
 			assertEquals(0, indexes.length);
+		}
+
+		@Test
+		@DisplayName("should iterate the index PKs of a referenced entity PK")
+		void shouldIterateReferenceIndexPrimaryKeys() {
+			// index PK 10 and 20 both reference entity 5
+			ReferencedTypeEntityIndexTest.this.index.insertPrimaryKeyIfMissing(10, 5);
+			ReferencedTypeEntityIndexTest.this.index.insertPrimaryKeyIfMissing(20, 5);
+
+			final int[] indexes = CompositeIntArray.toArray(
+				ReferencedTypeEntityIndexTest.this.index.getReferenceIndexPrimaryKeyIterator(5)
+			);
+
+			assertArrayEquals(new int[]{10, 20}, indexes);
+			assertArrayEquals(ReferencedTypeEntityIndexTest.this.index.getAllReferenceIndexes(5), indexes);
+		}
+
+		@Test
+		@DisplayName("should iterate nothing for unknown referenced entity PK")
+		void shouldIterateNothingForUnknownReferencedPk() {
+			assertFalse(ReferencedTypeEntityIndexTest.this.index.getReferenceIndexPrimaryKeyIterator(999).hasNext());
 		}
 
 		@Test

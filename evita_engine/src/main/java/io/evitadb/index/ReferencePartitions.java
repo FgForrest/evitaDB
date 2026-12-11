@@ -372,11 +372,9 @@ public final class ReferencePartitions {
 
 	/**
 	 * Splits every partition of several target entities of a reference in a scope by representation, for a query -
-	 * see the class documentation on read resolution. The partitions of each target
-	 * are enumerated through the type index whatever the cardinality of the reference, as
-	 * {@link #resolveOfTargetForRead} enumerates them, and the primary keys of all targets are split in one merge with
-	 * the registry rows (see {@link #split(Bitmap, ReferencedTypeEntityIndex...)}) - no partition is resolved, neither
-	 * by its primary key nor by its key.
+	 * see the class documentation on read resolution. The type index supplies an iterator over each target's current
+	 * advertisements for either reference cardinality. The collected primary keys are split in one merge with the
+	 * registry rows (see {@link #split(Bitmap, ReferencedTypeEntityIndex...)}) without resolving partition objects.
 	 *
 	 * @param typeIndex         the referenced-type entity index of the reference in the scope, whose registry is read
 	 * @param scope             the scope of the partitions
@@ -392,18 +390,22 @@ public final class ReferencePartitions {
 		@Nonnull Bitmap targetPrimaryKeys
 	) {
 		assertTypeIndexOf(typeIndex, scope, referenceName);
-		final RoaringBitmapWriter<PersistentRoaringBitmap> writer = RoaringBitmapBackedBitmap.buildWriter();
-		final OfInt it = targetPrimaryKeys.iterator();
-		while (it.hasNext()) {
-			// the partitions of distinct targets are distinct, so the writer only orders them
-			for (final int partitionPrimaryKey : typeIndex.getAllReferenceIndexes(it.nextInt())) {
-				writer.add(partitionPrimaryKey);
+		RoaringBitmapWriter<PersistentRoaringBitmap> writer = null;
+		final OfInt targetIt = targetPrimaryKeys.iterator();
+		while (targetIt.hasNext()) {
+			final OfInt partitionIt = typeIndex.getReferenceIndexPrimaryKeyIterator(targetIt.nextInt());
+			if (partitionIt.hasNext()) {
+				// created on the first advertised key, so targets without partitions allocate no writer
+				if (writer == null) {
+					writer = RoaringBitmapBackedBitmap.buildWriter();
+				}
+				// the partitions of distinct targets are distinct, so the writer only orders them
+				do {
+					writer.add(partitionIt.nextInt());
+				} while (partitionIt.hasNext());
 			}
 		}
-		final PersistentRoaringBitmap partitionPrimaryKeys = writer.get();
-		return split(
-			partitionPrimaryKeys.isEmpty() ? EmptyBitmap.INSTANCE : new BaseBitmap(partitionPrimaryKeys), typeIndex
-		);
+		return split(writer == null ? EmptyBitmap.INSTANCE : new BaseBitmap(writer.get()), typeIndex);
 	}
 
 	/**

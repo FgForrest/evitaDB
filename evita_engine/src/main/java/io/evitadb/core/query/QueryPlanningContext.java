@@ -1375,9 +1375,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * target and scope by scope, all materialized. In a scope holding one, the partitions of all the targets are
 	 * enumerated through the type index and split against its registry in one merge (see
 	 * {@link ReferencePartitions#splitOfTargetsForRead}): only the materialized ones are resolved to their index
-	 * objects, the registered single-owner ones contribute their owner read out of the registry row. The cost of such a
-	 * scope is one copy of the partitions of each target, one merge with the registry and one bitmap write per virtual
-	 * partition - nothing proportional to the owners of the materialized ones.
+	 * objects, and registered single-owner partitions contribute their owner from the registry row. Each target's
+	 * advertisements are iterated directly. An empty target set still looks up the type index of each scope.
 	 *
 	 * @param entitySchema      the entity type owning the reference
 	 * @param referenceSchema   the reference
@@ -1397,19 +1396,25 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	) {
 		final String entityType = entitySchema.getName();
 		final String referenceName = referenceSchema.getName();
+		final boolean hasTargets = !targetPrimaryKeys.isEmpty();
 		final List<ReducedEntityIndex> materializedIndexes =
 			new ArrayList<>(targetPrimaryKeys.size() * scopes.size());
 		ReferencedTypeEntityIndex[] virtualTypeIndexes = null;
 		int scopeIndex = 0;
 		for (final Scope scope : scopes) {
 			final ReferencedTypeEntityIndex virtualTypeIndex = getVirtualTypeIndex(entityType, scope, referenceName);
-			if (virtualTypeIndex != null) {
+			if (virtualTypeIndex != null && hasTargets) {
 				if (virtualTypeIndexes == null) {
 					virtualTypeIndexes = new ReferencedTypeEntityIndex[scopes.size()];
 				}
 				virtualTypeIndexes[scopeIndex] = virtualTypeIndex;
 			}
 			scopeIndex++;
+		}
+		// the lookups above run even without a target, so an index of a wrong kind under the type-index key is
+		// refused either way; without a target there is nothing more to enumerate
+		if (!hasTargets) {
+			return new SplitTargetPartitions(materializedIndexes, EmptyBitmap.INSTANCE, 0);
 		}
 		// the scopes without a type index, read through the index objects alone, target by target and scope by scope -
 		// the order the hierarchy routes have always listed the partitions in
@@ -1435,7 +1440,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		final IntFunction<Index<?>> indexByPrimaryKey = getIndexByPrimaryKeyReader(entityType);
 		final IntFunction<ReferencePartition> partitionByPrimaryKey =
 			partitionPrimaryKey -> ReferencePartitions.asPartition(indexByPrimaryKey.apply(partitionPrimaryKey));
-		final RoaringBitmapWriter<PersistentRoaringBitmap> ownerWriter = RoaringBitmapBackedBitmap.buildWriter();
+		RoaringBitmapWriter<PersistentRoaringBitmap> ownerWriter = null;
 		int virtualCount = 0;
 		// the split of each scope with a type index and where its materialized partitions start - kept so that a
 		// traversal of resolved hierarchy bounds and implicit pick-first chains can build virtual handles on demand
@@ -1445,7 +1450,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		scopeIndex = 0;
 		for (final Scope scope : scopes) {
 			final ReferencedTypeEntityIndex virtualTypeIndex = virtualTypeIndexes[scopeIndex++];
-			if (virtualTypeIndex == null || targetPrimaryKeys.isEmpty()) {
+			if (virtualTypeIndex == null) {
 				continue;
 			}
 			// a scope indexed without the entity component builds no partitions - an empty answer would be
@@ -1468,12 +1473,18 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 				);
 			}
 			final int scopeVirtualCount = split.getVirtualCount();
-			for (int i = 0; i < scopeVirtualCount; i++) {
-				ownerWriter.add(split.getVirtualOwnerPrimaryKey(i));
+			if (scopeVirtualCount > 0) {
+				// created by the first scope with a virtual partition, so a split without one allocates no writer
+				if (ownerWriter == null) {
+					ownerWriter = RoaringBitmapBackedBitmap.buildWriter();
+				}
+				for (int i = 0; i < scopeVirtualCount; i++) {
+					ownerWriter.add(split.getVirtualOwnerPrimaryKey(i));
+				}
+				virtualCount += scopeVirtualCount;
 			}
-			virtualCount += scopeVirtualCount;
 		}
-		if (virtualCount == 0) {
+		if (ownerWriter == null) {
 			return new SplitTargetPartitions(materializedIndexes, EmptyBitmap.INSTANCE, 0);
 		}
 		return new SplitTargetPartitions(
