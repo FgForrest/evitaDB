@@ -2204,7 +2204,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 
 	/**
 	 * Claims termination once per session. The first attempt runs the callback and owns all cleanup even if a step
-	 * throws. Cleanup failures are suppressed onto the failure already owed to the caller, if any.
+	 * throws. The first failure propagates; a later cleanup failure is suppressed onto the callback failure this
+	 * method raised, and otherwise logged - a failure passed in by the caller may be shared or refuse suppression, so
+	 * it is never modified here.
 	 *
 	 * @param throwable the transaction failure already owed to the caller, if any
 	 * @param theCatalog the catalog whose traffic recording and schema notification belong to this session
@@ -2220,6 +2222,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 
 		// then apply termination callbacks
 		Throwable failure = throwable;
+		TransactionException callbackFailure = null;
 		String finishedWithError = null;
 		try {
 			isPremiseValid(
@@ -2232,7 +2235,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			finishedWithError = tcException.getClass().getName() + ": " + (tcException.getMessage() == null ? "no message" : tcException.getMessage());
 			log.error("Error occurred while executing termination callback!", tcException);
 			if (failure == null) {
-				final TransactionException callbackFailure =
+				callbackFailure =
 					new TransactionException("Error occurred while executing termination callback!", tcException);
 				failure = callbackFailure;
 				throw callbackFailure;
@@ -2246,18 +2249,18 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				if (failure == null) {
 					failure = recorderFailure;
 					throw recorderFailure;
-				} else if (failure != recorderFailure) {
-					failure.addSuppressed(recorderFailure);
 				}
+				reportCleanupFailure(callbackFailure, recorderFailure, "close its traffic recording", theCatalog);
 			} finally {
 				// Only the termination claimant writes this flag.
 				this.beingClosed.set(false);
 				try {
-					// Emitted in cleanup so a throwing callback or recorder does not swallow the schema-update signal:
-					// the schema mutation is already persistent, so observers are notified regardless. Direct go-live
-					// runs termination before it submits the publication mutation, so the catalog is still warming up.
-					// ALIVE sessions notify through the transaction commit (`Evita#replaceCatalogReference`); read-only
-					// and pure data sessions fall through (newSchemaVersion == startCatalogSchemaVersion).
+					// Emitted in cleanup so a throwing callback or recorder does not swallow the schema-update
+					// signal: the changed schema is already visible on this host, so observers are notified
+					// regardless. Direct go-live runs termination before it submits the publication mutation, so
+					// the catalog is still warming up. ALIVE sessions notify through the transaction commit
+					// (`Evita#replaceCatalogReference`); read-only and pure data sessions fall through
+					// (newSchemaVersion == startCatalogSchemaVersion).
 					final int newSchemaVersion = theCatalog.getSchema().version();
 					if (theCatalog.getCatalogState() != CatalogState.ALIVE
 						&& newSchemaVersion > this.startCatalogSchemaVersion) {
@@ -2266,13 +2269,38 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				} catch (Throwable notificationFailure) {
 					if (failure == null) {
 						throw notificationFailure;
-					} else if (failure != notificationFailure) {
-						failure.addSuppressed(notificationFailure);
 					}
+					reportCleanupFailure(callbackFailure, notificationFailure, "notify its schema update", theCatalog);
 				}
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * Reports a termination cleanup failure that follows an earlier failure: suppressed onto the callback failure
+	 * {@link #executeTerminationSteps(Throwable, Catalog)} raised itself, logged when the earlier failure is not its
+	 * own.
+	 *
+	 * @param callbackFailure the callback failure termination raised, or null if the earlier failure is not its own
+	 * @param cleanupFailure the failure of the cleanup step
+	 * @param step what the step does, for the log message
+	 * @param theCatalog the catalog the session belongs to
+	 */
+	private void reportCleanupFailure(
+		@Nullable TransactionException callbackFailure,
+		@Nonnull Throwable cleanupFailure,
+		@Nonnull String step,
+		@Nonnull Catalog theCatalog
+	) {
+		if (callbackFailure != null) {
+			callbackFailure.addSuppressed(cleanupFailure);
+		} else {
+			log.error(
+				"Terminating session `{}` of catalog `{}` failed to {} after an earlier failure the caller receives.",
+				this.id, theCatalog.getName(), step, cleanupFailure
+			);
+		}
 	}
 
 	/**

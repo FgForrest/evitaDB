@@ -23,6 +23,10 @@
 
 package io.evitadb.api;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.TransactionException;
@@ -36,6 +40,7 @@ import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.session.SuspendOperation;
 import io.evitadb.core.traffic.TrafficRecordingEngine;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.spi.store.catalog.trafficRecorder.TrafficRecorder;
 import io.evitadb.store.traffic.OffHeapTrafficRecorder;
@@ -50,6 +55,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -61,6 +67,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow.Subscriber;
 import java.util.concurrent.Flow.Subscription;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -76,6 +83,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -98,6 +106,7 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 	 * Creates a warming-up catalog with synchronous host-event delivery for counting schema notifications.
 	 */
 	@BeforeEach
+	@Timeout(value = 60, unit = SECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
 	void setUp() {
 		this.paths = createTestPaths("EvitaSessionTerminationTest");
 		this.evita = new Evita(
@@ -121,6 +130,7 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 	 * Releases the engine and its temporary data directories.
 	 */
 	@AfterEach
+	@Timeout(value = 60, unit = SECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
 	void tearDown() {
 		try {
 			this.evita.close();
@@ -245,6 +255,53 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 		} finally {
 			recording.stopRecording();
 		}
+	}
+
+	/**
+	 * The failure an updater throws may be an instance shared by every caller, so the recorder failure that follows it
+	 * is logged rather than attached to it.
+	 */
+	@Test
+	@DisplayName("Logs a traffic recorder failure after a failed update without changing the update's failure")
+	void shouldLogTrafficRecorderFailureWithoutChangingUpdateFailure() {
+		final Catalog catalog = (Catalog) this.evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+		final TrafficRecordingEngine recording = catalog.getTrafficRecordingEngine();
+		final EvitaInvalidUsageException updateFailure = new EvitaInvalidUsageException("Test update failure");
+		final Logger rootLogger = assertInstanceOf(
+			Logger.class, LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME),
+			"Logback backend required to capture log output."
+		);
+		final ListAppender<ILoggingEvent> logEvents = new ListAppender<>();
+		logEvents.start();
+		rootLogger.addAppender(logEvents);
+		startRecordingWithFault(recording);
+		try {
+			final CommitProgress progress = this.evita.updateCatalogAsync(
+				TEST_CATALOG,
+				(Consumer<EvitaSessionContract>) session -> {
+					throw updateFailure;
+				},
+				CommitBehavior.WAIT_FOR_CHANGES_VISIBLE
+			);
+			for (final CommitBehavior behavior : CommitBehavior.values()) {
+				final ExecutionException stageFailure = assertThrows(
+					ExecutionException.class, () -> progress.on(behavior).toCompletableFuture().get(30, SECONDS)
+				);
+				assertSame(updateFailure, stageFailure.getCause());
+			}
+		} finally {
+			recording.stopRecording();
+			rootLogger.detachAppender(logEvents);
+			logEvents.stop();
+		}
+		final long recorderFailureReports = logEvents.list.stream()
+			.filter(event -> event.getLevel() == Level.ERROR && event.getThrowableProxy() != null)
+			.filter(event -> TRAFFIC_CLOSE_ERROR.equals(event.getThrowableProxy().getMessage()))
+			.count();
+		assertAll(
+			() -> assertEquals(0, updateFailure.getSuppressed().length, "failures attached to the update's failure"),
+			() -> assertEquals(1, recorderFailureReports, "logged traffic recorder failures")
+		);
 	}
 
 	/**
