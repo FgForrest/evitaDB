@@ -75,6 +75,7 @@ import org.slf4j.LoggerFactory;
 import javax.annotation.Nonnull;
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -450,7 +451,7 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 		try {
 			final List<CatalogBootstrap> before = this.harness.bootstrapRecords(paths, catalog);
 			assertEquals(protocol, before.getLast().storageProtocolVersion());
-			final var directory = ReleaseFixtureHarness.catalogDirectory(paths, catalog);
+			final Path directory = ReleaseFixtureHarness.catalogDirectory(paths, catalog);
 			final Map<String, String> files = ReleaseFixtureHarness.fileDigests(directory);
 			final RuntimeException failure;
 			try (final Evita evita = this.harness.boot(paths)) {

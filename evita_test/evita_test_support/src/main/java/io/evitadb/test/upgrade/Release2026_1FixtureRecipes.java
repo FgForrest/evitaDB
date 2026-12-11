@@ -27,6 +27,7 @@ import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.EntitySchemaEditor.EntitySchemaBuilder;
 import io.evitadb.dataType.BigDecimalNumberRange;
 import io.evitadb.dataType.DateTimeRange;
 
@@ -177,7 +178,7 @@ public final class Release2026_1FixtureRecipes {
 			"unique date-time ranges in distinct reference partitions",
 			session -> {
 				session.defineEntitySchema(BRAND).updateVia(session);
-				final var product = session.defineEntitySchema(PRODUCT)
+				final EntitySchemaBuilder product = session.defineEntitySchema(PRODUCT)
 					.withReferenceToEntity(BRAND, BRAND, Cardinality.ZERO_OR_MORE, reference -> reference
 						.indexedForFilteringAndPartitioning()
 						.withAttribute("validity", DateTimeRange.class, attribute -> attribute.unique()));

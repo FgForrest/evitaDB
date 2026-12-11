@@ -2457,7 +2457,8 @@ public interface Migration_2026_3 {
 					firstAtSchemaScale.computeIfAbsent(key, ignored -> new HashMap<>())
 						.putIfAbsent(schemaKey, new ValueToRecordPrimitive(bucket.getValue(), owner));
 				if (twin != null && twin.getRecordId() != owner) {
-					// a fresh load would refuse this pair as well
+					// a fresh load would refuse this pair as well, unless one value is a withdrawn spelling that only a
+					// type-level reference index still retains and no live entity carries
 					collisions.add(new UniqueKeyCollision(
 						structure,
 						twin.getValue(), describeOwner.apply(twin.getRecordId()),
@@ -2861,7 +2862,7 @@ public interface Migration_2026_3 {
 		throw new ObsoleteStorageProtocolException(
 			message,
 			"Catalog `" + catalogName + "` holds unique values that are equal once compared like filtered values and " +
-				"cannot be upgraded until they are made distinct - see the server log."
+				"cannot be upgraded in place - see the server log for recovery instructions."
 		);
 	}
 
