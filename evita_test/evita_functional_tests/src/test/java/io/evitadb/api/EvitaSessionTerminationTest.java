@@ -26,7 +26,7 @@ package io.evitadb.api;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
+import ch.qos.logback.core.AppenderBase;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.TransactionException;
@@ -64,8 +64,10 @@ import java.net.URL;
 import java.time.OffsetDateTime;
 import java.util.Enumeration;
 import java.util.Map;
+import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow.Subscriber;
@@ -272,7 +274,16 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 			Logger.class, LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME),
 			"Logback backend required to capture log output."
 		);
-		final ListAppender<ILoggingEvent> logEvents = new ListAppender<>();
+		// classes run in parallel, so an unrelated event may still arrive while the errors are counted
+		final Queue<ILoggingEvent> loggedErrors = new ConcurrentLinkedQueue<>();
+		final AppenderBase<ILoggingEvent> logEvents = new AppenderBase<>() {
+			@Override
+			protected void append(@Nonnull ILoggingEvent event) {
+				if (event.getLevel() == Level.ERROR && event.getThrowableProxy() != null) {
+					loggedErrors.add(event);
+				}
+			}
+		};
 		logEvents.start();
 		rootLogger.addAppender(logEvents);
 		try {
@@ -299,10 +310,15 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 			rootLogger.detachAppender(logEvents);
 			logEvents.stop();
 		}
+		final String sessionId = this.failingSessionId.toString();
 		assertAll(
 			() -> assertEquals(0, updateFailure.getSuppressed().length, "failures attached to the update's failure"),
-			() -> assertEquals(1, countLoggedErrors(logEvents, CALLBACK_ERROR), "logged callback failures"),
-			() -> assertEquals(1, countLoggedErrors(logEvents, TRAFFIC_CLOSE_ERROR), "logged traffic recorder failures")
+			() -> assertEquals(
+				1, countLoggedErrors(loggedErrors, CALLBACK_ERROR, sessionId), "logged callback failures"
+			),
+			() -> assertEquals(
+				1, countLoggedErrors(loggedErrors, TRAFFIC_CLOSE_ERROR, sessionId), "logged traffic recorder failures"
+			)
 		);
 	}
 
@@ -347,12 +363,18 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Counts the captured ERROR events whose throwable carries the given message.
+	 * Counts the captured errors whose throwable carries the given message and whose log line names the session and
+	 * the test catalog.
 	 */
-	private static long countLoggedErrors(@Nonnull ListAppender<ILoggingEvent> logEvents, @Nonnull String message) {
-		return logEvents.list.stream()
-			.filter(event -> event.getLevel() == Level.ERROR && event.getThrowableProxy() != null)
+	private static long countLoggedErrors(
+		@Nonnull Queue<ILoggingEvent> loggedErrors,
+		@Nonnull String message,
+		@Nonnull String sessionId
+	) {
+		return loggedErrors.stream()
 			.filter(event -> message.equals(event.getThrowableProxy().getMessage()))
+			.filter(event -> event.getFormattedMessage().contains(sessionId))
+			.filter(event -> event.getFormattedMessage().contains(TEST_CATALOG))
 			.count();
 	}
 

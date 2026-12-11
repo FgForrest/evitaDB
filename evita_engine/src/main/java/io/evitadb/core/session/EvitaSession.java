@@ -2231,7 +2231,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				.ifPresent(it -> it.onTermination(this));
 		} catch (Throwable tcException) {
 			finishedWithError = tcException.getClass().getName() + ": " + (tcException.getMessage() == null ? "no message" : tcException.getMessage());
-			log.error("Error occurred while executing termination callback!", tcException);
+			log.error(
+				"Error occurred while executing termination callback of session `{}` of catalog `{}`!",
+				this.id, theCatalog.getName(), tcException
+			);
 			if (failure == null) {
 				final TransactionException callbackFailure =
 					new TransactionException("Error occurred while executing termination callback!", tcException);
