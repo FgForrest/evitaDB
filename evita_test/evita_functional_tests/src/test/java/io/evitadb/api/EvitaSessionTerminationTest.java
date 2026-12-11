@@ -23,6 +23,8 @@
 
 package io.evitadb.api;
 
+import io.evitadb.api.TransactionContract.CommitBehavior;
+import io.evitadb.api.exception.InstanceTerminatedException;
 import io.evitadb.api.exception.TransactionException;
 import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.ChangeCapturePublisher;
@@ -31,6 +33,12 @@ import io.evitadb.api.requestResponse.cdc.ChangeSystemCaptureRequest;
 import io.evitadb.api.requestResponse.cdc.HostSystemEvent;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyCatalogSchemaDescriptionMutation;
 import io.evitadb.core.Evita;
+import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.session.SuspendOperation;
+import io.evitadb.core.traffic.TrafficRecordingEngine;
+import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.spi.store.catalog.trafficRecorder.TrafficRecorder;
+import io.evitadb.store.traffic.OffHeapTrafficRecorder;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.utils.CollectionUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -38,25 +46,38 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
+import java.io.IOException;
+import java.net.URL;
+import java.time.OffsetDateTime;
+import java.util.Enumeration;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow.Subscriber;
 import java.util.concurrent.Flow.Subscription;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.SESSION;
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 /**
  * Verifies the termination effects of embedded sessions through their public lifecycle methods.
@@ -64,11 +85,14 @@ import static org.junit.jupiter.api.Assertions.fail;
 @Tag(ENGINE)
 @Tag(SESSION)
 @DisplayName("Embedded session termination")
+@Timeout(value = 60, unit = SECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
 class EvitaSessionTerminationTest implements EvitaTestSupport {
+	private static final String TRAFFIC_CLOSE_ERROR = "Test traffic recorder close failure";
 	private final Map<UUID, Integer> terminationCounts = CollectionUtils.createConcurrentHashMap(2);
 	private TestPaths paths;
 	private Evita evita;
 	private UUID failingSessionId;
+	private volatile Consumer<UUID> terminationObserver = sessionId -> {};
 
 	/**
 	 * Creates a warming-up catalog with synchronous host-event delivery for counting schema notifications.
@@ -83,6 +107,7 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 			session -> {
 				final UUID sessionId = session.getId();
 				this.terminationCounts.merge(sessionId, 1, Integer::sum);
+				this.terminationObserver.accept(sessionId);
 				if (sessionId.equals(this.failingSessionId)) {
 					throw new IllegalStateException("Test termination callback failure");
 				}
@@ -126,7 +151,8 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 
 			assertAll(
 				() -> assertEquals(1, this.terminationCounts.getOrDefault(sessionId, 0), "termination callback count"),
-				() -> assertEquals(1, schemaUpdates.count.get(), "catalog schema notification count")
+				() -> assertEquals(1, schemaUpdates.count.get(), "catalog schema notification count"),
+				() -> assertNull(schemaUpdates.error.get(), "schema subscription failure")
 			);
 		}
 	}
@@ -174,10 +200,143 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 	}
 
 	/**
+	 * A failing traffic close still leaves the retained session closed and delivers its schema update.
+	 */
+	@Test
+	@DisplayName("Finishes cleanup when the traffic recorder throws during go-live")
+	void shouldFinishCleanupWhenTrafficRecorderThrows() throws Exception {
+		final Catalog catalog = (Catalog) this.evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+		final TrafficRecordingEngine recording = catalog.getTrafficRecordingEngine();
+		startRecordingWithFault(recording);
+		final SchemaUpdateSubscriber schemaUpdates = new SchemaUpdateSubscriber();
+		try (
+			final ChangeCapturePublisher<ChangeSystemCapture> publisher = this.evita.registerSystemChangeCapture(
+				ChangeSystemCaptureRequest.builder().hostArea().content(ChangeCaptureContent.BODY).build()
+			)
+		) {
+			publisher.subscribe(schemaUpdates);
+			try (final EvitaSessionContract session = this.evita.createReadWriteSession(TEST_CATALOG)) {
+				final UUID sessionId = session.getId();
+				session.updateCatalogSchema(new ModifyCatalogSchemaDescriptionMutation("Before failed go-live."));
+				final GenericEvitaInternalError failure =
+					assertThrows(GenericEvitaInternalError.class, session::goLiveAndClose);
+				final AssertionError recorderFailure = assertInstanceOf(AssertionError.class, failure.getCause());
+				assertEquals(TRAFFIC_CLOSE_ERROR, recorderFailure.getMessage());
+				assertTrue(this.evita.getSessionById(sessionId).isEmpty());
+
+				final CommitProgress progress = session.closeNowWithProgress();
+				for (final CommitBehavior behavior : CommitBehavior.values()) {
+					progress.on(behavior).toCompletableFuture().get(30, SECONDS);
+				}
+				assertTrue(progress.isCompletedSuccessfully());
+				try (final EvitaSessionContract nextSession = this.evita.createReadWriteSession(TEST_CATALOG)) {
+					assertEquals(CatalogState.WARMING_UP, nextSession.getCatalogState());
+					assertAll(
+						() -> assertFalse(session.isActive(), "retained session is active after close"),
+						() -> assertThrows(InstanceTerminatedException.class, () -> session.updateCatalogSchema(
+							new ModifyCatalogSchemaDescriptionMutation("From a retained closed session.")
+						)),
+						() -> assertEquals(1, this.terminationCounts.getOrDefault(sessionId, 0)),
+						() -> assertEquals(1, schemaUpdates.count.get(), "catalog schema notification count"),
+						() -> assertNull(schemaUpdates.error.get(), "schema subscription failure")
+					);
+				}
+			}
+		} finally {
+			recording.stopRecording();
+		}
+	}
+
+	/**
+	 * Holds the registry drain in the embedded termination consumer while the session attempts to go live.
+	 */
+	@Test
+	@DisplayName("Rejects go-live while a registry drain owns termination")
+	void shouldRejectGoLiveWhileRegistryDrainOwnsTermination() throws Exception {
+		try (final EvitaSessionContract session = this.evita.createReadWriteSession(TEST_CATALOG)) {
+			final UUID sessionId = session.getId();
+			final CountDownLatch callbackEntered = new CountDownLatch(1);
+			final CountDownLatch releaseCallback = new CountDownLatch(1);
+			this.terminationObserver = terminatedId -> {
+				if (sessionId.equals(terminatedId)) {
+					callbackEntered.countDown();
+					try {
+						assertTrue(releaseCallback.await(30, SECONDS), "termination callback release timed out");
+					} catch (InterruptedException ex) {
+						Thread.currentThread().interrupt();
+						throw new AssertionError(ex);
+					}
+				}
+			};
+			final CompletableFuture<Void> drain = CompletableFuture.runAsync(() ->
+				this.evita.closeAllSessionsAndSuspend(TEST_CATALOG, SuspendOperation.REJECT).orElseThrow()
+			);
+			try {
+				assertTrue(callbackEntered.await(30, SECONDS), "termination callback did not run");
+				assertTrue(this.evita.getSessionById(sessionId).isEmpty());
+				assertThrows(TransactionException.class, session::goLiveAndClose);
+				assertEquals(CatalogState.WARMING_UP, this.evita.getCatalogState(TEST_CATALOG).orElseThrow());
+				assertFalse(drain.isDone());
+			} finally {
+				releaseCallback.countDown();
+				drain.get(30, SECONDS);
+			}
+			assertEquals(CatalogState.WARMING_UP, this.evita.getCatalogState(TEST_CATALOG).orElseThrow());
+			assertEquals(1, this.terminationCounts.getOrDefault(sessionId, 0));
+			assertFalse(session.isActive());
+		}
+	}
+
+	/**
+	 * Exposes the fault provider to the SPI only while this catalog starts recording on the test thread.
+	 */
+	private static void startRecordingWithFault(@Nonnull TrafficRecordingEngine recording) {
+		final Thread thread = Thread.currentThread();
+		final ClassLoader originalLoader = thread.getContextClassLoader();
+		final String service = "META-INF/services/" + TrafficRecorder.class.getName();
+		thread.setContextClassLoader(new ClassLoader(originalLoader) {
+			@Override
+			public Enumeration<URL> getResources(@Nonnull String name) throws IOException {
+				return super.getResources(service.equals(name) ? "termination-recorder/" + name : name);
+			}
+		});
+		try {
+			recording.startRecording(100, null);
+		} finally {
+			thread.setContextClassLoader(originalLoader);
+		}
+	}
+
+	/**
+	 * Records traffic normally and fails the first recorded session's close exactly once.
+	 */
+	public static final class FailingTrafficRecorder extends OffHeapTrafficRecorder {
+		private final AtomicReference<UUID> firstSession = new AtomicReference<>();
+		private final AtomicBoolean failClose = new AtomicBoolean(true);
+
+		/** Tracks the first session created after recording starts. */
+		@Override
+		public void createSession(@Nonnull UUID sessionId, long catalogVersion, @Nonnull OffsetDateTime created) {
+			super.createSession(sessionId, catalogVersion, created);
+			this.firstSession.compareAndSet(null, sessionId);
+		}
+
+		/** Throws after delegating the target session's first close. */
+		@Override
+		public void closeSession(@Nonnull UUID sessionId, @Nullable String finishedWithError) {
+			super.closeSession(sessionId, finishedWithError);
+			if (sessionId.equals(this.firstSession.get()) && this.failClose.compareAndSet(true, false)) {
+				throw new AssertionError(TRAFFIC_CLOSE_ERROR);
+			}
+		}
+	}
+
+	/**
 	 * Counts schema updates for the test catalog from the actual system change capture stream.
 	 */
 	private static final class SchemaUpdateSubscriber implements Subscriber<ChangeSystemCapture> {
 		private final AtomicInteger count = new AtomicInteger();
+		private final AtomicReference<Throwable> error = new AtomicReference<>();
 
 		/** Requests the full host event stream. */
 		@Override
@@ -194,10 +353,10 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 			}
 		}
 
-		/** Fails the test if its capture publisher reports an error. */
+		/** Records a publisher failure for assertion on the test thread. */
 		@Override
 		public void onError(@Nonnull Throwable throwable) {
-			fail(throwable);
+			this.error.compareAndSet(null, throwable);
 		}
 
 		/** Completes the subscription without additional work. */

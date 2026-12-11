@@ -226,7 +226,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 */
 	private final AtomicReference<CompletableFuture<CompletionStage<CommitVersions>>> closingSequenceFuture = new AtomicReference<>();
 	/**
-	 * Claims the termination steps once across go-live and commit progress completion.
+	 * Claims termination once per session across go-live and commit progress completion. The first attempt owns
+	 * all cleanup even if a step throws. A later caller finds termination running or finished elsewhere.
 	 */
 	private final AtomicBoolean terminationStarted = new AtomicBoolean(false);
 	/**
@@ -488,11 +489,17 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			// session it would have recorded), which `Evita#wasSessionForcefullyClosedForCatalog` reports to a
 			// client whose session vanished. The operator lifts this suspension on success and on failure alike.
 			if (isActive()) {
+				final boolean terminated;
 				try {
-					executeTerminationSteps(null, theCatalog);
+					terminated = executeTerminationSteps(null, theCatalog);
 				} catch (Throwable ex) {
 					closeAfterFailedGoLiveTermination(theCatalog, ex);
 					throw ex;
+				}
+				if (!terminated) {
+					throw new TransactionException(
+						"The session is already being closed by another caller and cannot go live."
+					);
 				}
 				this.closedFuture = CompletableFuture.completedFuture(
 					new CommitVersions(this.catalog.getVersion() + 1, this.catalog.getSchema().version())
@@ -2196,25 +2203,23 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Executes termination steps for the current transaction session. This involves running termination
-	 * callbacks, closing traffic recording sessions, and handling any exceptions that may have occurred
-	 * during the process. If certain exception types are encountered, they are rethrown for further handling.
+	 * Claims termination once per session. The first attempt runs the callback and owns all cleanup even if a step
+	 * throws. Cleanup failures are suppressed onto the failure already owed to the caller, if any.
 	 *
-	 * @param throwable an optional throwable that may have occurred during the execution of the transaction;
-	 *                  it will be processed, and relevant exceptions will be rethrown if applicable
-	 * @param theCatalog a non-null catalog instance used to manage state and close traffic recording sessions
+	 * @param throwable the transaction failure already owed to the caller, if any
+	 * @param theCatalog the catalog whose traffic recording and schema notification belong to this session
+	 * @return true if this call ran termination, false if termination is running or finished elsewhere
 	 */
-	private void executeTerminationSteps(
+	private boolean executeTerminationSteps(
 		@Nullable Throwable throwable,
 		@Nonnull Catalog theCatalog
 	) {
-		// Keep the claim even if termination throws. The callback can fail after removing the session from
-		// the registry, and the first attempt owns the cleanup in the finally block below.
 		if (!this.terminationStarted.compareAndSet(false, true)) {
-			return;
+			return false;
 		}
 
 		// then apply termination callbacks
+		Throwable failure = throwable;
 		String finishedWithError = null;
 		try {
 			isPremiseValid(
@@ -2226,30 +2231,45 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		} catch (Throwable tcException) {
 			finishedWithError = tcException.getClass().getName() + ": " + (tcException.getMessage() == null ? "no message" : tcException.getMessage());
 			log.error("Error occurred while executing termination callback!", tcException);
-			if (throwable == null) {
-				throw new TransactionException("Error occurred while executing termination callback!", tcException);
-			} else {
-				throwable.addSuppressed(tcException);
+			if (failure == null) {
+				final TransactionException callbackFailure =
+					new TransactionException("Error occurred while executing termination callback!", tcException);
+				failure = callbackFailure;
+				throw callbackFailure;
+			} else if (failure != tcException) {
+				failure.addSuppressed(tcException);
 			}
 		} finally {
-			theCatalog.getTrafficRecordingEngine().closeSession(this.id, finishedWithError);
-			isPremiseValid(
-				this.beingClosed.compareAndSet(true, false),
-				"Expectation failed!"
-			);
-			// emit inside `finally` so a throwing termination callback does not
-			// swallow the schema-update signal — the schema mutation is already persistent at
-			// this point, so downstream observers must be notified regardless of callback
-			// success. ALIVE sessions are owned by the transaction-commit path
-			// (`Evita#replaceCatalogReference`) so we skip them here to avoid double-emit;
-			// read-only and pure data sessions trivially fall through
-			// (newSchemaVersion == startCatalogSchemaVersion).
-			final int newSchemaVersion = theCatalog.getSchema().version();
-			if (theCatalog.getCatalogState() != CatalogState.ALIVE
-					&& newSchemaVersion > this.startCatalogSchemaVersion) {
-				this.evita.notifyCatalogSchemaUpdated(theCatalog.getName(), newSchemaVersion);
+			try {
+				theCatalog.getTrafficRecordingEngine().closeSession(this.id, finishedWithError);
+			} catch (Throwable recorderFailure) {
+				if (failure == null) {
+					failure = recorderFailure;
+					throw recorderFailure;
+				} else if (failure != recorderFailure) {
+					failure.addSuppressed(recorderFailure);
+				}
+			} finally {
+				// Only the termination claimant writes this flag.
+				this.beingClosed.set(false);
+				try {
+					// Direct go-live runs termination before submitting the publication mutation.
+					// ALIVE sessions notify through the transaction commit (`Evita#replaceCatalogReference`).
+					final int newSchemaVersion = theCatalog.getSchema().version();
+					if (theCatalog.getCatalogState() != CatalogState.ALIVE
+						&& newSchemaVersion > this.startCatalogSchemaVersion) {
+						this.evita.notifyCatalogSchemaUpdated(theCatalog.getName(), newSchemaVersion);
+					}
+				} catch (Throwable notificationFailure) {
+					if (failure == null) {
+						throw notificationFailure;
+					} else if (failure != notificationFailure) {
+						failure.addSuppressed(notificationFailure);
+					}
+				}
 			}
 		}
+		return true;
 	}
 
 	/**
