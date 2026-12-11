@@ -90,6 +90,7 @@ import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
 import io.evitadb.api.requestResponse.schema.SealedEntitySchema;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough;
 import io.evitadb.api.requestResponse.schema.dto.CatalogSchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.requestResponse.schema.dto.EntitySchemaProvider;
@@ -163,7 +164,12 @@ import io.evitadb.index.analysis.AttributeNormalizationReconciler;
 import io.evitadb.index.analysis.AttributeNormalizationResolver;
 import io.evitadb.index.analysis.BuiltWithAttributeNormalizationResolver;
 import io.evitadb.index.attribute.GlobalUniqueIndex;
+import io.evitadb.index.fulltext.analysis.FulltextAnalyzerBehaviourCheck;
+import io.evitadb.index.fulltext.analysis.FulltextAnalyzerBehaviourCheck.SessionChecks;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
+import io.evitadb.index.fulltext.analysis.FulltextAnalyzerValidator;
+import io.evitadb.index.fulltext.analysis.FulltextAnalyzerWalkthrough;
+import io.evitadb.index.fulltext.typo.FulltextTypoParameters;
 import io.evitadb.index.map.MapChanges;
 import io.evitadb.index.map.TransactionalMap;
 import io.evitadb.core.expression.trigger.ExpressionIndexTrigger;
@@ -509,6 +515,16 @@ public final class Catalog
 	 */
 	private long lastPersistedSchemaVersion;
 	/**
+	 * Set when a warm-up schema batch failed and the write of the catalog schema it restored failed too. The newest
+	 * catalog schema part in the catalog file may then be one the batch itself wrote - a cascade writes one - which no
+	 * publication probe validated and which the next bootstrap record would publish. {@link #flush()} and
+	 * {@link #terminateInternally()} therefore write the in-memory schema - the one their probes validate - before
+	 * they publish ({@link #bufferCurrentSchema()}). Any later successful write of the catalog schema part clears it,
+	 * because the newest part then equals memory again. Volatile, because the batch fails on the thread applying it
+	 * while the publication runs on the thread closing the session or terminating the catalog.
+	 */
+	private volatile boolean restoredSchemaUnbuffered;
+	/**
 	 * Chains and outer reflection names in the warm-up schema most recently taken for publication. Warm-up writes
 	 * change schemas in place, so the chain checks need a separate baseline. Set at load, carried over to a new
 	 * instance of a warm-up catalog, and replaced when a flush takes its state or shutdown prepares a publication.
@@ -523,12 +539,10 @@ public final class Catalog
 	@Nullable private Map<Integer, EntityCollectionHeader> flushedHeadersByPrimaryKey;
 	/**
 	 * The failure that made this catalog's in-memory state impossible to publish - a warm-up flush or rollback, a
-	 * {@link #goLive()} that threw after publishing its ALIVE bootstrap record, or a warm-up schema change refused by
-	 * validation or by the build of its expression triggers - or `null` while the catalog can still be persisted. Set
-	 * by {@link #recordUnpublishableCause(Throwable)} through one of two public entry points:
-	 * {@link #markUnpublishable(Throwable)} for the engine failures, {@link #markUnpublishableDueToInvalidSchema} for
-	 * the refused schema change. Never cleared - a catalog recovers by being reloaded from disk, not by this field
-	 * going back to `null`.
+	 * {@link #goLive()} that threw after publishing its ALIVE bootstrap record, a warm-up schema change refused by
+	 * validation or by the build of its expression triggers, or a warm-up schema batch refused after it had changed a
+	 * collection (exchanged its schema, added or removed it, or changed its effective normalization). Set by
+	 * {@link #recordUnpublishableCause(Throwable)} and never cleared. Activation reloads the catalog from disk.
 	 *
 	 * Holds the cause atomically so the FIRST failure wins - it is the one that explains every refusal after it -
 	 * and so that the deactivation it schedules is issued exactly once. Written from more than one thread: the
@@ -766,7 +780,6 @@ public final class Catalog
 										globalIndex = entityCollectionPersistenceService.readEntityIndex(
 											catalogVersion, globalIndexPk, indexSchema,
 											initBulk.catalog().isUsageStatisticsTracked(),
-											initBulk.catalog().getFulltextAnalyzerRegistry(),
 											entityCollection.getAttributeNormalizationResolver()
 										);
 										initBulk.addGlobalIndex(entityCollection.getEntityType(), globalIndex);
@@ -794,7 +807,6 @@ public final class Catalog
 														.readEntityIndex(
 															catalogVersion, eid, indexSchema,
 															initBulk.catalog().isUsageStatisticsTracked(),
-															initBulk.catalog().getFulltextAnalyzerRegistry(),
 															entityCollection.getAttributeNormalizationResolver()
 														);
 													if (loadedIndex.getIndexKey().type() == EntityIndexType.GLOBAL) {
@@ -850,6 +862,11 @@ public final class Catalog
 				}
 				// after all schemas are resolved, build the expression trigger registry
 				catalog.buildInitialExpressionTriggerRegistry();
+				// the published schema compiled when the session publishing it closed; it may not any more when an
+				// analysis step it uses is no longer installed or now refuses its parameters - checked like the
+				// normalization steps above, and only now, because the analyzers are checked in the locales of the
+				// entities using them
+				FulltextAnalyzerValidator.validate(catalog.getAnalysisStepRegistry(), catalog.getSchema());
 				// derived state that is not persisted and has to come back with the collection: the reverse
 				// lookup the cross-entity facet trigger uses instead of walking every reduced index. Built
 				// here because it is the one moment that has every index in place, every schema resolved, and
@@ -996,7 +1013,7 @@ public final class Catalog
 		// nothing today; it is here so that a future constructor accepting a populated schema cannot skip it
 		this.usageRegistry = new SchemaCapabilityUsageRegistry();
 		this.usageRegistry.alignWith(internalCatalogSchema);
-		this.fulltextAnalyzerRegistry = new FulltextAnalyzerRegistry();
+		this.fulltextAnalyzerRegistry = new FulltextAnalyzerRegistry(this.analysisStepRegistry);
 		this.proxyFactory = proxyFactory;
 		this.newCatalogVersionConsumer = newCatalogVersionConsumer;
 		this.lastPersistedSchemaVersion = internalCatalogSchema.version();
@@ -1116,7 +1133,7 @@ public final class Catalog
 		// has its row before the first query arrives rather than from whenever one first names it
 		this.usageRegistry = new SchemaCapabilityUsageRegistry();
 		this.usageRegistry.alignWith(catalogSchema);
-		this.fulltextAnalyzerRegistry = new FulltextAnalyzerRegistry();
+		this.fulltextAnalyzerRegistry = new FulltextAnalyzerRegistry(this.analysisStepRegistry);
 		this.persistenceService.readCatalogIndex(this, Scope.ARCHIVED)
 			.filter(it -> !it.isEmpty())
 			.ifPresent(this.archiveCatalogIndex::set);
@@ -1353,6 +1370,16 @@ public final class Catalog
 		return Objects.requireNonNull(this.schema.get());
 	}
 
+	/**
+	 * {@inheritDoc}
+	 *
+	 * In a warming-up catalog, a batch that fails after it has changed a collection - exchanged its schema, added or
+	 * removed it, or changed its effective normalization - does not restore the catalog schema: warm-up has no
+	 * transaction to take those changes back, so the failure raises the unpublishable barrier, the catalog is
+	 * deactivated, and activating it again loads its last published state. A warm-up failure before any such change
+	 * restores the catalog schema, the catalog-owned normalization rows and the collection policies, and the writer
+	 * continues.
+	 */
 	@Nonnull
 	@Override
 	public SealedCatalogSchema updateSchema(
@@ -1364,14 +1391,18 @@ public final class Catalog
 		// internal schema is expected to be produced on the server side
 		final CatalogSchema originalSchema = getInternalSchema();
 		final Map<String, List<AnalysisStep>> originalNormalizationRows = getGlobalAttributeNormalizationRows();
-		final Map<EntityCollection, AttributeNormalizationPolicy> originalCollectionPolicies = CollectionUtils.createHashMap(
-			this.entityCollections.size());
-		this.entityCollections.values().forEach(collection ->
-			originalCollectionPolicies.put(collection, collection.getNormalizationPolicy()));
+		final Map<String, CollectionStateAtEntry> originalCollections =
+			CollectionUtils.createHashMap(this.entityCollections.size());
+		this.entityCollections.forEach((name, collection) -> originalCollections.put(
+			name, new CollectionStateAtEntry(collection, collection.getInternalSchema(),
+				collection.getNormalizationPolicy())
+		));
 		final AtomicReference<MutationApplicationRecord> record = new AtomicReference<>();
 		final Optional<Transaction> transactionRef = Transaction.getTransaction();
+		final boolean warmUp = transactionRef.isEmpty() && getCatalogState() == CatalogState.WARMING_UP;
 		// whether a mutation of the batch reached the transaction, which cannot take it back
 		boolean mutationRegistered = false;
+		LocalCatalogSchemaMutation refusedMutation = null;
 		// collect entity types whose cross-entity trigger registry must be rebuilt, deferring
 		// the rebuild until the entire batch is applied — intermediate states may be transiently
 		// inconsistent (e.g. entity B declares a histogram referencing an attribute on entity A
@@ -1390,7 +1421,8 @@ public final class Catalog
 			final Transaction transaction = transactionRef.orElse(null);
 			CatalogSchema currentSchema = originalSchema;
 			CatalogSchemaContract updatedSchema = originalSchema;
-			for (LocalCatalogSchemaMutation theMutation : schemaMutation) {
+			for (final LocalCatalogSchemaMutation theMutation : schemaMutation) {
+				refusedMutation = theMutation;
 				// Registration may append WAL continuation frames before serialization fails.
 				mutationRegistered = true;
 				transactionRef.ifPresent(it -> it.registerMutation(theMutation));
@@ -1461,6 +1493,7 @@ public final class Catalog
 					updatedSchema = currentSchema;
 				}
 			}
+			refusedMutation = null;
 			// drain deferred trigger rebuilds inside the try block; a refused build is handled like any refusal below,
 			// and in warm-up the drain has already raised the unpublishable barrier, because nothing here reverts the
 			// entity schemas the batch exchanged
@@ -1468,7 +1501,7 @@ public final class Catalog
 			// store the updated catalog schema inside the try, so that a failed write is handled like any refusal
 			final CatalogSchema schemaToStore = getInternalSchema();
 			if (schemaToStore.version() > originalSchema.version()) {
-				this.dataStoreBuffer.update(getVersion(), new CatalogSchemaStoragePart(schemaToStore));
+				bufferCurrentSchema();
 			}
 		} catch (RuntimeException | Error ex) {
 			// Earlier collection changes cannot be undone here, and registered mutations must not reach the shared WAL.
@@ -1476,31 +1509,121 @@ public final class Catalog
 			if (mutationRegistered) {
 				transactionRef.ifPresent(it -> it.setRollbackOnlyWithException(ex));
 			}
-			// Restore the catalog schema; collection changes may remain until the transaction rolls back, and in
-			// warm-up they remain for good - the barrier, not a revert, protects the disk when the build refused them.
-			this.schema.set(new CatalogSchemaDecorator(originalSchema));
-			adoptGlobalNormalizationRows(originalNormalizationRows);
-			originalCollectionPolicies.forEach(EntityCollection::adoptNormalizationPolicy);
-
-			// finish the recording with error
-			final MutationApplicationRecord recording = record.get();
-			if (recording != null) {
-				recording.finishWithException(ex);
+			try {
+				// A nested frame or the trigger build may have recorded the original failure already. A filled frame
+				// names an entity type whose schema this batch exchanged, created or removed - the drain leaves it
+				// filled for this check - and the comparison with the state at entry catches the changes no frame
+				// records.
+				if (warmUp && (!isPublishable() || !rebuildFrame.isEmpty() ||
+					collectionStateChanged(originalCollections, originalNormalizationRows))) {
+					markUnpublishableDueToRefusedSchemaBatch(ex, refusedMutation);
+				} else {
+					this.schema.set(new CatalogSchemaDecorator(originalSchema));
+					adoptGlobalNormalizationRows(originalNormalizationRows);
+					// The collection schemas are unchanged in warm-up, or the transaction will roll them back.
+					originalCollections.values().forEach(atEntry ->
+						atEntry.collection().adoptNormalizationPolicy(atEntry.policy()));
+					if (warmUp && mutationRegistered) {
+						final SessionChecks writer = getWarmUpAnalyzerChecks();
+						if (writer != null) {
+							writer.markFailedWarmUpSchemaBatch();
+						}
+						// A mid-session flush may already have published a version the restored schema can reach again.
+						if (this.lastPersistedSchemaVersion > originalSchema.version()) {
+							this.lastPersistedSchemaVersion = -1L;
+						}
+						// The next publication retries this write if the restored schema could not be buffered.
+						this.restoredSchemaUnbuffered = true;
+						bufferCurrentSchema();
+					}
+				}
+			} catch (RuntimeException | Error cleanupFailure) {
+				attachSuppressed(ex, cleanupFailure);
+			} finally {
+				final MutationApplicationRecord recording = record.get();
+				if (recording != null) {
+					try {
+						recording.finishWithException(ex);
+					} catch (RuntimeException | Error recordingFailure) {
+						attachSuppressed(ex, recordingFailure);
+					}
+				}
 			}
-
 			throw ex;
 		} finally {
-			// always pop our own frame; if no exception was thrown the frame was already drained and is empty. If an
-			// exception was thrown, the pending rebuilds are discarded: in a transaction the rollback discards the
-			// exchanged schemas with them; in warm-up a refused build has raised the barrier, while a batch that failed
-			// before its drain keeps its exchanged schemas with their previous triggers (a known limitation, see ADR
-			// `2026-11-16-warm-up-trigger-build-refusal-raises-the-barrier`)
+			// Discard this frame's names: the drain has built them after a successful batch, a failed transactional
+			// batch rolls back the schemas they name, and a failed warm-up batch that named any has raised the
+			// unpublishable barrier.
 			rebuildStack.pop();
 			if (rebuildStack.isEmpty()) {
 				PENDING_TRIGGER_REBUILDS.remove();
 			}
 		}
 		return getSchema();
+	}
+
+	/**
+	 * Attaches a failure raised while handling the primary one as suppressed, unless it is the primary failure itself,
+	 * which {@link Throwable#addSuppressed(Throwable)} refuses.
+	 *
+	 * @param primary   the failure being propagated
+	 * @param secondary the failure raised while handling it
+	 */
+	private static void attachSuppressed(@Nonnull Throwable primary, @Nonnull Throwable secondary) {
+		if (secondary != primary) {
+			primary.addSuppressed(secondary);
+		}
+	}
+
+	/**
+	 * Tells whether the batch changed a collection in a way the trigger rebuild frame may not record: a same-version
+	 * rebind, a removal or replacement before the frame was notified, or normalization reconciled without a schema
+	 * exchange. A different number of collections counts, and so does any difference, for a collection captured at
+	 * entry, in its presence under its name, the identity of its internal schema, its entity type primary key, its
+	 * normalization policy, or the catalog-owned normalization rows of the global attributes that policy adopts. A
+	 * collection instance replaced by compaction alone keeps all of them and does not count as a change.
+	 *
+	 * @param originalCollections collection instances, internal schemas, and policies captured at batch entry
+	 * @param originalNormalizationRows catalog-owned normalization steps captured at batch entry
+	 * @return whether the batch changed a collection's schema, membership, or effective normalization policy
+	 */
+	private boolean collectionStateChanged(
+		@Nonnull Map<String, CollectionStateAtEntry> originalCollections,
+		@Nonnull Map<String, List<AnalysisStep>> originalNormalizationRows
+	) {
+		if (this.entityCollections.size() != originalCollections.size()) {
+			return true;
+		}
+		final Map<String, List<AnalysisStep>> currentRows = getGlobalAttributeNormalizationRows();
+		for (final Entry<String, CollectionStateAtEntry> entry : originalCollections.entrySet()) {
+			final EntityCollection current = this.entityCollections.get(entry.getKey());
+			final CollectionStateAtEntry original = entry.getValue();
+			if (current == null || current.getInternalSchema() != original.schema() ||
+				current.getEntityTypePrimaryKey() != original.collection().getEntityTypePrimaryKey() ||
+				!current.getNormalizationPolicy().equals(original.policy())) {
+				return true;
+			}
+			for (final String attribute : original.policy().globalAttributes()) {
+				if (!Objects.equals(currentRows.get(attribute), originalNormalizationRows.get(attribute))) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Collection state at schema batch entry, compared with the live state when the batch fails.
+	 *
+	 * @param collection the collection that held this name at entry
+	 * @param schema the schema delegate before any exchange
+	 * @param policy the built-with policy to restore if the batch can recover in place
+	 */
+	private record CollectionStateAtEntry(
+		@Nonnull EntityCollection collection,
+		@Nonnull EntitySchema schema,
+		@Nonnull AttributeNormalizationPolicy policy
+	) {
 	}
 
 	/**
@@ -1511,13 +1634,17 @@ public final class Catalog
 	 * mutation, before the enclosing batch goes on.
 	 *
 	 * **In a warming-up catalog a refused build raises the unpublishable barrier** through
-	 * {@link #markUnpublishableDueToInvalidSchema(Throwable)} before the exception leaves. The `catch` of
-	 * {@link #updateSchema} restores only the catalog schema: the entity schemas the batch exchanged stay in memory
-	 * and in the data store buffer, and warm-up has no transaction to discard them, so the next publication would
-	 * write a definition the next load refuses. The build's exception is rethrown unchanged; a failure of the marking
-	 * itself is attached to it as suppressed, and the barrier stands anyway, because the cause is recorded before the
-	 * deactivation is scheduled. A catalog in a transaction is left to the rollback, which discards the exchanged
-	 * schemas with it.
+	 * {@link #markUnpublishableDueToInvalidSchema(Throwable)} before the exception leaves. A frame is filled only when
+	 * the batch exchanged, created or removed an entity schema, so the `catch` of {@link #updateSchema} takes its
+	 * barrier branch and leaves the exchanged schemas in memory, and warm-up has no transaction to discard them.
+	 * Without the barrier, the next publication would write a definition the next load refuses. The build's exception
+	 * is rethrown unchanged; a failure of the marking itself is attached to it as suppressed, and the barrier stands
+	 * anyway, because the cause is recorded before the deactivation is scheduled. A catalog in a transaction is left
+	 * to the rollback, which discards the exchanged schemas with it.
+	 *
+	 * The frame is not cleared after the build: the `catch` of {@link #updateSchema} reads a filled frame as proof that
+	 * the batch changed an entity schema - a failure after the build, such as the write of the catalog schema, needs
+	 * it - and the `finally` there discards it.
 	 *
 	 * @param frame the batch frame holding deferred entity type names
 	 */
@@ -1541,7 +1668,6 @@ public final class Catalog
 			}
 			throw ex;
 		}
-		frame.clear();
 	}
 
 	@Override
@@ -2358,6 +2484,21 @@ public final class Catalog
 		return SchemaCapabilityUsageProjection.project(null, this.usageRegistry, isUsageStatisticsTracked());
 	}
 
+	/** {@inheritDoc} */
+	@Nonnull
+	@Override
+	public AnalyzerWalkthrough traceAnalyzer(
+		@Nonnull String analyzerName,
+		@Nonnull Locale locale,
+		@Nonnull String indexText,
+		@Nullable String searchText
+	) {
+		final SealedCatalogSchema schema = getSchema();
+		return FulltextAnalyzerWalkthrough.analyze(
+			schema, this.analysisStepRegistry, analyzerName, locale, indexText, searchText
+		);
+	}
+
 	/**
 	 * Sums the record counts of every collection in the catalog. `totalRecords` keeps its historical meaning - the
 	 * number of entity body storage parts - while the live/archived split is read from the cardinality of the global
@@ -2901,6 +3042,23 @@ public final class Catalog
 	}
 
 	/**
+	 * Returns the engine-wide submitted-search policy shared by catalog generations.
+	 * @return the policy mapped at engine startup
+	 */
+	@Nonnull
+	public FulltextTypoParameters getFulltextTypoParameters() {
+		return this.evita.getFulltextTypoParameters();
+	}
+
+	/**
+	 * Reads the server-wide switch for text-match classification.
+	 * @return true when finished queries can be classified for a subscriber
+	 */
+	public boolean isTextMatchMetricEnabled() {
+		return this.evitaConfiguration.fulltext().textMatchMetric();
+	}
+
+	/**
 	 * Whether this catalog counts how often its indexes and schema capabilities are queried against how often they are
 	 * maintained - the server-wide `server.usageStatisticsTracking` switch, answered here so that the index-creation
 	 * sites and the query and write paths all read the one value rather than each reaching for the configuration.
@@ -3364,7 +3522,8 @@ public final class Catalog
 	 * ({@link CatalogState#ALIVE}) mode the very first statement fails its premise, because in that mode changes
 	 * reach storage through a transaction and never through here. It also refuses when an earlier warm-up failure
 	 * has made this instance's state unpublishable - see {@link #assertPublishable()} - and refuses **before** the
-	 * destructive collect rather than after it.
+	 * destructive collect rather than after it. A failed warm-up schema batch whose restored schema could not be
+	 * written has its in-memory schema written here, before the collect ({@link #restoredSchemaUnbuffered}).
 	 *
 	 * Callers must run {@link #validateWarmUpReflectionChains()} before calling this method, with no schema changes
 	 * in between. This method captures the validated schema with the changes to publish. Its chain counts can only
@@ -3400,6 +3559,16 @@ public final class Catalog
 				this.warmUpFlushState.decrementAndGet();
 			}
 		};
+
+		try {
+			// repair before collecting, so a failed write leaves the changes available for the next publication
+			if (this.restoredSchemaUnbuffered) {
+				bufferCurrentSchema();
+			}
+		} catch (RuntimeException | Error ex) {
+			countOut.run();
+			throw ex;
+		}
 
 		final ProgressingFuture<Void> flushFuture;
 		try {
@@ -3660,7 +3829,8 @@ public final class Catalog
 	 * terms. A caller that has already reported its situation accurately - the message here would contradict it -
 	 * raises the same barrier through {@link #recordUnpublishableCause(Throwable)} instead, and a warm-up schema
 	 * change refused by validation or by the build of its expression triggers takes
-	 * {@link #markUnpublishableDueToInvalidSchema}, which is that pattern with a message of its own.
+	 * {@link #markUnpublishableDueToInvalidSchema}, which is that pattern with a message of its own, as does a
+	 * warm-up schema batch refused after it changed a collection ({@link #markUnpublishableDueToRefusedSchemaBatch}).
 	 *
 	 * @param cause the warm-up failure that made the in-memory state unpublishable
 	 */
@@ -3726,6 +3896,48 @@ public final class Catalog
 	}
 
 	/**
+	 * Bars publication after a warm-up schema batch has changed a collection and then failed.
+	 *
+	 * @param cause the original batch refusal
+	 * @param refusedMutation the mutation being applied when the batch failed, if available
+	 */
+	private void markUnpublishableDueToRefusedSchemaBatch(
+		@Nonnull Throwable cause, @Nullable LocalCatalogSchemaMutation refusedMutation
+	) {
+		if (recordUnpublishableCause(cause)) {
+			log.error(
+				"Catalog `{}` will be deactivated because a warm-up schema batch{} was refused after changing " +
+					"collections and those changes cannot be un-applied. Its stored data is intact at the last " +
+					"published version. Activate the catalog again to reload that state, then correct the schema " +
+					"change and rerun the load from that point.",
+				getName(), describeRefusedTarget(refusedMutation), cause
+			);
+		}
+	}
+
+	/**
+	 * Names what the refused mutation addressed, for the deactivation message.
+	 *
+	 * @param refusedMutation the mutation being applied when the batch failed, if available
+	 * @return the rename or the collection the mutation addressed, preceded by a space, or an empty string when it
+	 *         addressed no single collection
+	 */
+	@Nonnull
+	private static String describeRefusedTarget(@Nullable LocalCatalogSchemaMutation refusedMutation) {
+		if (refusedMutation instanceof ModifyEntitySchemaNameMutation rename) {
+			return " for rename from `" + rename.getName() + "` to `" + rename.getNewName() + "`";
+		} else if (refusedMutation instanceof ModifyEntitySchemaMutation modification) {
+			return " for collection `" + modification.getName() + "`";
+		} else if (refusedMutation instanceof CreateEntitySchemaMutation creation) {
+			return " for collection `" + creation.getName() + "`";
+		} else if (refusedMutation instanceof RemoveEntitySchemaMutation removal) {
+			return " for collection `" + removal.getName() + "`";
+		} else {
+			return "";
+		}
+	}
+
+	/**
 	 * Raises the refusal {@link #markUnpublishable(Throwable)} describes, and says nothing to the operator.
 	 *
 	 * **The message is the part that is caller-specific, not the refusal.** The wording
@@ -3754,14 +3966,51 @@ public final class Catalog
 	}
 
 	/**
-	 * Tells whether the current warm-up schema passes {@link CatalogSchemaContract#validate()} and introduces
-	 * no new reflection chains.
+	 * Validates the catalog schema as it currently stands: first the checks {@link CatalogSchemaContract#validate()}
+	 * makes without a server, then those of {@link FulltextAnalyzerValidator}, which compile every fulltext analyzer
+	 * through the installed analysis steps. Load, final validation and both warm-up publication probes share
+	 * these checks. The publication routes also check against the authoring session's analyzer baseline in
+	 * {@link #validateFinalSchema(SessionChecks)}.
 	 *
-	 * Exists for the publications that happen while a warm-up session is **still open**, which the barrier cannot
-	 * help with: the barrier is raised when a session closes and validation refuses it, or when the trigger build at
-	 * the end of a schema change refuses it, so anything publishing earlier in that same session publishes before
-	 * there is a barrier to consult. Those callers ask this instead; the build condition of those publications is
-	 * {@link #canBuildPendingExpressionTriggers()}.
+	 * The analyzers are checked second because the first check settles what they refer to: the analyzers they are
+	 * based on and the resources the built-in steps read.
+	 *
+	 * @throws SchemaAlteringException   when a rule of the schema is broken
+	 * @throws EvitaInvalidUsageException when a half-built schema cannot even be walked
+	 */
+	public void validateSchema() throws SchemaAlteringException {
+		final SealedCatalogSchema catalogSchema = getSchema();
+		catalogSchema.validate();
+		FulltextAnalyzerValidator.validate(this.analysisStepRegistry, catalogSchema);
+	}
+
+	/**
+	 * Validates the current schema for publication: {@link #validateSchema()} first, then - only when an authoring
+	 * baseline is given and the schema declares fulltext analyzers or languages - the behaviour check of the
+	 * analyzers that baseline shows as touched ({@link FulltextAnalyzerBehaviourCheck}). Otherwise it equals
+	 * {@link #validateSchema()}. Session close and go-live propagate a refusal. The warm-up DDL probe leaves pending
+	 * changes available for repair, and termination logs a refusal before releasing resources.
+	 *
+	 * @param analyzerChecks authoring session's starting inputs and cached verdict, or null without a writer
+	 * @throws SchemaAlteringException when schema rules, compilation or a touched analyzer's samples fail
+	 * @throws EvitaInvalidUsageException when a half-built schema cannot even be walked
+	 */
+	public void validateFinalSchema(@Nullable SessionChecks analyzerChecks) throws SchemaAlteringException {
+		validateSchema();
+		final SealedCatalogSchema schema = getSchema();
+		if (analyzerChecks != null &&
+			(!schema.getFulltextAnalyzers().isEmpty() || !schema.getFulltextLanguages().isEmpty())) {
+			FulltextAnalyzerBehaviourCheck.validate(
+				this.analysisStepRegistry, this.fulltextAnalyzerRegistry, analyzerChecks, this
+			);
+		}
+	}
+
+	/**
+	 * Tells whether the warm-up DDL probe may publish the current schema: it passes
+	 * {@link #validateFinalSchema(SessionChecks)} with the registered writer's baseline and adds no reflection chain
+	 * to the warm-up baseline. Before the writer closes, an intermediate failure defers publication until the change
+	 * is repaired. The additional build condition for DDL is {@link #canBuildPendingExpressionTriggers()}.
 	 *
 	 * It is deliberately a question rather than an assertion. A schema that does not validate mid-session is not an
 	 * error - building one across several steps whose intermediate states do not validate is supported, a reflected
@@ -3771,23 +4020,33 @@ public final class Catalog
 	 * go-live refuses the chain.
 	 *
 	 * **The catch is {@link EvitaInvalidUsageException}, not {@link SchemaAlteringException}, and the difference is
-	 * load-bearing.** `validate()` does not report every refusal in the schema-altering vocabulary: walking a
+	 * load-bearing.** `validateSchema()` does not report every refusal in the schema-altering vocabulary: walking a
 	 * half-built schema reaches getters that refuse to answer at all, and `ReflectedReferenceSchema#isIndexedInScope`
 	 * throwing "the reflected reference is not available" for a reflected reference whose target is not wired yet is
 	 * exactly the intermediate state this method exists to tolerate. Catching only the narrower type turned that
 	 * legitimate state into a failed DDL operation. {@link io.evitadb.exception.EvitaInternalError} stays outside
 	 * the catch deliberately - an engine bug uncovered by the walk must still surface.
 	 *
-	 * @return true when the schema validates and adds no reflection chain to the warm-up baseline
+	 * @return true when the schema, touched analyzers and reflection chains pass validation
 	 */
-	private boolean isSchemaValid() {
+	private boolean isWarmUpSchemaValid() {
 		try {
 			validateWarmUpReflectionChains();
-			getSchema().validate();
+			validateFinalSchema(getWarmUpAnalyzerChecks());
 			return true;
 		} catch (EvitaInvalidUsageException ex) {
 			return false;
 		}
+	}
+
+	/**
+	 * Finds the baseline and verdict cache of this catalog's registered warm-up writer.
+	 * @return writer checks or null after the writer has left
+	 */
+	@Nullable
+	private SessionChecks getWarmUpAnalyzerChecks() {
+		final SessionRegistry sessions = this.evita.getCatalogSessionRegistry(getName()).orElse(null);
+		return sessions == null ? null : sessions.getWarmUpAnalyzerChecks(this);
 	}
 
 	/**
@@ -3805,12 +4064,11 @@ public final class Catalog
 	 * change - a histogram defined before the attribute it reads, in the same change, is the worked example - so the
 	 * caller skips its publication, and the build at the end of the change gives the verdict. **Every
 	 * {@link RuntimeException} is caught, {@link io.evitadb.exception.EvitaInternalError} included**, unlike in
-	 * {@link #isSchemaValid()}: the factories refuse user input with several exception types, an internal error among
-	 * them, and an engine defect swallowed here is thrown again by the build at the end of the change once the change
-	 * reaches it, provided the entity type still has a schema then. A change that fails before its build discards the
-	 * frame unbuilt, so what it kept is published later without that verdict - a known limitation of the warm-up
-	 * barrier, explained in the `finally` of {@link #updateSchema}. An {@link Error} is not a verdict on the schema and
-	 * propagates.
+	 * {@link #isWarmUpSchemaValid()}: the factories refuse user input with several exception types, including an
+	 * internal error. A defect swallowed here is thrown again by the build at the end of the change once the change
+	 * reaches it, provided the entity type still has a schema then. If the batch fails after a collection change
+	 * before reaching the build, {@link #updateSchema} bars subsequent publication. An {@link Error} is not a
+	 * verdict on the schema and propagates.
 	 *
 	 * @return true when every pending entity type builds its triggers
 	 */
@@ -3829,22 +4087,23 @@ public final class Catalog
 
 	/**
 	 * Performs the warm-up flush that a collection-level DDL operation runs while its session is still open, unless
-	 * the catalog schema as it currently stands would fail validation or add a reflection chain to the warm-up
-	 * baseline ({@link #isSchemaValid()}), or an entity type the running schema change has touched does not
-	 * build its expression triggers yet ({@link #canBuildPendingExpressionTriggers()}).
+	 * the schema fails the publication probe ({@link #isWarmUpSchemaValid()}), or an entity type the running schema
+	 * change has touched does not build its expression triggers yet ({@link #canBuildPendingExpressionTriggers()}).
+	 * Buffers the validated catalog schema before flushing, including changes already exchanged by an enclosing
+	 * schema batch or cascade whose final schema part has not been buffered yet.
 	 *
 	 * Skipping is not a lost write. The changes stay in the data store buffer and are published by the session
 	 * close, which validates first - so a schema that is merely half-built at this moment still reaches the disk,
 	 * while one that is still invalid when the session closes reaches nothing. A skip for the build condition is safe
 	 * for the same reason whenever the schema change reaches its build: the build decides, and when it refuses, the
-	 * unpublishable barrier it raises finds nothing of the refused definition published. A change that fails before
-	 * its build leaves the skipped definition without that verdict - the known limitation
-	 * {@link #canBuildPendingExpressionTriggers()} names.
+	 * unpublishable barrier it raises finds nothing of the refused definition published. A batch that fails after
+	 * changing a collection before reaching its build raises the same barrier in {@link #updateSchema}.
 	 */
 	private void flushMidSessionIfSchemaValid() {
-		if (!isSchemaValid() || !canBuildPendingExpressionTriggers()) {
+		if (!isWarmUpSchemaValid() || !canBuildPendingExpressionTriggers()) {
 			return;
 		}
+		bufferCurrentSchema();
 		// TOBEDONE #409 - we should execute all schema operations in asynchronous manner
 		final ProgressingFuture<Void> flushFuture = this.flush();
 		try {
@@ -3861,14 +4120,25 @@ public final class Catalog
 	}
 
 	/**
+	 * Writes the in-memory catalog schema into the data store buffer, so that the next bootstrap record publishes the
+	 * schema the publication probes validate rather than any part written before it, and clears
+	 * {@link #restoredSchemaUnbuffered}. A failed write leaves the flag set, so the next publication tries again.
+	 */
+	private void bufferCurrentSchema() {
+		this.dataStoreBuffer.update(getVersion(), new CatalogSchemaStoragePart(getInternalSchema()));
+		this.restoredSchemaUnbuffered = false;
+	}
+
+	/**
 	 * Tells whether this catalog may still publish its in-memory state.
 	 *
-	 * Exists for the one caller that must NOT throw on a barrier it finds set - {@link #terminateInternally()} skips
-	 * the flush loop and the header write, and then goes on to release every resource. Everything else uses
-	 * {@link #assertPublishable()}.
+	 * The non-throwing counterpart of {@link #assertPublishable()}, for termination, which has to release every
+	 * resource even after a refusal: {@link #canPublishWarmUpOnTermination()} asks it before and after it validates
+	 * the schema. Everything else uses {@link #assertPublishable()}.
 	 *
-	 * @return true when nothing - neither a warm-up engine failure nor a schema change refused by validation or by the
-	 *         build of its expression triggers - has made this catalog's state unpublishable
+	 * @return true when nothing - neither a warm-up engine failure, nor a schema change refused by validation or by the
+	 *         build of its expression triggers, nor a warm-up schema batch refused after it changed a collection - has
+	 *         made this catalog's state unpublishable
 	 */
 	public boolean isPublishable() {
 		return this.unpublishableCause.get() == null;
@@ -3881,8 +4151,9 @@ public final class Catalog
 	 * replace path) and the next root entity mutation, so a bulk load that can never be saved stops at once instead
 	 * of pouring in more work. Termination deliberately does not call this - see {@link #isPublishable()}.
 	 *
-	 * @throws CatalogUnpublishableException when something - a warm-up engine failure, or a schema change refused
-	 *                                       by validation or by the build of its expression triggers - has made this
+	 * @throws CatalogUnpublishableException when something - a warm-up engine failure, a schema change refused by
+	 *                                       validation or by the build of its expression triggers, or a warm-up
+	 *                                       schema batch refused after it changed a collection - has made this
 	 *                                       catalog's state unpublishable
 	 */
 	public void assertPublishable() {
@@ -4953,12 +5224,47 @@ public final class Catalog
 	}
 
 	/**
-	 * Handles the termination operations for the internal state of the catalog object.
-	 * This method performs a cleanup of resources and ensures that any necessary persistence
-	 * operations are completed, specifically during the catalog's warming up state.
-	 * The termination process involves flushing and updating entity collections, storing
-	 * headers if applicable, and preparing the system for garbage collection.
-	 * Logs relevant information or errors during the lifecycle of this operation.
+	 * Tests the warm-up publication barrier and validates the schema against any still-registered writer's
+	 * baseline. The writer lookup comes first because a failing close raises the barrier before deregistering.
+	 * A refusal or a raised barrier is only logged as a WARN: termination skips the flush and the header write and
+	 * still releases every resource, and the last published bootstrap record keeps naming the state it named.
+	 * @return whether this warm-up catalog may flush its changes during termination
+	 */
+	private boolean canPublishWarmUpOnTermination() {
+		final SessionChecks writer = getWarmUpAnalyzerChecks();
+		if (isPublishable()) {
+			try {
+				validateFinalSchema(writer);
+			} catch (RuntimeException ex) {
+				logSkippedWarmUpPublication(ex.getMessage(), ex);
+				return false;
+			}
+			if (isPublishable()) {
+				return true;
+			}
+		}
+		logSkippedWarmUpPublication(this.unpublishableCause.get().getMessage(), null);
+		return false;
+	}
+
+	/**
+	 * Logs that termination keeps the last published state instead of publishing this catalog's warm-up changes.
+	 * @param reason the message of the refusal or of the barrier's cause
+	 * @param refusal the validation refusal to log with its stack trace, or null when the barrier's cause decided
+	 */
+	private void logSkippedWarmUpPublication(@Nullable String reason, @Nullable Throwable refusal) {
+		log.warn(
+			"Skipping warm-up publication for catalog `{}` during termination: {}. " +
+				"The last published state is intact.",
+			getName(), reason, refusal
+		);
+	}
+
+	/**
+	 * Releases collection resources and publishes final warm-up headers when no call of the writer is running, the
+	 * publication probe passes and every collection flush succeeds. The transaction manager is closed and every
+	 * collection is terminated whatever is decided. A publication writes the in-memory schema first when a failed
+	 * warm-up schema batch could not write the schema it restored ({@link #restoredSchemaUnbuffered}).
 	 *
 	 * **A warming-up catalog is published only when no call of its writer is running.** The decision and everything
 	 * after it run under {@link #warmUpCallLock}, taken without waiting: when a call holds it, the call can still be
@@ -4966,7 +5272,8 @@ public final class Catalog
 	 * warning, and the instance is barred from publishing at once, because the call's own session close would
 	 * otherwise flush a catalog whose collections this method is releasing. The last published state stays the
 	 * catalog's state, which is the state a reload finds. A termination that holds the lock bars the instance just
-	 * before releasing it, for the call queued behind it.
+	 * before releasing it, for the call queued behind it. Holding the lock is also what makes the publication probe
+	 * sound: the schema it validates cannot change before the header that publishes it is stored.
 	 *
 	 * **Nor is it published beside a warm-up flush in progress** - the flush of a session close the drain ran without
 	 * the lock, or one that a returning call dispatched before releasing it. The termination begins as far as flushes
@@ -4990,10 +5297,11 @@ public final class Catalog
 			// flush all entity collections and store their headers
 			final List<EntityCollectionHeader> entityHeaders;
 			boolean changeOccurred = this.lastPersistedSchemaVersion != getInternalSchema().version();
-			// Only a warming-up catalog persists anything at close, and only one that may still publish has anything
-			// to gain from doing so - for the rest the header write would be refused anyway, so skip straight to
-			// releasing the resources. This is the one barrier site that must NOT throw: shutdown has to finish.
-			final boolean flushBeforeTerminate = callLockHeld && isPublishable();
+			// Only a warming-up catalog persists anything at close, and only when no call of its writer is running, the
+			// barrier is clear and the schema passes the publication probe - otherwise the flush and the header write
+			// are skipped, the last published state stays, and the loop goes straight to releasing the resources. This
+			// is the one barrier site that must NOT throw: shutdown has to finish.
+			final boolean flushBeforeTerminate = callLockHeld && !flushInProgress && canPublishWarmUpOnTermination();
 			if (flushInProgress) {
 				log.warn(
 					"Catalog `{}` is being terminated while a warm-up flush is still writing it, so neither the " +
@@ -5040,11 +5348,10 @@ public final class Catalog
 						// isolated per collection deliberately: a failure here must not cost the remaining
 						// collections their termination, which is the only thing this method still owes them
 						everyCollectionFlushed = false;
-						log.error(
-							"Failed to flush entity collection `{}` of catalog `{}` while terminating it - the " +
-								"catalog header will not be stored, so the catalog stays at its last published " +
-								"version.",
-							entityCollection.getEntityType(), catalogName, ex
+						log.warn(
+							"Skipping warm-up publication for catalog `{}` during termination: flushing entity " +
+								"collection `{}` failed with {}. The last published state is intact.",
+							catalogName, entityCollection.getEntityType(), ex.getMessage(), ex
 						);
 					}
 				}
@@ -5066,8 +5373,11 @@ public final class Catalog
 
 			// if any change occurred (this may happen only in warm up state)
 			if (flushBeforeTerminate && changeOccurred && everyCollectionFlushed) {
-				// the catalog's own trapped changes and the catalog header, as a flush publishes them, after refusing a
-				// reflection chain no session close has checked - a refusal is caught below and publishes nothing
+				// a failing write skips the header below, through the catch at the end of this method
+				if (this.restoredSchemaUnbuffered) {
+					bufferCurrentSchema();
+				}
+				// the publisher checks the reflection chains before writing the header
 				publishWarmUpState(
 					this.dataStoreBuffer.popTrappedChanges(), entityHeaders, Functions.noOpIntConsumer(), true
 				);

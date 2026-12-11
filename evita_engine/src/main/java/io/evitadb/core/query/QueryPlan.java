@@ -41,24 +41,38 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.core.metric.event.query.FinishedEvent;
+import io.evitadb.core.metric.event.query.TextMatchClassifiedEvent;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.prefetch.PrefetchOrder;
 import io.evitadb.core.query.algebra.utils.visitor.FormulaPlanVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesIdRegistry;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchingExplanationFactory;
 import io.evitadb.core.query.response.TransactionalDataRelatedStructure;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.Sorter.SortingContext;
+import io.evitadb.core.query.sort.fulltext.OrderingOccurrence;
+import io.evitadb.core.query.sort.fulltext.RankingCollector;
+import io.evitadb.core.query.sort.fulltext.RankingExplanationFactory;
+import io.evitadb.core.query.sort.fulltext.RankingPlanData;
+import io.evitadb.core.query.sort.fulltext.SegmentOccurrence;
+import io.evitadb.core.query.sort.fulltext.SorterInvocation;
+import io.evitadb.core.query.sort.fulltext.SorterOrigin;
 import io.evitadb.dataType.DataChunk;
 import io.evitadb.dataType.PaginatedList;
 import io.evitadb.dataType.StripList;
 import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.Assert;
 import io.evitadb.utils.RandomUtils;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.Delegate;
-import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -85,7 +99,6 @@ import static java.util.Optional.ofNullable;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 @RequiredArgsConstructor
-@Slf4j
 public class QueryPlan {
 	/**
 	 * Converter placeholder used for result forms that cannot convert a {@link SealedEntity} into a client-requested
@@ -99,7 +112,8 @@ public class QueryPlan {
 	/**
 	 * Reference to the query context that allows to access entity bodies, indexes, original request and much more.
 	 */
-	@Delegate private final QueryPlanningContext queryContext;
+	@Delegate(excludes = QueryPlanningContext.OccurrencePlanningMethods.class)
+	private final QueryPlanningContext queryContext;
 	/**
 	 * Source index description of this query plan - the human-readable name of the index set the filtering formula
 	 * was built against. It distinguishes the alternative plans the planner considered and is echoed in
@@ -141,6 +155,11 @@ public class QueryPlan {
 	 * to {@link RequireConstraint} that are part of the input {@link EvitaRequest}.
 	 */
 	private final Collection<ExtraResultProducer> extraResultProducers;
+	/** Fulltext occurrences collected by the candidate that produced this plan. */
+	@Nonnull private final TextMatchesOccurrences textMatchesOccurrences;
+	/** Shared read-only ranking metadata, empty when capture is inactive. */
+	@Nonnull private final RankingPlanData rankingPlanData;
+
 	/**
 	 * Contains the total count of entities found when the query plan was executed - i.e. the size of the filtering
 	 * formula output before paging is applied. Stays `-1` until {@link #execute(byte[])} completes the filtering
@@ -193,6 +212,11 @@ public class QueryPlan {
 				0,
 				0
 			);
+			final RankingCollector collector = queryContext.getRankingCollector();
+			if (collector != null) {
+				sortAndSliceRecorded(sortingContext, result, sorters, collector);
+				return result;
+			}
 			for (Sorter sorter : sorters) {
 				sortingContext = sorter.sortAndSlice(sortingContext, result, null);
 				if (sortingContext.peak() == result.length) {
@@ -205,6 +229,78 @@ public class QueryPlan {
 			}
 			return result;
 		}
+	}
+
+	/**
+	 * Sorts the page while recording the deltas from each top-level sorter that runs.
+	 *
+	 * @param context initial sorting context of the page
+	 * @param result page array receiving the sorted keys
+	 * @param sorters top-level sorters in execution order
+	 * @param collector ranking capture of this execution
+	 */
+	private static void sortAndSliceRecorded(
+		@Nonnull SortingContext context, @Nonnull int[] result, @Nonnull Collection<Sorter> sorters,
+		@Nonnull RankingCollector collector
+	) {
+		collector.setRankingPageLength(result.length);
+		SortingContext current = context;
+		int index = 0;
+		for (final Sorter sorter : sorters) {
+			final SortingContext after = sorter.sortAndSlice(current, result, null);
+			collector.record(SorterInvocation.between(index++, current, after));
+			current = after;
+			if (current.peak() == result.length) {
+				break;
+			}
+		}
+		if (current.peak() < result.length) {
+			final SortingContext after = NoSorter.INSTANCE.sortAndSlice(current, result, null);
+			collector.record(SorterInvocation.between(collector.getFallbackSorterIndex(), current, after));
+		}
+	}
+
+	/**
+	 * Returns the structurally immutable bindings captured by the candidate's planning-confined visitor.
+	 * Their formula references are borrowed for this plan's query execution lifetime. Formula initialization and
+	 * evaluation remain under the planner's and plan's sequential execution ownership. Concurrent consumers
+	 * need execution-local state or an immutable computed result.
+	 *
+	 * @return the candidate's occurrence snapshot
+	 */
+	@Nonnull
+	public TextMatchesOccurrences getTextMatchesOccurrences() {
+		return this.textMatchesOccurrences;
+	}
+
+	/**
+	 * Returns the plan's relevance orderings and their scorer slots.
+	 *
+	 * @return immutable list in query id order, empty when absent or capture is inactive
+	 */
+	@Nonnull
+	public List<OrderingOccurrence> getOrderingOccurrences() {
+		return this.rankingPlanData.orderings();
+	}
+
+	/**
+	 * Returns the numbered segments of the plan.
+	 *
+	 * @return shared read-only list in ordinal order, empty when absent or capture is inactive
+	 */
+	@Nonnull
+	public List<SegmentOccurrence> getSegmentOccurrences() {
+		return this.rankingPlanData.segmentOccurrences();
+	}
+
+	/**
+	 * Returns the origins aligned with the top-level sorter list and its implicit fallback.
+	 *
+	 * @return shared read-only origins with the fallback last, empty when capture is inactive or the plan is empty
+	 */
+	@Nonnull
+	public List<SorterOrigin> getSorterOrigins() {
+		return this.rankingPlanData.sorterOrigins();
 	}
 
 	/**
@@ -258,6 +354,20 @@ public class QueryPlan {
 				frozenRandom
 			)
 		) {
+			final TextMatchesOccurrenceDemand demand = this.queryContext.getTextMatchesOccurrenceDemand();
+			final RankingCollector rankingCollector;
+			if (demand != TextMatchesOccurrenceDemand.NONE && !executionContext.isDryRun() &&
+				(demand.contains(Output.RANKING) ||
+					(demand.contains(Output.EXPLAINED_ENTITIES) &&
+						(!getOrderingOccurrences().isEmpty() || !getSegmentOccurrences().isEmpty())))) {
+				rankingCollector = new RankingCollector(
+					getOrderingOccurrences(), getSorterOrigins(), getSegmentOccurrences(),
+					demand.getExplainedPrimaryKeys()
+				);
+				executionContext.setRankingCollector(rankingCollector);
+			} else {
+				rankingCollector = null;
+			}
 			// de-duplicate storage record reads for the whole execution - the catalog version is pinned here, so
 			// a record read twice under the same key is guaranteed to be the same record
 			executionContext.openStorageAccessScope();
@@ -284,6 +394,7 @@ public class QueryPlan {
 
 				// sort and slice results
 				executionContext.pushStep(QueryPhase.EXECUTION_SORT_AND_SLICE);
+				final QueryTelemetry sortStep = rankingCollector == null ? null : this.queryContext.getCurrentStep();
 				final EvitaRequest evitaRequest = this.queryContext.getEvitaRequest();
 				final OffsetAndLimit offsetAndLimit;
 				try {
@@ -368,9 +479,15 @@ public class QueryPlan {
 					executionContext.getIoFetchedBytes()
 				);
 
-				recordQueryMetrics(executionContext, result, prefetchedDataSuitableForFiltering);
+				final TextMatchesIdRegistry textMatchesIds =
+					recordQueryMetrics(executionContext, result, prefetchedDataSuitableForFiltering);
 
+				writeTelemetryExplanations(executionContext, textMatchesIds, offsetAndLimit, sortStep);
 				executionContext.finalizeTelemetry();
+
+				// runs before the finished event's finish-and-commit pair so that the pair stays one uninterrupted
+				// unit; the finished event's duration therefore includes the classification
+				commitTextMatchClassifiedEvent(executionContext);
 
 				ofNullable(this.queryContext.getQueryFinishedEvent())
 					.ifPresent(
@@ -390,6 +507,26 @@ public class QueryPlan {
 				executionContext.popStep();
 			}
 		}
+	}
+
+	/**
+	 * Publishes the classification of the logical query when the subscriber is still active. Planning creates
+	 * the event only for opted-in root queries, and alternative-plan dry runs do not publish it.
+	 * A failure of a bound text formula propagates before either query event is committed.
+	 * @param executionContext execution that produced the complete result
+	 */
+	private void commitTextMatchClassifiedEvent(@Nonnull QueryExecutionContext executionContext) {
+		final TextMatchClassifiedEvent event = this.queryContext.getTextMatchClassifiedEvent();
+		if (event == null || executionContext.isDryRun() || !event.shouldCommit()) {
+			return;
+		}
+		Assert.isPremiseValid(
+			this.queryContext.getTextMatchesOccurrenceDemand().contains(Output.OCCURRENCE_FORMULAS),
+			() -> "Text-match classification has no occurrence formula demand for " +
+				this.queryContext.getEvitaRequest().getEntityType() + "."
+		);
+		event.classify(executionContext.getTextMatchesEvaluation(this).textMatch());
+		event.commit();
 	}
 
 	/**
@@ -423,8 +560,10 @@ public class QueryPlan {
 	 * @param executionContext                  context that knows whether a telemetry tree is being built at all
 	 * @param result                            the assembled response, which is where the I/O counters come from
 	 * @param prefetchedDataSuitableForFiltering whether the planner filtered over prefetched bodies instead of indexes
+	 * @return the text id registry used by the executed formula plan, null when no plan or occurrences were collected
 	 */
-	private void recordQueryMetrics(
+	@Nullable
+	private TextMatchesIdRegistry recordQueryMetrics(
 		@Nonnull QueryExecutionContext executionContext,
 		@Nonnull EvitaResponse<?> result,
 		boolean prefetchedDataSuitableForFiltering
@@ -455,8 +594,79 @@ public class QueryPlan {
 			// a node nobody has priced reports no cost at all. Render first and the plan is structurally identical
 			// but numerically emptier
 			if (executionContext.isTelemetryPlanCollected()) {
-				telemetryRoot.recordPlan(FormulaPlanVisitor.toPlan(this.filter));
+				final TextMatchesIdRegistry textMatchesIds =
+					this.textMatchesOccurrences == TextMatchesOccurrences.EMPTY ?
+						null : TextMatchesIdRegistry.of(this.textMatchesOccurrences);
+				telemetryRoot.recordPlan(FormulaPlanVisitor.toPlan(this.filter, textMatchesIds));
+				return textMatchesIds;
 			}
+		}
+		return null;
+	}
+
+	/**
+	 * Attaches every debug record of the executed plan here, after the metrics and formula plan have been recorded
+	 * and while the response still holds the open telemetry root. Each record uses
+	 * {@link QueryExecutionContext#isTelemetryOutputCollected(Output)} with its own output. Dry runs never write
+	 * records. Both text records are timed within the open execution step, and reuse the formula plan's registry
+	 * when it was built. A ranking record goes on the sort step that placed the final page.
+	 *
+	 * The explained-entities record plans the filter once more in an isolated diagnostic planning tree, after the
+	 * execution and within the same step. For matched keys outside the page it also reads the executed sort's
+	 * ordering and segment evidence when available. Text details come from the executed plan's search bindings.
+	 * If diagnostic planning fails, the requested query fails.
+	 *
+	 * @param executionContext context that determines which requested records reach the response
+	 * @param textMatchesIds registry from formula plan rendering, or null when the plan did not need one
+	 * @param offsetAndLimit slice actually returned by the execution
+	 * @param sortStep executed sort step, null when ranking or telemetry is not collected
+	 */
+	private void writeTelemetryExplanations(
+		@Nonnull QueryExecutionContext executionContext,
+		@Nullable TextMatchesIdRegistry textMatchesIds,
+		@Nonnull OffsetAndLimit offsetAndLimit,
+		@Nullable QueryTelemetry sortStep
+	) {
+		final boolean textMatching = executionContext.isTelemetryOutputCollected(Output.TEXT_MATCHING);
+		final boolean textRanking = sortStep != null && executionContext.isTelemetryOutputCollected(Output.RANKING);
+		final TextMatchesIdRegistry ids;
+		if (textMatchesIds != null) {
+			ids = textMatchesIds;
+		} else if (textRanking || (textMatching && this.textMatchesOccurrences != TextMatchesOccurrences.EMPTY)) {
+			ids = TextMatchesIdRegistry.of(this.textMatchesOccurrences);
+		} else {
+			// A request without either text record, or an empty matching-only request, needs no id table.
+			ids = null;
+		}
+		if (textMatching) {
+			final TextMatchingExplanation explanation;
+			if (this.textMatchesOccurrences == TextMatchesOccurrences.EMPTY) {
+				explanation = new TextMatchingExplanation(List.of());
+			} else {
+				explanation = TextMatchingExplanationFactory.create(
+					ids, this.queryContext.getFilterBy(), this.queryContext.getLocale(),
+					this.queryContext.getTextMatchesOccurrenceDemand().getExpandedTermsLimit()
+				);
+			}
+			this.queryContext.getTelemetryRoot().recordTextMatching(explanation);
+		}
+		if (textRanking) {
+			sortStep.recordRanking(RankingExplanationFactory.create(
+				this.rankingPlanData, executionContext.getRankingCollector(), this.primaryKeys,
+				this.queryContext.getOrderBy(), ids, executionContext::translateToEntityPrimaryKey,
+				this.queryContext.isEntityTypeKnown() ? this.queryContext.getSchema() : null
+			));
+		}
+		if (executionContext.isTelemetryOutputCollected(Output.EXPLAINED_ENTITIES)) {
+			this.queryContext.getTelemetryRoot().recordExplainedEntities(
+				EntityExplanationFactory.create(
+					this.queryContext, this.textMatchesOccurrences, this.filter.compute(), this.primaryKeys,
+					offsetAndLimit.offset(),
+					this.queryContext.getTextMatchesOccurrenceDemand().getExplainedPrimaryKeys(),
+					executionContext.getRankingCollector(), getOrderingOccurrences().size(),
+					getSegmentOccurrences().size()
+				)
+			);
 		}
 	}
 

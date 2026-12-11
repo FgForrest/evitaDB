@@ -23,6 +23,7 @@
 
 package io.evitadb.index.fulltext;
 
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
@@ -41,42 +42,21 @@ import javax.annotation.Nullable;
  *
  * @param kind          the kind of entity data the field indexes
  * @param referenceName name of the reference whose attribute the field indexes; set for
- *                      {@link FieldKind#REFERENCE_ATTRIBUTE} and only for it
+ *                      {@link FulltextFieldKind#REFERENCE_ATTRIBUTE} and only for it
  * @param name          name of the attribute or associated data item
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 public record FulltextFieldKey(
-	@Nonnull FieldKind kind,
+	@Nonnull FulltextFieldKind kind,
 	@Nullable String referenceName,
 	@Nonnull String name
 ) {
 
 	/**
-	 * The kinds of entity data a searchable field indexes.
-	 */
-	public enum FieldKind {
-
-		/**
-		 * An attribute of the entity, global attributes included.
-		 */
-		ATTRIBUTE,
-		/**
-		 * An associated data item of the entity.
-		 */
-		ASSOCIATED_DATA,
-		/**
-		 * An attribute of the entity's references of one name. The entity's value of the field is the set of the
-		 * attribute's values over all its references of that name.
-		 */
-		REFERENCE_ATTRIBUTE
-
-	}
-
-	/**
 	 * Verifies the reference name is present exactly when the kind needs one.
 	 */
 	public FulltextFieldKey {
-		final boolean needsReference = kind == FieldKind.REFERENCE_ATTRIBUTE;
+		final boolean needsReference = kind == FulltextFieldKind.REFERENCE_ATTRIBUTE;
 		Assert.isPremiseValid(
 			needsReference == (referenceName != null),
 			() -> "A fulltext field of kind " + kind + " must " + (needsReference ? "" : "not ") +
@@ -92,7 +72,7 @@ public record FulltextFieldKey(
 	 */
 	@Nonnull
 	public static FulltextFieldKey attribute(@Nonnull String attributeName) {
-		return new FulltextFieldKey(FieldKind.ATTRIBUTE, null, attributeName);
+		return new FulltextFieldKey(FulltextFieldKind.ATTRIBUTE, null, attributeName);
 	}
 
 	/**
@@ -103,7 +83,7 @@ public record FulltextFieldKey(
 	 */
 	@Nonnull
 	public static FulltextFieldKey associatedData(@Nonnull String associatedDataName) {
-		return new FulltextFieldKey(FieldKind.ASSOCIATED_DATA, null, associatedDataName);
+		return new FulltextFieldKey(FulltextFieldKind.ASSOCIATED_DATA, null, associatedDataName);
 	}
 
 	/**
@@ -115,7 +95,7 @@ public record FulltextFieldKey(
 	 */
 	@Nonnull
 	public static FulltextFieldKey referenceAttribute(@Nonnull String referenceName, @Nonnull String attributeName) {
-		return new FulltextFieldKey(FieldKind.REFERENCE_ATTRIBUTE, referenceName, attributeName);
+		return new FulltextFieldKey(FulltextFieldKind.REFERENCE_ATTRIBUTE, referenceName, attributeName);
 	}
 
 	@Nonnull

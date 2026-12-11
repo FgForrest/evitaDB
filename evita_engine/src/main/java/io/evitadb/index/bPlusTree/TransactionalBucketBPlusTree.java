@@ -68,6 +68,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.IntSupplier;
 import java.util.function.LongConsumer;
+import java.util.function.ObjLongConsumer;
 import java.util.function.Predicate;
 import java.util.function.ToLongFunction;
 
@@ -197,6 +198,10 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 * what a value lifecycle sink has to tell apart, since only the second one is a programming error.
 	 */
 	public static final int NO_DELETED_BUCKET = -1;
+	/** A checked removal found no matching record. */
+	private static final int NO_MATCHING_RECORD = -2;
+	/** A checked insertion found the record already present. */
+	private static final int RECORD_ALREADY_PRESENT = -2;
 	/**
 	 * Sentinel that identifies an unavailable leaf version. `0` is safe as the "no answer"
 	 * value because a leaf's version id comes from {@link TransactionalObjectVersion#SEQUENCE}, which never hands one
@@ -209,7 +214,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 */
 	private static final long NO_LOCATION = 0L;
 	/**
-	 * Isolates the slot out of a packed `(leafId << 32) | slot` directory entry.
+	 * Isolates the slot out of a packed {@code (leafId << 32) | slot} directory entry.
 	 */
 	private static final long SLOT_MASK = 0xFFFF_FFFFL;
 	/**
@@ -1140,32 +1145,6 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	}
 
 	/**
-	 * Returns whether {@link #enableImpacts()} has switched this tree into impact-carrying mode - which decides the
-	 * insert API it accepts and whether {@link #impactsOf} and {@link BucketCursor#impacts()} can be read.
-	 *
-	 * @return `true` when this tree stores an impact byte beside every record
-	 */
-	public boolean carriesImpacts() {
-		return this.impactCarrying;
-	}
-
-	/**
-	 * Returns the impacts of `value`'s bucket, one byte per record in the order the bucket's records enumerate in
-	 * (unsigned ascending — the order {@link #getRecordsEqualTo(Comparable)} iterates in). The answer is a copy, paid
-	 * for with a descent; a walk over many buckets reads them through {@link BucketCursor#impacts()} instead, which
-	 * costs neither.
-	 *
-	 * @param value the value whose bucket to read
-	 * @return the aligned impacts, or an empty array when the tree holds no bucket for the value
-	 * @throws GenericEvitaInternalError when this tree carries no impacts
-	 */
-	@Nonnull
-	public byte[] impactsOf(@Nonnull K value) {
-		Assert.isPremiseValid(this.impactCarrying, "Impacts are readable only on an impact-carrying tree!");
-		return findLeafNode(value).impactsAlignedWith(value);
-	}
-
-	/**
 	 * Mints and stamps the stable id of a bucket that has just been created, or does nothing when this tree carries no
 	 * value ids. Called on the new-bucket branch only — an insert that joins an existing bucket costs no id and no
 	 * write here, which is the property the whole design rests on (churn on an existing value is free on the
@@ -1614,7 +1593,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 * sees the whole previous directory or the whole new one, and the rebuild fills a fresh location array rather than
 	 * the live one.
 	 *
-	 * @param valueIdLocations         `valueId -> (leafId << 32) | slot`, `0` meaning "no entry"
+	 * @param valueIdLocations         {@code valueId -> (leafId << 32) | slot}, `0` meaning "no entry"
 	 * @param leafById                 the `leafId -> leaf` indirection the entries resolve through
 	 * @param directoryVersionByLeafId `leafId -> the leaf instance version token last folded in`, which lets a rebuild
 	 *                                 re-stamp only the leaves whose content actually changed, exactly as the page
@@ -1714,7 +1693,19 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 			!this.impactCarrying,
 			"An impact-carrying tree takes every record through addRecord(value, pk, impact)!"
 		);
-		return addRecordReportingValueBirth(value, pk, ImpactRecords.NO_IMPACT);
+		return addRecordReportingValueBirth(value, pk, ImpactRecords.NO_IMPACT, false);
+	}
+
+	/**
+	 * Inserts a record and reports whether it was absent in the bucket resolved by the insertion.
+	 *
+	 * @param value value identifying the bucket
+	 * @param pk record id to add
+	 * @return true when the record was added
+	 */
+	public boolean addRecordIfAbsent(@Nonnull K value, int pk) {
+		Assert.isPremiseValid(!this.impactCarrying, "A checked insertion without an impact requires a plain tree!");
+		return addRecordReportingValueBirth(value, pk, ImpactRecords.NO_IMPACT, true) != RECORD_ALREADY_PRESENT;
 	}
 
 	/**
@@ -1729,7 +1720,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 */
 	public void addRecord(@Nonnull K value, int pk, byte impact) {
 		Assert.isPremiseValid(this.impactCarrying, "Impacts are accepted only on an impact-carrying tree!");
-		addRecordReportingValueBirth(value, pk, Byte.toUnsignedInt(impact));
+		addRecordReportingValueBirth(value, pk, Byte.toUnsignedInt(impact), false);
 	}
 
 	/**
@@ -1739,10 +1730,11 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 * @param value  the value identifying the bucket
 	 * @param pk     the record id to add
 	 * @param impact the record's impact, or {@link ImpactRecords#NO_IMPACT}
-	 * @return the id minted for the newly created bucket, `0` when a bucket was created on a tree that carries no
-	 *         value ids, or {@link #NO_CREATED_BUCKET} when the record joined an existing bucket
+	 * @param checkAbsent whether to report an already present record
+	 * @return the id minted for the newly created bucket, `0` on a tree with no ids, {@link #NO_CREATED_BUCKET}
+	 *         when the record joined an existing bucket, or {@link #RECORD_ALREADY_PRESENT} for a checked duplicate
 	 */
-	private int addRecordReportingValueBirth(@Nonnull K value, int pk, int impact) {
+	private int addRecordReportingValueBirth(@Nonnull K value, int pk, int impact, boolean checkAbsent) {
 		Assert.isPremiseValid(!this.longPayload, "Int record-set API is not available on a long-payload tree!");
 		// the cursor path exists ONLY to cascade a split upward, yet it used to be allocated on every insert. The
 		// descent below reaches the same leaf and resolves the boundary asserts' operands without capturing anything,
@@ -1752,7 +1744,10 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		// captured BEFORE mutating: the split machinery replaces this leaf in its parent, so the path has to reflect
 		// the pre-mutation tree
 		final Cursor<K> cursor = leaf.isNearlyFull() ? createCursor(value) : null;
-		final int insertedAt = leaf.addRecord(value, pk, impact);
+		final int insertedAt = leaf.addRecord(value, pk, impact, checkAbsent);
+		if (insertedAt == RECORD_ALREADY_PRESENT) {
+			return RECORD_ALREADY_PRESENT;
+		}
 		int bornValueId = NO_CREATED_BUCKET;
 		if (insertedAt != NO_NEW_BUCKET) {
 			bornValueId = stampValueId(leaf, insertedAt);
@@ -1865,14 +1860,38 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 */
 	@Override
 	public int removeRecordReportingValueDeath(@Nonnull K value, @Nonnull int... pks) {
+		return removeRecords(value, false, pks);
+	}
+
+	/**
+	 * Removes one record and reports whether it was present. The leaf checks membership on the removal's descent.
+	 *
+	 * @param value value identifying the bucket
+	 * @param pk record id to remove
+	 * @return true when the record was removed
+	 */
+	public boolean removeRecordIfPresent(@Nonnull K value, int pk) {
+		return removeRecords(value, true, pk) != NO_MATCHING_RECORD;
+	}
+
+	/**
+	 * The shared body of the unchecked and checked removals.
+	 *
+	 * @param value         the value identifying the bucket
+	 * @param checkPresence whether a missing value or a missing first record is reported instead of ignored
+	 * @param pks           the record ids to remove; must be non-empty
+	 * @return the dead value's stable id, `0` on a tree with no ids, {@link #NO_DELETED_BUCKET} when no bucket died,
+	 *         or {@link #NO_MATCHING_RECORD} when a checked removal found nothing to remove
+	 */
+	private int removeRecords(@Nonnull K value, boolean checkPresence, @Nonnull int... pks) {
 		Assert.isPremiseValid(!this.longPayload, "Int record-set API is not available on a long-payload tree!");
 		Assert.isTrue(pks.length > 0, "Record ids must be not null and non-empty!");
 		final Cursor<K> cursor = createCursor(value);
 		final BPlusLeafTreeNode<K> leaf = cursor.leafNode();
 
 		final boolean headRemoved = leaf.size() > 1 && value.equals(leaf.keyAt(0));
-		final int dyingValueId = leaf.removeRecords(value, pks);
-		if (dyingValueId != NO_DELETED_BUCKET) {
+		final int dyingValueId = leaf.removeRecords(value, checkPresence, pks);
+		if (dyingValueId >= 0) {
 			decrementBucketCount();
 			// register the dirtied leaf as a dirty-scope token for this transaction: a removal
 			// narrows the leaf's key range, but a later reverted layer could restore the wider pre-transaction range
@@ -1997,6 +2016,20 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	}
 
 	/**
+	 * Reads a long payload without constructing an optional for each lookup.
+	 *
+	 * @param value value identifying the bucket
+	 * @param defaultValue payload returned when the bucket is absent
+	 * @return the stored payload or the supplied default
+	 */
+	public long getLongRecordEqualTo(@Nonnull K value, long defaultValue) {
+		Assert.isPremiseValid(this.longPayload, "Long-payload API is only available on a long-payload tree!");
+		final BPlusLeafTreeNode<K> leaf = findLeafNode(value);
+		final int index = leaf.getValueIndex(value);
+		return index < 0 ? defaultValue : leaf.longRecordAt(index);
+	}
+
+	/**
 	 * Removes the value→`long` bucket identified by the given value (deleting the whole bucket), rebalancing the tree as
 	 * needed. Only available on a tree built via {@link #withLongPayload}.
 	 *
@@ -2005,12 +2038,23 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 */
 	@Override
 	public boolean removeLongRecord(@Nonnull K value) {
+		return removeLongRecord(value, null);
+	}
+
+	/**
+	 * Removes a scalar bucket, optionally verifying the payload at the resolved slot before deletion.
+	 *
+	 * @param value the value identifying the bucket
+	 * @param validatePayload receives the key and previous payload if the bucket exists
+	 * @return true if a bucket was removed
+	 */
+	public boolean removeLongRecord(@Nonnull K value, @Nullable ObjLongConsumer<K> validatePayload) {
 		Assert.isPremiseValid(this.longPayload, "Long-payload API is only available on a long-payload tree!");
 		final Cursor<K> cursor = createCursor(value);
 		final BPlusLeafTreeNode<K> leaf = cursor.leafNode();
 
 		final boolean headRemoved = leaf.size() > 1 && value.equals(leaf.keyAt(0));
-		if (leaf.removeLongRecord(value)) {
+		if (leaf.removeLongRecord(value, validatePayload)) {
 			decrementBucketCount();
 			// register the dirtied leaf as a dirty-scope token for this transaction: a removal
 			// narrows the leaf's key range, but a later reverted layer could restore the wider pre-transaction range
@@ -2293,29 +2337,160 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	/**
 	 * Returns a forward NEUTRAL cursor over the buckets, ordered ascending by value.
 	 *
+	 * Writes completed before creation are visible. Any subsequent write to this tree in the same transaction
+	 * invalidates the cursor; see {@link BucketCursor} for the navigation contract.
+	 *
 	 * @return a forward bucket cursor
 	 */
 	@Nonnull
 	@Override
 	public BucketCursor<K> cursor() {
-		return new ForwardBucketCursor<>(createLeftmostCursor());
+		return new ForwardBucketCursor<>(this, createLeftmostCursor());
 	}
 
 	/**
 	 * Returns a forward NEUTRAL cursor over the buckets, ordered ascending by value, starting from the first bucket
 	 * whose value is greater than or equal to the passed value (which need not be present).
 	 *
+	 * Writes completed before creation are visible. Any subsequent write to this tree in the same transaction
+	 * invalidates the cursor; see {@link BucketCursor} for the navigation contract.
+	 *
 	 * @param value the lower-bound value (inclusive)
-	 * @return a forward bucket cursor starting at the value
+	 * @return a forward bucket cursor positioned before the first bucket at or above the value
 	 */
 	@Nonnull
 	@Override
 	public BucketCursor<K> cursor(@Nonnull K value) {
-		return new ForwardBucketCursor<>(createCursor(value), value);
+		return new ForwardBucketCursor<>(this, createCursor(value), value);
+	}
+
+	/**
+	 * Creates reusable exact lookup state for naturally ordered string keys. The probe may be mutable borrowed
+	 * characters; no framed key, cursor path or decoded candidate string is allocated by a lookup. Read bucket
+	 * cardinality first, then acquire posting and impact views only for a retained candidate. Writes invalidate the
+	 * positioned lookup just as they invalidate a bucket cursor.
+	 *
+	 * @return query-owned, non-reentrant exact lookup state
+	 * @throws GenericEvitaInternalError when this tree is not a natural-order string tree with int postings
+	 */
+	@Nonnull
+	public StringBucketLookup stringLookup() {
+		Assert.isPremiseValid(this.keyType == String.class && ValueColumnFactory.isNaturalOrder(this.comparator) &&
+			!this.longPayload, "String lookup requires naturally ordered string keys with int postings!");
+		return new StringBucketLookup();
+	}
+
+	/**
+	 * Query-owned exact string probe, borrowing tree columns until the next lookup or tree write. Each
+	 * {@link #find(CharSequence)} resolves the root, and the transactional layer of the leaf it reaches, anew; the
+	 * accessors read the key of the last successful find and throw after a failed one.
+	 */
+	public final class StringBucketLookup {
+		/** Reused decoding space for leaf-key comparisons. */
+		@Nonnull private final StringBuilder candidate = new StringBuilder(64);
+		/** Positioned posting column, null before a successful lookup. */
+		@Nullable private RecordColumn records;
+		/** Optional overflow posting storage of the positioned leaf. */
+		@Nullable private OverflowColumn overflow;
+		/** Optional aligned impacts of the positioned leaf. */
+		@Nullable private OverflowColumn impacts;
+		/** Current leaf slot, negative for an absent key. */
+		private int slot = -1;
+		/** Current leaf identity for borrowed posting views. */
+		private long leafId;
+
+		/** Creates state owned by one caller of {@link #stringLookup()}. */
+		private StringBucketLookup() { }
+
+		/**
+		 * Positions at exactly the supplied character sequence, without retaining it.
+		 * @param key complete natural-order dictionary key, possibly backed by mutable caller storage
+		 * @return true when the exact key exists, false when absent
+		 */
+		public boolean find(@Nonnull CharSequence key) {
+			BPlusTreeNode<K, ?> node = TransactionalBucketBPlusTree.this.getRoot();
+			while (node instanceof BPlusInternalTreeNode<?> internalNode) {
+				@SuppressWarnings("unchecked")
+				final BPlusInternalTreeNode<K> internal = (BPlusInternalTreeNode<K>) internalNode;
+				final K[] keys = internal.getKeys();
+				int low = 0;
+				int high = internal.getPeek();
+				while (low < high) {
+					final int middle = (low + high) >>> 1;
+					if (CharSequence.compare((CharSequence) keys[middle], key) <= 0) {
+						low = middle + 1;
+					} else {
+						high = middle;
+					}
+				}
+				node = internal.getChildren()[low];
+			}
+			final BPlusLeafTreeNode<K> leaf = (BPlusLeafTreeNode<K>) node;
+			final BPlusLeafTreeNode<K> layer = leaf.transactionalLayer
+				? Transaction.getTransactionalMemoryLayerIfExists(leaf) : null;
+			final BPlusLeafTreeNode<K> source = layer == null ? leaf : layer;
+			int low = 0;
+			int high = source.peek;
+			this.slot = -1;
+			this.records = null;
+			while (low <= high) {
+				final int middle = (low + high) >>> 1;
+				this.candidate.setLength(0);
+				source.keys.appendKey(this.candidate, middle);
+				final int comparison = CharSequence.compare(this.candidate, key);
+				if (comparison < 0) {
+					low = middle + 1;
+				} else if (comparison > 0) {
+					high = middle - 1;
+				} else {
+					this.slot = middle;
+					this.records = source.records;
+					this.overflow = source.overflow;
+					this.impacts = source.impacts;
+					this.leafId = leaf.getId();
+					return true;
+				}
+			}
+			return false;
+		}
+
+		/**
+		 * Reads the positioned posting cardinality without allocating a bitmap view.
+		 * @return document frequency of the successfully found key
+		 */
+		public int size() {
+			Assert.isPremiseValid(this.slot >= 0, "Position the string lookup before reading it!");
+			final Object bucket = this.overflow == null ? null : this.overflow.recordsAt(this.slot);
+			return bucket == null ? 1 : OverflowRecords.cardinality(bucket);
+		}
+
+		/**
+		 * Acquires a borrowed posting view only after the caller retains this hit.
+		 * @return current posting view, invalidated by tree writes
+		 */
+		@Nonnull
+		public Bitmap records() {
+			Assert.isPremiseValid(this.records != null, "Position the string lookup before reading it!");
+			final Object bucket = this.overflow == null ? null : this.overflow.recordsAt(this.slot);
+			return bucket == null ? new SingleRecordBitmap(this.records.intAt(this.slot))
+				: OverflowRecords.asBitmapView(bucket, this.leafId);
+		}
+
+		/**
+		 * Acquires impacts aligned with the current borrowed posting view.
+		 * @return aligned impacts of the successfully found key
+		 */
+		@Nonnull
+		public ImpactView impacts() {
+			Assert.isPremiseValid(this.slot >= 0, "Position the string lookup before reading it!");
+			return impactViewAt(this.impacts, this.overflow, this.slot);
+		}
 	}
 
 	/**
 	 * Returns a reverse NEUTRAL cursor over the buckets, ordered descending by value.
+	 *
+	 * Any subsequent write to this tree in the same transaction invalidates the cursor; see {@link BucketCursor}.
 	 *
 	 * @return a reverse bucket cursor
 	 */
@@ -2471,9 +2646,9 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	public interface LeafPageHandle<K extends Comparable<K>> extends PagedLeafHandle {
 
 		/**
-		 * Returns a fresh leaf-scoped cursor over this leaf's buckets in ascending value order. The cursor reads the
-		 * live node columns (the transaction-aware committed-with-changes structure reached from the current root), so
-		 * the emitter sees read-your-writes content.
+		 * Returns a fresh leaf-scoped cursor over this leaf's buckets in ascending value order. The cursor captures
+		 * the transaction-aware columns at creation, including preceding writes. Subsequent writes to the tree in
+		 * the same transaction invalidate it; see {@link BucketCursor}.
 		 *
 		 * @return a fresh single-leaf bucket cursor
 		 */
@@ -2485,7 +2660,8 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 * Returns one {@link LeafPageHandle} per leaf, in ascending key order — the page-emission view of the tree for the
 	 * granular FilterIndex write path. The handles wrap the live leaf nodes reached from the current
 	 * (transaction-aware) root, so stamping a page sequence through a handle mutates the node the merge will carry
-	 * forward, and the cursors materialize read-your-writes content.
+	 * forward. Each cursor captures the columns when created; subsequent writes invalidate it as described by
+	 * {@link BucketCursor}.
 	 *
 	 * @return the ordered leaf-page handles; never empty
 	 */
@@ -2723,6 +2899,11 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 			this.impacts = leaf.getImpacts();
 			this.peek = leaf.getPeek();
 			this.leafId = leaf.getId();
+		}
+
+		@Override
+		public boolean seek(@Nonnull M key) {
+			throw new GenericEvitaInternalError("Seeking is not supported by a page-scoped cursor!");
 		}
 
 		@Override
@@ -3680,8 +3861,8 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 * arithmetic over the descent, so a descent that keeps three extra locals answers them without a path:
 	 *
 	 * - the **fence** is the separator at the deepest level whose descent was not into the rightmost child. Walking
-	 *   down, the last level satisfying `childIndex < node.getPeek()` is exactly the level the cursor's bottom-up walk
-	 *   stops at first, so overwriting a single local at every such level lands on the same key.
+	 *   down, the last level satisfying {@code childIndex < node.getPeek()} is exactly the level the cursor's
+	 *   bottom-up walk stops at first, so overwriting a single local at every such level lands on the same key.
 	 * - the **predecessor** hangs off the deepest level whose descent was not into the leftmost child. When that level
 	 *   is the leaf's own parent, `children[childIndex - 1]` is the predecessor leaf directly and the right-spine walk
 	 *   below is a no-op; when it is higher up, the walk follows the left neighbour's right spine. One rule covers
@@ -4075,14 +4256,20 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	}
 
 	/**
-	 * NEUTRAL cursor over the buckets of the tree, exposing each bucket without allocating per step; consumers adapt it
-	 * into `ValueToRecord` flyweights and `(value, cardinality)` pairs. Advance with {@link #next()}, then read the
-	 * current bucket via the accessors. {@link #records()} returns a lean {@link SingleRecordBitmap} for a single
-	 * bucket, a read-only {@link SortedArrayBitmap} view for a small multi bucket and the live
-	 * {@link TransactionalBitmap} for a large one - so the tier is visible in the TYPE it answers with, and never
-	 * as raw storage the caller could write into. A consumer that has to tell the tiers apart tests that type; it
-	 * must not infer the tier from {@link #size()}, because the promote and demote thresholds differ and a bucket's
-	 * representation is therefore not a function of its cardinality.
+	 * NEUTRAL cursor over the buckets of the tree; consumers adapt it into `ValueToRecord` flyweights and
+	 * `(value, cardinality)` pairs. Keys may be decoded and cached lazily; a seek that leaves the current leaf costs
+	 * a fresh root descent. Advance with {@link #next()} or {@link #seek(Comparable)}, then read the current bucket
+	 * via the accessors. {@link #records()} returns a lean {@link SingleRecordBitmap} for a single bucket, a read-only
+	 * {@link SortedArrayBitmap} view for a small multi bucket and the live {@link TransactionalBitmap} for a large
+	 * one - so the tier is visible in the TYPE it answers with, and never as raw storage the caller could write into.
+	 * A consumer that has to tell the tiers apart tests that type; it must not infer the tier from {@link #size()},
+	 * because the promote and demote thresholds differ and a bucket's representation is therefore not a function of
+	 * its cardinality.
+	 *
+	 * A cursor must not be used after any write to its tree in the same transaction: insertion, removal, posting
+	 * update or impact update. This applies to both {@link #next()} and {@link #seek(Comparable)}. Navigation after
+	 * such a write is undefined and can mix columns captured before the write with the current view. Create a fresh
+	 * cursor after completing the writes to observe them consistently.
 	 *
 	 * @param <K> the value (key) type
 	 */
@@ -4096,12 +4283,40 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		boolean next();
 
 		/**
-		 * Returns the value of the current bucket. Valid only after a {@link #next()} that returned true.
+		 * Advances to the first bucket whose key is greater than or equal to `key` in the tree's comparator order.
+		 * The cursor must already be positioned and `key` must be strictly greater than its current key. On success,
+		 * accessors read the sought bucket immediately; the next {@link #next()} advances beyond it. On exhaustion,
+		 * accessors are invalid and subsequent {@link #next()} calls return false.
+		 *
+		 * Only forward tree cursors support seeking; reverse and page-scoped cursors reject it explicitly. A seek may
+		 * descend from the root, which makes it a keyed walk: it is for session-bound readers only, never for the
+		 * session-free management reads behind {@link TransactionalBucketBPlusTree#cursor()}, which the class
+		 * documentation describes.
+		 *
+		 * @param key the strictly advancing lower bound, in the tree's comparator order
+		 * @return true when positioned at a bucket, false when no bucket reaches the lower bound
+		 * @throws GenericEvitaInternalError if the cursor is not positioned at a bucket (before its first advance or
+		 *                                   after exhaustion), the key does not advance, or seeking is unsupported
+		 */
+		boolean seek(@Nonnull K key);
+
+		/**
+		 * Returns the value of the current bucket. Valid after {@link #next()} or {@link #seek(Comparable)} returns
+		 * true.
 		 *
 		 * @return the current bucket's value
 		 */
 		@Nonnull
 		K value();
+
+		/**
+		 * Appends the current key to caller-owned reusable character storage. Forward cursors decode string columns
+		 * directly, without materializing their key as a String; other cursors retain their ordinary value behavior.
+		 * @param target destination whose existing prefix is retained
+		 */
+		default void appendValue(@Nonnull StringBuilder target) {
+			target.append(value());
+		}
 
 		/**
 		 * Returns whether the current bucket holds exactly one record (single representation).
@@ -4165,15 +4380,15 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		int size();
 
 		/**
-		 * Returns the version id of the leaf node the current bucket lives in. Valid only after a {@link #next()} that
-		 * returned true. The leaf id is a per-page version token: an untouched leaf keeps its id across a commit (the
-		 * commit-merge returns the same instance) while a leaf whose content changed becomes a fresh instance with a
-		 * fresh id (see {@code BPlusLeafTreeNode.createCopyWithMergedTransactionalMemory}). Consumers use it to build a
-		 * leaf-granular formula-cache staleness token — a cached read over a value range is invalidated only when a leaf
-		 * it actually crossed changes, instead of on any write to the whole index.
+		 * Returns the version id of the leaf node the current bucket lives in. Valid after {@link #next()} or
+		 * {@link #seek(Comparable)} returns true. The leaf id is a per-page version token: an untouched leaf keeps its
+		 * id across a commit (the commit-merge returns the same instance) while a leaf whose content changed becomes a
+		 * fresh instance with a fresh id (see {@code BPlusLeafTreeNode.createCopyWithMergedTransactionalMemory}).
+		 * Consumers use it to build a leaf-granular formula-cache staleness token. A cached read over a value range is
+		 * invalidated only when a leaf it actually crossed changes, instead of on any write to the whole index.
 		 *
 		 * @return the current bucket's leaf version id
-		 * @throws GenericEvitaInternalError if called before a {@link #next()} that returned true
+		 * @throws GenericEvitaInternalError if the cursor is not positioned at a bucket
 		 */
 		long currentLeafId();
 	}
@@ -6322,45 +6537,6 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		}
 
 		/**
-		 * Returns the impacts of `value`'s bucket aligned with the order its records enumerate in, or an empty array
-		 * when this leaf holds no bucket for the value (transaction-aware).
-		 *
-		 * @param value the value to look up
-		 * @return the aligned impacts, never null
-		 */
-		@Nonnull
-		byte[] impactsAlignedWith(@Nonnull M value) {
-			final ValueColumn<M> theKeys;
-			final OverflowColumn theOverflow;
-			final OverflowColumn theImpacts;
-			final int thePeek;
-
-			final BPlusLeafTreeNode<M> layer = this.transactionalLayer
-				? Transaction.getTransactionalMemoryLayerIfExists(this)
-				: null;
-			if (layer == null) {
-				theKeys = this.keys;
-				theOverflow = this.overflow;
-				theImpacts = this.impacts;
-				thePeek = this.peek;
-			} else {
-				theKeys = layer.keys;
-				theOverflow = layer.overflow;
-				theImpacts = layer.impacts;
-				thePeek = layer.peek;
-			}
-			Assert.isPremiseValid(theImpacts != null, "This leaf carries no impact column!");
-			final InsertionPosition insertionPosition =
-				theKeys.findKeyPosition(value, 0, thePeek + 1, this.comparator);
-			if (!insertionPosition.alreadyPresent()) {
-				return EMPTY_BYTE_ARRAY;
-			}
-			final int index = insertionPosition.position();
-			final Object bucketRecords = theOverflow == null ? null : theOverflow.recordsAt(index);
-			return ImpactRecords.aligned(theImpacts.recordsAt(index), bucketRecords);
-		}
-
-		/**
 		 * Retrieves the lazy overflow column for READ-ONLY purposes (transaction-aware). May be null when the leaf
 		 * carries no multi bucket.
 		 *
@@ -7039,6 +7215,21 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		 * existing bucket
 		 */
 		public int addRecord(@Nonnull M value, int pk, int impact) {
+			return addRecord(value, pk, impact, false);
+		}
+
+		/**
+		 * Adds a record like {@link #addRecord(Comparable, int, int)} and, when asked, reports a record the bucket
+		 * already held instead of treating the add as done.
+		 *
+		 * @param value       the value identifying the bucket
+		 * @param pk          the record id to add
+		 * @param impact      the record's impact widened to `0..255`, or {@link ImpactRecords#NO_IMPACT}
+		 * @param checkAbsent whether a record the bucket already holds is reported
+		 * @return the slot index of a new bucket, {@link #NO_NEW_BUCKET} when the record joined an existing bucket, or
+		 * {@link #RECORD_ALREADY_PRESENT} when `checkAbsent` is set and the bucket already held the record
+		 */
+		private int addRecord(@Nonnull M value, int pk, int impact, boolean checkAbsent) {
 			final BPlusLeafTreeNode<M> layer = perOperationWriteLayer(this, this.transactionalLayer);
 			// adding a record mutates this leaf's page: flag it for re-emission (the layer is created above regardless,
 			// so a rare no-op add over-reports at worst — never under-reports)
@@ -7055,8 +7246,8 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 				final InsertionPosition insertionPosition =
 					this.keys.findKeyPosition(value, 0, this.peek + 1, this.comparator);
 				if (insertionPosition.alreadyPresent()) {
-					addToExistingBucket(insertionPosition.position(), value, pk, impact);
-					return NO_NEW_BUCKET;
+					final boolean added = addToExistingBucket(insertionPosition.position(), value, pk, impact);
+					return checkAbsent && !added ? RECORD_ALREADY_PRESENT : NO_NEW_BUCKET;
 				}
 				journalBucketInsertionIfOpen(value);
 				insertNewSingleBucket(insertionPosition.position(), value, pk, impactSlotOf(impact));
@@ -7079,8 +7270,8 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 				final boolean alreadyPresent = insertionPosition.alreadyPresent();
 				decoupleTransactionalArrays(!alreadyPresent);
 				if (alreadyPresent) {
-					layer.addToExistingBucket(position, value, pk, impact);
-					return NO_NEW_BUCKET;
+					final boolean added = layer.addToExistingBucket(position, value, pk, impact);
+					return checkAbsent && !added ? RECORD_ALREADY_PRESENT : NO_NEW_BUCKET;
 				}
 				layer.insertNewSingleBucket(position, value, pk, impactSlotOf(impact));
 				return position;
@@ -7150,16 +7341,20 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 
 		/**
 		 * Removes the whole `long` payload bucket identified by `value`. Mirrors
-		 * {@link #removeRecords(Comparable, int...)}'s transactional / non-transactional branching but always deletes the
+		 * {@link #removeRecords(Comparable, boolean, int...)}'s transactional branching but always deletes the
 		 * entire (single) bucket. See {@link TransactionalBucketBPlusTree#removeLongRecord(Comparable)}.
 		 *
 		 * @param value the value identifying the bucket to remove
+		 * @param validatePayload receives the current payload before it is deleted, when supplied
 		 * @return true if a bucket was deleted, false when the value was absent
 		 */
-		public boolean removeLongRecord(@Nonnull M value) {
+		private boolean removeLongRecord(@Nonnull M value, @Nullable ObjLongConsumer<M> validatePayload) {
 			final InsertionPosition insertionPosition = findPositionInCurrentState(value);
 			if (!insertionPosition.alreadyPresent()) {
 				return false;
+			}
+			if (validatePayload != null) {
+				validatePayload.accept(value, longRecordAt(insertionPosition.position()));
 			}
 			final BPlusLeafTreeNode<M> layer = writeLayer(this, this.transactionalLayer);
 			// removing a record mutates this leaf's page: flag it for re-emission
@@ -7230,14 +7425,19 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		 * {@link TransactionalBucketBPlusTree#removeRecord(Comparable, int...)}.
 		 *
 		 * @param value the value identifying the bucket
-		 * @param pks   the record ids to remove; must be non-empty
+		 * @param checkPresence whether to report a missing single record
+		 * @param pks the record ids to remove; must be non-empty
 		 * @return the deleted bucket's value id (`0` when this leaf carries no id column), or
-		 * {@link #NO_DELETED_BUCKET} when no bucket was deleted
+		 * {@link #NO_DELETED_BUCKET} when the bucket survived, or {@link #NO_MATCHING_RECORD} when a checked
+		 * removal found no matching record
 		 */
-		public int removeRecords(@Nonnull M value, @Nonnull int... pks) {
+		private int removeRecords(@Nonnull M value, boolean checkPresence, @Nonnull int... pks) {
 			final InsertionPosition insertionPosition = findPositionInCurrentState(value);
 			if (!insertionPosition.alreadyPresent()) {
-				return NO_DELETED_BUCKET;
+				return checkPresence ? NO_MATCHING_RECORD : NO_DELETED_BUCKET;
+			}
+			if (checkPresence && !containsRecord(insertionPosition.position(), pks[0])) {
+				return NO_MATCHING_RECORD;
 			}
 			final BPlusLeafTreeNode<M> layer = perOperationWriteLayer(this, this.transactionalLayer);
 			// removing records mutates this leaf's page: flag it for re-emission
@@ -7249,6 +7449,22 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 				layer.dirty = true;
 				return layer.removeFromBucket(insertionPosition.position(), value, pks);
 			}
+		}
+
+		/**
+		 * Checks a record at a resolved bucket of the leaf's current state - the transaction's layer when one is open -
+		 * without constructing a posting view.
+		 *
+		 * @param position the slot of the bucket, resolved in the same current state
+		 * @param pk       the record id looked for
+		 * @return whether the bucket holds the record
+		 */
+		private boolean containsRecord(int position, int pk) {
+			final BPlusLeafTreeNode<M> layer = this.transactionalLayer
+				? Transaction.getTransactionalMemoryLayerIfExists(this) : null;
+			final BPlusLeafTreeNode<M> current = layer == null ? this : layer;
+			final Object overflow = current.overflow == null ? null : current.overflow.recordsAt(position);
+			return overflow == null ? current.records.intAt(position) == pk : OverflowRecords.contains(overflow, pk);
 		}
 
 		/**
@@ -7287,8 +7503,9 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		 * @param value  the bucket's key, by which the journalled inverse re-finds this slot at replay time
 		 * @param pk     the record id to add
 		 * @param impact the record's impact, or {@link ImpactRecords#NO_IMPACT} on a tree that carries none
+		 * @return true when the key gained a record ID
 		 */
-		private void addToExistingBucket(int index, @Nonnull M value, int pk, int impact) {
+		private boolean addToExistingBucket(int index, @Nonnull M value, int pk, int impact) {
 			final Object bucketRecords = this.overflow == null ? null : this.overflow.recordsAt(index);
 			final Object bucketImpacts = this.impacts == null ? null : this.impacts.recordsAt(index);
 			if (bucketRecords != null) {
@@ -7297,10 +7514,8 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 				// a diff layer on (inside a transaction) - see ImpactRecords
 				final Object updatedImpacts = this.impacts == null
 					? null : ImpactRecords.add(bucketImpacts, bucketRecords, pk, impact);
-				// multi bucket - the tier decides whether this is an in-place bitmap add or a replacement array, and
-				// the result is stored back unconditionally because the two arms answer differently
-				final Object updated = OverflowRecords.add(bucketRecords, pk);
-				if (updated != bucketRecords) {
+				final Object updated = OverflowRecords.addIfAbsent(bucketRecords, pk);
+				if (updated != null && updated != bucketRecords) {
 					// the tier answered with a DIFFERENT record set, so nothing has journalled this write: only the
 					// bitmap arm journals itself, and it is precisely the arm that answers with the same instance
 					journalBucketRecordsIfOpen(value, bucketRecords);
@@ -7313,7 +7528,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 					journalBucketImpactsIfOpen(value, bucketImpacts);
 					this.impacts.setAt(index, updatedImpacts);
 				}
-				return;
+				return updated != null;
 			}
 			// single bucket
 			final int held = this.records.intAt(index);
@@ -7326,7 +7541,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 						this.impacts.setAt(index, replaced);
 					}
 				}
-				return;
+				return false;
 			}
 			// second distinct record - promote out of the primitive tier into a sorted two-element array. The record
 			// set is built BEFORE anything is journalled or written, so the only allocation left after the inverse is
@@ -7339,6 +7554,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 			if (this.impacts != null) {
 				this.impacts.setAt(index, promotedImpacts);
 			}
+			return true;
 		}
 
 		/**
@@ -7355,7 +7571,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 
 		/**
 		 * Adds multiple records to the existing bucket at `index`, promoting it if needed. Journals exactly as
-		 * {@link #addToExistingBucket(int, Comparable, int)} does — nothing on the multi and no-op arms, a demotion
+		 * {@link #addToExistingBucket(int, Comparable, int, int)} does — nothing on the multi and no-op arms, a demotion
 		 * inverse before the promotion's first column write.
 		 *
 		 * @param index the bucket index
@@ -7407,7 +7623,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		 *
 		 * @param index the bucket index
 		 * @param value the bucket's key, by which the journalled inverse re-finds this slot at replay time
-		 * @param pks   the record ids to remove; must be non-empty
+		 * @param pks the record ids to remove; must be non-empty
 		 * @return the deleted bucket's value id (`0` when this leaf carries no id column), or
 		 * {@link #NO_DELETED_BUCKET} when the bucket survived
 		 */
@@ -8090,13 +8306,30 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	}
 
 	/**
-	 * Forward {@link BucketCursor}: walks leaves left to right, caching the current leaf's columns so per-bucket access
-	 * is plain array indexing.
+	 * Forward {@link BucketCursor}: walks leaves left to right, caching the loaded leaf's columns and lazily decoding
+	 * its current and final keys.
+	 *
+	 * @param <M> the bucket key type
 	 */
 	private static final class ForwardBucketCursor<M extends Comparable<M>> implements BucketCursor<M> {
-		@Nonnull private final BPlusTreeNode<M, ?>[][] path;
-		@Nonnull private final int[] pathIndex;
-		@Nonnull private final int[] pathPeeks;
+		/**
+		 * The tree supplying comparator order and fresh descents while this cursor remains valid.
+		 */
+		@Nonnull private final TransactionalBucketBPlusTree<M> tree;
+		/**
+		 * The sibling arrays of the captured root-to-leaf descent, one per level. Together with `pathIndex` and
+		 * `pathPeeks` it is rewritten from a fresh descent when a seek leaves the loaded leaf, so none of the three is
+		 * final.
+		 */
+		@Nonnull private BPlusTreeNode<M, ?>[][] path;
+		/**
+		 * The slot of the walked node within each level's siblings; the walk advances the deepest level first.
+		 */
+		@Nonnull private int[] pathIndex;
+		/**
+		 * The last slot the walk may step to at each level, stored beside the sibling array it bounds.
+		 */
+		@Nonnull private int[] pathPeeks;
 		private int currentIndex;
 		private boolean positioned;
 		private boolean exhausted;
@@ -8107,55 +8340,107 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		@Nullable private OverflowColumn leafImpacts;
 		private int leafPeek;
 		private long leafId;
+		/**
+		 * The decoded current key, or `null` until read at this index. Shared by value reads and seek validation.
+		 */
+		@Nullable private M currentKey;
+		/**
+		 * The decoded final key, or `null` until the first seek on the loaded leaf needs its upper bound.
+		 */
+		@Nullable private M lastLeafKey;
 
-		ForwardBucketCursor(@Nonnull Cursor<M> cursor) {
-			final List<CursorLevel<M>> cursorPath = cursor.path();
-			//noinspection unchecked
-			this.path = new BPlusTreeNode[cursorPath.size()][];
-			this.pathIndex = new int[this.path.length];
-			this.pathPeeks = new int[this.path.length];
-			for (int i = 0; i < cursorPath.size(); i++) {
-				final CursorLevel<M> cursorLevel = cursorPath.get(i);
-				this.path[i] = cursorLevel.siblings();
-				this.pathIndex[i] = cursorLevel.index();
-				this.pathPeeks[i] = cursorLevel.peek();
-			}
-			loadCurrentLeaf();
-			// the leftmost descent can end inside a node being unlinked from its parent, which leaves no leaf at the
-			// bottom of the path. Stepping over that subtree keeps the under-report proportional to it, instead of
-			// reporting the WHOLE tree empty because its first subtree happened to be mid-merge
-			this.exhausted = this.leafPeek < 0 && !moveToNextLeaf();
-			// set AFTER the recovery step too: that step parks on the first bucket, and the first `next()` is the
-			// call that is supposed to land on it
-			this.currentIndex = -1;
+		/**
+		 * Opens a forward cursor on a captured path, recovering past an emptied leftmost subtree if necessary.
+		 *
+		 * @param tree the tree supplying comparator order and fresh descents for seeks
+		 * @param cursor the captured initial root-to-leaf path
+		 */
+		ForwardBucketCursor(@Nonnull TransactionalBucketBPlusTree<M> tree, @Nonnull Cursor<M> cursor) {
+			this.tree = tree;
+			initializePath(cursor);
 		}
 
-		ForwardBucketCursor(@Nonnull Cursor<M> cursor, @Nonnull M key) {
+		/**
+		 * Opens a forward cursor one position before the first bucket at or above the lower bound.
+		 *
+		 * @param tree the tree supplying comparator order and fresh descents for seeks
+		 * @param cursor the captured path to the leaf responsible for the lower bound
+		 * @param key the inclusive lower bound
+		 */
+		ForwardBucketCursor(
+			@Nonnull TransactionalBucketBPlusTree<M> tree, @Nonnull Cursor<M> cursor, @Nonnull M key
+		) {
+			this(tree, cursor);
+			positionBefore(key);
+		}
+
+		/**
+		 * Replaces the traversal path and cached transactional columns, leaving the cursor before its first bucket.
+		 *
+		 * @param cursor the fresh descent whose sibling arrays and bounds become this cursor's path
+		 */
+		private void initializePath(@Nonnull Cursor<M> cursor) {
 			final List<CursorLevel<M>> cursorPath = cursor.path();
-			//noinspection unchecked
-			this.path = new BPlusTreeNode[cursorPath.size()][];
-			this.pathIndex = new int[this.path.length];
-			this.pathPeeks = new int[this.path.length];
+			if (this.path == null || this.path.length != cursorPath.size()) {
+				//noinspection unchecked
+				this.path = new BPlusTreeNode[cursorPath.size()][];
+				this.pathIndex = new int[this.path.length];
+				this.pathPeeks = new int[this.path.length];
+			}
 			for (int i = 0; i < cursorPath.size(); i++) {
 				final CursorLevel<M> cursorLevel = cursorPath.get(i);
 				this.path[i] = cursorLevel.siblings();
 				this.pathIndex[i] = cursorLevel.index();
 				this.pathPeeks[i] = cursorLevel.peek();
 			}
-			final BPlusLeafTreeNode<M> startLeaf = cursor.leafNode();
-			final InsertionPosition insertionPosition = startLeaf.getKeyColumn().findKeyPosition(
-				key, 0, startLeaf.size(), startLeaf.getComparator()
-			);
 			loadCurrentLeaf();
-			// position one before the start so the first next() lands on the start bucket
-			this.currentIndex = insertionPosition.position() - 1;
-			if (insertionPosition.position() <= this.leafPeek) {
-				this.exhausted = false;
-			} else {
-				// start key is greater than every key in this leaf - jump to the next leaf on the first next()
-				this.exhausted = false;
-				this.currentIndex = this.leafPeek;
+			// The descent can end inside a node being unlinked from its parent. Recover before positioning, so the
+			// first next() still visits the first surviving bucket instead of skipping it or losing the whole tail.
+			this.exhausted = this.leafPeek < 0 && !moveToNextLeaf();
+			// Recovery parks at index 0; reset AFTER it so the first next() visits the first surviving bucket.
+			this.currentIndex = -1;
+			this.positioned = false;
+		}
+
+		/**
+		 * Binary-searches the loaded leaf's transactional key column and parks immediately before the inclusive lower
+		 * bound. Does nothing when the cursor is already exhausted: the tree is empty or no readable leaf follows the
+		 * descent.
+		 *
+		 * @param key the inclusive lower bound within the newly loaded leaf, or beyond its final bucket
+		 */
+		private void positionBefore(@Nonnull M key) {
+			if (!this.exhausted) {
+				this.currentIndex = this.leafKeys.findKeyPosition(
+					key, 0, this.leafPeek + 1, this.tree.comparator
+				).position() - 1;
+				this.currentKey = null;
 			}
+		}
+
+		@Override
+		public boolean seek(@Nonnull M key) {
+			final M currentValue = value();
+			Assert.isPremiseValid(
+				compareKeys(key, currentValue, this.tree.comparator) > 0,
+				"Seek key must be greater than the current bucket's key!"
+			);
+			if (this.lastLeafKey == null) {
+				this.lastLeafKey = this.currentIndex == this.leafPeek
+					? currentValue : this.leafKeys.keyAt(this.leafPeek);
+			}
+			if (compareKeys(key, this.lastLeafKey, this.tree.comparator) <= 0) {
+				// Keep the columns captured at leaf load; any subsequent tree write invalidates the cursor.
+				this.currentIndex = this.leafKeys.findKeyPosition(
+					key, this.currentIndex + 1, this.leafPeek + 1, this.tree.comparator
+				).position();
+				this.currentKey = null;
+				return true;
+			}
+			// A fresh descent replaces every saved path level and reloads its columns.
+			initializePath(this.tree.createCursor(key));
+			positionBefore(key);
+			return next();
 		}
 
 		@Override
@@ -8165,6 +8450,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 			}
 			if (this.currentIndex < this.leafPeek) {
 				this.currentIndex++;
+				this.currentKey = null;
 				this.positioned = true;
 				return true;
 			}
@@ -8181,7 +8467,17 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 		@Override
 		public M value() {
 			Assert.isPremiseValid(this.positioned, "Cursor is not positioned at a bucket!");
-			return this.leafKeys.keyAt(this.currentIndex);
+			if (this.currentKey == null) {
+				this.currentKey = this.currentIndex == this.leafPeek && this.lastLeafKey != null
+					? this.lastLeafKey : this.leafKeys.keyAt(this.currentIndex);
+			}
+			return this.currentKey;
+		}
+
+		@Override
+		public void appendValue(@Nonnull StringBuilder target) {
+			Assert.isPremiseValid(this.positioned, "Cursor is not positioned at a bucket!");
+			this.leafKeys.appendKey(target, this.currentIndex);
 		}
 
 		@Override
@@ -8241,7 +8537,12 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 			return this.leafId;
 		}
 
+		/**
+		 * Loads the captured leaf columns and clears decoded keys, including when the path ends in an emptied node.
+		 */
 		private void loadCurrentLeaf() {
+			this.currentKey = null;
+			this.lastLeafKey = null;
 			final BPlusTreeNode<M, ?> bottom =
 				this.path[this.path.length - 1][this.pathIndex[this.pathIndex.length - 1]];
 			// a descent that stopped inside an EMPTIED node parks on a slot that node has already nulled, so the
@@ -8265,6 +8566,11 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 			this.leafId = leaf.getId();
 		}
 
+		/**
+		 * Walks the saved path to the next readable leaf, stepping past subtrees being unlinked.
+		 *
+		 * @return true when parked at the next leaf's first bucket, false when the path is exhausted
+		 */
 		private boolean moveToNextLeaf() {
 			int level = this.pathIndex.length - 1;
 			BPlusTreeNode<?, ?>[] parentLevel = this.path[level];
@@ -8353,6 +8659,11 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 			}
 			loadCurrentLeaf();
 			this.exhausted = this.leafPeek < 0;
+		}
+
+		@Override
+		public boolean seek(@Nonnull M key) {
+			throw new GenericEvitaInternalError("Forward seeking is not supported by a reverse cursor!");
 		}
 
 		@Override
@@ -8712,7 +9023,7 @@ public class TransactionalBucketBPlusTree<K extends Comparable<K>> implements
 	 * and tracking the current node index and peek.
 	 *
 	 * @param siblings the sibling nodes at the current level
-	 * @param index    the index of the current node within the siblings array (must be > 0 and <= peek)
+	 * @param index    the current node slot within the captured siblings array
 	 * @param peek     the last meaningful index in the siblings array
 	 */
 	private record CursorLevel<M extends Comparable<M>>(

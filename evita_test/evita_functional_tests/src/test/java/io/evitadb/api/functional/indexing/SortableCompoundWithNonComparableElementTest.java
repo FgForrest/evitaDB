@@ -29,6 +29,7 @@ import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.configuration.ServerOptions;
 import io.evitadb.api.exception.SchemaAlteringException;
 import io.evitadb.api.exception.SortableAttributeCompoundSchemaException;
+import io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions;
 import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.schema.AttributeUniquenessType;
@@ -572,7 +573,7 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 		/**
 		 * Shows that the pre-batch catalog snapshot cannot predict a refusal caused by an earlier global type change.
 		 *
-		 * @throws AssertionError when the compound is accepted or the preceding exchange did not occur
+		 * @throws AssertionError when the compound is accepted or the preceding exchange reaches publication
 		 */
 		@Test
 		@DisplayName("A compound made invalid by an earlier catalog mutation is refused in the ordered pass")
@@ -580,11 +581,23 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 			final ModifyEntitySchemaMutation attachment = prepareDeferredGlobalAttributeAttachment(Integer.class);
 			final ModifyEntitySchemaMutation earlier = prepareEarlierCollectionUpdate();
 			final SealedEntitySchema productBefore = readProductSchema();
-			assertCompoundRefused(Predecessor.class, session -> session.updateCatalogSchema(
-				new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Predecessor.class, 0), earlier, attachment
-			));
-			assertEquals("Updated description", readBrandSchema().getDescription());
+			final Evita engine = SortableCompoundWithNonComparableElementTest.this.evita;
+			final SortableAttributeCompoundSchemaException refusal =
+				CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+					engine, TEST_CATALOG, SortableAttributeCompoundSchemaException.class,
+					() -> engine.updateCatalog(TEST_CATALOG, session -> {
+						session.updateCatalogSchema(
+							new ModifyAttributeSchemaTypeMutation(ATTRIBUTE_ORDER, Predecessor.class, 0),
+							earlier, attachment
+						);
+					})
+				);
+			assertCompoundRefusalDetails(Predecessor.class, refusal);
+			CatalogUnpublishableBarrierAssertions.activateWithConflictRetry(engine, TEST_CATALOG);
+			assertNull(readBrandSchema().getDescription());
 			assertEquals(productBefore, readProductSchema());
+			assertEquals(Integer.class, engine.getCatalogInstanceOrThrowException(TEST_CATALOG)
+				.getSchema().getAttribute(ATTRIBUTE_ORDER).orElseThrow().getType());
 		}
 	}
 
@@ -1633,6 +1646,13 @@ class SortableCompoundWithNonComparableElementTest implements EvitaTestSupport, 
 			SortableAttributeCompoundSchemaException.class,
 			() -> this.evita.updateCatalog(TEST_CATALOG, update)
 		);
+		assertCompoundRefusalDetails(type, exception);
+	}
+
+	/** Checks that the original refusal identifies the offending compound and element type. */
+	private static void assertCompoundRefusalDetails(
+		@Nonnull Class<? extends Serializable> type, @Nonnull SortableAttributeCompoundSchemaException exception
+	) {
 		assertTrue(exception.getMessage().contains(COMPOUND_CODE_ORDER));
 		assertTrue(exception.getMessage().contains("`" + ATTRIBUTE_ORDER + "`"));
 		assertTrue(exception.getMessage().contains(type.getSimpleName()));

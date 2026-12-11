@@ -108,6 +108,7 @@ import static io.evitadb.externalApi.rest.api.testSuite.TestDataGenerator.REST_T
 import static io.evitadb.externalApi.rest.api.testSuite.TestDataGenerator.SORTABLE_ATTRIBUTE_COMPOUND_CODE_NAME;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.PRICE;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.REST;
@@ -5519,6 +5520,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			.executeAndThen()
 			.statusCode(200)
 			.body(telemetryPath(QueryTelemetryDescriptor.PLAN), notNullValue())
+			.body(telemetryPath(), org.hamcrest.Matchers.not(hasKey(QueryTelemetryDescriptor.TEXT_MATCHING.name())))
 			.body(telemetryPath(QueryTelemetryDescriptor.PLAN, FormulaPlanDescriptor.DESCRIPTION), notNullValue())
 			.body(telemetryPath(QueryTelemetryDescriptor.PLAN, FormulaPlanDescriptor.ESTIMATED_COST), notNullValue())
 			// the root of the executed plan really ran, so unlike a rejected alternative it carries outcome numbers
@@ -5559,7 +5561,8 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			.executeAndThen()
 			.statusCode(200)
 			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
-			.body(telemetryPath(), Matchers.not(hasKey(QueryTelemetryDescriptor.PLAN.name())));
+			.body(telemetryPath(), Matchers.not(hasKey(QueryTelemetryDescriptor.PLAN.name())))
+			.body(telemetryPath(), Matchers.not(hasKey(QueryTelemetryDescriptor.TEXT_MATCHING.name())));
 	}
 
 	@Test
@@ -5625,6 +5628,132 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 		}
 		// the level this form replaced was never released, so it is gone from the schema altogether
 		assertTrue(document.at("/components/schemas/QueryTelemetryContent").isMissingNode());
+	}
+
+	/** Checks that only the text-matching object in the served schema offers the listing limit. */
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Publishes text matching as a Boolean or object part of query telemetry")
+	@Tag(FULLTEXT)
+	void shouldPublishTextMatchingWhenQueryTelemetrySchemaIsServed(@Nonnull RestTester tester) throws IOException {
+		final JsonNode document = RestOpenApiAssertions.fetchDocument(tester, TEST_CATALOG);
+		final List<JsonNode> telemetry = document.path("components").path("schemas")
+			.findValues(ExtraResultsDescriptor.QUERY_TELEMETRY.name()).stream()
+			.filter(property -> property.has("anyOf"))
+			.toList();
+		assertFalse(telemetry.isEmpty(), "The require container must offer queryTelemetry.");
+		for (final JsonNode property : telemetry) {
+			final JsonNode container = document.at(property.path("anyOf").get(0).path("$ref").asText().substring(1));
+			final JsonNode parts = container.path("properties");
+			assertFalse(parts.has("expandedTerms"), parts::toString);
+			final JsonNode alternatives = parts.path("textMatching").path("anyOf");
+			assertEquals(2, alternatives.size(), parts::toString);
+			assertTrue(declaresBooleanType(alternatives.get(1)), alternatives::toString);
+			final JsonNode options = document.at(alternatives.get(0).path("$ref").asText().substring(1));
+			assertTrue(options.path("properties").has("expandedTerms"), options::toString);
+		}
+	}
+
+	/**
+	 * The served endpoint accepts the limit under text matching and attaches the telemetry root. The query searches
+	 * no text, so the root carries the requested record with an empty `searches` array.
+	 */
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Returns the telemetry root with an empty record for a limited text-matching request")
+	@Tag(FULLTEXT)
+	void shouldReturnQueryTelemetryWhenTextMatchingHasAListingLimit(@Nonnull RestTester tester) {
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/PRODUCT/query")
+			.httpMethod(Request.METHOD_POST)
+			.requestBody("""
+				{"require": {"queryTelemetry": {"textMatching": {"expandedTerms": 5}}}}
+				""")
+			.executeAndThen()
+			.statusCode(200)
+			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()))
+			.body(telemetryPath(QueryTelemetryDescriptor.TEXT_MATCHING, "searches"), empty());
+	}
+
+	/**
+	 * Checks the Boolean ranking part in every served query telemetry require schema.
+	 *
+	 * @param tester running REST endpoint
+	 * @throws IOException if the OpenAPI document cannot be read
+	 */
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Publishes text ranking as a Boolean part of query telemetry")
+	@Tag(FULLTEXT)
+	void shouldPublishRankingWhenQueryTelemetrySchemaIsServed(@Nonnull RestTester tester) throws IOException {
+		final JsonNode document = RestOpenApiAssertions.fetchDocument(tester, TEST_CATALOG);
+		final List<JsonNode> telemetry = document.path("components").path("schemas")
+			.findValues(ExtraResultsDescriptor.QUERY_TELEMETRY.name()).stream()
+			.filter(property -> property.has("anyOf"))
+			.toList();
+		assertFalse(telemetry.isEmpty(), "The require container must offer queryTelemetry.");
+		for (final JsonNode property : telemetry) {
+			final JsonNode container = document.at(property.path("anyOf").get(0).path("$ref").asText().substring(1));
+			final JsonNode ranking = container.path("properties").path("textRanking");
+			assertTrue(declaresBooleanType(ranking), container::toString);
+			assertFalse(container.path("properties").has("explainMissingPrimaryKeys"), container::toString);
+		}
+	}
+
+	/**
+	 * Executes a ranking request through REST and verifies that the response carries the telemetry root.
+	 *
+	 * @param tester running REST endpoint
+	 */
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Returns the telemetry root for a text-ranking request")
+	@Tag(FULLTEXT)
+	void shouldReturnQueryTelemetryWhenRankingIsRequested(@Nonnull RestTester tester) {
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/PRODUCT/query")
+			.httpMethod(Request.METHOD_POST)
+			.requestBody("""
+				{"require": {"queryTelemetry": {"textRanking": true}}}
+				""")
+			.executeAndThen()
+			.statusCode(200)
+			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()));
+	}
+
+	/**
+	 * Checks that REST rejects an unknown explanation property in the require input.
+	 *
+	 * @param tester running REST endpoint
+	 */
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@Tag(FULLTEXT)
+	void shouldRejectExplainedPrimaryKeysInQueryTelemetry(@Nonnull RestTester tester) {
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/PRODUCT/query")
+			.httpMethod(Request.METHOD_POST)
+			.requestBody("""
+				{"require": {"queryTelemetry": {"explainMissingPrimaryKeys": [1]}}}
+				""")
+			.executeAndThen()
+			.statusCode(400);
+	}
+
+	/** The served endpoint rejects a listing option placed directly under query telemetry. */
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@DisplayName("Rejects a listing limit placed directly under query telemetry")
+	@Tag(FULLTEXT)
+	void shouldRejectQueryTelemetryWhenTheListingLimitIsMisplaced(@Nonnull RestTester tester) {
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/PRODUCT/query")
+			.httpMethod(Request.METHOD_POST)
+			.requestBody("""
+				{"require": {"queryTelemetry": {"expandedTerms": 5}}}
+				""")
+			.executeAndThen()
+			.statusCode(400);
 	}
 
 	/**

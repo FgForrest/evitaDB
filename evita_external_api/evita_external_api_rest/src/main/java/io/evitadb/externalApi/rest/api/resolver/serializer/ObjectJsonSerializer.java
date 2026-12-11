@@ -23,12 +23,15 @@
 
 package io.evitadb.externalApi.rest.api.resolver.serializer;
 
+import com.fasterxml.jackson.core.JsonGenerator;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializerProvider;
 import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.ser.std.StdSerializer;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import io.evitadb.api.requestResponse.data.PriceContract;
 import io.evitadb.dataType.ComplexDataObject;
@@ -37,11 +40,16 @@ import io.evitadb.dataType.Predecessor;
 import io.evitadb.dataType.Range;
 import io.evitadb.dataType.data.ComplexDataObjectToJsonConverter;
 import io.evitadb.dataType.expression.ExpressionNode;
+import io.evitadb.externalApi.api.catalog.dataApi.dto.RankingExplanationDto.AttributePositionDto;
 import io.evitadb.externalApi.api.catalog.dataApi.model.PriceDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.RankingExplanationDescriptor.*;
 import io.evitadb.externalApi.rest.exception.RestInternalError;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.IOException;
+import java.io.Serial;
+import java.io.Serializable;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
 import java.nio.file.Path;
@@ -88,6 +96,7 @@ public class ObjectJsonSerializer {
 			new SimpleModule()
 				.addSerializer(Long.class, ToStringSerializer.instance)
 				.addSerializer(Long.TYPE, ToStringSerializer.instance)
+				.addSerializer(new RankingAttributePositionSerializer())
 		);
 		this.jsonNodeFactory = new JsonNodeFactory(true);
 	}
@@ -300,5 +309,34 @@ public class ObjectJsonSerializer {
 		priceNode.putIfAbsent(PriceDescriptor.TAX_RATE.name(),serializeObject(price.taxRate()));
 		priceNode.putIfAbsent(PriceDescriptor.VALIDITY.name(), price.validity() != null?serializeObject(price.validity()):null);
 		return priceNode;
+	}
+
+	/**
+	 * Writes the arbitrarily typed comparison value with the same encoding as other REST attribute values.
+	 */
+	private final class RankingAttributePositionSerializer extends StdSerializer<AttributePositionDto> {
+		@Serial private static final long serialVersionUID = 1L;
+
+		/** Binds the serializer to the ranking DTO only. */
+		private RankingAttributePositionSerializer() {
+			super(AttributePositionDto.class);
+		}
+
+		@Override
+		public void serialize(
+			@Nonnull AttributePositionDto position,
+			@Nonnull JsonGenerator generator,
+			@Nonnull SerializerProvider serializers
+		) throws IOException {
+			generator.writeStartObject();
+			generator.writeStringField(AttributePositionDescriptor.NAME.name(), position.name());
+			generator.writeNumberField(AttributePositionDescriptor.POSITION.name(), position.position());
+			final Serializable value = position.value();
+			if (value != null) {
+				generator.writeFieldName(AttributePositionDescriptor.VALUE.name());
+				generator.writeTree(serializeObject(value));
+			}
+			generator.writeEndObject();
+		}
 	}
 }

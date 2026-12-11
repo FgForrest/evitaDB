@@ -47,6 +47,7 @@ import io.evitadb.api.query.filter.HierarchyFilterConstraint;
 import io.evitadb.api.query.filter.HierarchyWithin;
 import io.evitadb.api.query.filter.Not;
 import io.evitadb.api.query.filter.Or;
+import io.evitadb.api.query.order.RelevanceText;
 import io.evitadb.api.query.require.DebugMode;
 import io.evitadb.api.query.require.DefaultPrefetchRequirementCollector;
 import io.evitadb.api.query.require.EntityContentRequire;
@@ -69,6 +70,8 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
+import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
+import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.SealedCatalogSchema;
@@ -76,34 +79,49 @@ import io.evitadb.api.requestResponse.schema.dto.EntitySchema;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.ElementKind;
 import io.evitadb.core.cache.CacheSupervisor;
+import io.evitadb.core.cache.NoCacheSupervisor;
 import io.evitadb.core.catalog.Catalog;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.metric.event.query.FinishedEvent;
+import io.evitadb.core.metric.event.query.TextMatchClassifiedEvent;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.extraResult.CacheableEvitaResponseExtraResultComputer;
 import io.evitadb.core.query.extraResult.EvitaResponseExtraResultComputer;
 import io.evitadb.core.query.extraResult.translator.reference.producer.FilteringFormulaPredicate;
 import io.evitadb.core.query.filter.SplitTargetPartitions;
+import io.evitadb.core.query.filter.translator.fulltext.FulltextPreparationEvidence;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrence;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.filter.translator.reference.HavingTranslatorHelper;
 import io.evitadb.core.query.policy.BitmapFavouringNoCachePolicy;
 import io.evitadb.core.query.policy.DefaultPolicy;
 import io.evitadb.core.query.policy.PlanningPolicy;
 import io.evitadb.core.query.policy.PlanningPolicy.PrefetchPolicy;
 import io.evitadb.core.session.EvitaSession;
+import io.evitadb.core.query.sort.fulltext.OrderingOccurrences;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.*;
+import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.index.analysis.AttributeNormalizationResolver;
 import io.evitadb.index.bitmap.BaseBitmap;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
 import io.evitadb.index.facet.FacetIndex;
+import io.evitadb.index.fulltext.FulltextFieldDefinition;
+import io.evitadb.index.fulltext.FulltextFieldKey;
+import io.evitadb.index.fulltext.FulltextScoringPolicy;
+import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
+import io.evitadb.index.fulltext.typo.FulltextTypoParameters;
 import io.evitadb.index.hierarchy.predicate.HierarchyFilteringPredicate;
 import io.evitadb.index.usage.SchemaCapabilityKey;
 import io.evitadb.index.usage.SchemaCapabilityUsage;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
+import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import lombok.Getter;
@@ -132,7 +150,8 @@ import static java.util.Optional.ofNullable;
  *
  * Nested (sub-)queries receive their own child context linked through {@link #parentContext}. A child inherits
  * the parent's {@link PlanningPolicy}, delegates {@link #computeOnlyOnce(List, FilterConstraint, Supplier, long...)}
- * to the root context, and can never prefetch - see {@link #isPrefetchPossible()}.
+ * to the root of its planning tree, and can never prefetch - see {@link #isPrefetchPossible()}.
+ * Diagnostic planning starts a separate tree with its own memos and no cache or usage recording.
  *
  * The instance is **not** thread safe and is bound to a single query evaluation - most of its state is lazily
  * initialized on first use and mutated in place.
@@ -167,6 +186,10 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * the parent {@link #planningPolicy}, has {@link #prefetchPossible} forced to false and forwards
 	 * {@link #computeOnlyOnce(List, FilterConstraint, Supplier, long...)} up the chain so that the memoization
 	 * of nested formulas is shared by the entire query.
+	 *
+	 * The root of a diagnostic planning tree is the exception: it is derived from the executed query's context,
+	 * inherits its planning policy and never prefetches, yet keeps this reference NULL so that its memos stay its
+	 * own (see {@link #diagnosticPlanning}).
 	 */
 	@Nullable private final QueryPlanningContext parentContext;
 	/**
@@ -175,6 +198,13 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * only the nested contexts that order a fetched reference's entities or groups carry it.
 	 */
 	@Getter private boolean fetchedReferenceOrdering;
+	/**
+	 * Whether this context belongs to the isolated filter planning tree for entity explanations. Such a context uses
+	 * no formula cache, has no telemetry node, records no schema capability or index activity and skips the
+	 * verification of alternative plans, so explaining a query leaves the executed query's state and usage statistics
+	 * as they were.
+	 */
+	private final boolean diagnosticPlanning;
 	/**
 	 * Reference to the collector of requirements for entity prefetch phase.
 	 *
@@ -280,6 +310,9 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * names is asked for by anybody, so it records no schema capability at all - it neither mints the keys nor
 	 * resolves the holders, and the plans of the nested queries it builds count nothing. The value is inherited by the
 	 * derived contexts, so the decision is made once, where the evaluation starts, and no translator has to know.
+	 *
+	 * It is false in every context of a diagnostic planning tree as well: the tree plans the filter of an already
+	 * executed query again only to explain it, so nothing it names is a new request.
 	 */
 	private final boolean recordingRequestedCapabilities;
 	/**
@@ -390,6 +423,11 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 */
 	private Map<InternalCacheKey, Formula> internalCache;
 	/**
+	 * Preparation evidence keyed like {@link #internalCache}. Only the root allocates it, on the first preparation
+	 * whose demand needs evidence. Candidates and nested contexts share the same entries.
+	 */
+	@Nullable private Map<InternalCacheKey, FulltextPreparationEvidence> fulltextPreparationEvidence;
+	/**
 	 * The schema capabilities this query has asked for so far, as the **holders** counting them rather than the keys
 	 * naming them - see {@link #registerRequestedCapability(SchemaCapabilityUsage)} for why, and
 	 * {@link #drainRequestedCapabilities()} for what eventually happens to them.
@@ -429,13 +467,29 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * resolution and never shared with another context, so it never outlives the index snapshots this context reads.
 	 */
 	@Nullable private PartitionKeyMemo partitionKeyMemo;
+	/** Immutable schema defaults per processing entity type, including targets reached through composition. */
+	@Nullable private Map<String, FulltextScoringPolicy> fulltextScoringPolicies;
+	/** Independently validated immutable overrides, keyed by each relevance ordering's structural value. */
+	@Nullable private Map<RelevanceText, Map<FulltextScoringPolicy.Place, Float>> fulltextWeights;
 
+	/** Base occurrence demand supplied at construction, or null to derive it from the request. */
+	@Nullable private final TextMatchesOccurrenceDemand explicitTextMatchesOccurrenceDemand;
+	/** Resolved occurrence demand, including any classification formulas. Initialized on first read. */
+	@Nullable private TextMatchesOccurrenceDemand textMatchesOccurrenceDemand;
+	/** Classification event retained only when a subscriber activates occurrence collection for this query. */
+	@Nullable private TextMatchClassifiedEvent textMatchClassifiedEvent;
+	/** Lazily shared enumeration for the candidates of an opted-in root query. */
+	@Nullable private List<TextMatchesOccurrence> textMatchesOccurrenceEnumeration;
+	/** Query-level ordering positions and segment text ids, created only for eligible root candidates. */
+	@Nullable private OrderingOccurrences orderingOccurrenceEnumeration;
 
 	/**
 	 * Creates the context of a **top level** query - the one that produces the response handed back to the client.
 	 * This is the only constructor that fabricates the {@link FinishedEvent}, so exactly one metric event is
 	 * emitted per client query regardless of how many nested queries it spawns.
 	 *
+	 * @param <S> key type of the available indexes
+	 * @param <T> type of the available indexes
 	 * @param catalog          the catalog the query is executed against
 	 * @param entityCollection collection targeted by the query, NULL for catalog-wide queries
 	 * @param evitaSession     the enveloping session, must be an {@link EvitaSession} instance
@@ -456,6 +510,37 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nonnull Map<Integer, T> indexesByPk,
 		@Nonnull CacheSupervisor cacheSupervisor
 	) {
+		this(catalog, entityCollection, evitaSession, evitaRequest, telemetry, indexes, indexesByPk, cacheSupervisor,
+			null);
+	}
+
+	/**
+	 * Creates a top-level context with an explicit occurrence demand, or with the demand resolved on its first read.
+	 *
+	 * @param <S> key type of the available indexes
+	 * @param <T> type of the available indexes
+	 * @param catalog          the catalog the query is executed against
+	 * @param entityCollection collection targeted by the query, NULL for catalog-wide queries
+	 * @param evitaSession     the enveloping session, must be an {@link EvitaSession} instance
+	 * @param evitaRequest     the request describing the query
+	 * @param telemetry        pre-created root telemetry node, NULL when the query did not request telemetry -
+	 *                         passing NULL turns the whole telemetry collection into a no-op
+	 * @param indexes          indexes available for the query, keyed by their {@link IndexKey}
+	 * @param indexesByPk      the very same indexes keyed by their primary key
+	 * @param cacheSupervisor  supervisor deciding which formulas get their results memoized in the shared cache
+	 * @param demand           base occurrence demand, null to derive it from the request
+	 */
+	public <S extends IndexKey, T extends Index<S>> QueryPlanningContext(
+		@Nonnull Catalog catalog,
+		@Nullable EntityCollection entityCollection,
+		@Nonnull EvitaSessionContract evitaSession,
+		@Nonnull EvitaRequest evitaRequest,
+		@Nullable QueryTelemetry telemetry,
+		@Nonnull Map<S, T> indexes,
+		@Nonnull Map<Integer, T> indexesByPk,
+		@Nonnull CacheSupervisor cacheSupervisor,
+		@Nullable TextMatchesOccurrenceDemand demand
+	) {
 		this(
 			null, catalog, entityCollection,
 			evitaSession, evitaRequest,
@@ -466,7 +551,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 				entityCollection == null ? null : entityCollection.getEntityType(),
 				evitaRequest.getLabels()
 			),
-			true
+			true, demand, false
 		);
 		Assert.isPremiseValid(evitaSession instanceof EvitaSession, "The session must be an instance of EvitaSession!");
 	}
@@ -479,6 +564,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * Passing NULL as `parentQueryContext` produces a top level context **without** the metric event, which is
 	 * what internal, non-client-facing evaluations want.
 	 *
+	 * @param <S> key type of the available indexes
+	 * @param <T> type of the available indexes
 	 * @param parentQueryContext context of the enclosing query, NULL for a standalone internal evaluation
 	 * @param catalog            the catalog the query is executed against
 	 * @param entityCollection   collection targeted by the query, NULL for catalog-wide queries
@@ -504,7 +591,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		this(
 			parentQueryContext, catalog, entityCollection,
 			evitaSession, evitaRequest, telemetry, indexes, indexesByPk,
-			cacheSupervisor, null, true
+			cacheSupervisor, null, true, TextMatchesOccurrenceDemand.NONE, false
 		);
 		// guard only when session is expected — nested contexts during session-less evaluation
 		// (WAL replay) inherit the null session from the parent and should not assert
@@ -549,7 +636,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	) {
 		this(
 			null, catalog, entityCollection, evitaSession, evitaRequest, null, indexes, indexesByPk, cacheSupervisor,
-			null, false
+			null, false, TextMatchesOccurrenceDemand.NONE, false
 		);
 	}
 
@@ -564,21 +651,27 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *   constructors assert against that, but the assertion can only run *after* this constructor completed
 	 *   (Java requires the `this(...)` call to come first), so this method must cope with the value on its own.
 	 *
+	 * @param <S> key type of the available indexes
+	 * @param <T> type of the available indexes
 	 * @param parentQueryContext context of the enclosing query, NULL for a top level one
 	 * @param catalog            the catalog the query is executed against
 	 * @param entityCollection   collection targeted by the query, NULL for catalog-wide queries
 	 * @param evitaSession       the enveloping session, NULL when the query runs outside any session
 	 * @param evitaRequest       the request describing the query
 	 * @param telemetry          root telemetry node, NULL disables telemetry collection entirely; ignored when
-	 *                           the parent context is verifying plans
+	 *                           the parent is verifying plans or this context belongs to a diagnostic tree
 	 * @param indexes            indexes available for the query, keyed by their {@link IndexKey}
 	 * @param indexesByPk        the very same indexes keyed by their primary key
-	 * @param cacheSupervisor    supervisor deciding which formulas get their results memoized
+	 * @param cacheSupervisor    supervisor deciding which formulas get their results memoized; replaced by
+	 *                           {@link NoCacheSupervisor} in a diagnostic planning tree
 	 * @param event              metric event to be completed when the query finishes, NULL for nested and
 	 *                           internal evaluations that must not be reported as client queries
 	 * @param recordingRequestedCapabilities false for the context of an internal evaluation a write makes, which
 	 *                           records no schema capability request - ignored for a nested context, which inherits
-	 *                           the value of its parent, see {@link #recordingRequestedCapabilities}
+	 *                           the value of its parent, and in a diagnostic planning tree, which never records, see
+	 *                           {@link #recordingRequestedCapabilities}
+	 * @param demand base occurrence demand, null to derive it from the request on first read
+	 * @param diagnosticRoot whether to start a separate diagnostic planning tree, inheriting policy from the caller
 	 */
 	private <S extends IndexKey, T extends Index<S>> QueryPlanningContext(
 		@Nullable QueryPlanningContext parentQueryContext,
@@ -591,10 +684,14 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nonnull Map<Integer, T> indexesByPk,
 		@Nonnull CacheSupervisor cacheSupervisor,
 		@Nullable FinishedEvent event,
-		boolean recordingRequestedCapabilities
+		boolean recordingRequestedCapabilities,
+		@Nullable TextMatchesOccurrenceDemand demand,
+		boolean diagnosticRoot
 	) {
-		this.parentContext = parentQueryContext;
+		this.parentContext = diagnosticRoot ? null : parentQueryContext;
 		this.inVerification = parentQueryContext != null && parentQueryContext.inVerification;
+		this.diagnosticPlanning =
+			diagnosticRoot || (parentQueryContext != null && parentQueryContext.diagnosticPlanning);
 		this.catalog = catalog;
 		this.entityCollection = entityCollection;
 		this.entityType = ofNullable(entityCollection)
@@ -612,22 +709,23 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 				|| isDebugModeEnabled(DebugMode.PREFER_INDEX_SCAN) ?
 				BitmapFavouringNoCachePolicy.INSTANCE : DefaultPolicy.INSTANCE;
 			this.prefetchPossible = true;
-			this.recordingRequestedCapabilities = recordingRequestedCapabilities;
 		} else {
 			this.planningPolicy = parentQueryContext.planningPolicy;
 			this.prefetchPossible = false;
-			this.recordingRequestedCapabilities = parentQueryContext.recordingRequestedCapabilities;
 		}
+		this.recordingRequestedCapabilities = !this.diagnosticPlanning && (parentQueryContext == null ?
+			recordingRequestedCapabilities : parentQueryContext.recordingRequestedCapabilities);
 		this.telemetryStack = new ArrayDeque<>(16);
-		if (!this.inVerification && telemetry != null) {
+		if (!this.inVerification && !this.diagnosticPlanning && telemetry != null) {
 			this.telemetryStack.push(telemetry);
 		}
 		//noinspection unchecked
 		this.indexes = (Map<IndexKey, Index<?>>) indexes;
 		//noinspection unchecked
 		this.indexesByPk = (Map<Integer, Index<?>>) indexesByPk;
-		this.cacheSupervisor = cacheSupervisor;
+		this.cacheSupervisor = this.diagnosticPlanning ? NoCacheSupervisor.INSTANCE : cacheSupervisor;
 		this.queryFinishedEvent = event;
+		this.explicitTextMatchesOccurrenceDemand = demand;
 		this.internalExecutionContext = createExecutionContext();
 	}
 
@@ -958,7 +1056,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	/**
 	 * Hands over what this context requested that the **logical query** it belongs to has not counted yet, and records
 	 * it as counted - the drain a built plan counts its requests by ({@link QueryPlanBuilder#build()},
-	 * {@link QueryPlanBuilder#empty(QueryPlanningContext)}).
+	 * {@link QueryPlanBuilder#empty(QueryPlanningContext, TextMatchesOccurrences)}).
 	 *
 	 * A logical query builds several plans: its own, one for every nested query its filter plans over data, and those
 	 * its fetch plans for the filters of the fetched references. Each of them asks the schema for what its constraints
@@ -1794,6 +1892,162 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		} while (!this.telemetryStack.isEmpty());
 	}
 
+	/** Signatures that stay on the planning context when another engine class delegates to it. */
+	public interface OccurrencePlanningMethods {
+
+		/**
+		 * Returns the request's occurrence collection demand.
+		 *
+		 * @return resolved demand
+		 */
+		@Nonnull
+		TextMatchesOccurrenceDemand getTextMatchesOccurrenceDemand();
+
+		/**
+		 * Returns the occurrence collection demand shared by memoized preparations.
+		 *
+		 * @return the root context's resolved demand
+		 */
+		@Nonnull
+		TextMatchesOccurrenceDemand getRootTextMatchesOccurrenceDemand();
+
+		/**
+		 * Retrieves the evidence alongside a memoized fulltext preparation.
+		 *
+		 * @param entityIndexes indexes being evaluated
+		 * @param constraint filter being evaluated
+		 * @param additionalCacheKeys other formula memo discriminators
+		 * @return existing or newly created evidence, null when unrequested or the formula was memoized without it
+		 */
+		@Nullable
+		FulltextPreparationEvidence getFulltextPreparationEvidence(
+			@Nonnull List<EntityIndex> entityIndexes, @Nonnull FilterConstraint constraint,
+			@Nonnull long... additionalCacheKeys
+		);
+
+		/**
+		 * Returns the main filter's occurrences in document order.
+		 *
+		 * @return immutable enumeration
+		 */
+		@Nonnull
+		List<TextMatchesOccurrence> getTextMatchesOccurrenceEnumeration();
+
+		/**
+		 * Returns the root query's ordering positions when ranking was requested.
+		 *
+		 * @return the shared query enumeration
+		 */
+		@Nonnull
+		OrderingOccurrences getOrderingOccurrenceEnumeration();
+	}
+
+	/**
+	 * Returns the occurrence demand for this planning context.
+	 *
+	 * @return explicit or request-derived demand with formulas added when root text-match classification is enabled
+	 *         and subscribed. Nested, internal and diagnostic contexts carry {@link TextMatchesOccurrenceDemand#NONE}.
+	 */
+	@Nonnull
+	public TextMatchesOccurrenceDemand getTextMatchesOccurrenceDemand() {
+		if (this.textMatchesOccurrenceDemand == null) {
+			this.textMatchesOccurrenceDemand = resolveTextMatchesOccurrenceDemand();
+		}
+		return this.textMatchesOccurrenceDemand;
+	}
+
+	/**
+	 * Lazily shares the normalized main filter's occurrence ids between plan candidates.
+	 *
+	 * @return occurrences in id order, or an empty list when collection is disabled
+	 */
+	@Nonnull
+	public List<TextMatchesOccurrence> getTextMatchesOccurrenceEnumeration() {
+		if (getTextMatchesOccurrenceDemand().isEmpty()) {
+			return List.of();
+		}
+		if (this.textMatchesOccurrenceEnumeration == null) {
+			this.textMatchesOccurrenceEnumeration = TextMatchesOccurrence.enumerate(getFilterBy());
+		}
+		return this.textMatchesOccurrenceEnumeration;
+	}
+
+	/**
+	 * Lazily shares ordering positions and segment text ids between eligible root plan candidates.
+	 *
+	 * @return query positions in document order
+	 */
+	@Nonnull
+	public OrderingOccurrences getOrderingOccurrenceEnumeration() {
+		final TextMatchesOccurrenceDemand demand =
+			this.parentContext == null ? getTextMatchesOccurrenceDemand() : TextMatchesOccurrenceDemand.NONE;
+		Assert.isPremiseValid(
+			demand != TextMatchesOccurrenceDemand.NONE && demand.capturesRanking(),
+			"Only root planning with ranking capture enabled enumerates relevance orderings!"
+		);
+		if (this.orderingOccurrenceEnumeration == null) {
+			this.orderingOccurrenceEnumeration = OrderingOccurrences.enumerateOrderings(
+				getOrderBy(), getTextMatchesOccurrenceEnumeration().size()
+			);
+		}
+		return this.orderingOccurrenceEnumeration;
+	}
+
+	/**
+	 * Resolves the demand from requested telemetry parts and the optional text-match classification event.
+	 * The event is created once for an opted-in root whose JFR subscriber is active during planning.
+	 *
+	 * @return combined demand, or the shared {@link TextMatchesOccurrenceDemand#NONE} when neither needs data
+	 */
+	@Nonnull
+	private TextMatchesOccurrenceDemand resolveTextMatchesOccurrenceDemand() {
+		final TextMatchesOccurrenceDemand demand;
+		if (this.explicitTextMatchesOccurrenceDemand != null) {
+			demand = this.explicitTextMatchesOccurrenceDemand;
+		} else {
+			final Integer expandedTermsLimit = this.evitaRequest.getQueryTelemetryExpandedTermsLimit();
+			final boolean rankingRequested = this.evitaRequest.isQueryTelemetryRankingRequested();
+			final int[] explainedPrimaryKeys = this.evitaRequest.getQueryTelemetryExplainedPrimaryKeys();
+			final boolean explainRequested = !ArrayUtils.isEmpty(explainedPrimaryKeys);
+			if (expandedTermsLimit == null && !rankingRequested && !explainRequested) {
+				demand = TextMatchesOccurrenceDemand.NONE;
+			} else {
+				final EnumSet<Output> outputs = EnumSet.noneOf(Output.class);
+				if (expandedTermsLimit != null) {
+					outputs.add(Output.TEXT_MATCHING);
+				}
+				if (rankingRequested) {
+					outputs.add(Output.RANKING);
+				}
+				if (explainRequested) {
+					outputs.add(Output.EXPLAINED_ENTITIES);
+				}
+				final TextMatchesOccurrenceDemand selected =
+					TextMatchesOccurrenceDemand.of(outputs.toArray(Output[]::new));
+				final TextMatchesOccurrenceDemand limited =
+					expandedTermsLimit == null ? selected : selected.withExpandedTermsLimit(expandedTermsLimit);
+				demand = explainRequested ? limited.withExplainedPrimaryKeys(explainedPrimaryKeys) : limited;
+			}
+		}
+		if (this.queryFinishedEvent != null && this.catalog.isTextMatchMetricEnabled() &&
+			TextMatchClassifiedEvent.isRecordingEnabled()) {
+			this.textMatchClassifiedEvent = new TextMatchClassifiedEvent(
+				this.queryFinishedEvent.getCatalogName(), this.queryFinishedEvent.getEntityType()
+			);
+			return demand.withOccurrenceFormulas();
+		}
+		return demand;
+	}
+
+	/**
+	 * Returns the event created when resolving classification demand for this root.
+	 * @return classification event, or null when classification was inactive during planning
+	 */
+	@Nullable
+	TextMatchClassifiedEvent getTextMatchClassifiedEvent() {
+		return this.textMatchClassifiedEvent;
+	}
+
 	/**
 	 * Shorthand for {@link EvitaRequest#getQuery()} and {@link Query#getFilterBy()}.
 	 */
@@ -1841,6 +2095,108 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	@Nonnull
 	public SealedCatalogSchema getCatalogSchema() {
 		return this.catalog.getSchema();
+	}
+
+	/**
+	 * Returns the catalog's installed analysis step providers for query fragment normalization.
+	 * @return the catalog's analysis step registry
+	 */
+	@Nonnull
+	public AnalysisStepRegistry getAnalysisStepRegistry() {
+		return this.catalog.getAnalysisStepRegistry();
+	}
+
+	/** Validates each relevance ordering before index selection without changing search preparation. */
+	void validateFulltextOrderings() {
+		this.fulltextWeights = FulltextWeightResolver.validate(this);
+	}
+
+	/** Returns this collection's schema defaults; ordering weights travel only with scoring requests. */
+	@Nonnull
+	public FulltextScoringPolicy getFulltextScoringPolicy() {
+		return getFulltextSchemaScoringPolicy(getSchema());
+	}
+
+	/**
+	 * Returns the independently validated weights of one relevance ordering in its processing scopes.
+	 *
+	 * @param relevance the relevance ordering whose weights its sorter supplies to every scoring request
+	 * @return immutable overrides keyed by place, empty when the ordering states no weight
+	 * @throws io.evitadb.exception.GenericEvitaInternalError when the planner has not validated this ordering
+	 */
+	@Nonnull
+	public Map<FulltextScoringPolicy.Place, Float> getFulltextWeights(
+		@Nonnull RelevanceText relevance
+	) {
+		final Map<FulltextScoringPolicy.Place, Float> weights =
+			this.fulltextWeights == null ? null : this.fulltextWeights.get(relevance);
+		Assert.isPremiseValid(weights != null, "Relevance ordering weights must be validated before index selection!");
+		return weights;
+	}
+
+	/**
+	 * Returns the schema defaults of the given collection, built once per entity type and cached in this context.
+	 * Query place weights never apply here, so composition reads target weights from here, also when a collection
+	 * composes itself. Reference attributes come from
+	 * {@link FulltextFieldDefinition#availableReferenceAttributes(ReferenceSchemaContract)}, the set field discovery
+	 * searches, so an unbound reflected reference weighs only its locally declared attributes.
+	 * @param schema schema whose search weights are read
+	 * @return the schema defaults; their weights and coefficient are immutable, their caches belong to this query
+	 */
+	@Nonnull
+	public FulltextScoringPolicy getFulltextSchemaScoringPolicy(@Nonnull EntitySchemaContract schema) {
+		if (this.fulltextScoringPolicies == null) {
+			this.fulltextScoringPolicies = CollectionUtils.createHashMap(2);
+		}
+		final FulltextScoringPolicy existing = this.fulltextScoringPolicies.get(schema.getName());
+		if (existing != null) {
+			return existing;
+		}
+		final Map<FulltextFieldKey, Float> weights = CollectionUtils.createHashMap(16);
+		final Map<String, Float> referenceWeights = CollectionUtils.createHashMap(schema.getReferences().size());
+		for (final AttributeSchemaContract attribute : schema.getAttributes().values()) {
+			if (attribute.isSearchableInAnyScope()) {
+				weights.put(FulltextFieldKey.attribute(attribute.getName()), attribute.getSearchWeight().floatValue());
+			}
+		}
+		for (final AssociatedDataSchemaContract data : schema.getAssociatedData().values()) {
+			if (data.isSearchableInAnyScope()) {
+				weights.put(FulltextFieldKey.associatedData(data.getName()), data.getSearchWeight().floatValue());
+			}
+		}
+		for (final ReferenceSchemaContract reference : schema.getReferences().values()) {
+			referenceWeights.put(reference.getName(), reference.getSearchableThroughWeight().floatValue());
+			for (final AttributeSchemaContract attribute :
+				FulltextFieldDefinition.availableReferenceAttributes(reference).values()) {
+				if (attribute.isSearchableInAnyScope()) {
+					weights.put(FulltextFieldKey.referenceAttribute(reference.getName(), attribute.getName()),
+						attribute.getSearchWeight().floatValue());
+				}
+			}
+		}
+		final FulltextScoringPolicy policy = new FulltextScoringPolicy(weights, referenceWeights);
+		this.fulltextScoringPolicies.put(schema.getName(), policy);
+		return policy;
+	}
+
+	/**
+	 * Returns the configured submitted-search policy of this query's engine.
+	 * @return the immutable runtime fulltext policy
+	 */
+	@Nonnull
+	public FulltextTypoParameters getFulltextTypoParameters() {
+		return this.catalog.getFulltextTypoParameters();
+	}
+
+	/**
+	 * Returns the analyzer registry of the catalog targeted by this query - the one the fulltext indexes of its
+	 * collections were built with, through which the text of a fulltext query is analyzed.
+	 *
+	 * @return the catalog's analyzer registry
+	 */
+	@Nonnull
+	public FulltextAnalyzerRegistry getFulltextAnalyzerRegistry() {
+		return this.catalog.getFulltextAnalyzerRegistry();
 	}
 
 	/**
@@ -2027,6 +2383,9 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * context already plans in it, otherwise a nested context whose request carries `locale` as an explicit
 	 * override. The locale becomes context only - no predicate is added to the filter. A nested context collects
 	 * the schema capabilities its planning requests on its own; the caller drains them into this context.
+	 * A locale context carries no relevance ordering weights: they travel with the sorter's scoring requests, never
+	 * with search preparation. Referenced-entity query contexts are created separately and keep their existing
+	 * target defaults and fixed source factor.
 	 *
 	 * @param entityType the entity type the nested context plans
 	 * @param filterBy   the filter of the nested request, NULL when it has none
@@ -2046,11 +2405,13 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		if (locale == null || locale.equals(getLocale())) {
 			return this;
 		}
-		return getEntityCollectionOrThrowException(entityType, reason).createQueryContext(
-			this,
-			this.evitaRequest.deriveCopyWith(entityType, filterBy, null, locale, scopes),
-			this.evitaSession
-		);
+		final QueryPlanningContext localized = getEntityCollectionOrThrowException(entityType, reason)
+			.createQueryContext(
+				this,
+				this.evitaRequest.deriveCopyWith(entityType, filterBy, null, locale, scopes),
+				this.evitaSession
+			);
+		return localized;
 	}
 
 	/**
@@ -2144,6 +2505,80 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 				entityIndexes, constraint, formulaSupplier, locale, additionalCacheKeys
 			);
 		}
+	}
+
+	/**
+	 * Returns the root context's demand, which governs evidence for every caller of the shared formula memo.
+	 *
+	 * @return the root context's resolved demand
+	 */
+	@Nonnull
+	public TextMatchesOccurrenceDemand getRootTextMatchesOccurrenceDemand() {
+		QueryPlanningContext rootContext = this;
+		while (rootContext.parentContext != null) {
+			rootContext = rootContext.parentContext;
+		}
+		return rootContext.getTextMatchesOccurrenceDemand();
+	}
+
+	/**
+	 * Retrieves evidence for the same key as {@link #computeOnlyOnce(List, FilterConstraint, Supplier, long...)}.
+	 * The caller that misses the formula memo fills the evidence.
+	 *
+	 * @param entityIndexes indexes being evaluated
+	 * @param constraint filter being evaluated
+	 * @param additionalCacheKeys other formula memo discriminators
+	 * @return existing or newly created evidence, null when unrequested or the formula was memoized without it
+	 */
+	@Nullable
+	public FulltextPreparationEvidence getFulltextPreparationEvidence(
+		@Nonnull List<EntityIndex> entityIndexes, @Nonnull FilterConstraint constraint,
+		@Nonnull long... additionalCacheKeys
+	) {
+		return getFulltextPreparationEvidence(entityIndexes, constraint, getLocale(), additionalCacheKeys);
+	}
+
+	/**
+	 * Carries the caller's locale to the root, using the same key as the private `computeOnlyOnce` overload.
+	 *
+	 * @param entityIndexes indexes being evaluated
+	 * @param constraint filter being evaluated
+	 * @param locale caller's resolved locale, null when absent
+	 * @param additionalCacheKeys other formula memo discriminators
+	 * @return existing or newly created evidence, null when unrequested or the formula was memoized without it
+	 */
+	@Nullable
+	private FulltextPreparationEvidence getFulltextPreparationEvidence(
+		@Nonnull List<EntityIndex> entityIndexes, @Nonnull FilterConstraint constraint,
+		@Nullable Locale locale, @Nonnull long[] additionalCacheKeys
+	) {
+		if (this.parentContext != null) {
+			return this.parentContext.getFulltextPreparationEvidence(
+				entityIndexes, constraint, locale, additionalCacheKeys
+			);
+		}
+		if (!getTextMatchesOccurrenceDemand().needsPreparationEvidence()) {
+			return null;
+		}
+		final InternalCacheKey cacheKey = new InternalCacheKey(
+			LongStream.concat(
+				entityIndexes.stream().mapToLong(EntityIndex::getId),
+				Arrays.stream(additionalCacheKeys).map(Math::negateExact)
+			).toArray(),
+			constraint,
+			locale
+		);
+		final FulltextPreparationEvidence existing =
+			this.fulltextPreparationEvidence == null ? null : this.fulltextPreparationEvidence.get(cacheKey);
+		if (existing != null || (this.internalCache != null && this.internalCache.containsKey(cacheKey))) {
+			return existing;
+		}
+		if (this.fulltextPreparationEvidence == null) {
+			this.fulltextPreparationEvidence = CollectionUtils.createHashMap(4);
+		}
+		final FulltextPreparationEvidence evidence = new FulltextPreparationEvidence();
+		this.fulltextPreparationEvidence.put(cacheKey, evidence);
+		return evidence;
 	}
 
 	/**
@@ -3018,6 +3453,32 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	@Nonnull
 	public QueryExecutionContext createExecutionContext() {
 		return this.createExecutionContext(false, null);
+	}
+
+	/**
+	 * Creates a separate index-only planning tree for explaining named entities. It retains the executed request
+	 * and planning policy, with its own planning memos and no telemetry node.
+	 *
+	 * @return child context for diagnostic filter translation and evaluation
+	 */
+	@Nonnull
+	@SuppressWarnings({"rawtypes", "unchecked"})
+	QueryPlanningContext createEntityDiagnosticContext() {
+		// The stored maps have erased the index-key relationship. Forward the same pair supplied to this context.
+		return new QueryPlanningContext(
+			this, this.catalog, this.entityCollection, this.evitaSession, this.evitaRequest,
+			null, (Map) this.indexes, (Map) this.indexesByPk, NoCacheSupervisor.INSTANCE,
+			null, false, TextMatchesOccurrenceDemand.NONE, true
+		);
+	}
+
+	/**
+	 * Reports whether this context is part of entity explanation planning.
+	 *
+	 * @return true for the diagnostic root and every context derived from it
+	 */
+	boolean isDiagnosticPlanning() {
+		return this.diagnosticPlanning;
 	}
 
 	/**

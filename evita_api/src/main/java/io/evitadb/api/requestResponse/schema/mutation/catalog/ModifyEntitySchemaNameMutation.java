@@ -38,9 +38,10 @@ import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation
 import io.evitadb.api.requestResponse.schema.mutation.LocalEntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.NamedSchemaMutation;
 import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.exception.InvalidClassifierFormatException;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.ClassifierUtils;
 import io.evitadb.utils.NamingConvention;
-import lombok.AllArgsConstructor;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 
@@ -60,13 +61,27 @@ import java.util.stream.Stream;
 @ThreadSafe
 @Immutable
 @EqualsAndHashCode
-@AllArgsConstructor
 public class ModifyEntitySchemaNameMutation
 	implements LocalCatalogSchemaMutation, LocalEntitySchemaMutation, CatalogSchemaMutation, NamedSchemaMutation {
 	@Serial private static final long serialVersionUID = -5176104766478870248L;
 	@Getter @Nonnull private final String name;
 	@Getter @Nonnull private final String newName;
 	@Getter private final boolean overwriteTarget;
+
+	/**
+	 * Creates a collection rename and validates its destination name.
+	 *
+	 * @param name current name of the collection being renamed
+	 * @param newName destination name requested for the collection
+	 * @param overwriteTarget whether to replace an existing collection at the destination
+	 * @throws InvalidClassifierFormatException if the destination name is malformed or reserved
+	 */
+	public ModifyEntitySchemaNameMutation(@Nonnull String name, @Nonnull String newName, boolean overwriteTarget) {
+		ClassifierUtils.validateCollectionName(newName);
+		this.name = name;
+		this.newName = newName;
+		this.overwriteTarget = overwriteTarget;
+	}
 
 	@Nullable
 	@Override

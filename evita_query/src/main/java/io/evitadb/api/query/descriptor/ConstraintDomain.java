@@ -65,6 +65,7 @@ import lombok.Getter;
  * - `{@link #HIERARCHY}`: Hierarchical placement and traversal rules
  * - `{@link #FACET}`: Facet-specific filtering and summarization
  * - `{@link #SEGMENT}`: Result segmentation for pagination or grouping
+ * - `{@link #TEXT}`: Searchable places selected or weighted inside `textMatches` and `relevanceText`
  * - `{@link #QUERY_TELEMETRY}`: Parts of the query profile requested by `queryTelemetry`
  *
  * **Example Usage**
@@ -294,18 +295,27 @@ public enum ConstraintDomain {
 	 */
 	SEGMENT,
 	/**
-	 * Domain of the parts a query profile is asked to carry, i.e. the children of the `queryTelemetry` requirement.
+	 * Domain of the parts a query profile is asked to carry and their options.
 	 *
 	 * **Typical Constraints:**
 	 * - `plan` (adds the formula plan to the query profile)
+	 * - `textMatching` (adds the text-matching record to the query profile)
+	 * - `expandedTerms` (sets the listing limit inside `textMatching`)
+	 * - `textRanking` (adds the ranking record to the query profile)
 	 *
 	 * **Context:**
-	 * Entered only through the child parameter of `queryTelemetry`. The parts have their own domain rather than
-	 * {@link #GENERIC}, because every generic require constraint is offered directly in the top-level `require`
-	 * container of the external APIs, where a profile part on its own means nothing. A new part declares this
-	 * domain and is offered inside `queryTelemetry` with no change to the container or to the API builders.
+	 * Entered through the child parameters of `queryTelemetry` and `textMatching`. The parts have their own domain
+	 * rather than {@link #GENERIC}, because generic require constraints are offered in the top-level `require`
+	 * container of the external APIs, where a profile part on its own means nothing. The child parameter type
+	 * filters the constraints in this domain so that `expandedTerms` is offered only inside `textMatching`.
 	 */
-	QUERY_TELEMETRY;
+	QUERY_TELEMETRY,
+
+	/**
+	 * Domain of the children of `textMatches` and `relevanceText`, shared by filtering and ordering.
+	 * Only searchable places are offered in this domain.
+	 */
+	TEXT;
 
 	/**
 	 * Indicates whether this domain is dynamic (requires runtime resolution to determine the actual domain).

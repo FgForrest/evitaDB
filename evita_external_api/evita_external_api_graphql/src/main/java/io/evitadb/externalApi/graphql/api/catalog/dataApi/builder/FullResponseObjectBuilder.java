@@ -66,12 +66,17 @@ import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.HierarchyDes
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.HistogramDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.HistogramDescriptor.BucketDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryMetricsDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.RankingExplanationDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.RankingExplanationDescriptor.*;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.EntityFacetStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.FacetRequestImpactDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.FacetStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.HistogramStatisticsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ReferenceSummaryDescriptor.ReferenceGroupStatisticsDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.TextMatchingExplanationDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.TextMatchingExplanationDescriptor.*;
+import io.evitadb.externalApi.api.model.ObjectDescriptor;
 import io.evitadb.externalApi.graphql.api.builder.BuiltFieldDescriptor;
 import io.evitadb.externalApi.graphql.api.catalog.builder.CatalogGraphQLSchemaBuildingContext;
 import io.evitadb.externalApi.graphql.api.catalog.dataApi.builder.constraint.FilterConstraintSchemaBuilder;
@@ -169,6 +174,7 @@ public class FullResponseObjectBuilder {
 		);
 	}
 
+	/** Registers response types shared by the catalog collections. */
 	public void buildCommonTypes() {
 		final GraphQLInterfaceType recordPageInterface = RecordPageDescriptor.THIS_INTERFACE.to(this.interfaceBuilderTransformer)
 			.build();
@@ -205,6 +211,45 @@ public class FullResponseObjectBuilder {
 		this.buildingContext.registerType(
 			FormulaPlanNodeDescriptor.THIS.to(this.objectBuilderTransformer).build()
 		);
+		for (final ObjectDescriptor descriptor : List.of(
+			SearchGroupDescriptor.THIS,
+			SearchPlaceDescriptor.THIS,
+			WordPartDescriptor.THIS,
+			WordVariantDescriptor.THIS,
+			TermLiftDescriptor.THIS,
+			TermExpansionDescriptor.THIS,
+			OmittedTermsDescriptor.THIS,
+			CapOutcomeDescriptor.THIS,
+			FirstCutDescriptor.THIS,
+			LiftingWorkDescriptor.THIS,
+			BudgetPassDescriptor.THIS,
+			WordInGroupDescriptor.THIS,
+			QueryWordDescriptor.THIS,
+			SearchPreparationDescriptor.THIS,
+			TextSearchDescriptor.THIS,
+			TextMatchingExplanationDescriptor.THIS
+		)) {
+			this.buildingContext.registerType(descriptor.to(this.objectBuilderTransformer).build());
+		}
+		for (final ObjectDescriptor descriptor : List.of(
+			RankingSegmentDescriptor.THIS,
+			PolicyPlaceDescriptor.THIS,
+			TextPolicyDescriptor.THIS,
+			RankingStepDescriptor.THIS,
+			RankingOrderingDescriptor.THIS,
+			AttributePositionDescriptor.THIS,
+			WordMatchDescriptor.THIS,
+			TextQualityDescriptor.THIS,
+			PlaceTermDescriptor.THIS,
+			PlaceStrengthDescriptor.THIS,
+			SourceStrengthDescriptor.THIS,
+			TextStrengthDescriptor.THIS,
+			TextRankDescriptor.THIS,
+			RankingEntityDescriptor.THIS,
+			RankingExplanationDescriptor.THIS
+		)) {
+			this.buildingContext.registerType(descriptor.to(this.objectBuilderTransformer).build());
+		}
 		this.buildingContext.registerType(
 			QueryTelemetryNodeDescriptor.THIS.to(this.objectBuilderTransformer).build()
 		);

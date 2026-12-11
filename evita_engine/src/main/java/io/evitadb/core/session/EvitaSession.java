@@ -104,6 +104,7 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.function.Functions;
+import io.evitadb.index.fulltext.analysis.FulltextAnalyzerBehaviourCheck.SessionChecks;
 import io.evitadb.spi.store.catalog.wal.VersionSource;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.ReflectionLookup;
@@ -121,6 +122,7 @@ import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -213,6 +215,12 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 */
 	private final int startCatalogSchemaVersion;
 	/**
+	 * Behavior baseline and last verdict for a session that can author schema changes, null for a read-only session.
+	 * The engine mutation executor reads it too, through the session registry, when a warm-up DDL operation probes
+	 * whether it may publish.
+	 */
+	@Nullable private final SessionChecks analyzerChecks;
+	/**
 	 * Contains reference to the proxy factory that is used to create proxies for the entities.
 	 */
 	@Getter private final ProxyFactory proxyFactory;
@@ -236,6 +244,12 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * When the future is non-null any calls after {@link #close()} method has been called.
 	 */
 	private volatile CompletionStage<CommitVersions> closedFuture;
+	/** Thread settling a refused go-live, including its synchronous progress listeners. */
+	@Nullable private volatile Thread goLiveCloseOwner;
+	/**
+	 * Terminal failure of a refused go-live and the progress available to reentrant closes during settlement.
+	 */
+	@Nullable private volatile GoLiveCloseFailure goLiveCloseFailure;
 	/**
 	 * What the logic `Evita#updateCatalogAsync` ran in this session of a warming-up catalog threw, once it has. From
 	 * then on every completion of the warm-up close ends {@link #commitProgress} with it rather than with the outcome
@@ -371,6 +385,17 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			};
 	}
 
+	/**
+	 * Opens a session and captures its starting schema for final analyzer dependency comparisons.
+	 *
+	 * @param evita owning engine
+	 * @param catalog catalog version this session reads or modifies
+	 * @param reflectionLookup shared lookup used by entity proxies
+	 * @param terminationCallback engine cleanup invoked when this session terminates
+	 * @param commitBehaviour stage at which the caller considers a commit complete
+	 * @param sessionTraits session access mode and transaction ownership
+	 * @param catalogConsumerControl control pinning catalog versions while they are consumed
+	 */
 	public EvitaSession(
 		@Nonnull Evita evita,
 		@Nonnull Catalog catalog,
@@ -382,15 +407,19 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	) {
 		this.evita = evita;
 		this.catalog = catalog;
-		this.startCatalogSchemaVersion = catalog.getSchema().version();
+		final SealedCatalogSchema startCatalogSchema = catalog.getSchema();
+		this.startCatalogSchemaVersion = startCatalogSchema.version();
+		this.analyzerChecks = sessionTraits.isReadWrite() ? new SessionChecks(catalog, startCatalogSchema) : null;
 		this.reflectionLookup = reflectionLookup;
 		this.proxyFactory = evita.getProxyFactory();
 		this.commitBehaviour = commitBehaviour;
 		this.sessionTraits = sessionTraits;
 		this.terminationCallback = terminationCallback;
-		this.commitProgress = new CommitProgressRecord(
-			(commitVersions, throwable) -> executeTerminationSteps(throwable, catalog)
-		);
+		this.commitProgress = new CommitProgressRecord((commitVersions, throwable) -> {
+			if (this.goLiveCloseFailure == null) {
+				executeTerminationSteps(throwable, catalog);
+			}
+		});
 		this.catalogConsumerControl = catalogConsumerControl;
 		// when the transaction is controlled by an external client (e.g. the gRPC driver), pin the base nesting level
 		// to 1 so that every individual operation runs as a nested call — a recoverable per-operation failure is then
@@ -456,6 +485,13 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		return this.closedFuture == null || this.beingClosed.get();
 	}
 
+	/**
+	 * Validates this session's final schema against its starting declarations before terminating and going live.
+	 * A refusal raises the warm-up publication barrier before session termination can release the writer slot.
+	 *
+	 * @param progressObserver optional observer of the engine go-live operation
+	 * @return progress of the catalog's transition and its committed versions
+	 */
 	@Nonnull
 	@Traced
 	@Override
@@ -484,6 +520,13 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			// session it would have recorded), which `Evita#wasSessionForcefullyClosedForCatalog` reports to a
 			// client whose session vanished. The operator lifts this suspension on success and on failure alike.
 			if (isActive()) {
+				try {
+					theCatalog.validateWarmUpReflectionChains();
+					theCatalog.validateFinalSchema(this.analyzerChecks);
+				} catch (Throwable refusal) {
+					closeAfterGoLiveRefusal(theCatalog, refusal);
+					throw refusal;
+				}
 				try {
 					executeTerminationSteps(null, theCatalog);
 				} catch (Throwable ex) {
@@ -531,6 +574,25 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 		}
 	}
 
+	/**
+	 * Identifies the failure saved by a refused go-live for subsequent closes of this session.
+	 *
+	 * @param failure the exception the synchronous close produced
+	 * @return whether the close is reporting the go-live failure
+	 */
+	boolean isGoLiveCloseFailure(@Nonnull CompletionException failure) {
+		final GoLiveCloseFailure storedFailure = this.goLiveCloseFailure;
+		return storedFailure != null &&
+			(storedFailure.cause() == failure || storedFailure.cause() == failure.getCause());
+	}
+
+	/**
+	 * @return whether the calling thread owns the refused go-live settlement for this session
+	 */
+	boolean isGoLiveCloseOwner() {
+		return this.goLiveCloseOwner == Thread.currentThread();
+	}
+
 	@Nonnull
 	@Override
 	public CompletionStage<CommitVersions> closeNow(@Nonnull CommitBehavior commitBehaviour) {
@@ -546,6 +608,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	@Nonnull
 	@Override
 	public CommitProgress closeNowAfterFailure(@Nonnull CommitBehavior commitBehavior, @Nonnull Throwable failure) {
+		final CommitProgress refusedClose = getRefusedGoLiveCloseProgress();
+		if (refusedClose != null) {
+			return refusedClose;
+		}
 		if (this.catalog.getCatalogState() == CatalogState.WARMING_UP) {
 			// Failing the progress here would run the termination, and free the warm-up slot, while the close below
 			// still flushes the logic's earlier changes - and a next session admitted then writes into storage that
@@ -1945,19 +2011,13 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 */
 	@Nonnull
 	private CommitProgress closeInternal(@Nonnull CommitBehavior commitBehavior) {
+		final CommitProgress refusedClose = getRefusedGoLiveCloseProgress();
+		if (refusedClose != null) {
+			return refusedClose;
+		}
 		if (this.closedFuture == null && this.closingSequenceFuture.get() == null) {
 			if (this.closingSequenceFuture.compareAndSet(null, new CompletableFuture<>())) {
-				// forcefully close all opened stateful streams
-				if (this.returnedStreams != null) {
-					// rewrap collection so that we don't get concurrent modification exception
-					new ArrayList<>(this.returnedStreams)
-						.forEach(weakReference -> {
-							final Stream<?> stream = weakReference.get();
-							if (stream != null) {
-								stream.close();
-							}
-						});
-				}
+				closeReturnedStreams();
 				// flush changes if we're not in transactional mode
 				final Transaction transaction = this.transactionAccessor.get();
 				this.commitProgress.setTerminationStage(commitBehavior);
@@ -1994,7 +2054,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 							// while a getter it reaches on a schema it cannot resolve simply refuses to answer -
 							// ReflectedReferenceSchema#isIndexedInScope throwing
 							// "the reflected reference is not available" is the demonstrated case, and it is what
-							// Catalog#isSchemaValid had to widen its own catch for. Whether a schema can still be
+							// Catalog#isWarmUpSchemaValid had to widen its own catch for. Whether a schema can still be
 							// in that shape HERE, at the close, was not demonstrated: every attempt to build one
 							// met a schema-altering refusal first. The wide catch is kept anyway, because the two
 							// outcomes are not symmetric - a bare refusal that slipped past a narrow catch would
@@ -2108,6 +2168,38 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
+	 * Returns the original progress once a refused go-live has stored its terminal failure. A reentrant close on
+	 * the settlement thread receives already-failed progress while any original milestones are still pending,
+	 * so it can observe a failure without waiting on its own settlement.
+	 *
+	 * @return progress to return directly, or null to follow the normal close path
+	 */
+	@Nullable
+	private CommitProgress getRefusedGoLiveCloseProgress() {
+		final GoLiveCloseFailure settled = this.goLiveCloseFailure;
+		if (settled != null) {
+			return isGoLiveCloseOwner() && !this.commitProgress.isDone() ? settled.progress() : this.commitProgress;
+		}
+		if (isGoLiveCloseOwner()) {
+			return failedCloseProgress(new EvitaInvalidUsageException("Session is being closed by a refused go-live."));
+		}
+		return null;
+	}
+
+	/**
+	 * Creates failed progress independent of the session's milestone notifications and termination callback.
+	 *
+	 * @param cause the reason the close failed
+	 * @return progress with all milestones already failed with the supplied cause
+	 */
+	@Nonnull
+	private static CommitProgress failedCloseProgress(@Nonnull Throwable cause) {
+		final CommitProgressRecord failed = new CommitProgressRecord();
+		failed.completeExceptionally(cause);
+		return failed;
+	}
+
+	/**
 	 * Completes the commit progress of a warm-up close that has finished, or that a go-live made unnecessary - with
 	 * `commitVersions`, unless the logic this session ran has failed ({@link #logicFailure}). The progress then ends
 	 * with that failure even when the close or the go-live has published: the caller is owed the failure of its own
@@ -2152,6 +2244,60 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
+	 * Claims the close sequence before raising the barrier and releasing the warm-up slot. Publishes the final
+	 * failure after teardown, before the original progress notifies its listeners.
+	 *
+	 * @param theCatalog the warming-up catalog whose final schema was refused
+	 * @param refusal the failure that prevented schema validation
+	 */
+	private void closeAfterGoLiveRefusal(@Nonnull Catalog theCatalog, @Nonnull Throwable refusal) {
+		final CompletableFuture<CompletionStage<CommitVersions>> sequence = new CompletableFuture<>();
+		final boolean ownsClose = this.closingSequenceFuture.compareAndSet(null, sequence);
+		markInvalidGoLiveSchema(theCatalog, refusal);
+		if (!ownsClose) {
+			// A close already in progress owns termination and settlement.
+			return;
+		}
+		this.goLiveCloseOwner = Thread.currentThread();
+		try {
+			closeReturnedStreams();
+		} catch (Throwable streamFailure) {
+			if (streamFailure != refusal) {
+				refusal.addSuppressed(streamFailure);
+			}
+		}
+		Throwable failure = refusal;
+		try {
+			executeTerminationSteps(null, theCatalog);
+		} catch (Throwable terminationFailure) {
+			failure = terminationFailure;
+			if (terminationFailure != refusal) {
+				terminationFailure.addSuppressed(refusal);
+			}
+			throw terminationFailure;
+		} finally {
+			try {
+				final CommitProgress failed = failedCloseProgress(failure);
+				this.goLiveCloseFailure = new GoLiveCloseFailure(failure, failed);
+				this.closedFuture = this.commitProgress.on(this.commitBehaviour);
+				sequence.complete(this.closedFuture);
+				this.commitProgress.completeExceptionally(failure);
+			} finally {
+				this.goLiveCloseOwner = null;
+			}
+		}
+	}
+
+	/**
+	 * The refused go-live outcome available while the original stages are still notifying their listeners.
+	 *
+	 * @param cause final refusal or termination failure with the refusal suppressed
+	 * @param progress fully failed progress for reentrant close calls
+	 */
+	private record GoLiveCloseFailure(@Nonnull Throwable cause, @Nonnull CommitProgress progress) {
+	}
+
+	/**
 	 * Leaves this session closed after the termination {@link #goLiveAndCloseWithProgress(IntConsumer)} runs for it
 	 * has thrown - which the termination callback can do after it has already taken the session out of its registry,
 	 * as the one `Evita` installs does, and so freed the catalog for a next warm-up session.
@@ -2173,21 +2319,52 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * @param failure    what the termination threw, which the caller rethrows
 	 */
 	private void closeAfterFailedGoLiveTermination(@Nonnull Catalog theCatalog, @Nonnull Throwable failure) {
-		// nothing was published by this session, so it reports the versions the catalog stands at
-		this.closedFuture = CompletableFuture.completedFuture(
-			new CommitVersions(theCatalog.getVersion(), theCatalog.getSchema().version())
-		);
+		closeWithoutGoingLive(theCatalog);
 		try {
 			validateWarmUpCatalogSchema(theCatalog);
 		} catch (Throwable refusal) {
-			try {
-				theCatalog.markUnpublishableDueToInvalidSchema(refusal);
-			} catch (Throwable markingFailure) {
-				// the barrier is raised before the deactivation is scheduled, so only the scheduling failed - a
-				// scheduler that is shutting down - and the catalog refuses every publication all the same
-				refusal.addSuppressed(markingFailure);
-			}
+			markInvalidGoLiveSchema(theCatalog, refusal);
 			failure.addSuppressed(refusal);
+		}
+	}
+
+	/**
+	 * Records the current versions and prevents a later close from starting a flush after the failed go-live.
+	 *
+	 * @param theCatalog the warming-up catalog this session is bound to
+	 */
+	private void closeWithoutGoingLive(@Nonnull Catalog theCatalog) {
+		this.closedFuture = CompletableFuture.completedFuture(
+			new CommitVersions(theCatalog.getVersion(), theCatalog.getSchema().version())
+		);
+	}
+
+	/**
+	 * Raises the publication barrier and retains any deactivation scheduling failure alongside the schema refusal.
+	 *
+	 * @param theCatalog the warming-up catalog whose final schema was refused
+	 * @param refusal the failure that prevented schema validation
+	 */
+	private static void markInvalidGoLiveSchema(@Nonnull Catalog theCatalog, @Nonnull Throwable refusal) {
+		try {
+			theCatalog.markUnpublishableDueToInvalidSchema(refusal);
+		} catch (Throwable markingFailure) {
+			refusal.addSuppressed(markingFailure);
+		}
+	}
+
+	/**
+	 * Closes the stateful streams that the caller still holds.
+	 */
+	private void closeReturnedStreams() {
+		if (this.returnedStreams != null) {
+			// Closing a stream removes it from the original collection.
+			for (final WeakReference<Stream<?>> reference : new ArrayList<>(this.returnedStreams)) {
+				final Stream<?> stream = reference.get();
+				if (stream != null) {
+					stream.close();
+				}
+			}
 		}
 	}
 
@@ -2260,8 +2437,18 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
+	 * Supplies the authoring baseline to a warm-up DDL operation running on the engine mutation executor.
+	 * @param theCatalog catalog that is about to publish
+	 * @return this session's checks when it owns this catalog and can write, otherwise null
+	 */
+	@Nullable
+	SessionChecks analyzerChecksFor(@Nonnull Catalog theCatalog) {
+		return this.catalog == theCatalog ? this.analyzerChecks : null;
+	}
+
+	/**
 	 * Validates the schema left by a closing warm-up session. Reflection chains are checked against the
-	 * publication baseline before ordinary validation, which is gated by this session's starting schema version.
+	 * publication baseline before the final schema validation.
 	 *
 	 * @param theCatalog the warming-up catalog
 	 * @throws SchemaAlteringException when validation refuses the schema or a new reflection chain
@@ -2272,25 +2459,28 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Validates the schema of the given catalog, and marks the open transaction rollback-only when the validation does
-	 * not pass.
+	 * Validates the final schema through {@link Catalog#validateFinalSchema(SessionChecks)} and marks an open
+	 * transaction rollback-only on failure. Validation runs when the schema version increased or when a refused
+	 * warm-up batch may have retained field edits after restoring the version.
 	 *
-	 * Whatever the validation throws marks it, not only a {@link SchemaAlteringException}. `validate()` refuses in
-	 * two vocabularies (see the warm-up branch of {@link #closeInternal(CommitBehavior)}), and an exception outside
-	 * both - an engine defect the walk uncovers - means the schema was never validated at all. The transaction
+	 * Whatever the validation throws marks it, not only a {@link SchemaAlteringException}. `validateFinalSchema()`
+	 * refuses in two vocabularies (see the warm-up branch of {@link #closeInternal(CommitBehavior)}), and an exception
+	 * outside both - an engine defect the walk uncovers - means the schema was never validated at all. The transaction
 	 * commits when it closes unless it is marked, so a narrower catch would publish exactly the schema the validation
 	 * could not vouch for. The exception still propagates, so the failure surfaces as before.
 	 *
 	 * @param theCatalog the catalog to be validated, must not be null
+	 * @throws SchemaAlteringException when the schema or a touched analyzer is refused
 	 */
 	private void validateCatalogSchema(
-		@Nonnull CatalogContract theCatalog
+		@Nonnull Catalog theCatalog
 	) throws SchemaAlteringException {
 		try {
-			final SealedCatalogSchema catalogSchema = theCatalog.getSchema();
-			final int catalogVersion = catalogSchema.version();
-			if (catalogVersion > this.startCatalogSchemaVersion) {
-				catalogSchema.validate();
+			final int catalogVersion = theCatalog.getSchema().version();
+			final boolean mayHaveRetainedChanges =
+				this.analyzerChecks != null && this.analyzerChecks.hasFailedWarmUpSchemaBatch();
+			if (catalogVersion > this.startCatalogSchemaVersion || mayHaveRetainedChanges) {
+				theCatalog.validateFinalSchema(this.analyzerChecks);
 			}
 		} catch (Throwable ex) {
 			/* if validation fails and transaction is available, mark it as rollback only */

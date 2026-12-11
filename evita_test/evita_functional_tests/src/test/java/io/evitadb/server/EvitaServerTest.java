@@ -36,6 +36,7 @@ import com.linecorp.armeria.server.ServiceRequestContext;
 import com.linecorp.armeria.server.Route;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.ExportOptions;
+import io.evitadb.api.configuration.FulltextOptions;
 import io.evitadb.api.configuration.StorageOptions;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
@@ -75,6 +76,8 @@ import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.function.Executable;
@@ -105,6 +108,7 @@ import static io.evitadb.utils.CollectionUtils.createHashMap;
 import static io.evitadb.utils.CollectionUtils.createLinkedHashMap;
 import static io.evitadb.utils.CollectionUtils.property;
 import static org.junit.jupiter.api.Assertions.*;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.SERVER;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 
@@ -114,6 +118,7 @@ import static io.evitadb.test.TestTags.MANAGEMENT;
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 @Slf4j
+@DisplayName("Server configuration and lifecycle")
 @Tag(SERVER)
 @Tag(MANAGEMENT)
 class EvitaServerTest implements TestConstants, EvitaTestSupport {
@@ -966,6 +971,94 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 		}
 	}
 
+	/** Fulltext uses the same YAML and substitution paths as the existing configuration sections. */
+	@Nested
+	@DisplayName("Fulltext configuration loading")
+	@Tag(FULLTEXT)
+	class FulltextConfiguration {
+		/** Bundled defaults bind every new option. */
+		@Test
+		@DisplayName("Binds the bundled fulltext defaults")
+		void shouldBindFulltextDefaults() {
+			final EvitaServer server = new EvitaServer(getPathInTargetDirectory(DIR_EVITA_SERVER_TEST),
+				constructTestArguments());
+			try {
+				server.run();
+				assertEquals(new FulltextOptions(), server.getEvita().getConfiguration().fulltext());
+			} finally {
+				closeServerAndEvita(server);
+			}
+		}
+
+		/** A partial YAML overlay inherits other keys, including a changed typo threshold. */
+		@Test
+		@DisplayName("Overrides one item through a system property and preserves its neighbours")
+		void shouldOverrideFulltextItem() {
+			EvitaTestSupport.bootstrapEvitaServerConfigurationFileFrom(DIR_EVITA_SERVER_TEST,
+				"/testData/evita-configuration-fulltext.yaml", "evita-configuration-fulltext.yaml");
+			final String previous = System.getProperty("fulltext.digitsExact");
+			try {
+				System.setProperty("fulltext.digitsExact", "false");
+				final EvitaServer server = new EvitaServer(getPathInTargetDirectory(DIR_EVITA_SERVER_TEST),
+					constructTestArguments());
+				try {
+					server.run();
+					assertEquals(new FulltextOptions(6, 8, 1, true, false, true, 4, 4, false),
+						server.getEvita().getConfiguration().fulltext());
+				} finally {
+					closeServerAndEvita(server);
+				}
+			} finally {
+				if (previous == null) {
+					System.clearProperty("fulltext.digitsExact");
+				} else {
+					System.setProperty("fulltext.digitsExact", previous);
+				}
+			}
+		}
+
+		/** Invocation arguments use the same placeholder names. */
+		@Test
+		@DisplayName("Applies a fulltext application argument")
+		void shouldOverrideFulltextArgument() {
+			final Map<String, String> arguments = constructTestArguments();
+			arguments.put("fulltext.prefixLeg", "false");
+			final EvitaServer server = new EvitaServer(getPathInTargetDirectory(DIR_EVITA_SERVER_TEST), arguments);
+			try {
+				server.run();
+				assertEquals(FulltextOptions.builder().prefixLeg(false).build(),
+					server.getEvita().getConfiguration().fulltext());
+			} finally {
+				closeServerAndEvita(server);
+			}
+		}
+
+		/** Every item has its own placeholder key; distinct numbers expose two keys bound to each other's item. */
+		@Test
+		@DisplayName("Applies all fulltext items given as application arguments")
+		void shouldOverrideEveryFulltextArgument() {
+			final Map<String, String> arguments = constructTestArguments();
+			arguments.put("fulltext.minLengthOneTypo", "3");
+			arguments.put("fulltext.minLengthTwoTypos", "9");
+			arguments.put("fulltext.nonFuzzyPrefix", "2");
+			arguments.put("fulltext.transpositions", "false");
+			arguments.put("fulltext.digitsExact", "false");
+			arguments.put("fulltext.prefixLeg", "false");
+			arguments.put("fulltext.minFragmentLength", "5");
+			arguments.put("fulltext.openEndedStartLength", "6");
+			arguments.put("fulltext.textMatchMetric", "true");
+			final EvitaServer server = new EvitaServer(getPathInTargetDirectory(DIR_EVITA_SERVER_TEST), arguments);
+			try {
+				server.run();
+
+				assertEquals(new FulltextOptions(3, 9, 2, false, false, false, 5, 6, true),
+					server.getEvita().getConfiguration().fulltext());
+			} finally {
+				closeServerAndEvita(server);
+			}
+		}
+	}
+
 	@Test
 	void shouldResolveMillisecondNamedPropertiesFromBundledDefaultsCorrectly() {
 		// regression guard: SpecialConfigInputFormatsHandler must scale the seconds-based TIME_FORMAT shorthand
@@ -1501,7 +1594,7 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 			);
 			fail("The server should have failed to start due to unknown properties in the configuration file.");
 		} catch (Exception ex) {
-			// this is okey
+			// The constructor is expected to refuse the configuration before a server exists to close.
 		} finally {
 			// the constructor fails before anything is bound, so the reservation is returned at once - left behind, it
 			// would fail the next port allocation of this class

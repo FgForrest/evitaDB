@@ -25,16 +25,22 @@ package io.evitadb.core.query.sort.attribute.sorter;
 
 import io.evitadb.api.query.order.OrderDirection;
 import io.evitadb.core.query.algebra.Formula;
+import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedComparableForwardSeeker;
 import io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedRecordsProvider;
 import io.evitadb.core.query.sort.Sorter;
 import io.evitadb.core.query.sort.attribute.MergedSortedRecordsSupplierContract;
+import io.evitadb.utils.NumberUtils;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.Serializable;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Objects;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
+
+import static io.evitadb.core.query.sort.SortedRecordsSupplierFactory.SortedRecordsProvider.POSITION_NOT_FOUND;
 
 /**
  * This sorter sorts {@link Formula#compute()} result according to {@link SortedRecordsProvider} that contains information
@@ -111,6 +117,55 @@ public class PreSortedRecordsSorter implements Sorter {
 		} else {
 			return sortingContext;
 		}
+	}
+
+	/**
+	 * Reads the stored comparison keys for ranking explanation. The first resolved provider in array order that
+	 * holds a record supplies its key, following the claim rule of a merge over the whole provider array. A sort
+	 * inside a reference traversal block reads only that block's slice of the providers, which this method does not
+	 * follow; `SorterOrigin#findAttributeValues` never reaches such placements. Each provider's forward seeker is
+	 * shared with sorting, so this method must run outside sorting and leaves each seeker it reads reset.
+	 *
+	 * @param placedKeys page keys placed by this sorter in the last execution, excluding keys skipped before the page
+	 * @return stored keys aligned with `placedKeys`, with null entries for unresolved providers, chain orders or keys
+	 * absent from all providers
+	 */
+	@Nonnull
+	public Serializable[] findSortValues(@Nonnull int[] placedKeys) {
+		final Serializable[] values = new Serializable[placedKeys.length];
+		final SortedRecordsProvider[] providers = this.memoizedSortedRecordsProviders;
+		if (providers == null || this.comparator == null || placedKeys.length == 0) {
+			return values;
+		}
+
+		final long[] positions = new long[placedKeys.length];
+		for (final SortedRecordsProvider provider : providers) {
+			int count = 0;
+			for (int i = 0; i < placedKeys.length; i++) {
+				if (values[i] == null) {
+					final int position = provider.positionOf(placedKeys[i]);
+					if (position != POSITION_NOT_FOUND) {
+						// Sort by provider position while keeping the destination in the page slice.
+						positions[count++] = NumberUtils.pack(position, i);
+					}
+				}
+			}
+			if (count > 0) {
+				Arrays.sort(positions, 0, count);
+				final SortedComparableForwardSeeker seeker = provider.getSortedComparableForwardSeeker();
+				seeker.reset();
+				try {
+					for (int i = 0; i < count; i++) {
+						final long packed = positions[i];
+						values[NumberUtils.unpackLow(packed)] =
+							seeker.getValueToCompareOn(NumberUtils.unpackHigh(packed));
+					}
+				} finally {
+					seeker.reset();
+				}
+			}
+		}
+		return values;
 	}
 
 	/**

@@ -23,8 +23,11 @@
 
 package io.evitadb.api.requestResponse.extraResult;
 
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.EntityState;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.ExplainedEntity;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
+import io.evitadb.dataType.Scope;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -32,8 +35,12 @@ import org.junit.jupiter.api.Test;
 
 import org.junit.jupiter.api.Tag;
 
+import javax.annotation.Nonnull;
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static io.evitadb.test.TestTags.CONTRACT;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 
 /**
@@ -255,6 +262,192 @@ class QueryTelemetryTest implements EvitaTestSupport {
 			final String result = telemetry.toString();
 			// nested step should be indented
 			assertTrue(result.contains("     PLANNING"));
+		}
+	}
+
+	/** Exercises storage, value semantics and rendering of the text matching record. */
+	@Nested
+	@DisplayName("Text matching record")
+	@Tag(FULLTEXT)
+	class TextMatchingRecord {
+		/** Recording returns the node and preserves the exact record. */
+		@Test
+		@DisplayName("Stores the record and returns the node")
+		void shouldReturnNodeWhenRecordingTextMatching() {
+			final QueryTelemetry node = new QueryTelemetry(QueryPhase.OVERALL);
+			final TextMatchingExplanation record = new TextMatchingExplanation(List.of());
+			assertNull(node.getTextMatching());
+			assertSame(node, node.recordTextMatching(record));
+			assertSame(record, node.getTextMatching());
+		}
+
+		/** Record presence participates in telemetry equality. */
+		@Test
+		@DisplayName("Distinguishes nodes that differ only by their record")
+		void shouldCompareUnequalWhenOnlyRecordDiffers() {
+			final QueryTelemetry first = new QueryTelemetry(QueryPhase.OVERALL, 100L, 500L,
+				new String[0], new QueryTelemetry[0]);
+			final QueryTelemetry second = new QueryTelemetry(QueryPhase.OVERALL, 100L, 500L,
+				new String[0], new QueryTelemetry[0]);
+			assertEquals(first, second);
+			second.recordTextMatching(new TextMatchingExplanation(List.of()));
+			assertNotEquals(first, second);
+			first.recordTextMatching(new TextMatchingExplanation(List.of()));
+			assertEquals(first, second);
+		}
+
+		/** Metrics and plan data alone leave the original timings text intact. */
+		@Test
+		@DisplayName("Retains the exact timings text when the record is absent")
+		void shouldKeepOriginalTextWhenTextMatchingIsAbsent() {
+			final QueryTelemetry root = new QueryTelemetry(QueryPhase.OVERALL);
+			final QueryTelemetry step = root.addStep(QueryPhase.PLANNING, "alternate");
+			root.recordMetric(StepMetric.RECORDS_RETURNED, 1);
+			root.recordPlan(new FormulaPlan(0, null, 0L, "winner", 1, 1L, 1, List.of()));
+			step.recordPlan(new FormulaPlan(0, null, 0L, "alternate", 2, null, null, List.of()));
+			assertEquals("OVERALL: 0\n     PLANNING(alternate) : 0\n", root.toString());
+			root.recordTextMatching(new TextMatchingExplanation(List.of()));
+			assertTrue(root.toString().contains("\n   · textMatching:\n     no text searched\n     PLANNING"));
+			assertFalse(root.toString().contains("#0 alternate"));
+		}
+
+		/** Expanded telemetry prints metrics in enum order and plan references at their tree depth. */
+		@Test
+		@DisplayName("Prints the metrics, plan hierarchy and record when present")
+		void shouldAppendDetailsWhenTextMatchingIsPresent() {
+			final QueryTelemetry root = new QueryTelemetry(QueryPhase.OVERALL);
+			root.recordMetric(StepMetric.PREFETCHED, false).recordMetric(StepMetric.ACTUAL_CARDINALITY, 4)
+				.recordMetric(StepMetric.ESTIMATED_CARDINALITY, 6);
+			root.recordPlan(new FormulaPlan(0, null, 0L, "parent", 6, 3L, 4, List.of(
+				new FormulaPlan(1, null, 1L, "child", 2, null, null, List.of()),
+				new FormulaPlan(1, 1, 1L, null, 0, null, null, List.of())
+			)));
+			root.recordTextMatching(new TextMatchingExplanation(List.of()));
+			final String result = root.toString();
+			assertTrue(result.contains("\n   · metrics: ESTIMATED_CARDINALITY=6, ACTUAL_CARDINALITY=4, PREFETCHED=false"));
+			assertTrue(result.contains("""
+
+				   · plan:
+				     #0 parent · estimated 6 · actual 3 · result 4
+				       #1 child · estimated 2
+				       → #1
+				   · textMatching:
+				     no text searched
+				"""));
+			root.recordMetric(StepMetric.PREFETCHED, true);
+			assertTrue(root.toString().contains(
+				"\n   · metrics: ESTIMATED_CARDINALITY=6, ACTUAL_CARDINALITY=4, PREFETCHED=true\n"));
+		}
+
+		/** A record without metrics or plan adds only its own section to the timings text. */
+		@Test
+		@DisplayName("Prints only the record section when no metrics or plan are recorded")
+		void shouldPrintRecordOnlyWhenNoMetricsAndNoPlanAreRecorded() {
+			final QueryTelemetry root = new QueryTelemetry(QueryPhase.OVERALL);
+			root.recordTextMatching(new TextMatchingExplanation(List.of()));
+			assertEquals("OVERALL: 0\n   · textMatching:\n     no text searched\n", root.toString());
+		}
+	}
+
+	/** Pins the ranking block's position in the telemetry tree. */
+	@Nested
+	@DisplayName("Ranking record text")
+	@Tag(FULLTEXT)
+	class RankingTextBlock {
+		/** A sort node prints its ranking after text matching and before its children. */
+		@Test
+		@DisplayName("Prints ranking only under the sort step that carries it")
+		void shouldPrintRankingAtSortNodeWhenRecorded() {
+			assertEquals("""
+				OVERALL: 0
+				     PLANNING: 0
+				     EXECUTION: 0
+				          EXECUTION_SORT_AND_SLICE: 0
+				             · textMatching:
+				               no text searched
+				             · ranking:
+				               ranking · 1 entity on the page
+				               entities
+				                 1. #7
+				               FETCHING: 0
+				          FETCHING: 0
+				""", rankedTelemetryTextTree(true).toString());
+		}
+
+		/** The same telemetry retains the full baseline text when its sort node has no ranking. */
+		@Test
+		@DisplayName("Preserves the baseline with no ranking on the sort step")
+		void shouldKeepRankingTreeTextWhenSortHasNoRecord() {
+			assertEquals("""
+				OVERALL: 0
+				     PLANNING: 0
+				     EXECUTION: 0
+				          EXECUTION_SORT_AND_SLICE: 0
+				             · textMatching:
+				               no text searched
+				               FETCHING: 0
+				          FETCHING: 0
+				""", rankedTelemetryTextTree(false).toString());
+		}
+
+		/**
+		 * The engine records text matching and explained entities on the root and ranking on the sort step, so every
+		 * line of a multi-line ranking block takes the sort step's indentation while the root blocks precede the
+		 * children.
+		 */
+		@Test
+		@DisplayName("Indents every ranking line under a nested sort step below the root records")
+		void shouldIndentEveryRankingLineWhenSortStepIsNested() {
+			final QueryTelemetry root = new QueryTelemetry(QueryPhase.OVERALL);
+			root.recordTextMatching(new TextMatchingExplanation(List.of()));
+			root.recordExplainedEntities(new EntityExplanation(List.of(
+				new ExplainedEntity(
+					7, EntityState.ON_PAGE, Scope.LIVE, 1, List.of(), null, List.of(), List.of(), List.of()
+				)
+			)));
+			root.addStep(QueryPhase.PLANNING);
+			final QueryTelemetry execution = root.addStep(QueryPhase.EXECUTION);
+			final QueryTelemetry sort = execution.addStep(QueryPhase.EXECUTION_SORT_AND_SLICE);
+			sort.recordRanking(new RankingExplanation(List.of(), List.of(), List.of(
+				new RankingExplanation.RankingEntity(7, 1, null, null, null, null),
+				new RankingExplanation.RankingEntity(8, 2, null, null, null, null)
+			)));
+			sort.addStep(QueryPhase.FETCHING);
+			execution.addStep(QueryPhase.FETCHING);
+			assertEquals("""
+				OVERALL: 0
+				   · textMatching:
+				     no text searched
+				   · explainedEntities:
+				     #7 ON_PAGE · scope LIVE · position 1
+				     PLANNING: 0
+				     EXECUTION: 0
+				          EXECUTION_SORT_AND_SLICE: 0
+				             · ranking:
+				               ranking · 2 entities on the page
+				               entities
+				                 1. #7
+				                 2. #8
+				               FETCHING: 0
+				          FETCHING: 0
+				""", root.toString());
+		}
+
+		/** Builds the same fixed-timing tree with or without a ranking block. */
+		@Nonnull
+		private QueryTelemetry rankedTelemetryTextTree(boolean recordRanking) {
+			final QueryTelemetry root = new QueryTelemetry(QueryPhase.OVERALL);
+			root.addStep(QueryPhase.PLANNING);
+			final QueryTelemetry execution = root.addStep(QueryPhase.EXECUTION);
+			final QueryTelemetry sort = execution.addStep(QueryPhase.EXECUTION_SORT_AND_SLICE);
+			sort.recordTextMatching(new TextMatchingExplanation(List.of()));
+			sort.addStep(QueryPhase.FETCHING);
+			execution.addStep(QueryPhase.FETCHING);
+			if (recordRanking) {
+				sort.recordRanking(new RankingExplanation(List.of(), List.of(),
+					List.of(new RankingExplanation.RankingEntity(7, 1, null, null, null, null))));
+			}
+			return root;
 		}
 	}
 

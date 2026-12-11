@@ -308,6 +308,21 @@ public final class GrpcEvitaDataTypes {
   static final 
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_ParametersEntry_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_PrimitiveArrayParameters_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_PrimitiveArrayParameters_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcScopedReferenceSearchMode_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcScopedReferenceSearchMode_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcReferenceSearchModes_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcReferenceSearchModes_fieldAccessorTable;
 
   public static com.google.protobuf.Descriptors.FileDescriptor
       getDescriptor() {
@@ -564,13 +579,25 @@ public final class GrpcEvitaDataTypes {
       "Partially\022E\n\005scope\030\001 \001(\01626.io.evitadb.ex" +
       "ternalApi.grpc.generated.GrpcEntityScope" +
       "\0220\n\nexpression\030\002 \001(\0132\034.google.protobuf.S" +
-      "tringValue\"\347\001\n\020GrpcAnalysisStep\022\014\n\004step\030" +
+      "tringValue\"\250\003\n\020GrpcAnalysisStep\022\014\n\004step\030" +
       "\001 \001(\t\022[\n\nparameters\030\002 \003(\0132G.io.evitadb.e" +
       "xternalApi.grpc.generated.GrpcAnalysisSt" +
-      "ep.ParametersEntry\032h\n\017ParametersEntry\022\013\n" +
-      "\003key\030\001 \001(\t\022D\n\005value\030\002 \001(\01325.io.evitadb.e" +
-      "xternalApi.grpc.generated.GrpcEvitaValue" +
-      ":\0028\001B\014P\001\252\002\007EvitaDBb\006proto3"
+      "ep.ParametersEntry\022w\n\030primitiveArrayPara" +
+      "meters\030\003 \001(\0132P.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcAnalysisStep.PrimitiveA" +
+      "rrayParametersH\000\210\001\001\032h\n\017ParametersEntry\022\013" +
+      "\n\003key\030\001 \001(\t\022D\n\005value\030\002 \001(\01325.io.evitadb." +
+      "externalApi.grpc.generated.GrpcEvitaValu" +
+      "e:\0028\001\032)\n\030PrimitiveArrayParameters\022\r\n\005nam" +
+      "es\030\001 \003(\tB\033\n\031_primitiveArrayParameters\"\264\001" +
+      "\n\035GrpcScopedReferenceSearchMode\022E\n\005scope" +
+      "\030\001 \001(\01626.io.evitadb.externalApi.grpc.gen" +
+      "erated.GrpcEntityScope\022L\n\004mode\030\002 \001(\0162>.i" +
+      "o.evitadb.externalApi.grpc.generated.Grp" +
+      "cReferenceSearchMode\"o\n\030GrpcReferenceSea" +
+      "rchModes\022S\n\005modes\030\001 \003(\0132D.io.evitadb.ext" +
+      "ernalApi.grpc.generated.GrpcScopedRefere" +
+      "nceSearchModeB\014P\001\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -896,13 +923,31 @@ public final class GrpcEvitaDataTypes {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_descriptor,
-        new java.lang.String[] { "Step", "Parameters", });
+        new java.lang.String[] { "Step", "Parameters", "PrimitiveArrayParameters", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_ParametersEntry_descriptor =
       internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_descriptor.getNestedTypes().get(0);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_ParametersEntry_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_ParametersEntry_descriptor,
         new java.lang.String[] { "Key", "Value", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_PrimitiveArrayParameters_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_descriptor.getNestedTypes().get(1);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_PrimitiveArrayParameters_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcAnalysisStep_PrimitiveArrayParameters_descriptor,
+        new java.lang.String[] { "Names", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcScopedReferenceSearchMode_descriptor =
+      getDescriptor().getMessageTypes().get(52);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcScopedReferenceSearchMode_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcScopedReferenceSearchMode_descriptor,
+        new java.lang.String[] { "Scope", "Mode", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcReferenceSearchModes_descriptor =
+      getDescriptor().getMessageTypes().get(53);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcReferenceSearchModes_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcReferenceSearchModes_descriptor,
+        new java.lang.String[] { "Modes", });
     com.google.protobuf.TimestampProto.getDescriptor();
     com.google.protobuf.WrappersProto.getDescriptor();
     io.evitadb.externalApi.grpc.generated.GrpcEnums.getDescriptor();

@@ -42,6 +42,7 @@ import io.evitadb.api.requestResponse.schema.mutation.entity.ModifyEntitySchemaD
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.exception.CatalogUnpublishableException;
 import io.evitadb.test.Entities;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.DisplayName;
@@ -50,6 +51,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.util.List;
@@ -76,6 +78,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
@@ -199,19 +202,19 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 			try {
 				try (final Evita evita = evitaFailingTermination(configuration, callbackFailure, failTermination)) {
 					defineProduct(evita);
-					try (final EvitaSessionContract writer = evita.createReadWriteSession(TEST_CATALOG)) {
-						writer.updateCatalogSchema(
-							new ModifyEntitySchemaMutation(Entities.PRODUCT, missingBrandReference())
+					final EvitaSessionContract writer = evita.createReadWriteSession(TEST_CATALOG);
+					writer.updateCatalogSchema(
+						new ModifyEntitySchemaMutation(Entities.PRODUCT, missingBrandReference())
+					);
+					failTermination.set(true);
+					final TransactionException exception =
+						CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+							evita, TEST_CATALOG, TransactionException.class, writer::goLiveAndCloseWithProgress
 						);
-						failTermination.set(true);
-						final TransactionException exception =
-							CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
-								evita, TEST_CATALOG, TransactionException.class, writer::goLiveAndCloseWithProgress
-							);
-						assertSame(callbackFailure, exception.getCause());
-						assertEquals(1, exception.getSuppressed().length);
-						assertInstanceOf(InvalidSchemaMutationException.class, exception.getSuppressed()[0]);
-					}
+					assertSame(callbackFailure, exception.getCause());
+					assertEquals(1, exception.getSuppressed().length);
+					assertInstanceOf(InvalidSchemaMutationException.class, exception.getSuppressed()[0]);
+					assertSame(exception, assertThrows(CompletionException.class, writer::close).getCause());
 				}
 				withReopenedEngine(configuration, session -> {
 					assertFalse(session.getEntitySchemaOrThrow(Entities.PRODUCT).getReference("brand").isPresent());
@@ -221,16 +224,46 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 			}
 		}
 
-		/** A reflection chain left by a failed go-live is refused before a later publication can use it. */
-		@Test
-		@DisplayName("A throwing termination callback still refuses a new reflection chain")
-		void shouldRefuseReflectionChainLeftByGoLiveWhoseTerminationCallbackFailed() {
+		/** A new reflection chain must raise the barrier before the callback can admit a reader. */
+		@ParameterizedTest
+		@ValueSource(booleans = {false, true})
+		@DisplayName("Refuses a new reflection chain before releasing the writer slot")
+		void shouldRefuseReflectionChainBeforeReleasingWriterSlot(boolean failCallback) {
 			final TestPaths paths = createTestPaths("WarmUpGoLiveCallbackReflectionChain");
-			final EvitaConfiguration configuration = configuration(paths);
+			final EvitaConfiguration base = configuration(paths);
+			final EvitaConfiguration configuration = EvitaConfiguration.builder(base)
+				.server(ServerOptions.builder(base.server())
+					.serviceThreadPool(ThreadPoolOptions.serviceThreadPoolBuilder()
+						.minThreadCount(1)
+						.maxThreadCount(1)
+						.build())
+					.build())
+				.build();
 			final IllegalStateException callbackFailure = new IllegalStateException("Termination callback failed");
-			final AtomicBoolean failTermination = new AtomicBoolean();
+			final AtomicReference<UUID> writerId = new AtomicReference<>();
+			final AtomicReference<Catalog> catalogUnderTest = new AtomicReference<>();
+			final AtomicBoolean publishableAtTermination = new AtomicBoolean(true);
+			final AtomicReference<EvitaSessionContract> admittedReader = new AtomicReference<>();
+			final AtomicReference<CatalogUnpublishableException> admissionRefusal = new AtomicReference<>();
 			try {
-				try (final Evita evita = evitaFailingTermination(configuration, callbackFailure, failTermination)) {
+				try (final Evita evita = new Evita(configuration, true, null, session -> {
+					if (session.getId().equals(writerId.get())) {
+						final Evita callbackEngine = (Evita) session.getEvita();
+						publishableAtTermination.set(catalogUnderTest.get().isPublishable());
+						assertSame(
+							catalogUnderTest.get(), callbackEngine.getCatalogInstance(TEST_CATALOG).orElseThrow(),
+							"Admission must run before the deactivation placeholder is published"
+						);
+						try {
+							admittedReader.set(callbackEngine.createReadOnlySession(TEST_CATALOG));
+						} catch (CatalogUnpublishableException rejected) {
+							admissionRefusal.set(rejected);
+						}
+						if (failCallback) {
+							throw callbackFailure;
+						}
+					}
+				}, false)) {
 					defineProduct(evita);
 					evita.updateCatalog(TEST_CATALOG, session -> {
 						session.defineEntitySchema(Entities.BRAND).updateVia(session);
@@ -245,9 +278,10 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 							)
 							.updateVia(session);
 					});
-					try (
-						final EvitaSessionContract writer = evita.createReadWriteSession(TEST_CATALOG);
-						final SettledStateLatch deactivation = CatalogUnpublishableBarrierAssertions
+					catalogUnderTest.set((Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG));
+					final EvitaSessionContract writer = evita.createReadWriteSession(TEST_CATALOG);
+					writerId.set(writer.getId());
+					try (final SettledStateLatch deactivation = CatalogUnpublishableBarrierAssertions
 							.subscribeToSettledState(evita, TEST_CATALOG, CatalogState.INACTIVE)
 					) {
 						writer.getEntitySchemaOrThrow(Entities.PRODUCT).openForWrite()
@@ -257,15 +291,33 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 							.updateVia(writer);
 						writer.getCatalogSchema().validate();
 
-						failTermination.set(true);
-						final TransactionException exception = assertThrowsExactly(
-							TransactionException.class, writer::goLiveAndCloseWithProgress
-						);
-						assertSame(callbackFailure, exception.getCause());
-						assertEquals(1, exception.getSuppressed().length, "The reflection chain must be refused");
-						final InvalidSchemaMutationException refusal = assertInstanceOf(
-							InvalidSchemaMutationException.class, exception.getSuppressed()[0]
-						);
+						final CompletableFuture<Void> schedulerHeld = new CompletableFuture<>();
+						final CompletableFuture<Void> releaseScheduler = new CompletableFuture<>();
+						// Deactivation is submitted to this scheduler before the termination callback runs.
+						evita.getServiceExecutor().execute(() -> {
+							schedulerHeld.complete(null);
+							joinWithinTimeout(releaseScheduler);
+						});
+						final InvalidSchemaMutationException refusal;
+						try {
+							joinWithinTimeout(schedulerHeld);
+							if (failCallback) {
+								final TransactionException exception = assertThrowsExactly(
+									TransactionException.class, writer::goLiveAndCloseWithProgress
+								);
+								assertSame(callbackFailure, exception.getCause());
+								assertEquals(1, exception.getSuppressed().length);
+								refusal = assertInstanceOf(
+									InvalidSchemaMutationException.class, exception.getSuppressed()[0]
+								);
+							} else {
+								refusal = assertThrowsExactly(
+									InvalidSchemaMutationException.class, writer::goLiveAndClose
+								);
+							}
+						} finally {
+							releaseScheduler.complete(null);
+						}
 						assertEquals(
 							"Reflected reference `PRODUCT.reflectedBrand` cannot reflect `BRAND.products`, " +
 								"which itself reflects `PRODUCT.brand`.",
@@ -273,6 +325,13 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 						);
 						assertFalse(writer.isActive());
 						deactivation.await();
+						assertAll(
+							() -> assertFalse(publishableAtTermination.get(), "The barrier must precede termination"),
+							() -> assertNull(admittedReader.get(), "A reader took the released warm-up slot"),
+							() -> assertSame(refusal, assertInstanceOf(
+								CatalogUnpublishableException.class, admissionRefusal.get()
+							).getCause())
+						);
 					}
 				}
 				withReopenedEngine(configuration, session -> {

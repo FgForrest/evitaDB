@@ -1,7 +1,7 @@
 ---
 title: A warm-up schema change refused by validation raises the unpublishable barrier, so the catalog deactivates and recovers by reload rather than by an undo
 date: 2026-09-08
-updated: 2026-12-01 09:02
+updated: 2026-12-05 09:10
 status: accepted
 kind: fix
 issues: [1466, 2014, 2032, 2033, 2040]
@@ -145,6 +145,13 @@ the catalog keeps serving until the deactivation lands, and the state it lands o
 For the option to be revisited, warm-up would have to gain an undo that spans entity collections — which is what
 `2026-08-26-warm-up-per-entity-mutation-atomicity` deliberately did not build, and whose journal explicitly
 forbids partial replay.
+
+On 2026-12-05, the same barrier was extended to catalog schema batches that fail after a collection schema was
+exchanged, a collection was created, removed, or renamed, or a collection's effective normalization changed (its own
+policy, or a catalog-owned global attribute row it adopts). A refusal before any collection changes stays
+recoverable; a changed global row no collection adopts is restored with the rest of the catalog schema. Nested cascades share the barrier and preserve the original refusal. Publication stops at the
+refusal, and activation reloads the last published state, including any prefix an earlier validated DDL
+flush published. The operator corrects the schema change and replays the load from that point.
 
 ## Key technical details
 

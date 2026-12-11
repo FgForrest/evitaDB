@@ -91,6 +91,8 @@ duration of the probe.</dd>
     <dd><strong>Transaction stage</strong>: The name of the stage the transaction is waiting for.</dd>
     <dt>taskName</dt>
     <dd><strong>Task name</strong>: Name of the background task.</dd>
+    <dt>textMatch</dt>
+    <dd><strong>Text match</strong>: Classifies the result as none, noMatch, matched, or unknown.</dd>
     <dt>version</dt>
     <dd><strong>evitaDB version</strong>: The Maven version of the running evitaDB build.</dd>
   </dl>
@@ -277,6 +279,8 @@ duration of the probe.</dd>
   <dd><strong>Records scanned total</strong>: The total number of records scanned (included in the calculation).<br/><br/><strong>Labels:</strong> <Term>entityType</Term>, <Term>prefetched</Term><br/></dd>
   <dt><code>io_evitadb_query_finished_total</code> (COUNTER)</dt>
   <dd>Query finished<br/><br/><strong>Labels:</strong> <Term>entityType</Term>, <Term>prefetched</Term><br/></dd>
+  <dt><code>io_evitadb_query_text_match_classified_total</code> (COUNTER)</dt>
+  <dd>Queries classified by text match<br/><br/><strong>Labels:</strong> <Term>entityType</Term>, <Term>textMatch</Term><br/></dd>
   <dt><code>io_evitadb_store_traffic_traffic_recorder_skipped_records_dropped_sessions</code> (COUNTER)</dt>
   <dd><strong>Dropped sessions</strong>: Number of whole sessions dropped for this reason since the previous emission.<br/><br/><strong>Labels:</strong> <Term>reason</Term><br/></dd>
   <dt><code>io_evitadb_store_traffic_traffic_recorder_skipped_records_missed_records</code> (COUNTER)</dt>

@@ -104,6 +104,86 @@ public final class GrpcExtraResultsOuterClass {
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internal_static_io_evitadb_externalApi_grpc_generated_GrpcQueryTelemetryMetrics_fieldAccessorTable;
   static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTextSearch_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTextSearch_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchPreparation_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchPreparation_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchGroup_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchGroup_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchPlace_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchPlace_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcQueryWord_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcQueryWord_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordPart_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordPart_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordInGroup_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordInGroup_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordVariant_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordVariant_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTermExpansion_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTermExpansion_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTermLift_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTermLift_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcOmittedTerms_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcOmittedTerms_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcCapOutcome_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcCapOutcome_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcBudgetPass_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcBudgetPass_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcLiftingWork_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcLiftingWork_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcFirstCut_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcFirstCut_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcExtraResults_descriptor;
   static final 
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
@@ -118,6 +198,86 @@ public final class GrpcExtraResultsOuterClass {
   static final 
     com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
       internal_static_io_evitadb_externalApi_grpc_generated_GrpcExtraResults_HierarchyEntry_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingSegment_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingSegment_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingOrdering_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingOrdering_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingStep_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingStep_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextPolicy_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextPolicy_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPolicyPlace_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPolicyPlace_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingEntity_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingEntity_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingAttributePosition_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingAttributePosition_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingAttributePosition_GrpcRankingAttributeValue_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingAttributePosition_GrpcRankingAttributeValue_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextRank_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextRank_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextQuality_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextQuality_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingWordMatch_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingWordMatch_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextStrength_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextStrength_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingSourceStrength_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingSourceStrength_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPlaceStrength_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPlaceStrength_fieldAccessorTable;
+  static final com.google.protobuf.Descriptors.Descriptor
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPlaceTerm_descriptor;
+  static final 
+    com.google.protobuf.GeneratedMessageV3.FieldAccessorTable
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPlaceTerm_fieldAccessorTable;
 
   public static com.google.protobuf.Descriptors.FileDescriptor
       getDescriptor() {
@@ -194,7 +354,7 @@ public final class GrpcExtraResultsOuterClass {
       "childrenCount\030\004 \001(\0132\033.google.protobuf.In" +
       "t32Value\022C\n\005items\030\005 \003(\01324.io.evitadb.ext" +
       "ernalApi.grpc.generated.GrpcLevelInfo\022\021\n" +
-      "\trequested\030\006 \001(\010\"\365\003\n\022GrpcQueryTelemetry\022" +
+      "\trequested\030\006 \001(\010\"\306\005\n\022GrpcQueryTelemetry\022" +
       "H\n\toperation\030\001 \001(\01625.io.evitadb.external" +
       "Api.grpc.generated.GrpcQueryPhase\022\r\n\005sta" +
       "rt\030\002 \001(\003\022H\n\005steps\030\003 \003(\01329.io.evitadb.ext" +
@@ -206,48 +366,318 @@ public final class GrpcExtraResultsOuterClass {
       "vitadb.externalApi.grpc.generated.GrpcQu" +
       "eryTelemetryMetricsH\000\210\001\001\022I\n\004plan\030\t \001(\01326" +
       ".io.evitadb.externalApi.grpc.generated.G" +
-      "rpcFormulaPlanH\001\210\001\001B\n\n\010_metricsB\007\n\005_plan" +
-      "\"\246\002\n\017GrpcFormulaPlan\022\n\n\002id\030\001 \001(\005\022\022\n\005refT" +
-      "o\030\002 \001(\005H\000\210\001\001\022\014\n\004hash\030\003 \001(\003\022\030\n\013descriptio" +
-      "n\030\004 \001(\tH\001\210\001\001\022\025\n\restimatedCost\030\005 \001(\003\022\027\n\na" +
-      "ctualCost\030\006 \001(\003H\002\210\001\001\022\030\n\013resultCount\030\007 \001(" +
-      "\005H\003\210\001\001\022H\n\010children\030\010 \003(\01326.io.evitadb.ex" +
-      "ternalApi.grpc.generated.GrpcFormulaPlan" +
-      "B\010\n\006_refToB\016\n\014_descriptionB\r\n\013_actualCos" +
-      "tB\016\n\014_resultCount\"\241\003\n\031GrpcQueryTelemetry" +
-      "Metrics\022!\n\024estimatedCardinality\030\001 \001(\003H\000\210" +
-      "\001\001\022\036\n\021actualCardinality\030\002 \001(\003H\001\210\001\001\022\032\n\res" +
-      "timatedCost\030\003 \001(\003H\002\210\001\001\022\027\n\nactualCost\030\004 \001" +
-      "(\003H\003\210\001\001\022\034\n\017recordsReturned\030\005 \001(\003H\004\210\001\001\022\031\n" +
-      "\014ioFetchCount\030\006 \001(\003H\005\210\001\001\022\037\n\022ioFetchedSiz" +
-      "eBytes\030\007 \001(\003H\006\210\001\001\022\027\n\nprefetched\030\010 \001(\010H\007\210" +
-      "\001\001B\027\n\025_estimatedCardinalityB\024\n\022_actualCa" +
-      "rdinalityB\020\n\016_estimatedCostB\r\n\013_actualCo" +
-      "stB\022\n\020_recordsReturnedB\017\n\r_ioFetchCountB" +
-      "\025\n\023_ioFetchedSizeBytesB\r\n\013_prefetched\"\353\006" +
-      "\n\020GrpcExtraResults\022k\n\022attributeHistogram" +
-      "\030\001 \003(\0132O.io.evitadb.externalApi.grpc.gen" +
-      "erated.GrpcExtraResults.AttributeHistogr" +
-      "amEntry\022L\n\016priceHistogram\030\002 \001(\01324.io.evi" +
-      "tadb.externalApi.grpc.generated.GrpcHist" +
-      "ogram\022a\n\024facetGroupStatistics\030\003 \003(\0132?.io" +
+      "rpcFormulaPlanH\001\210\001\001\022]\n\014textMatching\030\n \001(" +
+      "\0132B.io.evitadb.externalApi.grpc.generate" +
+      "d.GrpcTextMatchingExplanationH\002\210\001\001\022S\n\007ra" +
+      "nking\030\013 \001(\0132=.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcRankingExplanationH\003\210\001\001B" +
+      "\n\n\010_metricsB\007\n\005_planB\017\n\r_textMatchingB\n\n" +
+      "\010_ranking\"\246\002\n\017GrpcFormulaPlan\022\n\n\002id\030\001 \001(" +
+      "\005\022\022\n\005refTo\030\002 \001(\005H\000\210\001\001\022\014\n\004hash\030\003 \001(\003\022\030\n\013d" +
+      "escription\030\004 \001(\tH\001\210\001\001\022\025\n\restimatedCost\030\005" +
+      " \001(\003\022\027\n\nactualCost\030\006 \001(\003H\002\210\001\001\022\030\n\013resultC" +
+      "ount\030\007 \001(\005H\003\210\001\001\022H\n\010children\030\010 \003(\01326.io.e" +
+      "vitadb.externalApi.grpc.generated.GrpcFo" +
+      "rmulaPlanB\010\n\006_refToB\016\n\014_descriptionB\r\n\013_" +
+      "actualCostB\016\n\014_resultCount\"\241\003\n\031GrpcQuery" +
+      "TelemetryMetrics\022!\n\024estimatedCardinality" +
+      "\030\001 \001(\003H\000\210\001\001\022\036\n\021actualCardinality\030\002 \001(\003H\001" +
+      "\210\001\001\022\032\n\restimatedCost\030\003 \001(\003H\002\210\001\001\022\027\n\nactua" +
+      "lCost\030\004 \001(\003H\003\210\001\001\022\034\n\017recordsReturned\030\005 \001(" +
+      "\003H\004\210\001\001\022\031\n\014ioFetchCount\030\006 \001(\003H\005\210\001\001\022\037\n\022ioF" +
+      "etchedSizeBytes\030\007 \001(\003H\006\210\001\001\022\027\n\nprefetched" +
+      "\030\010 \001(\010H\007\210\001\001B\027\n\025_estimatedCardinalityB\024\n\022" +
+      "_actualCardinalityB\020\n\016_estimatedCostB\r\n\013" +
+      "_actualCostB\022\n\020_recordsReturnedB\017\n\r_ioFe" +
+      "tchCountB\025\n\023_ioFetchedSizeBytesB\r\n\013_pref" +
+      "etched\"\221+\n\033GrpcTextMatchingExplanation\022c" +
+      "\n\010searches\030\001 \003(\0132Q.io.evitadb.externalAp" +
+      "i.grpc.generated.GrpcTextMatchingExplana" +
+      "tion.GrpcTextSearch\032\337\004\n\016GrpcTextSearch\022\016" +
+      "\n\006source\030\001 \001(\005\022\014\n\004path\030\002 \001(\t\022\014\n\004text\030\003 \001" +
+      "(\t\022F\n\006locale\030\004 \001(\01321.io.evitadb.external" +
+      "Api.grpc.generated.GrpcLocaleH\000\210\001\001\022J\n\005sc" +
+      "ope\030\005 \001(\01626.io.evitadb.externalApi.grpc." +
+      "generated.GrpcEntityScopeH\001\210\001\001\022\017\n\007negate" +
+      "d\030\006 \001(\010\022e\n\007outcome\030\007 \001(\0162T.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcTextMatchin" +
+      "gExplanation.GrpcSearchOutcome\022l\n\013emptyR" +
+      "eason\030\010 \001(\0162R.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcTextMatchingExplanation." +
+      "GrpcEmptyReasonH\002\210\001\001\022r\n\013preparation\030\t \001(" +
+      "\0132X.io.evitadb.externalApi.grpc.generate" +
+      "d.GrpcTextMatchingExplanation.GrpcSearch" +
+      "PreparationH\003\210\001\001B\t\n\007_localeB\010\n\006_scopeB\016\n" +
+      "\014_emptyReasonB\016\n\014_preparation\032\243\003\n\025GrpcSe" +
+      "archPreparation\022b\n\006groups\030\001 \003(\0132R.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcText" +
+      "MatchingExplanation.GrpcSearchGroup\022b\n\006p" +
+      "laces\030\002 \003(\0132R.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcTextMatchingExplanation." +
+      "GrpcSearchPlace\022_\n\005words\030\003 \003(\0132P.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcTextM" +
+      "atchingExplanation.GrpcQueryWord\022a\n\006budg" +
+      "et\030\004 \003(\0132Q.io.evitadb.externalApi.grpc.g" +
+      "enerated.GrpcTextMatchingExplanation.Grp" +
+      "cBudgetPass\032\267\001\n\017GrpcSearchGroup\022\r\n\005group" +
+      "\030\001 \001(\005\022\021\n\tanalyzers\030\002 \003(\t\022\024\n\007through\030\003 \001" +
+      "(\tH\000\210\001\001\022P\n\013targetScope\030\004 \001(\01626.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcEntityS" +
+      "copeH\001\210\001\001B\n\n\010_throughB\016\n\014_targetScope\032\244\002" +
+      "\n\017GrpcSearchPlace\022\r\n\005place\030\001 \001(\005\022\r\n\005grou" +
+      "p\030\002 \001(\005\022J\n\004kind\030\003 \001(\0162<.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcFulltextFieldK" +
+      "ind\022\026\n\treference\030\004 \001(\tH\000\210\001\001\022\014\n\004name\030\005 \001(" +
+      "\t\022g\n\007skipped\030\006 \001(\0162Q.io.evitadb.external" +
+      "Api.grpc.generated.GrpcTextMatchingExpla" +
+      "nation.GrpcSkipReasonH\001\210\001\001B\014\n\n_reference" +
+      "B\n\n\010_skipped\032\253\002\n\rGrpcQueryWord\022\014\n\004word\030\001" +
+      " \001(\005\022\014\n\004text\030\002 \001(\t\022\023\n\013startOffset\030\003 \001(\005\022" +
+      "\021\n\tendOffset\030\004 \001(\005\022\022\n\nunfinished\030\005 \001(\010\022^" +
+      "\n\005parts\030\006 \003(\0132O.io.evitadb.externalApi.g" +
+      "rpc.generated.GrpcTextMatchingExplanatio" +
+      "n.GrpcWordPart\022b\n\006groups\030\007 \003(\0132R.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcTextM" +
+      "atchingExplanation.GrpcWordInGroup\032D\n\014Gr" +
+      "pcWordPart\022\014\n\004text\030\001 \001(\t\022\023\n\013startOffset\030" +
+      "\002 \001(\005\022\021\n\tendOffset\030\003 \001(\005\032\234\004\n\017GrpcWordInG" +
+      "roup\022\r\n\005group\030\001 \001(\005\022d\n\010outcomes\030\002 \003(\0162R." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcTextMatchingExplanation.GrpcWordOutcom" +
+      "e\022d\n\010variants\030\003 \003(\0132R.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcTextMatchingExpl" +
+      "anation.GrpcWordVariant\022h\n\nexpansions\030\004 " +
+      "\003(\0132T.io.evitadb.externalApi.grpc.genera" +
+      "ted.GrpcTextMatchingExplanation.GrpcTerm" +
+      "Expansion\022d\n\007omitted\030\005 \003(\0132S.io.evitadb." +
+      "externalApi.grpc.generated.GrpcTextMatch" +
+      "ingExplanation.GrpcOmittedTerms\022^\n\003cap\030\006" +
+      " \003(\0132Q.io.evitadb.externalApi.grpc.gener" +
+      "ated.GrpcTextMatchingExplanation.GrpcCap" +
+      "Outcome\032\255\002\n\017GrpcWordVariant\022\014\n\004part\030\001 \001(" +
+      "\005\022`\n\004lane\030\002 \001(\0162R.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcTextMatchingExplanat" +
+      "ion.GrpcVariantLane\022\014\n\004term\030\003 \001(\t\022S\n\004fro" +
+      "m\030\004 \001(\0162@.io.evitadb.externalApi.grpc.ge" +
+      "nerated.GrpcFulltextVariantOriginH\000\210\001\001\022\026" +
+      "\n\tunchanged\030\005 \001(\010H\001\210\001\001\022\030\n\020synonymSpellin" +
+      "gs\030\006 \003(\tB\007\n\005_fromB\014\n\n_unchanged\032\221\003\n\021Grpc" +
+      "TermExpansion\022\014\n\004part\030\001 \001(\005\022\014\n\004term\030\002 \001(" +
+      "\t\022N\n\004kind\030\003 \001(\0162@.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcFulltextTermExactnes" +
+      "s\022\020\n\010distance\030\004 \001(\005\022\021\n\tdocuments\030\005 \001(\003\022\016" +
+      "\n\006places\030\006 \003(\005\022]\n\004fate\030\007 \001(\0162O.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcTextMat" +
+      "chingExplanation.GrpcTermFate\022b\n\004lift\030\010 " +
+      "\001(\0132O.io.evitadb.externalApi.grpc.genera" +
+      "ted.GrpcTextMatchingExplanation.GrpcTerm" +
+      "LiftH\000\210\001\001\022\017\n\007variant\030\t \001(\005B\007\n\005_lift\032N\n\014G" +
+      "rpcTermLift\022\023\n\006owners\030\001 \001(\003H\000\210\001\001\022\023\n\006char" +
+      "ge\030\002 \001(\003H\001\210\001\001B\t\n\007_ownersB\t\n\007_charge\032\200\001\n\020" +
+      "GrpcOmittedTerms\022]\n\004fate\030\001 \001(\0162O.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcTextM" +
+      "atchingExplanation.GrpcTermFate\022\r\n\005count" +
+      "\030\002 \001(\005\032\233\001\n\016GrpcCapOutcome\022\014\n\004part\030\001 \001(\005\022" +
+      "M\n\003leg\030\002 \001(\0162@.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcFulltextTermExactness\022\014" +
+      "\n\004kept\030\003 \001(\005\022\017\n\007dropped\030\004 \001(\005\022\r\n\005limit\030\005" +
+      " \001(\005\032\336\003\n\016GrpcBudgetPass\022_\n\004unit\030\001 \001(\0162Q." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcTextMatchingExplanation.GrpcBudgetUnit" +
+      "\022\r\n\005limit\030\002 \001(\003\022\020\n\010reserved\030\003 \001(\003\022_\n\004sto" +
+      "p\030\004 \001(\0162Q.io.evitadb.externalApi.grpc.ge" +
+      "nerated.GrpcTextMatchingExplanation.Grpc" +
+      "BudgetStop\022f\n\010firstCut\030\005 \001(\0132O.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcTextMat" +
+      "chingExplanation.GrpcFirstCutH\000\210\001\001\022h\n\007li" +
+      "fting\030\006 \001(\0132R.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcTextMatchingExplanation." +
+      "GrpcLiftingWorkH\001\210\001\001B\013\n\t_firstCutB\n\n\010_li" +
+      "fting\032u\n\017GrpcLiftingWork\022\020\n\010attempts\030\001 \001" +
+      "(\005\022\016\n\006reused\030\002 \001(\005\022\023\n\013targetsRead\030\003 \001(\003\022" +
+      "\024\n\014ownerLookups\030\004 \001(\003\022\025\n\rownerPostings\030\005" +
+      " \001(\003\032G\n\014GrpcFirstCut\022\014\n\004word\030\001 \001(\005\022\r\n\005gr" +
+      "oup\030\002 \001(\005\022\014\n\004part\030\003 \001(\005\022\014\n\004term\030\004 \001(\t\"\272\001" +
+      "\n\021GrpcSearchOutcome\022\033\n\027SEARCH_OUTCOME_PR" +
+      "EPARED\020\000\022\"\n\036SEARCH_OUTCOME_MATCHES_NOTHI" +
+      "NG\020\001\022!\n\035SEARCH_OUTCOME_NOT_TRANSLATED\020\002\022" +
+      "\032\n\026SEARCH_OUTCOME_NO_DATA\020\003\022%\n!SEARCH_OU" +
+      "TCOME_DETAIL_UNAVAILABLE\020\004\"\262\002\n\017GrpcEmpty" +
+      "Reason\022%\n!EMPTY_REASON_LOCALE_NOT_IN_SCH" +
+      "EMA\020\000\022$\n EMPTY_REASON_NO_SEARCHABLE_PLAC" +
+      "E\020\001\022%\n!EMPTY_REASON_NO_ENTITIES_IN_SCOPE" +
+      "\020\002\022\"\n\036EMPTY_REASON_NO_TEXT_IN_LOCALE\020\003\022\031" +
+      "\n\025EMPTY_REASON_NO_WORDS\020\004\022!\n\035EMPTY_REASO" +
+      "N_NO_CURRENT_PLACE\020\005\022\"\n\036EMPTY_REASON_ALL" +
+      "_WORDS_DROPPED\020\006\022%\n!EMPTY_REASON_FINAL_W" +
+      "ORD_WITHDRAWN\020\007\"c\n\016GrpcSkipReason\022\030\n\024SKI" +
+      "P_REASON_NO_INDEX\020\000\022\035\n\031SKIP_REASON_UNKNO" +
+      "WN_FIELD\020\001\022\030\n\024SKIP_REASON_OUTDATED\020\002\"\250\001\n" +
+      "\017GrpcWordOutcome\022\031\n\025WORD_OUTCOME_SEARCHE" +
+      "D\020\000\022\034\n\030WORD_OUTCOME_CHAIN_EMPTY\020\001\022\032\n\026WOR" +
+      "D_OUTCOME_STOP_WORD\020\002\022$\n WORD_OUTCOME_KE" +
+      "PT_FOR_COMPLETION\020\003\022\032\n\026WORD_OUTCOME_WITH" +
+      "DRAWN\020\004\"f\n\017GrpcVariantLane\022\031\n\025VARIANT_LA" +
+      "NE_ANALYZED\020\000\022\035\n\031VARIANT_LANE_SURFACE_FO" +
+      "RM\020\001\022\031\n\025VARIANT_LANE_FRAGMENT\020\002\"\202\001\n\014Grpc" +
+      "TermFate\022\022\n\016TERM_FATE_KEPT\020\000\022\033\n\027TERM_FAT" +
+      "E_CUT_BY_BUDGET\020\001\022\"\n\036TERM_FATE_COMPLETIO" +
+      "N_WITHDRAWN\020\002\022\035\n\031TERM_FATE_EXACT_PART_DR" +
+      "OP\020\003\"U\n\016GrpcBudgetUnit\022\030\n\024BUDGET_UNIT_PO" +
+      "STINGS\020\000\022)\n%BUDGET_UNIT_TARGET_AND_OWNER" +
+      "_POSTINGS\020\001\"u\n\016GrpcBudgetStop\022\034\n\030BUDGET_" +
+      "STOP_WITHIN_LIMIT\020\000\022\035\n\031BUDGET_STOP_LIMIT" +
+      "_REACHED\020\001\022&\n\"BUDGET_STOP_RESERVATION_OV" +
+      "ER_LIMIT\020\002\"\353\006\n\020GrpcExtraResults\022k\n\022attri" +
+      "buteHistogram\030\001 \003(\0132O.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcExtraResults.Att" +
+      "ributeHistogramEntry\022L\n\016priceHistogram\030\002" +
+      " \001(\01324.io.evitadb.externalApi.grpc.gener" +
+      "ated.GrpcHistogram\022a\n\024facetGroupStatisti" +
+      "cs\030\003 \003(\0132?.io.evitadb.externalApi.grpc.g" +
+      "enerated.GrpcFacetGroupStatisticsB\002\030\001\022K\n" +
+      "\rselfHierarchy\030\004 \001(\01324.io.evitadb.extern" +
+      "alApi.grpc.generated.GrpcHierarchy\022Y\n\thi" +
+      "erarchy\030\005 \003(\0132F.io.evitadb.externalApi.g" +
+      "rpc.generated.GrpcExtraResults.Hierarchy" +
+      "Entry\022Q\n\016queryTelemetry\030\006 \001(\01329.io.evita" +
+      "db.externalApi.grpc.generated.GrpcQueryT" +
+      "elemetry\022e\n\030referenceGroupStatistics\030\007 \003" +
+      "(\0132C.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcReferenceGroupStatistics\032o\n\027Attri" +
+      "buteHistogramEntry\022\013\n\003key\030\001 \001(\t\022C\n\005value" +
+      "\030\002 \001(\01324.io.evitadb.externalApi.grpc.gen" +
+      "erated.GrpcHistogram:\0028\001\032f\n\016HierarchyEnt" +
+      "ry\022\013\n\003key\030\001 \001(\t\022C\n\005value\030\002 \001(\01324.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcHiera" +
+      "rchy:\0028\001\"\326\'\n\026GrpcRankingExplanation\022b\n\010s" +
+      "egments\030\001 \003(\0132P.io.evitadb.externalApi.g" +
+      "rpc.generated.GrpcRankingExplanation.Grp" +
+      "cRankingSegment\022d\n\torderings\030\002 \003(\0132Q.io." +
+      "evitadb.externalApi.grpc.generated.GrpcR" +
+      "ankingExplanation.GrpcRankingOrdering\022a\n" +
+      "\010entities\030\003 \003(\0132O.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcRankingExplanation.G" +
+      "rpcRankingEntity\032\230\002\n\022GrpcRankingSegment\022" +
+      "\017\n\007segment\030\001 \001(\005\022\023\n\006filter\030\002 \001(\tH\000\210\001\001\022\017\n" +
+      "\007orderBy\030\003 \001(\t\022\022\n\005limit\030\004 \001(\005H\001\210\001\001\022\017\n\007re" +
+      "ached\030\005 \001(\010\022\032\n\rfirstPosition\030\006 \001(\005H\002\210\001\001\022" +
+      "\032\n\rentitiesTaken\030\007 \001(\005H\003\210\001\001\022\025\n\010complete\030" +
+      "\010 \001(\010H\004\210\001\001\022\021\n\torderings\030\t \003(\005B\t\n\007_filter" +
+      "B\010\n\006_limitB\020\n\016_firstPositionB\020\n\016_entitie" +
+      "sTakenB\013\n\t_complete\032\257\002\n\023GrpcRankingOrder" +
+      "ing\022\020\n\010ordering\030\001 \001(\005\022\014\n\004path\030\002 \001(\t\022g\n\006s" +
+      "tatus\030\003 \001(\0162W.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcRankingExplanation.GrpcR" +
+      "ankingOrderingStatus\022\024\n\007segment\030\004 \001(\005H\000\210" +
+      "\001\001\022\017\n\007sources\030\005 \003(\005\022\\\n\005steps\030\006 \003(\0132M.io." +
+      "evitadb.externalApi.grpc.generated.GrpcR" +
+      "ankingExplanation.GrpcRankingStepB\n\n\010_se" +
+      "gment\032\271\002\n\017GrpcRankingStep\022_\n\004kind\030\001 \001(\0162" +
+      "Q.io.evitadb.externalApi.grpc.generated." +
+      "GrpcRankingExplanation.GrpcRankingStepKi" +
+      "nd\022\027\n\nentitiesIn\030\002 \001(\005H\000\210\001\001\022\030\n\013entitiesO" +
+      "ut\030\003 \001(\005H\001\210\001\001\022h\n\006policy\030\004 \001(\0132S.io.evita" +
+      "db.externalApi.grpc.generated.GrpcRankin" +
+      "gExplanation.GrpcRankingTextPolicyH\002\210\001\001B" +
+      "\r\n\013_entitiesInB\016\n\014_entitiesOutB\t\n\007_polic" +
+      "y\032\244\002\n\025GrpcRankingTextPolicy\022O\n\020otherPlac" +
+      "esShare\030\001 \001(\01325.io.evitadb.externalApi.g" +
+      "rpc.generated.GrpcBigDecimal\022T\n\025referenc" +
+      "eTargetFactor\030\002 \001(\01325.io.evitadb.externa" +
+      "lApi.grpc.generated.GrpcBigDecimal\022d\n\006pl" +
+      "aces\030\003 \003(\0132T.io.evitadb.externalApi.grpc" +
+      ".generated.GrpcRankingExplanation.GrpcRa" +
+      "nkingPolicyPlace\032\252\003\n\026GrpcRankingPolicyPl" +
+      "ace\022\016\n\006source\030\001 \001(\005\022\022\n\005place\030\002 \001(\005H\000\210\001\001\022" +
+      "\024\n\007through\030\003 \001(\tH\001\210\001\001\022J\n\004kind\030\004 \001(\0162<.io" +
       ".evitadb.externalApi.grpc.generated.Grpc" +
-      "FacetGroupStatisticsB\002\030\001\022K\n\rselfHierarch" +
-      "y\030\004 \001(\01324.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcHierarchy\022Y\n\thierarchy\030\005 \003(\013" +
-      "2F.io.evitadb.externalApi.grpc.generated" +
-      ".GrpcExtraResults.HierarchyEntry\022Q\n\016quer" +
-      "yTelemetry\030\006 \001(\01329.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcQueryTelemetry\022e\n\030r" +
-      "eferenceGroupStatistics\030\007 \003(\0132C.io.evita" +
-      "db.externalApi.grpc.generated.GrpcRefere" +
-      "nceGroupStatistics\032o\n\027AttributeHistogram" +
-      "Entry\022\013\n\003key\030\001 \001(\t\022C\n\005value\030\002 \001(\01324.io.e" +
-      "vitadb.externalApi.grpc.generated.GrpcHi" +
-      "stogram:\0028\001\032f\n\016HierarchyEntry\022\013\n\003key\030\001 \001" +
-      "(\t\022C\n\005value\030\002 \001(\01324.io.evitadb.externalA" +
-      "pi.grpc.generated.GrpcHierarchy:\0028\001B\014P\001\252" +
-      "\002\007EvitaDBb\006proto3"
+      "FulltextFieldKind\022\026\n\treference\030\005 \001(\tH\002\210\001" +
+      "\001\022\014\n\004name\030\006 \001(\t\022J\n\006weight\030\007 \001(\01325.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcBigD" +
+      "ecimalH\003\210\001\001\022i\n\nweightFrom\030\010 \001(\0162U.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcRank" +
+      "ingExplanation.GrpcRankingWeightOriginB\010" +
+      "\n\006_placeB\n\n\010_throughB\014\n\n_referenceB\t\n\007_w" +
+      "eight\032\360\002\n\021GrpcRankingEntity\022\022\n\nprimaryKe" +
+      "y\030\001 \001(\005\022\020\n\010position\030\002 \001(\005\022\024\n\007segment\030\003 \001" +
+      "(\005H\000\210\001\001\022\025\n\010ordering\030\004 \001(\005H\001\210\001\001\022r\n\tattrib" +
+      "ute\030\005 \001(\0132Z.io.evitadb.externalApi.grpc." +
+      "generated.GrpcRankingExplanation.GrpcRan" +
+      "kingAttributePositionH\002\210\001\001\022d\n\004text\030\006 \001(\013" +
+      "2Q.io.evitadb.externalApi.grpc.generated" +
+      ".GrpcRankingExplanation.GrpcRankingTextR" +
+      "ankH\003\210\001\001B\n\n\010_segmentB\013\n\t_orderingB\014\n\n_at" +
+      "tributeB\007\n\005_text\032\342\002\n\034GrpcRankingAttribut" +
+      "ePosition\022\014\n\004name\030\001 \001(\t\022\020\n\010position\030\002 \001(" +
+      "\005\022\210\001\n\005value\030\003 \001(\0132t.io.evitadb.externalA" +
+      "pi.grpc.generated.GrpcRankingExplanation" +
+      ".GrpcRankingAttributePosition.GrpcRankin" +
+      "gAttributeValueH\000\210\001\001\032\214\001\n\031GrpcRankingAttr" +
+      "ibuteValue\022K\n\nevitaValue\030\001 \001(\01325.io.evit" +
+      "adb.externalApi.grpc.generated.GrpcEvita" +
+      "ValueH\000\022\033\n\021localDateEpochDay\030\002 \001(\022H\000B\005\n\003" +
+      "keyB\010\n\006_value\032\363\001\n\023GrpcRankingTextRank\022\014\n" +
+      "\004rank\030\001 \001(\005\022e\n\007quality\030\002 \001(\0132T.io.evitad" +
+      "b.externalApi.grpc.generated.GrpcRanking" +
+      "Explanation.GrpcRankingTextQuality\022g\n\010st" +
+      "rength\030\003 \001(\0132U.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcRankingExplanation.Grpc" +
+      "RankingTextStrength\032\366\001\n\026GrpcRankingTextQ" +
+      "uality\022\024\n\014wordsMatched\030\001 \001(\005\022\027\n\nwordsAsk" +
+      "ed\030\002 \001(\005H\000\210\001\001\022\024\n\014typoDistance\030\003 \001(\005\022\024\n\014i" +
+      "nexactWords\030\004 \001(\005\022\017\n\007sources\030\005 \003(\005\022a\n\005wo" +
+      "rds\030\006 \003(\0132R.io.evitadb.externalApi.grpc." +
+      "generated.GrpcRankingExplanation.GrpcRan" +
+      "kingWordMatchB\r\n\013_wordsAsked\032\264\001\n\024GrpcRan" +
+      "kingWordMatch\022\014\n\004word\030\001 \001(\005\022\014\n\004text\030\002 \001(" +
+      "\t\022S\n\004kind\030\003 \001(\0162@.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcFulltextTermExactnes" +
+      "sH\000\210\001\001\022\025\n\010distance\030\004 \001(\005H\001\210\001\001B\007\n\005_kindB\013" +
+      "\n\t_distance\032\325\002\n\027GrpcRankingTextStrength\022" +
+      "D\n\005total\030\001 \001(\01325.io.evitadb.externalApi." +
+      "grpc.generated.GrpcBigDecimal\022C\n\004best\030\002 " +
+      "\001(\01325.io.evitadb.externalApi.grpc.genera" +
+      "ted.GrpcBigDecimal\022E\n\006others\030\003 \001(\01325.io." +
+      "evitadb.externalApi.grpc.generated.GrpcB" +
+      "igDecimal\022h\n\007sources\030\004 \003(\0132W.io.evitadb." +
+      "externalApi.grpc.generated.GrpcRankingEx" +
+      "planation.GrpcRankingSourceStrength\032\363\002\n\031" +
+      "GrpcRankingSourceStrength\022\017\n\007sources\030\001 \003" +
+      "(\005\022G\n\010strength\030\002 \001(\01325.io.evitadb.extern" +
+      "alApi.grpc.generated.GrpcBigDecimal\022\014\n\004b" +
+      "est\030\003 \001(\010\022Y\n\025beforeReferenceFactor\030\004 \001(\013" +
+      "25.io.evitadb.externalApi.grpc.generated" +
+      ".GrpcBigDecimalH\000\210\001\001\022\021\n\tmaskedOut\030\005 \001(\010\022" +
+      "f\n\006places\030\006 \003(\0132V.io.evitadb.externalApi" +
+      ".grpc.generated.GrpcRankingExplanation.G" +
+      "rpcRankingPlaceStrengthB\030\n\026_beforeRefere" +
+      "nceFactor\032\330\002\n\030GrpcRankingPlaceStrength\022\022" +
+      "\n\005place\030\001 \001(\005H\000\210\001\001\022\013\n\003raw\030\002 \001(\005\022J\n\006weigh" +
+      "t\030\003 \001(\01325.io.evitadb.externalApi.grpc.ge" +
+      "nerated.GrpcBigDecimalH\001\210\001\001\022D\n\005units\030\004 \001" +
+      "(\01325.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcBigDecimal\022\021\n\tsaturated\030\005 \001(\010\022a\n\005" +
+      "terms\030\006 \003(\0132R.io.evitadb.externalApi.grp" +
+      "c.generated.GrpcRankingExplanation.GrpcR" +
+      "ankingPlaceTermB\010\n\006_placeB\t\n\007_weight\032R\n\024" +
+      "GrpcRankingPlaceTerm\022\014\n\004word\030\001 \001(\005\022\014\n\004te" +
+      "rm\030\002 \001(\t\022\016\n\006impact\030\003 \001(\005\022\016\n\006winner\030\004 \001(\010" +
+      "\"P\n\023GrpcRankingStepKind\022\035\n\031RANKING_STEP_" +
+      "KIND_UNKNOWN\020\000\022\032\n\026RANKING_STEP_KIND_TEXT" +
+      "\020\001\"\343\002\n\031GrpcRankingOrderingStatus\022#\n\037RANK" +
+      "ING_ORDERING_STATUS_UNKNOWN\020\000\022*\n&RANKING" +
+      "_ORDERING_STATUS_NO_TEXT_SOURCE\020\001\022\'\n#RAN" +
+      "KING_ORDERING_STATUS_NOT_REACHED\020\002\022%\n!RA" +
+      "NKING_ORDERING_STATUS_NO_WINDOW\020\003\022)\n%RAN" +
+      "KING_ORDERING_STATUS_NO_CANDIDATES\020\004\022,\n(" +
+      "RANKING_ORDERING_STATUS_NOTHING_IN_SCOPE" +
+      "\020\005\022(\n$RANKING_ORDERING_STATUS_NONE_MATCH" +
+      "ED\020\006\022\"\n\036RANKING_ORDERING_STATUS_RANKED\020\007" +
+      "\"\177\n\027GrpcRankingWeightOrigin\022!\n\035RANKING_W" +
+      "EIGHT_ORIGIN_UNKNOWN\020\000\022\037\n\033RANKING_WEIGHT" +
+      "_ORIGIN_QUERY\020\001\022 \n\034RANKING_WEIGHT_ORIGIN" +
+      "_SCHEMA\020\002B\014P\001\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -322,7 +752,7 @@ public final class GrpcExtraResultsOuterClass {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcQueryTelemetry_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcQueryTelemetry_descriptor,
-        new java.lang.String[] { "Operation", "Start", "Steps", "Arguments", "SpentTime", "StartedAt", "SelfTime", "Metrics", "Plan", });
+        new java.lang.String[] { "Operation", "Start", "Steps", "Arguments", "SpentTime", "StartedAt", "SelfTime", "Metrics", "Plan", "TextMatching", "Ranking", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcFormulaPlan_descriptor =
       getDescriptor().getMessageTypes().get(8);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcFormulaPlan_fieldAccessorTable = new
@@ -335,8 +765,104 @@ public final class GrpcExtraResultsOuterClass {
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcQueryTelemetryMetrics_descriptor,
         new java.lang.String[] { "EstimatedCardinality", "ActualCardinality", "EstimatedCost", "ActualCost", "RecordsReturned", "IoFetchCount", "IoFetchedSizeBytes", "Prefetched", });
-    internal_static_io_evitadb_externalApi_grpc_generated_GrpcExtraResults_descriptor =
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor =
       getDescriptor().getMessageTypes().get(10);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor,
+        new java.lang.String[] { "Searches", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTextSearch_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(0);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTextSearch_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTextSearch_descriptor,
+        new java.lang.String[] { "Source", "Path", "Text", "Locale", "Scope", "Negated", "Outcome", "EmptyReason", "Preparation", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchPreparation_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(1);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchPreparation_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchPreparation_descriptor,
+        new java.lang.String[] { "Groups", "Places", "Words", "Budget", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchGroup_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(2);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchGroup_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchGroup_descriptor,
+        new java.lang.String[] { "Group", "Analyzers", "Through", "TargetScope", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchPlace_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(3);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchPlace_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcSearchPlace_descriptor,
+        new java.lang.String[] { "Place", "Group", "Kind", "Reference", "Name", "Skipped", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcQueryWord_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(4);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcQueryWord_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcQueryWord_descriptor,
+        new java.lang.String[] { "Word", "Text", "StartOffset", "EndOffset", "Unfinished", "Parts", "Groups", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordPart_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(5);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordPart_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordPart_descriptor,
+        new java.lang.String[] { "Text", "StartOffset", "EndOffset", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordInGroup_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(6);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordInGroup_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordInGroup_descriptor,
+        new java.lang.String[] { "Group", "Outcomes", "Variants", "Expansions", "Omitted", "Cap", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordVariant_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(7);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordVariant_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcWordVariant_descriptor,
+        new java.lang.String[] { "Part", "Lane", "Term", "From", "Unchanged", "SynonymSpellings", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTermExpansion_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(8);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTermExpansion_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTermExpansion_descriptor,
+        new java.lang.String[] { "Part", "Term", "Kind", "Distance", "Documents", "Places", "Fate", "Lift", "Variant", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTermLift_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(9);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTermLift_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcTermLift_descriptor,
+        new java.lang.String[] { "Owners", "Charge", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcOmittedTerms_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(10);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcOmittedTerms_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcOmittedTerms_descriptor,
+        new java.lang.String[] { "Fate", "Count", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcCapOutcome_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(11);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcCapOutcome_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcCapOutcome_descriptor,
+        new java.lang.String[] { "Part", "Leg", "Kept", "Dropped", "Limit", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcBudgetPass_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(12);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcBudgetPass_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcBudgetPass_descriptor,
+        new java.lang.String[] { "Unit", "Limit", "Reserved", "Stop", "FirstCut", "Lifting", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcLiftingWork_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(13);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcLiftingWork_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcLiftingWork_descriptor,
+        new java.lang.String[] { "Attempts", "Reused", "TargetsRead", "OwnerLookups", "OwnerPostings", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcFirstCut_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_descriptor.getNestedTypes().get(14);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcFirstCut_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcTextMatchingExplanation_GrpcFirstCut_descriptor,
+        new java.lang.String[] { "Word", "Group", "Part", "Term", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcExtraResults_descriptor =
+      getDescriptor().getMessageTypes().get(11);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcExtraResults_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcExtraResults_descriptor,
@@ -353,6 +879,102 @@ public final class GrpcExtraResultsOuterClass {
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcExtraResults_HierarchyEntry_descriptor,
         new java.lang.String[] { "Key", "Value", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor =
+      getDescriptor().getMessageTypes().get(12);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor,
+        new java.lang.String[] { "Segments", "Orderings", "Entities", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingSegment_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(0);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingSegment_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingSegment_descriptor,
+        new java.lang.String[] { "Segment", "Filter", "OrderBy", "Limit", "Reached", "FirstPosition", "EntitiesTaken", "Complete", "Orderings", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingOrdering_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(1);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingOrdering_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingOrdering_descriptor,
+        new java.lang.String[] { "Ordering", "Path", "Status", "Segment", "Sources", "Steps", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingStep_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(2);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingStep_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingStep_descriptor,
+        new java.lang.String[] { "Kind", "EntitiesIn", "EntitiesOut", "Policy", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextPolicy_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(3);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextPolicy_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextPolicy_descriptor,
+        new java.lang.String[] { "OtherPlacesShare", "ReferenceTargetFactor", "Places", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPolicyPlace_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(4);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPolicyPlace_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPolicyPlace_descriptor,
+        new java.lang.String[] { "Source", "Place", "Through", "Kind", "Reference", "Name", "Weight", "WeightFrom", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingEntity_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(5);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingEntity_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingEntity_descriptor,
+        new java.lang.String[] { "PrimaryKey", "Position", "Segment", "Ordering", "Attribute", "Text", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingAttributePosition_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(6);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingAttributePosition_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingAttributePosition_descriptor,
+        new java.lang.String[] { "Name", "Position", "Value", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingAttributePosition_GrpcRankingAttributeValue_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingAttributePosition_descriptor.getNestedTypes().get(0);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingAttributePosition_GrpcRankingAttributeValue_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingAttributePosition_GrpcRankingAttributeValue_descriptor,
+        new java.lang.String[] { "EvitaValue", "LocalDateEpochDay", "Key", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextRank_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(7);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextRank_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextRank_descriptor,
+        new java.lang.String[] { "Rank", "Quality", "Strength", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextQuality_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(8);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextQuality_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextQuality_descriptor,
+        new java.lang.String[] { "WordsMatched", "WordsAsked", "TypoDistance", "InexactWords", "Sources", "Words", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingWordMatch_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(9);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingWordMatch_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingWordMatch_descriptor,
+        new java.lang.String[] { "Word", "Text", "Kind", "Distance", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextStrength_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(10);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextStrength_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingTextStrength_descriptor,
+        new java.lang.String[] { "Total", "Best", "Others", "Sources", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingSourceStrength_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(11);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingSourceStrength_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingSourceStrength_descriptor,
+        new java.lang.String[] { "Sources", "Strength", "Best", "BeforeReferenceFactor", "MaskedOut", "Places", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPlaceStrength_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(12);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPlaceStrength_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPlaceStrength_descriptor,
+        new java.lang.String[] { "Place", "Raw", "Weight", "Units", "Saturated", "Terms", });
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPlaceTerm_descriptor =
+      internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_descriptor.getNestedTypes().get(13);
+    internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPlaceTerm_fieldAccessorTable = new
+      com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
+        internal_static_io_evitadb_externalApi_grpc_generated_GrpcRankingExplanation_GrpcRankingPlaceTerm_descriptor,
+        new java.lang.String[] { "Word", "Term", "Impact", "Winner", });
     com.google.protobuf.WrappersProto.getDescriptor();
     io.evitadb.externalApi.grpc.generated.GrpcEntity.getDescriptor();
     io.evitadb.externalApi.grpc.generated.GrpcEvitaDataTypes.getDescriptor();

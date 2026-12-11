@@ -39,6 +39,7 @@ import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.ShortNumberRange;
 import io.evitadb.dataType.data.DataItemMap;
 import io.evitadb.dataType.data.DataItemValue;
+import io.evitadb.externalApi.api.catalog.dataApi.dto.RankingExplanationDto.AttributePositionDto;
 import io.evitadb.externalApi.serialization.BigDecimalSerializer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -63,6 +64,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static io.evitadb.test.TestTags.REST;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 
@@ -150,6 +152,32 @@ class ObjectJsonSerializerTest {
 			() -> assertEquals(TextNode.valueOf("9007199254740993"), tree.path("nested").path("primitiveLong"), "DTO"),
 			() -> assertEquals(TextNode.valueOf("9007199254740993"), tree.path("longs").path(0), "list member"),
 			() -> assertEquals(TextNode.valueOf("-9007199254740995"), tree.path("longsByKey").path("key"), "map value")
+		);
+	}
+
+	/**
+	 * Checks that a ranking comparison value uses the REST attribute encoding and that an absent value is omitted
+	 * rather than written as null.
+	 */
+	@Test
+	@Tag(FULLTEXT)
+	@DisplayName("Should serialize a ranking attribute position with its comparison value")
+	void shouldSerializeRankingAttributePosition() {
+		final AttributePositionDto byCode = new AttributePositionDto("code", 2, 9_007_199_254_740_993L);
+		final AttributePositionDto byDate = new AttributePositionDto("releaseDate", 1, LocalDate.of(9999, 12, 31));
+		final AttributePositionDto withoutValue = new AttributePositionDto("code", 3, null);
+
+		final JsonNode code = this.tested.serializeDto(byCode);
+		final JsonNode date = this.tested.serializeDto(byDate);
+		final JsonNode absent = this.tested.serializeDto(withoutValue);
+
+		assertAll(
+			() -> assertEquals(TextNode.valueOf("code"), code.path("name"), "name"),
+			() -> assertEquals(IntNode.valueOf(2), code.path("position"), "position"),
+			() -> assertEquals(TextNode.valueOf("9007199254740993"), code.path("value"), "Long value"),
+			() -> assertEquals(TextNode.valueOf("9999-12-31"), date.path("value"), "LocalDate value"),
+			() -> assertEquals(IntNode.valueOf(3), absent.path("position"), "position without a value"),
+			() -> assertFalse(absent.has("value"), "absent value")
 		);
 	}
 

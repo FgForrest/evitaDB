@@ -26,6 +26,7 @@ package io.evitadb.core.query.extraResult.translator.histogram.producer;
 import io.evitadb.api.query.require.HistogramBehavior;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
 import io.evitadb.api.requestResponse.schema.dto.AttributeSchema;
+import io.evitadb.api.requestResponse.schema.FulltextAnalyzerSchemaContract;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.core.query.extraResult.translator.histogram.cache.CacheableHistogramContract;
@@ -64,6 +65,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
 
+import static io.evitadb.api.requestResponse.schema.AttributeSchemaContract.DEFAULT_LENGTH_PIVOT;
+import static io.evitadb.api.requestResponse.schema.AttributeSchemaContract.DEFAULT_SEARCH_WEIGHT;
 import static io.evitadb.test.TestTags.ATTRIBUTE;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.HISTOGRAM;
@@ -516,7 +519,8 @@ class RangeHistogramSeveralIndexesTest {
 			new EnumMap<>(Scope.class), EnumSet.noneOf(Scope.class), null, null, EnumSet.noneOf(Scope.class),
 			false, false, false,
 			attributeType, null, decimalPlaces,
-			ConflictResolutionOverride.INHERITED, List.of()
+			ConflictResolutionOverride.INHERITED, List.of(),
+			FulltextAnalyzerSchemaContract.TEXT, DEFAULT_LENGTH_PIVOT, DEFAULT_SEARCH_WEIGHT
 		);
 		final Comparator comparator = FilterIndex.getComparator(ATTRIBUTE_KEY, attributeType);
 		final AttributeHistogramProducer.AttributeHistogramRequest request =

@@ -25,8 +25,10 @@
 package io.evitadb.externalApi.grpc.requestResponse.schema;
 
 import io.evitadb.api.requestResponse.schema.analysis.AnalysisStep;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.generated.GrpcAnalysisStep;
+import io.evitadb.externalApi.grpc.generated.GrpcEvitaValue;
 import io.evitadb.utils.CollectionUtils;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -34,6 +36,7 @@ import lombok.NoArgsConstructor;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
+import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -41,7 +44,9 @@ import java.util.Map;
 
 /**
  * Converts ordered declarative analysis steps without consulting index policies or executing the steps.
- * Named parameter values retain their evitaDB types through the generic value converter.
+ * Named parameter values retain their evitaDB types through the generic value converter, except primitive arrays:
+ * the generic converter decodes those as boxed arrays, so their names travel in the step's
+ * `primitiveArrayParameters` field and the decoder restores the primitive component type.
  */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
 public class AnalysisStepConverter {
@@ -56,12 +61,7 @@ public class AnalysisStepConverter {
 	public static List<AnalysisStep> toAnalysisSteps(@Nonnull List<GrpcAnalysisStep> steps) {
 		final List<AnalysisStep> result = new ArrayList<>(steps.size());
 		for (final GrpcAnalysisStep step : steps) {
-			final Map<String, Serializable> parameters =
-				CollectionUtils.createLinkedHashMap(step.getParametersCount());
-			step.getParametersMap().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(
-				entry -> parameters.put(entry.getKey(), EvitaDataTypesConverter.toEvitaValue(entry.getValue()))
-			);
-			result.add(new AnalysisStep(step.getStep(), parameters));
+			result.add(toAnalysisStep(step));
 		}
 		return List.copyOf(result);
 	}
@@ -87,12 +87,78 @@ public class AnalysisStepConverter {
 	public static List<GrpcAnalysisStep> toGrpcAnalysisSteps(@Nonnull List<AnalysisStep> steps) {
 		final List<GrpcAnalysisStep> result = new ArrayList<>(steps.size());
 		for (final AnalysisStep step : steps) {
-			final GrpcAnalysisStep.Builder builder = GrpcAnalysisStep.newBuilder().setStep(step.name());
-			step.parameters().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(
-				entry -> builder.putParameters(entry.getKey(), EvitaDataTypesConverter.toGrpcEvitaValue(entry.getValue()))
-			);
-			result.add(builder.build());
+			result.add(toGrpcAnalysisStep(step));
 		}
 		return result;
+	}
+
+	/**
+	 * Decodes the step name and its typed parameters from one wire description.
+	 *
+	 * @param step the wire description of an analysis step
+	 * @return the declarative analysis step
+	 */
+	@Nonnull
+	static AnalysisStep toAnalysisStep(@Nonnull GrpcAnalysisStep step) {
+		final Map<String, Serializable> parameters =
+			CollectionUtils.createLinkedHashMap(step.getParametersCount());
+		step.getParametersMap().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(
+			entry -> parameters.put(entry.getKey(),
+				step.hasPrimitiveArrayParameters() &&
+					step.getPrimitiveArrayParameters().getNamesList().contains(entry.getKey())
+					? toPrimitiveArray(entry.getValue())
+					: EvitaDataTypesConverter.toEvitaValue(entry.getValue()))
+		);
+		return AnalysisStep.of(step.getStep(), parameters);
+	}
+
+	/**
+	 * Encodes one declared step, sorting parameters by name for deterministic output and naming every primitive-array
+	 * parameter so that the decoder can restore its component type.
+	 *
+	 * @param step the declared analysis step
+	 * @return the step name and typed parameters on the wire
+	 */
+	@Nonnull
+	static GrpcAnalysisStep toGrpcAnalysisStep(@Nonnull AnalysisStep step) {
+		final GrpcAnalysisStep.Builder builder = GrpcAnalysisStep.newBuilder().setStep(step.name());
+		step.parameters().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(
+			entry -> {
+				final Serializable value = entry.getValue();
+				builder.putParameters(entry.getKey(), EvitaDataTypesConverter.toGrpcEvitaValue(value));
+				final Class<?> componentType = value.getClass().getComponentType();
+				if (componentType != null && componentType.isPrimitive()) {
+					builder.getPrimitiveArrayParametersBuilder().addNames(entry.getKey());
+				}
+			}
+		);
+		return builder.build();
+	}
+
+	/**
+	 * Restores a primitive array from the shared value representation and the step's declaration metadata.
+	 *
+	 * @param value value marked as a primitive-array parameter
+	 * @return the decoded array with its primitive component type
+	 */
+	@Nonnull
+	private static Serializable toPrimitiveArray(@Nonnull GrpcEvitaValue value) {
+		final Class<?> componentType = switch (value.getType()) {
+			case BOOLEAN_ARRAY -> boolean.class;
+			case BYTE_ARRAY -> byte.class;
+			case SHORT_ARRAY -> short.class;
+			case INTEGER_ARRAY -> int.class;
+			case LONG_ARRAY -> long.class;
+			case CHARACTER_ARRAY -> char.class;
+			default -> throw new EvitaInvalidUsageException(
+				"Analysis step parameter type " + value.getType() + " has no primitive array representation."
+			);
+		};
+		final Object[] boxed = (Object[]) EvitaDataTypesConverter.toEvitaValue(value);
+		final Serializable primitive = (Serializable) Array.newInstance(componentType, boxed.length);
+		for (int i = 0; i < boxed.length; i++) {
+			Array.set(primitive, i, boxed[i]);
+		}
+		return primitive;
 	}
 }

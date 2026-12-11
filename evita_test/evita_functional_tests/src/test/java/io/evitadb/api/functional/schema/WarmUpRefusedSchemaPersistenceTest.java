@@ -27,6 +27,7 @@ import io.evitadb.api.CatalogState;
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.configuration.EvitaConfiguration;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
+import io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.SettledStateLatch;
 import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
@@ -46,9 +47,13 @@ import io.evitadb.api.requestResponse.schema.mutation.catalog.RemoveEntitySchema
 import io.evitadb.api.requestResponse.schema.mutation.entity.ModifyEntitySchemaDescriptionMutation;
 import io.evitadb.api.requestResponse.schema.mutation.reference.CreateReferenceSchemaMutation;
 import io.evitadb.core.Evita;
+import io.evitadb.core.catalog.Catalog;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.dataType.Scope;
 import io.evitadb.spi.store.catalog.persistence.CatalogPersistenceService;
+import io.evitadb.store.catalog.DefaultCatalogPersistenceService;
+import io.evitadb.store.catalog.DefaultEntityCollectionPersistenceService;
+import io.evitadb.store.model.header.CollectionFileReference;
 import io.evitadb.test.Entities;
 import io.evitadb.test.EvitaTestSupport;
 import org.junit.jupiter.api.AfterEach;
@@ -57,30 +62,44 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 import javax.annotation.Nonnull;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Stream;
 
+import static io.evitadb.api.TransactionContract.CommitBehavior.WAIT_FOR_CHANGES_VISIBLE;
+import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.asciiFolding;
+import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.czechStemming;
+import static io.evitadb.test.TestTags.ATTRIBUTE;
+import static io.evitadb.test.TestTags.ENGINE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.core.expression.trigger.IndexingExpressionInputCells.PREFLIGHT_FRAME;
 import static io.evitadb.core.expression.trigger.IndexingExpressionInputCells.TRIGGER_BUILD_FRAME;
 import static io.evitadb.core.expression.trigger.IndexingExpressionInputCells.hasCatalogFrame;
-import static io.evitadb.test.TestTags.ATTRIBUTE;
-import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.HISTOGRAM;
 import static io.evitadb.test.TestTags.MANAGEMENT;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.SCHEMA;
 import static io.evitadb.test.TestTags.STORAGE;
+import static io.evitadb.test.utils.ReflectionUtils.getNonnullFieldValue;
+import static io.evitadb.utils.ExceptionUtils.getRootCause;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -133,6 +152,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 
 	private static final String ATTRIBUTE_CODE = "code";
+	/** Name of a fulltext analyzer the catalog declares. */
+	private static final String ANALYZER_NAMES = "names";
 	private static final String REFERENCE_BRAND = "brand";
 	/** An entity type deliberately never defined in the catalog, so a managed reference to it cannot validate. */
 	private static final String NON_EXISTING_ENTITY_TYPE = "nonExistingEntityType";
@@ -373,6 +394,101 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 				reopenedSchema.getReference(REFERENCE_BRAND).isPresent(),
 				"An accepted reference must survive the reopen - otherwise the assertion above proves nothing"
 			);
+		}
+	}
+
+	/** An analyzer the catalog schema's own validation accepts, refused only once it is compiled. */
+	@Nested
+	@DisplayName("refused by the fulltext analyzer check")
+	class FulltextAnalyzerCheck {
+
+		/** A collection defined after the analyzer in the same session must not publish the analyzer mid-session. */
+		@Test
+		@Tag(FULLTEXT)
+		@DisplayName("should not publish an analyzer that does not compile when the session then defines a collection")
+		void shouldNotPublishAnAnalyzerThatDoesNotCompileMidSession() {
+			// the analyzer check needs the installed analysis steps, so the catalog schema's own `validate()` accepts
+			// this schema and only `Catalog#validateSchema()` refuses it. A mid-session publication asking `validate()`
+			// alone would write the analyzer into a bootstrap record the load-time check of the analyzers then refuses.
+			//
+			// CALIBRATED (2026-11-03): pointing `Catalog#isSchemaValid` back at `getSchema().validate()` alone fails
+			// this test; `FulltextAnalyzerValidationSchemaTest` passes either way and will not notice
+			final InvalidSchemaMutationException exception =
+				CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+					WarmUpRefusedSchemaPersistenceTest.this.evita, TEST_CATALOG,
+					InvalidSchemaMutationException.class,
+					() -> WarmUpRefusedSchemaPersistenceTest.this.evita.updateCatalog(
+						TEST_CATALOG,
+						session -> {
+							// a fold before the Czech stemmer does not compile in any language
+							session.getCatalogSchema()
+								.openForWrite()
+								.withFulltextAnalyzer(ANALYZER_NAMES, a -> a.words(asciiFolding(), czechStemming()))
+								.updateVia(session);
+							// the mid-session publication, in the very same session as the analyzer
+							session.defineEntitySchema(Entities.BRAND)
+								.withoutGeneratedPrimaryKey()
+								.updateVia(session);
+						}
+					)
+				);
+			assertTrue(
+				exception.getMessage().contains("Fulltext analyzer `" + ANALYZER_NAMES + "`"),
+				() -> "The refusal must name the analyzer, but was: " + exception.getMessage()
+			);
+
+			WarmUpRefusedSchemaPersistenceTest.this.reopenCatalog();
+			assertFalse(
+				WarmUpRefusedSchemaPersistenceTest.this.readEntityTypes().contains(Entities.BRAND),
+				"A collection defined after the analyzer must not publish the analyzer with it"
+			);
+			final boolean analyzerGone = WarmUpRefusedSchemaPersistenceTest.this.evita.queryCatalog(
+				TEST_CATALOG, session -> {
+					return session.getCatalogSchema().getFulltextAnalyzer(ANALYZER_NAMES).isEmpty();
+				}
+			);
+			assertTrue(analyzerGone, "The refused analyzer must not survive the reopen");
+		}
+
+		/** The go-live operator compiles the analyzers before it publishes, and raises the barrier when one fails. */
+		@Test
+		@Tag(FULLTEXT)
+		@DisplayName("should not publish an analyzer that does not compile when the session goes live")
+		void shouldNotPublishAnAnalyzerThatDoesNotCompileWhenTheSessionGoesLive() {
+			// `goLiveAndClose` terminates its session without `EvitaSession#closeInternal`, so the only check between
+			// this analyzer and the ALIVE bootstrap record is `Catalog#validateSchema()` in the go-live operator.
+			//
+			// CALIBRATED (2026-11-03): pointing `MakeCatalogAliveMutationOperator` back at `getSchema().validate()`
+			// alone fails this test; `shouldNotPublishTheRefusedSchemaWhenTheSameSessionGoesLive` refuses a rule that
+			// `validate()` covers and passes either way
+			final InvalidSchemaMutationException exception =
+				CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+					WarmUpRefusedSchemaPersistenceTest.this.evita, TEST_CATALOG,
+					InvalidSchemaMutationException.class,
+					() -> WarmUpRefusedSchemaPersistenceTest.this.evita.updateCatalog(
+						TEST_CATALOG,
+						session -> {
+							// a fold before the Czech stemmer does not compile in any language
+							session.getCatalogSchema()
+								.openForWrite()
+								.withFulltextAnalyzer(ANALYZER_NAMES, a -> a.words(asciiFolding(), czechStemming()))
+								.updateVia(session);
+							session.goLiveAndClose();
+						}
+					)
+				);
+			assertTrue(
+				exception.getMessage().contains("Fulltext analyzer `" + ANALYZER_NAMES + "`"),
+				() -> "The refusal must name the analyzer, but was: " + exception.getMessage()
+			);
+
+			WarmUpRefusedSchemaPersistenceTest.this.reopenCatalog();
+			final boolean analyzerGone = WarmUpRefusedSchemaPersistenceTest.this.evita.queryCatalog(
+				TEST_CATALOG, session -> {
+					return session.getCatalogSchema().getFulltextAnalyzer(ANALYZER_NAMES).isEmpty();
+				}
+			);
+			assertTrue(analyzerGone, "Going live must not publish the refused analyzer");
 		}
 	}
 
@@ -833,6 +949,152 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 				}
 			);
 		}
+
+		/** A warm-up copy that fails partway through leaves the published source available for an ALIVE rename. */
+		@Test
+		@Tag(MANAGEMENT)
+		@DisplayName("should retry the same rename after a failed warm-up copy and go-live")
+		void shouldRenameAfterWarmUpCopyFails() {
+			final Evita engine = WarmUpRefusedSchemaPersistenceTest.this.evita;
+			engine.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema(EXTRA).updateVia(session);
+				session.createNewEntity(EXTRA, EXTRA_PK).upsertVia(session);
+			});
+			final List<String> filesBefore = listCollectionDataFileNames();
+			final IOException failure = new IOException("Simulated collection snapshot output failure");
+			failRenameCopy(engine, new UncheckedIOException(failure));
+			final RuntimeException refusal = CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+				engine, TEST_CATALOG, RuntimeException.class, () -> engine.updateCatalog(TEST_CATALOG, session -> {
+					session.updateCatalogSchema(new ModifyEntitySchemaNameMutation(EXTRA, RENAMED_ONCE, false));
+				})
+			);
+			assertSame(failure, getRootCause(refusal));
+
+			assertAll(
+				() -> assertEquals(filesBefore, listCollectionDataFileNames(), "The unfinished copy must be deleted"),
+				() -> {
+					CatalogUnpublishableBarrierAssertions.activateWithConflictRetry(engine, TEST_CATALOG);
+					assertTrue(isEntityStored(EXTRA, EXTRA_PK));
+					assertFalse(readEntityTypes().contains(RENAMED_ONCE));
+					engine.updateCatalog(TEST_CATALOG, EvitaSessionContract::goLiveAndClose);
+					assertEquals(CatalogState.ALIVE, engine.getCatalogState(TEST_CATALOG).orElseThrow());
+					engine.updateCatalog(TEST_CATALOG, session -> {
+						assertTrue(session.renameCollection(EXTRA, RENAMED_ONCE));
+					}, WAIT_FOR_CHANGES_VISIBLE);
+					reopenCatalog();
+					assertEquals(CatalogState.ALIVE, WarmUpRefusedSchemaPersistenceTest.this.evita
+						.getCatalogState(TEST_CATALOG).orElseThrow());
+					assertFalse(readEntityTypes().contains(EXTRA));
+					assertTrue(isEntityStored(RENAMED_ONCE, EXTRA_PK));
+				}
+			);
+		}
+
+		/**
+		 * A failed warm-up copy beside a foreign file at the rename's next generation deletes only its own unfinished
+		 * copy, which it wrote one generation higher.
+		 */
+		@Test
+		@Tag(MANAGEMENT)
+		@DisplayName("should keep a foreign file at the next generation when the warm-up rename copy fails")
+		void shouldKeepUnrelatedFileWhenRenameCopyFails() throws IOException {
+			final Evita engine = WarmUpRefusedSchemaPersistenceTest.this.evita;
+			engine.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema(EXTRA).updateVia(session);
+				session.createNewEntity(EXTRA, EXTRA_PK).upsertVia(session);
+			});
+			final DefaultCatalogPersistenceService storage = storageOf(engine);
+			final CollectionFileReference source = storage.getCatalogHeader(0L)
+				.getEntityTypeFileIndexIfExists(EXTRA).orElseThrow();
+			final Path foreignFile = new CollectionFileReference(
+				RENAMED_ONCE, source.entityTypePrimaryKey(), source.fileIndex() + 1, null
+			).toFilePath(storage.getCatalogStoragePath());
+			final byte[] foreignBytes = {1, 2, 3};
+			Files.write(foreignFile, foreignBytes, StandardOpenOption.CREATE_NEW);
+			final List<String> filesBefore = listCollectionDataFileNames();
+			final IOException failure = new IOException("Simulated collection snapshot output failure");
+			failRenameCopy(engine, new UncheckedIOException(failure));
+
+			final RuntimeException refusal = CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+				engine, TEST_CATALOG, RuntimeException.class, () -> engine.updateCatalog(TEST_CATALOG, session -> {
+					session.updateCatalogSchema(new ModifyEntitySchemaNameMutation(EXTRA, RENAMED_ONCE, false));
+				})
+			);
+
+			// the injected failure is the root cause only when the copy ran past the occupied generation
+			assertSame(failure, getRootCause(refusal));
+			assertAll(
+				() -> assertEquals(filesBefore, listCollectionDataFileNames(), "Only the unfinished copy may go"),
+				() -> assertArrayEquals(foreignBytes, Files.readAllBytes(foreignFile))
+			);
+		}
+
+		/** An `Error` from the warm-up copy deletes the unfinished file and raises the barrier like any refusal. */
+		@Test
+		@Tag(MANAGEMENT)
+		@DisplayName("should delete the unfinished copy and deactivate when the rename copy fails with an error")
+		void shouldDeleteUnfinishedCopyWhenRenameCopyFailsWithError() {
+			final Evita engine = WarmUpRefusedSchemaPersistenceTest.this.evita;
+			engine.updateCatalog(TEST_CATALOG, session -> {
+				session.defineEntitySchema(EXTRA).updateVia(session);
+				session.createNewEntity(EXTRA, EXTRA_PK).upsertVia(session);
+			});
+			final List<String> filesBefore = listCollectionDataFileNames();
+			final Error failure = new Error("Simulated collection snapshot output error");
+			failRenameCopy(engine, failure);
+
+			try (final SettledStateLatch inactive = CatalogUnpublishableBarrierAssertions.subscribeToSettledState(
+				engine, TEST_CATALOG, CatalogState.INACTIVE
+			)) {
+				final Throwable thrown = assertThrows(
+					Throwable.class, () -> engine.updateCatalog(TEST_CATALOG, session -> {
+						session.updateCatalogSchema(new ModifyEntitySchemaNameMutation(EXTRA, RENAMED_ONCE, false));
+					})
+				);
+				assertSame(failure, getRootCause(thrown));
+				inactive.await();
+			}
+
+			assertEquals(filesBefore, listCollectionDataFileNames(), "The unfinished copy must be deleted");
+		}
+
+		/** Reads the storage service of the test catalog. */
+		@Nonnull
+		private DefaultCatalogPersistenceService storageOf(@Nonnull Evita engine) {
+			final Catalog catalog = (Catalog) engine.getCatalogInstanceOrThrowException(TEST_CATALOG);
+			return getNonnullFieldValue(catalog, "persistenceService");
+		}
+
+		/**
+		 * Makes the copy of the next rename of `extra` throw the given failure after the real rename has created its
+		 * destination and the copy has written into it.
+		 *
+		 * @param engine  the engine whose test catalog holds the published `extra` collection
+		 * @param failure the unchecked exception or error the copy throws
+		 */
+		private void failRenameCopy(@Nonnull Evita engine, @Nonnull Throwable failure) {
+			final DefaultCatalogPersistenceService storage = storageOf(engine);
+			final Map<CollectionFileReference, DefaultEntityCollectionPersistenceService> collections =
+				getNonnullFieldValue(storage, "entityCollectionPersistenceServices");
+			final CollectionFileReference source = storage.getCatalogHeader(0L)
+				.getEntityTypeFileIndexIfExists(EXTRA).orElseThrow();
+			final DefaultEntityCollectionPersistenceService failing = Mockito.spy(
+				Objects.requireNonNull(collections.get(source))
+			);
+			Mockito.doAnswer(invocation -> {
+				final CollectionFileReference destination = invocation.getArgument(1);
+				final OutputStream output = invocation.getArgument(2);
+				assertTrue(Files.exists(destination.toFilePath(storage.getCatalogStoragePath())));
+				output.write(1);
+				output.flush();
+				throw failure;
+			}).when(failing).copySnapshotTo(
+				Mockito.eq(0L), Mockito.any(CollectionFileReference.class),
+				Mockito.any(OutputStream.class), Mockito.isNull()
+			);
+			collections.put(source, failing);
+		}
+
 	}
 
 	/**
@@ -841,7 +1103,8 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 	 * before the change returns, and the inline flush a collection-level operation runs in the middle of the change
 	 * waits while an entity type the change has touched cannot build its triggers, so the refused definition never
 	 * reaches the disk. A rename finds the data file of its source through the published catalog header, so a rename
-	 * of a collection that waiting flush left unpublished is refused before any part of it is applied.
+	 * of a collection that waiting flush left unpublished is itself refused before any part of it is applied; the
+	 * changes its batch applied before it raise the barrier, and activation loads the last published state.
 	 *
 	 * Every assertion about what reached the disk reads a reopened catalog, and every reopened catalog must load:
 	 * a refused definition on the disk is refused again by the load's own trigger build, which reports the catalog
@@ -1123,29 +1386,28 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 			assertTrue(isEntityStored(RENAMED_TWICE, EXTRA_PK), "The renamed collection must keep its entity");
 		}
 
-		/**
-		 * Proves that a second rename whose source the first rename's inline flush did not publish is refused before
-		 * any part of it is applied, and leaves the collection under the name the first rename gave it.
-		 */
+		/** If the first rename's inline flush has nothing to publish, the refused second rename raises the barrier. */
 		@Test
-		@DisplayName("should refuse a second rename whose source the first rename did not publish")
-		void shouldRefuseSecondRenameWhoseSourceTheFirstRenameDidNotPublish() {
-			WarmUpRefusedSchemaPersistenceTest.this.evita.updateCatalog(
-				TEST_CATALOG,
-				session -> {
-					final InvalidSchemaMutationException refusal = assertThrows(
-						InvalidSchemaMutationException.class,
-						() -> session.updateCatalogSchema(
+		@DisplayName("should reload the original name when neither rename was published before refusal")
+		void shouldReloadOriginalNameAfterRefusedSecondRename() {
+			final InvalidSchemaMutationException refusal =
+				CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+					WarmUpRefusedSchemaPersistenceTest.this.evita, TEST_CATALOG, InvalidSchemaMutationException.class,
+					() -> WarmUpRefusedSchemaPersistenceTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+						session.updateCatalogSchema(
 							new ModifyEntitySchemaNameMutation(EXTRA, RENAMED_ONCE, false),
 							new ModifyEntitySchemaNameMutation(RENAMED_ONCE, RENAMED_TWICE, false)
-						)
-					);
-					assertRefusedBeforeTheRename(refusal, RENAMED_ONCE, RENAMED_TWICE);
-					final Set<String> entityTypes = session.getAllEntityTypes();
-					assertTrue(entityTypes.contains(RENAMED_ONCE), "The first rename must stay applied");
-					assertFalse(entityTypes.contains(RENAMED_TWICE), "The refused rename must not be applied");
-				}
-			);
+						);
+					})
+				);
+			assertRefusedBeforeTheRename(refusal, RENAMED_ONCE, RENAMED_TWICE);
+
+			reopenCatalogExpectingItLoads();
+			final Set<String> entityTypes = readEntityTypes();
+			assertTrue(entityTypes.contains(EXTRA));
+			assertFalse(entityTypes.contains(RENAMED_ONCE));
+			assertFalse(entityTypes.contains(RENAMED_TWICE));
+			assertTrue(isEntityStored(EXTRA, EXTRA_PK));
 		}
 
 		/**
@@ -1272,107 +1534,81 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 			assertTrue(isEntityStored(IMPLICIT, 1), "The entity that created the collection must be published");
 		}
 
-		/**
-		 * Proves that a rename of a collection whose create the inline flush skipped - a histogram of the same change
-		 * could not be built yet - is refused before any part of it is applied, while the rest of the change stays
-		 * applied, raises no barrier and is published by the session close.
-		 */
+		/** A skipped create flush leaves the collection unpublished when a later rename refuses. */
 		@Test
-		@DisplayName("should refuse a rename of a collection created earlier in the change and not published yet")
-		void shouldRefuseRenameOfCollectionCreatedEarlierAndNotPublishedYet() {
-			WarmUpRefusedSchemaPersistenceTest.this.evita.updateCatalog(
-				TEST_CATALOG,
-				session -> {
-					final InvalidSchemaMutationException refusal = assertThrows(
-						InvalidSchemaMutationException.class,
-						() -> session.updateCatalogSchema(
-							productHistogramReading(session, WEIGHT_ATTRIBUTE),
-							new CreateEntitySchemaMutation(CREATED),
-							brandWeightAttribute(session),
-							new ModifyEntitySchemaNameMutation(CREATED, SECOND, false)
-						)
-					);
-					assertRefusedBeforeTheRename(refusal, CREATED, SECOND);
-					assertSessionAcceptsWritesUnderNames(session, Set.of(CREATED), Set.of(SECOND), EXTRA);
-				}
-			);
+		@DisplayName("should reload without the new collection after a skipped create flush and a refused rename")
+		void shouldReloadWithoutCreatedCollectionAfterRefusedRename() {
+			assertRenameRefusalRaisesTheBarrier(CREATED, SECOND, session -> new LocalCatalogSchemaMutation[]{
+				productHistogramReading(session, WEIGHT_ATTRIBUTE),
+				new CreateEntitySchemaMutation(CREATED),
+				brandWeightAttribute(session),
+				new ModifyEntitySchemaNameMutation(CREATED, SECOND, false)
+			});
 
 			reopenCatalogExpectingItLoads();
-			final Set<String> entityTypes = readEntityTypes();
-			assertTrue(entityTypes.contains(CREATED), "The created collection must be published by the close");
-			assertFalse(entityTypes.contains(SECOND), "The refused rename must not be published");
-			assertTrue(isProductHistogramStored(), "The histogram must be published");
-			assertTrue(isBrandWeightStored(), "The attribute the histogram reads must be published");
-			assertTrue(isEntityStored(EXTRA, LATER_PK), "The entity written after the refusal must be published");
+			assertFalse(readEntityTypes().contains(CREATED));
+			assertFalse(readEntityTypes().contains(SECOND));
+			assertFalse(isProductHistogramStored());
+			assertFalse(isBrandWeightStored());
+			assertTrue(isEntityStored(EXTRA, EXTRA_PK));
+			assertFalse(isEntityStored(EXTRA, LATER_PK));
 		}
 
-		/**
-		 * Proves that a rename whose source an earlier rename of the same change left unpublished - a histogram of the
-		 * change could not be built at that rename's inline flush - is refused before any part of it is applied.
-		 */
+		/** A skipped rename flush leaves the original name published when the second rename refuses. */
 		@Test
-		@DisplayName("should refuse a rename of a collection renamed earlier in the change and not published yet")
-		void shouldRefuseRenameOfCollectionRenamedEarlierAndNotPublishedYet() {
-			WarmUpRefusedSchemaPersistenceTest.this.evita.updateCatalog(
-				TEST_CATALOG,
-				session -> {
-					final InvalidSchemaMutationException refusal = assertThrows(
-						InvalidSchemaMutationException.class,
-						() -> session.updateCatalogSchema(
-							productHistogramReading(session, WEIGHT_ATTRIBUTE),
-							new ModifyEntitySchemaNameMutation(EXTRA, RENAMED_ONCE, false),
-							brandWeightAttribute(session),
-							new ModifyEntitySchemaNameMutation(RENAMED_ONCE, RENAMED_TWICE, false)
-						)
-					);
-					assertRefusedBeforeTheRename(refusal, RENAMED_ONCE, RENAMED_TWICE);
-					assertSessionAcceptsWritesUnderNames(
-						session, Set.of(RENAMED_ONCE), Set.of(EXTRA, RENAMED_TWICE), RENAMED_ONCE
-					);
+		@DisplayName("should reload the original name after a skipped flush and a refused second rename")
+		void shouldReloadOriginalNameAfterSkippedRenameFlush() {
+			assertRenameRefusalRaisesTheBarrier(
+				RENAMED_ONCE, RENAMED_TWICE, session -> new LocalCatalogSchemaMutation[]{
+					productHistogramReading(session, WEIGHT_ATTRIBUTE),
+					new ModifyEntitySchemaNameMutation(EXTRA, RENAMED_ONCE, false),
+					brandWeightAttribute(session),
+					new ModifyEntitySchemaNameMutation(RENAMED_ONCE, RENAMED_TWICE, false)
 				}
 			);
 
 			reopenCatalogExpectingItLoads();
-			final Set<String> entityTypes = readEntityTypes();
-			assertTrue(entityTypes.contains(RENAMED_ONCE), "The first rename must be published by the close");
-			assertFalse(entityTypes.contains(RENAMED_TWICE), "The refused rename must not be published");
-			assertTrue(isEntityStored(RENAMED_ONCE, EXTRA_PK), "The renamed collection must keep its entity");
-			assertTrue(
-				isEntityStored(RENAMED_ONCE, LATER_PK), "The entity written after the refusal must be published"
-			);
-			assertTrue(isProductHistogramStored(), "The histogram must be published");
-			assertTrue(isBrandWeightStored(), "The attribute the histogram reads must be published");
+			assertTrue(readEntityTypes().contains(EXTRA));
+			assertFalse(readEntityTypes().contains(RENAMED_ONCE));
+			assertFalse(readEntityTypes().contains(RENAMED_TWICE));
+			assertTrue(isEntityStored(EXTRA, EXTRA_PK));
+			assertFalse(isEntityStored(EXTRA, LATER_PK));
+			assertFalse(isProductHistogramStored());
+			assertFalse(isBrandWeightStored());
+
+			WarmUpRefusedSchemaPersistenceTest.this.evita.updateCatalog(TEST_CATALOG, session -> {
+				session.updateCatalogSchema(
+					brandWeightAttribute(session),
+					productHistogramReading(session, WEIGHT_ATTRIBUTE),
+					new ModifyEntitySchemaNameMutation(EXTRA, RENAMED_ONCE, false),
+					new ModifyEntitySchemaNameMutation(RENAMED_ONCE, RENAMED_TWICE, false)
+				);
+			});
+			reopenCatalogExpectingItLoads();
+			assertFalse(readEntityTypes().contains(EXTRA));
+			assertFalse(readEntityTypes().contains(RENAMED_ONCE));
+			assertTrue(isEntityStored(RENAMED_TWICE, EXTRA_PK), "The corrected replay must publish the renamed entity");
+			assertTrue(isProductHistogramStored());
+			assertTrue(isBrandWeightStored());
 		}
 
-		/**
-		 * Proves that an overwriting rename whose source is a collection created earlier in the change and not
-		 * published yet is refused before any part of it is applied, and leaves the target untouched.
-		 */
+		/** An overwriting rename of an unpublished source preserves the last published target and entity. */
 		@Test
-		@DisplayName("should refuse an overwriting rename of a collection created earlier and not published yet")
-		void shouldRefuseOverwritingRenameOfCollectionCreatedEarlierAndNotPublishedYet() {
-			WarmUpRefusedSchemaPersistenceTest.this.evita.updateCatalog(
-				TEST_CATALOG,
-				session -> {
-					final InvalidSchemaMutationException refusal = assertThrows(
-						InvalidSchemaMutationException.class,
-						() -> session.updateCatalogSchema(
-							productHistogramReading(session, WEIGHT_ATTRIBUTE),
-							new CreateEntitySchemaMutation(CREATED),
-							brandWeightAttribute(session),
-							new ModifyEntitySchemaNameMutation(CREATED, EXTRA, true)
-						)
-					);
-					assertRefusedBeforeTheRename(refusal, CREATED, EXTRA);
-					assertSessionAcceptsWritesUnderNames(session, Set.of(CREATED, EXTRA), Set.of(), EXTRA);
-				}
-			);
+		@DisplayName("should reload the published target after an overwriting rename of an unpublished source refuses")
+		void shouldReloadPublishedTargetAfterRefusedOverwritingRename() {
+			assertRenameRefusalRaisesTheBarrier(CREATED, EXTRA, session -> new LocalCatalogSchemaMutation[]{
+				productHistogramReading(session, WEIGHT_ATTRIBUTE),
+				new CreateEntitySchemaMutation(CREATED),
+				brandWeightAttribute(session),
+				new ModifyEntitySchemaNameMutation(CREATED, EXTRA, true)
+			});
 
 			reopenCatalogExpectingItLoads();
-			assertTrue(readEntityTypes().containsAll(Set.of(CREATED, EXTRA)), "Both collections must be published");
-			assertTrue(isEntityStored(EXTRA, EXTRA_PK), "The collection the refused rename targeted keeps its entity");
-			assertTrue(isEntityStored(EXTRA, LATER_PK), "The entity written after the refusal must be published");
-			assertTrue(isProductHistogramStored(), "The histogram must be published");
+			assertFalse(readEntityTypes().contains(CREATED));
+			assertTrue(readEntityTypes().contains(EXTRA));
+			assertTrue(isEntityStored(EXTRA, EXTRA_PK), "The original target keeps its entity");
+			assertFalse(isEntityStored(EXTRA, LATER_PK));
+			assertFalse(isProductHistogramStored());
 		}
 
 		/**
@@ -1404,49 +1640,27 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 			assertTrue(isProductHistogramStored(), "The histogram must be published");
 		}
 
-		/**
-		 * Proves that a rename of a collection removed and re-created under its published name in one schema change,
-		 * while a histogram of the change could not be built at the inline flushes, is refused before any part of it
-		 * is applied: the published catalog header names the removed collection under that name, not the re-created
-		 * one.
-		 */
+		/** A re-created collection has a different primary key even when it reuses a published name. */
 		@Test
-		@DisplayName("should refuse a rename of a collection re-created under a published name and not published yet")
-		void shouldRefuseRenameOfCollectionRecreatedUnderPublishedName() {
+		@DisplayName("should reload the published collection when renaming its unpublished replacement is refused")
+		void shouldReloadPublishedCollectionAfterRefusedRenameOfReplacement() {
 			WarmUpRefusedSchemaPersistenceTest.this.publishRenameOfExtra();
-
-			WarmUpRefusedSchemaPersistenceTest.this.evita.updateCatalog(
-				TEST_CATALOG,
-				session -> {
-					final InvalidSchemaMutationException refusal = assertThrows(
-						InvalidSchemaMutationException.class,
-						() -> session.updateCatalogSchema(
-							productHistogramReading(session, WEIGHT_ATTRIBUTE),
-							new RemoveEntitySchemaMutation(RENAMED_ONCE),
-							new CreateEntitySchemaMutation(RENAMED_ONCE),
-							brandWeightAttribute(session),
-							new ModifyEntitySchemaNameMutation(RENAMED_ONCE, RENAMED_TWICE, false)
-						)
-					);
-					assertRefusedBeforeTheRename(refusal, RENAMED_ONCE, RENAMED_TWICE);
-					assertSessionAcceptsWritesUnderNames(
-						session, Set.of(RENAMED_ONCE), Set.of(RENAMED_TWICE), RENAMED_ONCE
-					);
+			assertRenameRefusalRaisesTheBarrier(
+				RENAMED_ONCE, RENAMED_TWICE, RENAMED_ONCE, session -> new LocalCatalogSchemaMutation[]{
+					productHistogramReading(session, WEIGHT_ATTRIBUTE),
+					new RemoveEntitySchemaMutation(RENAMED_ONCE),
+					new CreateEntitySchemaMutation(RENAMED_ONCE),
+					brandWeightAttribute(session),
+					new ModifyEntitySchemaNameMutation(RENAMED_ONCE, RENAMED_TWICE, false)
 				}
 			);
 
 			reopenCatalogExpectingItLoads();
-			final Set<String> entityTypes = readEntityTypes();
-			assertTrue(entityTypes.contains(RENAMED_ONCE), "The re-created collection must be published by the close");
-			assertFalse(entityTypes.contains(RENAMED_TWICE), "The refused rename must not be published");
-			assertFalse(
-				isEntityStored(RENAMED_ONCE, EXTRA_PK), "The entity of the removed collection must not be published"
-			);
-			assertTrue(
-				isEntityStored(RENAMED_ONCE, LATER_PK), "The entity written after the refusal must be published"
-			);
-			assertTrue(isProductHistogramStored(), "The histogram must be published");
-			assertTrue(isBrandWeightStored(), "The attribute the histogram reads must be published");
+			assertTrue(readEntityTypes().contains(RENAMED_ONCE));
+			assertFalse(readEntityTypes().contains(RENAMED_TWICE));
+			assertTrue(isEntityStored(RENAMED_ONCE, EXTRA_PK), "The published collection keeps its entity");
+			assertFalse(isEntityStored(RENAMED_ONCE, LATER_PK));
+			assertFalse(isProductHistogramStored());
 		}
 
 		/**
@@ -1513,7 +1727,9 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Asserts that a rename was refused before any part of it was applied, because its source has not been published.
+	 * Asserts that the refusal is the one of a rename whose source has not been published, which refuses the rename
+	 * itself before any part of it is applied. Mutations earlier in the same batch may already have changed
+	 * collections; the callers assert the barrier that follows.
 	 *
 	 * @param refusal the refusal
 	 * @param source  the collection the rename renamed
@@ -1531,30 +1747,44 @@ class WarmUpRefusedSchemaPersistenceTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * Asserts the collections the session holds after a refused rename, and that it still accepts an entity write -
-	 * which the barrier would refuse.
+	 * Runs {@link #assertRenameRefusalRaisesTheBarrier(String, String, String, Function)} with the marker entity
+	 * written into the `extra` collection.
 	 *
-	 * @param session      the session the rename was refused in
-	 * @param presentTypes the entity types the session must hold
-	 * @param absentTypes  the entity types the session must not hold
-	 * @param writtenType  the entity type the write goes into; it must hold no reference, because the change failed
-	 *                     before its trigger build and the owners it modified keep their previous triggers
+	 * @param source       the collection the refused rename renames
+	 * @param target       the name the refused rename gives it
+	 * @param schemaChange builds the schema batch containing the refused rename
 	 */
-	private static void assertSessionAcceptsWritesUnderNames(
-		@Nonnull EvitaSessionContract session,
-		@Nonnull Set<String> presentTypes,
-		@Nonnull Set<String> absentTypes,
-		@Nonnull String writtenType
+	private void assertRenameRefusalRaisesTheBarrier(
+		@Nonnull String source, @Nonnull String target,
+		@Nonnull Function<EvitaSessionContract, LocalCatalogSchemaMutation[]> schemaChange
 	) {
-		final Set<String> entityTypes = session.getAllEntityTypes();
-		assertTrue(
-			entityTypes.containsAll(presentTypes),
-			() -> "The session must hold " + presentTypes + ", but holds " + entityTypes
-		);
-		for (final String absentType : absentTypes) {
-			assertFalse(entityTypes.contains(absentType), () -> "The session must not hold `" + absentType + "`");
-		}
-		session.upsertEntity(session.createNewEntity(writtenType, LATER_PK));
+		assertRenameRefusalRaisesTheBarrier(source, target, EXTRA, schemaChange);
+	}
+
+	/**
+	 * Writes a marker entity and applies a schema batch in the same warm-up session, and asserts that a rename in the
+	 * batch is refused because its source has not been published and that the refusal raises the barrier, because the
+	 * mutations before the rename have already changed collections. The callers assert that the marker entity is not
+	 * published.
+	 *
+	 * @param source       the collection the refused rename renames
+	 * @param target       the name the refused rename gives it
+	 * @param markerType   the entity type the marker entity is written into
+	 * @param schemaChange builds the schema batch containing the refused rename
+	 */
+	private void assertRenameRefusalRaisesTheBarrier(
+		@Nonnull String source, @Nonnull String target, @Nonnull String markerType,
+		@Nonnull Function<EvitaSessionContract, LocalCatalogSchemaMutation[]> schemaChange
+	) {
+		final InvalidSchemaMutationException refusal =
+			CatalogUnpublishableBarrierAssertions.assertRefusalRaisesTheBarrier(
+				this.evita, TEST_CATALOG, InvalidSchemaMutationException.class,
+				() -> this.evita.updateCatalog(TEST_CATALOG, session -> {
+					session.upsertEntity(session.createNewEntity(markerType, LATER_PK));
+					session.updateCatalogSchema(schemaChange.apply(session));
+				})
+			);
+		assertRefusedBeforeTheRename(refusal, source, target);
 	}
 
 	/**

@@ -25,6 +25,7 @@ package io.evitadb.externalApi.api.catalog.schemaApi.resolver.mutation.catalog;
 
 import io.evitadb.api.requestResponse.schema.mutation.catalog.ModifyEntitySchemaNameMutation;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.InvalidClassifierFormatException;
 import io.evitadb.externalApi.api.catalog.mutation.TestMutationResolvingExceptionFactory;
 import io.evitadb.externalApi.api.catalog.schemaApi.model.mutation.catalog.ModifyEntitySchemaNameMutationDescriptor;
 import io.evitadb.externalApi.api.model.mutation.MutationDescriptor;
@@ -112,6 +113,22 @@ class ModifyEntitySchemaNameMutationConverterTest {
 			)
 		);
 		assertThrows(EvitaInvalidUsageException.class, () -> this.converter.convertFromInput(null));
+	}
+
+	/** The constructor's refusal of a reserved destination reaches the client as invalid input. */
+	@Test
+	@DisplayName("reject a reserved destination name as invalid input")
+	void shouldRejectReservedDestinationAsInvalidInput() {
+		assertThrows(
+			InvalidClassifierFormatException.class,
+			() -> this.converter.convertFromInput(
+				map()
+					.e(ModifyEntitySchemaNameMutationDescriptor.NAME.name(), "product")
+					.e(ModifyEntitySchemaNameMutationDescriptor.NEW_NAME.name(), "price")
+					.e(ModifyEntitySchemaNameMutationDescriptor.OVERWRITE_TARGET.name(), false)
+					.build()
+			)
+		);
 	}
 
 	@Test

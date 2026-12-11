@@ -58,7 +58,11 @@ import io.evitadb.core.query.algebra.prefetch.SelectionFormula;
 import io.evitadb.core.query.extraResult.CacheableEvitaResponseExtraResultComputer;
 import io.evitadb.core.query.extraResult.EvitaResponseExtraResultComputer;
 import io.evitadb.core.query.fetch.ReferencedEntityFetcher;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesEvaluation;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output;
 import io.evitadb.core.query.response.ServerEntityDecorator;
+import io.evitadb.core.query.sort.fulltext.RankingCollector;
 import io.evitadb.dataType.array.CompositeIntArray;
 import io.evitadb.function.TriFunction;
 import io.evitadb.index.attribute.EntityReferenceWithLocale;
@@ -165,6 +169,60 @@ public class QueryExecutionContext implements Closeable {
 	 */
 	private int ioFetchCountAtScopeOpen;
 	private int ioFetchedBytesAtScopeOpen;
+	/** Text-source memberships of the executed plan, computed on first use by an execution consumer. */
+	@Nullable private TextMatchesEvaluation textMatchesEvaluation;
+	/** Failure from the first evaluation attempt, retained so later readers do not repeat it. */
+	@Nullable private RuntimeException textMatchesEvaluationFailure;
+
+	/**
+	 * Returns the same text-source evaluation to every consumer of this execution. A failed first attempt is not
+	 * repeated: its exception is retained and rethrown unchanged on every later call. Like the rest of this
+	 * context's per-execution state, the memo is not synchronized.
+	 * @param plan the plan being executed, whose filter has already been computed
+	 * @return memoized evaluation against the plan's complete filter result
+	 * @throws RuntimeException the failure of the first evaluation attempt, on that and every later call
+	 */
+	@Nonnull
+	public TextMatchesEvaluation getTextMatchesEvaluation(@Nonnull QueryPlan plan) {
+		if (this.textMatchesEvaluationFailure != null) {
+			throw this.textMatchesEvaluationFailure;
+		}
+		if (this.textMatchesEvaluation == null) {
+			try {
+				this.textMatchesEvaluation = TextMatchesEvaluation.evaluate(
+					plan.getTextMatchesOccurrences(), plan.getFilter().compute(), this
+				);
+			} catch (RuntimeException ex) {
+				this.textMatchesEvaluationFailure = ex;
+				throw ex;
+			}
+		}
+		return this.textMatchesEvaluation;
+	}
+
+	/** Relevance ranking capture owned by this execution, null when inactive. */
+	@Nullable private RankingCollector rankingCollector;
+
+	/**
+	 * Enables relevance capture before sorting a real query execution.
+	 *
+	 * @param rankingCollector new collector initialized with this plan's ordering metadata
+	 */
+	public void setRankingCollector(@Nonnull RankingCollector rankingCollector) {
+		Assert.isPremiseValid(this.rankingCollector == null && !isDryRun(),
+			"Ranking capture can only be installed once in a real execution!");
+		this.rankingCollector = rankingCollector;
+	}
+
+	/**
+	 * Returns the relevance ranking collector available to the sorter.
+	 *
+	 * @return collector for this execution, null when inactive
+	 */
+	@Nullable
+	public RankingCollector getRankingCollector() {
+		return this.rankingCollector;
+	}
 
 	/**
 	 * Returns whether plan verification owns this execution, directly or through an enclosing execution.
@@ -612,10 +670,14 @@ public class QueryExecutionContext implements Closeable {
 	 * throw-away plan-comparison run rather than the query, which is also why {@link #getTelemetryRoot()} hands a
 	 * dry run a fresh root instead of the real one.
 	 *
+	 * A context of the diagnostic planning tree that explains named entities answers `false` as well: its
+	 * measurements describe the explanation pass, not the query.
+	 *
 	 * @return true when telemetry recorded through this context ends up in the response
 	 */
 	public boolean isTelemetryCollected() {
-		return !isDryRun() && this.queryContext.getEvitaRequest().isQueryTelemetryRequested();
+		return !isDryRun() && !this.queryContext.isDiagnosticPlanning() &&
+			this.queryContext.getEvitaRequest().isQueryTelemetryRequested();
 	}
 
 	/**
@@ -630,6 +692,19 @@ public class QueryExecutionContext implements Closeable {
 	 */
 	public boolean isTelemetryPlanCollected() {
 		return isTelemetryCollected() && this.queryContext.getEvitaRequest().isQueryTelemetryPlanRequested();
+	}
+
+	/**
+	 * Guards each executed-plan debug record before its writer produces any data. The output must be requested
+	 * and the telemetry must reach the response, which excludes verification dry runs and the diagnostic planning
+	 * tree.
+	 *
+	 * @param output debug record the writer would attach
+	 * @return true when the requested record will be kept in the telemetry response
+	 */
+	public boolean isTelemetryOutputCollected(@Nonnull Output output) {
+		final TextMatchesOccurrenceDemand demand = this.queryContext.getTextMatchesOccurrenceDemand();
+		return demand != TextMatchesOccurrenceDemand.NONE && demand.contains(output) && isTelemetryCollected();
 	}
 
 	/**

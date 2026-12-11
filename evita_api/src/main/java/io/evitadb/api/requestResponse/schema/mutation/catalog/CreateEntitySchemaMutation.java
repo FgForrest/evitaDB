@@ -37,7 +37,7 @@ import io.evitadb.api.requestResponse.schema.mutation.CatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.EntitySchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.LocalCatalogSchemaMutation;
 import io.evitadb.api.requestResponse.schema.mutation.NamedSchemaMutation;
-import io.evitadb.dataType.ClassifierType;
+import io.evitadb.exception.InvalidClassifierFormatException;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.ClassifierUtils;
 import lombok.EqualsAndHashCode;
@@ -66,8 +66,14 @@ public class CreateEntitySchemaMutation
 	@Serial private static final long serialVersionUID = 5167037327442001715L;
 	@Nonnull @Getter private final String name;
 
+	/**
+	 * Creates a collection schema mutation and validates its collection name.
+	 *
+	 * @param name name requested for the collection
+	 * @throws InvalidClassifierFormatException if the collection name is malformed or reserved
+	 */
 	public CreateEntitySchemaMutation(@Nonnull String name) {
-		ClassifierUtils.validateClassifierFormat(ClassifierType.ENTITY, name);
+		ClassifierUtils.validateCollectionName(name);
 		this.name = name;
 	}
 

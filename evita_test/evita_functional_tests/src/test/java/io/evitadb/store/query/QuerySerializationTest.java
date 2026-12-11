@@ -44,6 +44,10 @@ import io.evitadb.api.query.require.ManagedReferencesBehaviour;
 import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.query.require.QueryTelemetry;
+import io.evitadb.api.query.require.QueryTelemetryExplainMissingPrimaryKeys;
+import io.evitadb.api.query.require.QueryTelemetryExpandedTerms;
+import io.evitadb.api.query.require.QueryTelemetryTextMatching;
+import io.evitadb.api.query.require.QueryTelemetryTextRanking;
 import io.evitadb.api.query.require.ReferenceContent;
 import io.evitadb.api.query.require.StatisticsBase;
 import io.evitadb.api.query.require.StatisticsType;
@@ -65,6 +69,7 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Currency;
 import java.util.Locale;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
@@ -74,6 +79,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.STORAGE;
 import static io.evitadb.test.TestTags.QUERY;
 
@@ -93,6 +99,29 @@ import static io.evitadb.test.TestTags.QUERY;
 @Tag(STORAGE)
 @Tag(QUERY)
 public class QuerySerializationTest {
+	/** Pins the released telemetry IDs followed by the appended fulltext IDs. */
+	@Test
+	@DisplayName("Retains the telemetry IDs and appends the fulltext constraints")
+	@Tag(FULLTEXT)
+	void shouldKeepTelemetryAndFulltextRegistrationIds() {
+		assertEquals(1435, this.kryo.getRegistration(io.evitadb.api.query.require.QueryTelemetry.class).getId());
+		assertEquals(1458, this.kryo.getRegistration(io.evitadb.api.query.require.QueryTelemetryPlan.class).getId());
+		assertEquals(1459, this.kryo.getRegistration(io.evitadb.api.query.filter.TextMatches.class).getId());
+		assertEquals(1460, this.kryo.getRegistration(io.evitadb.api.query.filter.AttributeIn.class).getId());
+		assertEquals(1461, this.kryo.getRegistration(io.evitadb.api.query.order.RelevanceText.class).getId());
+		assertEquals(1462, this.kryo.getRegistration(io.evitadb.api.query.filter.AssociatedDataIn.class).getId());
+		assertEquals(1463, this.kryo.getRegistration(io.evitadb.api.query.filter.ReferenceIn.class).getId());
+		assertEquals(1464, this.kryo.getRegistration(io.evitadb.api.query.filter.EntityIn.class).getId());
+		assertEquals(1465, this.kryo.getRegistration(io.evitadb.api.query.order.AttributeWeight.class).getId());
+		assertEquals(1466, this.kryo.getRegistration(io.evitadb.api.query.order.AssociatedDataWeight.class).getId());
+		assertEquals(1467, this.kryo.getRegistration(io.evitadb.api.query.order.ReferenceWeight.class).getId());
+		assertEquals(1468, this.kryo.getRegistration(io.evitadb.api.query.order.EntityWeight.class).getId());
+		assertEquals(1469, this.kryo.getRegistration(QueryTelemetryTextMatching.class).getId());
+		assertEquals(1470, this.kryo.getRegistration(QueryTelemetryExpandedTerms.class).getId());
+		assertEquals(1471, this.kryo.getRegistration(QueryTelemetryTextRanking.class).getId());
+		assertEquals(1472, this.kryo.getRegistration(QueryTelemetryExplainMissingPrimaryKeys.class).getId());
+	}
+
 	/**
 	 * Fully-qualified name of the {@code HistogramHavingSerializer} class. The serializer lives
 	 * in a non-exported sub-package of the {@code evita_store_server} module
@@ -422,6 +451,48 @@ public class QuerySerializationTest {
 		}
 
 		@Nested
+		@DisplayName("fulltext")
+		@Tag(FULLTEXT)
+		class Fulltext {
+			@ParameterizedTest(name = "{0}")
+			@MethodSource("variants")
+			void shouldRoundTrip(@Nonnull String desc, @Nonnull Object constraint) {
+				assertSerializationRound(constraint);
+			}
+
+			@Nonnull
+			static Stream<Arguments> variants() {
+				return Stream.of(
+					arguments("textMatches without attribute restriction",
+						textMatches("black leather jacket")),
+					arguments("textMatches with one searchable attribute",
+						textMatches("jacket", inAttribute("name"))),
+					arguments("textMatches with two searchable attributes",
+						textMatches("jacket", inAttribute("name"), inAttribute("description"))),
+					arguments("textMatches with diacritics",
+						textMatches("černá kožená bunda", inAttribute("name"))),
+					arguments("inAttribute",
+						inAttribute("name")),
+					arguments("inAttributeAll", inAttributeAll()),
+					arguments("inAssociatedData", inAssociatedData("a", "b")),
+					arguments("inAssociatedData single", inAssociatedData("a")),
+					arguments("inAssociatedDataAll", inAssociatedDataAll()),
+					arguments("inReference empty", inReference("links")),
+					arguments("inReference attributes", inReference("links", inAttribute("a", "b"))),
+					arguments("inReference wildcard", inReference("links", inAttributeAll())),
+					arguments("inEntity empty", inEntity()),
+					arguments("inEntity selected", inEntity(inAttribute("a"), inAssociatedData("b"))),
+					arguments("inEntity wildcards", inEntity(inAttributeAll(), inAssociatedDataAll())),
+					arguments("inReference target", inReference("links", inEntity())),
+					arguments("textMatches all selectors", textMatches("term", inAttributeAll(), inAssociatedDataAll(),
+						inReference("links", inAttributeAll(), inEntity()))),
+					arguments("inAttribute with several searchable attributes",
+						inAttribute("name", "description"))
+				);
+			}
+		}
+
+		@Nested
 		@DisplayName("facet")
 		class Facet {
 			@ParameterizedTest(name = "{0}")
@@ -598,6 +669,36 @@ public class QuerySerializationTest {
 					random()),
 				arguments("randomWithSeed",
 					randomWithSeed(42)),
+				arguments("attributeWeight",
+					attributeWeight("a", BigDecimal.valueOf(3))),
+				arguments("associatedDataWeight",
+					associatedDataWeight("a", new BigDecimal("0.5"))),
+				arguments("attributeWeight precise decimal",
+					attributeWeight("a", new BigDecimal("0.123456789123456789"))),
+				arguments("associatedDataWeight small decimal",
+					associatedDataWeight("a", new BigDecimal("1E-7"))),
+				arguments("attributeWeight large decimal",
+					attributeWeight("a", new BigDecimal("12345678.5"))),
+				arguments("associatedDataWeight large integer",
+					associatedDataWeight("a", new BigDecimal("1E+100"))),
+				arguments("referenceWeight",
+					referenceWeight("r", attributeWeight("a", BigDecimal.valueOf(2)))),
+				arguments("entityWeight",
+					entityWeight(attributeWeight("a", BigDecimal.valueOf(4)),
+						associatedDataWeight("a", BigDecimal.ZERO))),
+				arguments("empty referenceWeight",
+					referenceWeight("r")),
+				arguments("empty entityWeight",
+					entityWeight()),
+				arguments("relevanceText weights",
+					relevanceText(attributeWeight("a", BigDecimal.valueOf(3)),
+						associatedDataWeight("a", new BigDecimal("0.5")),
+						referenceWeight("r", attributeWeight("a", BigDecimal.valueOf(2)),
+							entityWeight(attributeWeight("a", BigDecimal.valueOf(4)))))),
+				arguments("relevanceText",
+					relevanceText()),
+				arguments("orderBy with relevanceText",
+					orderBy(relevanceText(), attributeNatural("a", OrderDirection.ASC))),
 				arguments("referenceProperty",
 					referenceProperty("d", attributeNatural("a", OrderDirection.ASC))),
 				arguments("limit",
@@ -1387,6 +1488,108 @@ public class QuerySerializationTest {
 				try (final Input input = new Input(os.toByteArray())) {
 					assertEquals(plan(), kryo.readClassAndObject(input));
 					assertEquals(page(2, 10), kryo.readClassAndObject(input));
+				}
+			}
+		}
+
+		/** Checks the serialized record request and the boundaries of its wire payload. */
+		@Nested
+		@DisplayName("Text-matching telemetry")
+		@Tag(FULLTEXT)
+		class TextMatchingTelemetry {
+
+			/** Both the part and its limit survive through their registered serializers. */
+			@Test
+			@DisplayName("Round-trips bare, limited, combined and wrapped text-matching requests")
+			void shouldPreserveTextMatchingWhenTelemetryIsSerialized() {
+				assertSerializationRound(queryTelemetry(textMatching()));
+				assertSerializationRound(queryTelemetry(textMatching(expandedTerms(5))));
+				assertSerializationRound(queryTelemetry(plan(), textMatching(expandedTerms(0))));
+				assertSerializationRound(require(queryTelemetry(textMatching())));
+			}
+
+			/** A bare container writes its count and the leaf writes its limit before the next constraint. */
+			@Test
+			@DisplayName("Reads the following constraint after each standalone text-matching constraint")
+			void shouldKeepFollowingConstraintReadableWhenTextMatchingIsSerializedOnItsOwn() {
+				final ByteArrayOutputStream bytes = new ByteArrayOutputStream(64);
+				try (final Output output = new Output(bytes, 64)) {
+					QuerySerializationTest.this.kryo.writeClassAndObject(output, textMatching());
+					QuerySerializationTest.this.kryo.writeClassAndObject(output, expandedTerms(5));
+					QuerySerializationTest.this.kryo.writeClassAndObject(output, page(2, 10));
+				}
+				try (final Input input = new Input(bytes.toByteArray())) {
+					assertEquals(textMatching(), QuerySerializationTest.this.kryo.readClassAndObject(input));
+					assertEquals(expandedTerms(5), QuerySerializationTest.this.kryo.readClassAndObject(input));
+					assertEquals(page(2, 10), QuerySerializationTest.this.kryo.readClassAndObject(input));
+				}
+			}
+		}
+
+		/** Checks round trips and payload boundaries for ranking telemetry. */
+		@Nested
+		@DisplayName("Text-ranking telemetry")
+		@Tag(FULLTEXT)
+		class TextRankingTelemetry {
+
+			/** A ranking part survives alone, next to other parts and inside the require wrapper. */
+			@Test
+			@DisplayName("Round-trips ranking in a telemetry container")
+			void shouldPreserveRankingWhenTelemetryIsSerialized() {
+				assertSerializationRound(queryTelemetry(textRanking()));
+				assertSerializationRound(queryTelemetry(plan(), textMatching(expandedTerms(5)), textRanking()));
+				assertSerializationRound(require(queryTelemetry(textRanking())));
+			}
+
+			/** The ranking leaf consumes only its class marker and leaves the next object readable. */
+			@Test
+			@DisplayName("Reads the following page after a standalone ranking leaf")
+			void shouldReadFollowingConstraintWhenRankingIsSerializedOnItsOwn() {
+				final ByteArrayOutputStream bytes = new ByteArrayOutputStream(64);
+				try (final Output output = new Output(bytes, 64)) {
+					QuerySerializationTest.this.kryo.writeClassAndObject(output, textRanking());
+					QuerySerializationTest.this.kryo.writeClassAndObject(output, page(2, 10));
+				}
+				try (final Input input = new Input(bytes.toByteArray())) {
+					assertEquals(textRanking(), QuerySerializationTest.this.kryo.readClassAndObject(input));
+					assertEquals(page(2, 10), QuerySerializationTest.this.kryo.readClassAndObject(input));
+				}
+			}
+		}
+
+		/** Checks the serialized explanation leaf and its placement in the telemetry container. */
+		@Nested
+		@DisplayName("explainMissingPrimaryKeys")
+		@Tag(FULLTEXT)
+		class ExplainMissingPrimaryKeys {
+			/** Signed keys, order and duplicates are retained in the Kryo payload, as is a part without keys. */
+			@Test
+			void shouldRoundTripExplainedKeys() {
+				final RequireConstraint part = explainMissingPrimaryKeys(7, -3, 0, 7);
+				assertSerializationRound(part);
+				assertSerializationRound(queryTelemetry(textRanking(), explainMissingPrimaryKeys(7, -3, 0, 7)));
+				assertSerializationRound(explainMissingPrimaryKeys());
+			}
+
+			/** The Kryo reader rejects a payload with too many distinct primary keys. */
+			@Test
+			@DisplayName("Rejects more than 20 distinct keys when reading a Kryo payload")
+			void shouldRejectTooManyKeysWhenReadingKryoPayload() {
+				final int[] keys = IntStream.rangeClosed(1, 21).map(key -> Math.min(key, 20)).toArray();
+				final QueryTelemetryExplainMissingPrimaryKeys part = explainMissingPrimaryKeys(keys);
+				part.getArguments()[20] = 21;
+				final ByteArrayOutputStream bytes = new ByteArrayOutputStream(128);
+				try (final Output output = new Output(bytes, 128)) {
+					QuerySerializationTest.this.kryo.writeObject(output, part);
+				}
+				try (final Input input = new Input(bytes.toByteArray())) {
+					final EvitaInvalidUsageException exception = assertThrows(
+						EvitaInvalidUsageException.class,
+						() -> QuerySerializationTest.this.kryo.readObject(
+							input, QueryTelemetryExplainMissingPrimaryKeys.class
+						)
+					);
+					assertTrue(exception.getMessage().contains("at most 20 distinct primary keys, but received 21"));
 				}
 			}
 		}

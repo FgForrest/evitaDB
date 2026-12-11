@@ -28,6 +28,10 @@ queryTelemetry(
 		`plan()` additionally returns the formula plan the query engine built — see
 		<LS to="j,e,r">[the formula plan](#the-formula-plan)</LS><LS to="c">the formula plan</LS> below. The parts
 		are constraints of their own so that later parts can carry parameters and parts can be combined.
+		<LS to="e,j,r">The `textMatching` part adds the [text-matching record](#text-matching).</LS>
+		<LS to="e,j">`textRanking()` adds the [ranking record](#text-ranking).</LS>
+		<LS to="e,j">`explainMissingPrimaryKeys(...)` adds the [explained-entities record](#explaining-a-missing-entity).</LS>
+		<LS to="r">`"textRanking": true` adds the [ranking record](#text-ranking).</LS>
 	</dd>
 </dl>
 
@@ -43,14 +47,16 @@ an optional argument:
 		Optional additional parts of the profile, as an object keyed by the name of the part. Without the argument —
 		or with an empty object — the profile carries the phase timings and the root metrics.
 		`requirements: { plan: true }` additionally returns the formula plan the query engine built — see the formula
-		plan below. The object has the same shape as the value of `queryTelemetry` in the other APIs, so later parts
-		that take parameters will appear in it as well.
+		plan below. `requirements: { textMatching: {} }` asks for the text-matching record with the default listing
+		limit. `requirements: { textMatching: { expandedTerms: 5 } }` lists up to five expanded terms per word and
+		execution group. See Text matching below. `requirements: { textRanking: true }` asks for the ranking
+		record described in Text ranking below.
 	</dd>
 </dl>
 
-The argument, not the selection set, decides what the engine computes: selecting the `plan` field without asking
-for it in `requirements` returns `null` on every step. The field can be selected several times under different
-aliases, but all of its occurrences in a query must ask for the same parts — a query computes a single profile.
+The `requirements` argument decides what the engine computes. Selecting the `plan` field without asking for it
+in `requirements` returns `null` on every step. A query computes a single profile, so all occurrences of
+`queryTelemetry` must ask for the same parts with the same options.
 
 </LS>
 
@@ -144,6 +150,26 @@ the following data:
 		<LS to="r">REST omits this field on other nodes.</LS>
 	</dd>
 	</LS>
+	<LS to="j,e,g,r">
+	<dt>textMatching</dt>
+	<dd>
+		The <LS to="j,e,r">[text-matching record](#text-matching)</LS><LS to="g">text-matching record</LS>,
+		present only on the root step when requested.
+		<LS to="g">The root step has `level` 1. The field returns `null` on every other step and when the query
+		did not request the record.</LS>
+		<LS to="r">Other steps omit this property. The root omits it when the query did not request the
+		record.</LS>
+	</dd>
+	</LS>
+	<LS to="r,g">
+	<dt>textRanking</dt>
+	<dd>
+		The <LS to="r">[ranking record](#text-ranking)</LS><LS to="g">ranking record</LS> appears on the
+		<code>EXECUTION_SORT_AND_SLICE</code> step when it carries the requested record.
+		<LS to="g">A selected field returns <code>null</code> on every step that has no record.</LS>
+		<LS to="r">REST omits the property on every step that has no record.</LS>
+	</dd>
+	</LS>
 </dl>
 
 <LS to="j,e,g,r">
@@ -217,6 +243,10 @@ object keyed by the additional parts of the profile:
 
 `true` is the form `queryTelemetry` was always written in and keeps working; `false` leaves the requirement out,
 exactly as it always did. An empty object `{}` is the same as `true`.
+
+Within the `queryTelemetry` object, `"textMatching": true` and `"textMatching": {}` both request the record
+with the default listing limit of 20. Use `"textMatching": {"expandedTerms": 5}` to set the limit or
+`"textMatching": false` to leave the part out.
 
 </Note>
 
@@ -329,6 +359,324 @@ and some products (which we omitted here for brevity):
 </LS>
 
 </Note>
+
+</LS>
+
+<LS to="e,j,r,g">
+
+## Text matching
+
+<LS to="e,j">
+
+```evitaql-syntax
+textMatching(requireConstraint:expandedTerms?)
+```
+
+<dl>
+	<dt>requireConstraint:expandedTerms?</dt>
+	<dd>
+		Optional limit on the expanded terms listed per word and execution group. The default is 20.
+	</dd>
+</dl>
+
+</LS>
+
+<LS to="e,j,r">The
+<SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryTextMatching.java</SourceClass>
+requirement adds a record to the telemetry root.</LS>
+The record shows how each `textMatches` search was prepared, including
+the searched places, words, expansions and their fates. Each bounded expansion leg reports the number of stems
+it kept and dropped across all its fields. Each search also reports its postings budget passes. Composed rows
+count postings in the target index and report the lifted owner count and budget charge when available. Budget
+passes for composed searches report lifting work, including how many lifts reused earlier results.
+Each expanded word lists every input its expansion used, including the analyzed variants, the surface forms and,
+for an unfinished last word, the unstemmed fragments. Each expanded term names the input that reached it. An input
+can lack an origin when its analyzer emits no origin metadata. Telemetry replays only built-in analysis
+operations. When an input's replay would run an extension, its origin and stem comparison are unavailable, and
+the report still lists the input used by the search. An extension used only during the original word split leaves
+the per-word replay eligible. A search can lack preparation detail when it exits before preparation or reuses
+a formula cached without evidence. If a built-in replay disagrees with the search inputs or the requested
+diagnostic record cannot be built, the query fails.
+<LS to="e,j,r">Use it as a direct child of `queryTelemetry`.</LS>
+
+<LS to="e,j">
+
+```evitaql-syntax
+expandedTerms(argument:int!)
+```
+
+<dl>
+	<dt>argument:int!</dt>
+	<dd>
+		A non-negative listing limit. Zero lists only exact terms. Exact terms are always listed, and omitted
+		expanded terms are counted by fate.
+	</dd>
+</dl>
+
+</LS>
+
+<LS to="e,j">The
+<SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryExpandedTerms.java</SourceClass>
+requirement sets the listing limit.</LS> The listing limit has no effect on the terms the search uses.
+
+<LS to="g">
+
+Use `queryTelemetry(requirements: { textMatching: {} })` for the default limit of 20 expanded terms per word and
+execution group. Set `expandedTerms: 0` to list only exact terms, or use `expandedTerms: null` for the default.
+Set `textMatching: null` to leave the record out. Select `textMatching` on `queryTelemetry` and read the record
+on the root step at `level` 1. The record stays nested because its depth is fixed. The profile steps and the
+formula plan are flattened to support any depth. Fields of type `Long` arrive as strings. Selecting
+`textMatching` without asking for it in `requirements` returns `null`. For aliases of `queryTelemetry`, use
+the same `textMatching` options in each occurrence, including whether the default limit is written explicitly.
+
+</LS>
+
+<LS to="r">
+
+Put `textMatching` inside `require.queryTelemetry` in the REST query body. This example lists up to five expanded
+terms per word and execution group.
+
+```json
+{
+	"require": {
+		"queryTelemetry": {
+			"textMatching": {"expandedTerms": 5}
+		}
+	}
+}
+```
+
+The root telemetry step carries the record at `extraResults.queryTelemetry.textMatching`. An empty `searches`
+array means the query requested the record and searched no text. Within the record, REST leaves out every
+property that has no value instead of writing `null`. For example, a composed term row omits `owners` when some
+field views were never lifted. An `owners` value of `0` means the row cannot match.
+
+</LS>
+
+</LS>
+
+<LS to="e,j,r,g">
+
+## Text ranking
+
+The ranking record explains how the query's `relevanceText` orderings ranked the entities they placed on the page.
+It reports the execution of each ordering segment, the scoring policies, and the placement of returned entities.
+Only queries that request the record incur the cost of collecting it.
+When a query short-circuits, the `EXECUTION_SORT_AND_SLICE` step still carries the requested ranking record with
+empty `segments`, `orderings`, and `entities` lists.
+
+<LS to="e,j">
+
+```evitaql-syntax
+textRanking()
+```
+
+The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryTextRanking.java</SourceClass>
+requirement adds the ranking record to the query telemetry. If the engine finds inconsistent data while assembling
+the requested record, the query fails. Use `textRanking()` as a direct child of `queryTelemetry`, where it can be
+combined with `textMatching()`. Elsewhere it is ignored.
+
+</LS>
+
+<LS to="r">
+
+Put `"textRanking": true` inside `require.queryTelemetry` in the REST query body. Add `"textMatching": true` to
+the same object to include the text-matching record alongside the ranking record and timings.
+
+```json
+{
+	"filterBy": {
+		"entityLocaleEquals": "en",
+		"textMatches": {"text": "quartz "}
+	},
+	"orderBy": [{"relevanceText": []}],
+	"require": {"queryTelemetry": {"textRanking": true}}
+}
+```
+
+Walk the `extraResults.queryTelemetry` tree through its `steps` arrays to find the `EXECUTION_SORT_AND_SLICE` step
+that carries `textRanking`. This response excerpt shows where to find the rank of the first returned entity.
+
+```json
+{
+	"extraResults": {
+		"queryTelemetry": {
+			"steps": [
+				{
+					"operation": "EXECUTION",
+					"steps": [
+						{
+							"operation": "EXECUTION_SORT_AND_SLICE",
+							"textRanking": {
+								"entities": [
+									{"primaryKey": 1, "position": 1, "ordering": 0, "text": {"rank": 1}}
+								]
+							}
+						}
+					]
+				}
+			]
+		}
+	}
+}
+```
+
+Result positions and ranks start at 1. Segment, ordering, source, place, and word IDs start at 0. Place and word
+IDs refer to the first enclosing source's text-matching record. Scores, weights, and shares are decimal strings.
+An attribute position's `value` uses that attribute's usual REST encoding. REST omits properties that have no value.
+
+</LS>
+
+<LS to="g">
+
+Set `textRanking: true` in the `requirements` argument of `queryTelemetry` and select the fields you need within
+`textRanking`. Add `textMatching: {}` to the same argument and select `textMatching` to read both records.
+Select `recordPage` or `recordStrip` to request result rows and their placements.
+
+```graphql
+{
+  queryProduct(
+    filterBy: { entityLocaleEquals: en, textMatches: { text: "quartz " } }
+    orderBy: [{ relevanceText: [] }]
+  ) {
+    recordPage { data { primaryKey } }
+    extraResults {
+      queryTelemetry(requirements: { textRanking: true }) {
+        operation
+        textRanking {
+          entities {
+            primaryKey
+            position
+            ordering
+            text { rank }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+In the flat `queryTelemetry` list, read the nested ranking record on the `EXECUTION_SORT_AND_SLICE` step.
+This response excerpt shows the root and the sort step.
+
+```json
+{
+  "data": {
+    "queryProduct": {
+      "extraResults": {
+        "queryTelemetry": [
+          {"operation": "OVERALL", "textRanking": null},
+          {
+            "operation": "EXECUTION_SORT_AND_SLICE",
+            "textRanking": {
+              "entities": [
+                {"primaryKey": 1, "position": 1, "ordering": 0, "text": {"rank": 1}}
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+Result positions and ranks start at 1. Segment, ordering, source, place, and word IDs start at 0. Place and word
+IDs refer to the first enclosing source's text-matching record. Scores, weights, and shares use `BigDecimal` and
+arrive as strings. An attribute position's `value` uses `Any` and follows the scalar encoding for its type, with
+`Long` values sent as strings and dates in ISO format.
+
+</LS>
+
+</LS>
+
+<LS to="e,j">
+
+## Explaining a missing entity
+
+```evitaql-syntax
+explainMissingPrimaryKeys(primaryKey:int+)
+```
+
+The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryExplainMissingPrimaryKeys.java</SourceClass>
+requirement adds an `explainedEntities` record to the root of query telemetry. Use it as a direct child of
+`queryTelemetry`, for example `queryTelemetry(explainMissingPrimaryKeys(5, -2, 0))`. The collection can come from
+`collection(...)` in the query header or, in the Java APIs, from the entity type of the requested result class.
+evitaDB rejects the request if neither source resolves a collection.
+
+The requirement accepts up to **20 distinct primary keys**. You can name any primary key, including a negative key,
+zero, or a key that does not exist. The record lists each requested key once in ascending order.
+For a successful query, collecting the explanation leaves the ordinary query result unchanged.
+
+The record assigns one state to each key.
+
+- `PRIMARY_KEY_ABSENT` means the collection has no entity with that key.
+- `NOT_IN_SCOPE` means the entity exists outside the requested scopes.
+- `NO_VALUES_IN_LOCALE` means the entity exists in a queried scope, the filter excluded it, and it has no values
+  in the query locale.
+- `EXCLUDED_BY_FILTER` means the entity failed the filter. The record lists the excluding constraints and their
+  paths in the filter when they can be identified.
+- `ON_PAGE` means the entity appears on the returned page. The record gives its one-based position in the full result.
+- `IN_RESULT_OFF_PAGE` means the entity matched and is outside the returned page. The record includes any
+  ordering and segment evidence collected for it.
+- `FILTER_RESULT_MISMATCH` means the diagnostic filter and the executed filter disagree on whether the entity matched.
+
+### Entities off the page
+
+The record shows how each relevance ordering handled the key. A ranked key has a local rank, match quality
+(matched words, typo distance and inexact words), and strength. When that rank falls beyond the ordering's window
+and the ordering placed an entity on the returned page, the record compares the key with the last entity it placed
+and names the deciding score component or primary-key tie-breaker.
+
+`takenBy` identifies the numbered segment that took the key, including a key skipped before the page.
+`notTakenBy` explains why earlier segments left it behind, or why each segment did when none took it. A segment
+may have rejected the key with its filter, filled its limit, been unable to sort it, or never received it.
+
+```plain
+#3 IN_RESULT_OFF_PAGE · scope LIVE
+  not taken by segment 0: limit full (sortability not established) · segment 1: not assessed
+  ordering 0 (segment 1, RANKED) · rank 3 · words 1, typos 0, inexact 0, strength 226
+    last on the page: #2 · rank 2 · position 3 · words 1, typos 0, inexact 0, strength 231 · same quality, decided by strength: 231 vs 226
+  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+    word 1 "quartz": EXACT
+#4 IN_RESULT_OFF_PAGE · scope LIVE · taken by segment 0
+  ordering 0 (segment 1, RANKED) · taken by segment 0
+  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+    word 1 "quartz": EXACT
+#6 IN_RESULT_OFF_PAGE · scope LIVE
+  not taken by segment 0: failed its filter · segment 1: not assessed
+  ordering 0 (segment 1, RANKED) · rank 5 · words 1, typos 0, inexact 0, strength 168
+    last on the page: #2 · rank 2 · position 3 · words 1, typos 0, inexact 0, strength 231 · same quality, decided by strength: 231 vs 168
+  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+    word 1 "quartz": EXACT
+```
+
+The record leaves segments the page never reached unassessed, gives no position to a rank past the ordering's
+window, and leaves sortability unknown when an attribute ordering fills a segment's limit.
+
+### Text searches
+
+Keys in `EXCLUDED_BY_FILTER`, `ON_PAGE`, `IN_RESULT_OFF_PAGE`, and `FILTER_RESULT_MISMATCH` can carry text
+details. Each positive text search in the main filter gets a line (two negations cancel, and searches inside facet
+or hierarchy predicates are excluded), using the same source number as in the `textMatching()` record and showing
+`MATCHED`, `WORDS_MISSING`, `MATCHES_NOTHING` with its reason, or `NOT_EVALUATED`.
+
+Each retained word shows its best match class (`EXACT`, `PREFIX`, or `FUZZY`) or is marked missing. For missing
+words, the record lists terms removed during preparation, such as by the postings budget or the completion gate,
+that would have held the entity. When a search misses the key, the record names any `OUTDATED` fields on the entity
+that hold indexed text from an outdated generation. Searches skip those fields until they are rebuilt. Text reached
+through a reference is unevaluated, and a search that matches nothing gives its reason in place of word details.
+
+```plain
+#600000 IN_RESULT_OFF_PAGE · scope LIVE
+  textMatches('lamp with') · source 0 · filterBy › textMatches · MATCHED
+    word 1 "lamp": EXACT
+#800000 EXCLUDED_BY_FILTER · scope LIVE · filterBy › textMatches: textMatches('lamp with')
+  textMatches('lamp with') · source 0 · filterBy › textMatches · WORDS_MISSING
+    word 1 "lamp": missing · would have matched: FUZZY lump d=1 CUT_BY_BUDGET
+#2000000 PRIMARY_KEY_ABSENT
+```
 
 </LS>
 

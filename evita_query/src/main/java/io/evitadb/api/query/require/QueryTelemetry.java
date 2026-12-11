@@ -78,6 +78,15 @@ import java.io.Serializable;
  *   timings say *where* the query spent itself, the plan says *what it was doing*. It is opt-in because rendering
  *   it costs something, and because doing so inside the measured query perturbs the very numbers being measured: a
  *   run made with the plan is not directly comparable with one made without it.
+ * - {@link QueryTelemetryTextMatching} (`textMatching()`) adds a record of how each `textMatches` search was
+ *   prepared - the searched places, words, variants and expansions. Its {@link QueryTelemetryExpandedTerms}
+ *   option (`expandedTerms(n)`) limits only how many expanded terms the record lists, never which terms the search
+ *   uses.
+ * - {@link QueryTelemetryTextRanking} (`textRanking()`) adds the ranking record for the query's relevance
+ *   orderings.
+ * - {@link QueryTelemetryExplainMissingPrimaryKeys} (`explainMissingPrimaryKeys(...)`) adds a record telling,
+ *   for each named primary key, whether the entity exists in a queried scope, which filter constraint excluded it,
+ *   or whether it made the returned page.
  *
  * The parts are constraints rather than values of one enumerated level, so that a part can carry parameters of its
  * own and parts combine freely. A container without children is still applicable - it asks for the timings, which
@@ -88,6 +97,9 @@ import java.io.Serializable;
  * ```evitaql
  * queryTelemetry()
  * queryTelemetry(plan())
+ * queryTelemetry(textMatching())
+ * queryTelemetry(textMatching(), textRanking())
+ * queryTelemetry(plan(), textMatching(expandedTerms(100)))
  * ```
  *
  * [Visit detailed user documentation](https://evitadb.io/documentation/query/requirements/telemetry#query-telemetry)
@@ -176,6 +188,50 @@ public class QueryTelemetry extends AbstractRequireConstraintContainer implement
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Finds the request for the text-matching record among the direct children.
+	 *
+	 * @return the requested text-matching part, or null when absent
+	 */
+	@Nullable
+	public QueryTelemetryTextMatching getTextMatching() {
+		for (RequireConstraint child : getChildren()) {
+			if (child instanceof QueryTelemetryTextMatching textMatching) {
+				return textMatching;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Checks whether a direct child asks for the ranking record.
+	 *
+	 * @return true when the ranking record was requested
+	 */
+	public boolean isTextRankingRequested() {
+		for (final RequireConstraint child : getChildren()) {
+			if (child instanceof QueryTelemetryTextRanking) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Finds the explanation request among the direct children.
+	 *
+	 * @return the explained-primary-keys part, or null when absent
+	 */
+	@Nullable
+	public QueryTelemetryExplainMissingPrimaryKeys getExplainMissingPrimaryKeys() {
+		for (final RequireConstraint child : getChildren()) {
+			if (child instanceof QueryTelemetryExplainMissingPrimaryKeys explanation) {
+				return explanation;
+			}
+		}
+		return null;
 	}
 
 	/**

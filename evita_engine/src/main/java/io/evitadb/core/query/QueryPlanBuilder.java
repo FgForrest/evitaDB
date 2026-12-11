@@ -33,9 +33,12 @@ import io.evitadb.core.query.algebra.base.EmptyFormula;
 import io.evitadb.core.query.algebra.prefetch.PrefetchFormulaVisitor;
 import io.evitadb.core.query.extraResult.ExtraResultProducer;
 import io.evitadb.core.query.filter.FilterByVisitor;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.query.sort.NoSorter;
 import io.evitadb.core.query.sort.Sorter;
+import io.evitadb.core.query.sort.fulltext.OrderingOccurrenceRegistry;
+import io.evitadb.core.query.sort.fulltext.RankingPlanData;
 import io.evitadb.index.Index;
 import io.evitadb.index.IndexActivity;
 import io.evitadb.index.usage.SchemaCapabilityUsage;
@@ -87,6 +90,8 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 */
 	@Nullable
 	@Getter private Collection<Sorter> sorters;
+	/** Relevance metadata recorded alongside the sorters, or null when inactive. */
+	@Nullable private OrderingOccurrenceRegistry orderingOccurrenceRegistry;
 	/**
 	 * The `slicer` variable represents an instance of the Slicer interface used to determine the offset and limit
 	 * for paginating query results. By default, it is set to the `DefaultSlicer` instance. The slicer can be customized
@@ -110,12 +115,17 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 * The drain counts them once per logical query, the same as {@link #build()} does - a query is answered either by
 	 * this plan or by a built one, never by both, and what a plan of a nested query counted already is not counted
 	 * again (see {@link QueryPlanningContext#drainRequestedCapabilitiesToCount()}).
+	 * An empty plan of a nested query in the diagnostic planning tree that explains named entities counts nothing,
+	 * because no context of that tree accumulates a capability.
 	 *
 	 * @param queryContext planning context of the query, holding the capabilities its check accumulated
+	 * @param occurrences occurrence snapshot for this empty plan
 	 * @return the plan producing no entity
 	 */
 	@Nonnull
-	public static QueryPlan empty(@Nonnull QueryPlanningContext queryContext) {
+	public static QueryPlan empty(
+		@Nonnull QueryPlanningContext queryContext, @Nonnull TextMatchesOccurrences occurrences
+	) {
 		final List<SchemaCapabilityUsage> requestedCapabilities = queryContext.drainRequestedCapabilitiesToCount();
 		if (!requestedCapabilities.isEmpty()) {
 			final long now = System.currentTimeMillis();
@@ -130,7 +140,9 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 			null,
 			List.of(NoSorter.INSTANCE),
 			DefaultSlicer.INSTANCE,
-			Collections.emptyList()
+			Collections.emptyList(),
+			occurrences,
+			RankingPlanData.EMPTY
 		);
 	}
 
@@ -174,9 +186,13 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 * Method accepts a sorters that should be used for sorting the filtered results.
 	 *
 	 * @param sorters the list of sorters that defines the sorting logic to be applied to the query results
+	 * @param orderingOccurrenceRegistry candidate ranking metadata, null when inactive
 	 */
-	public void setSorters(@Nonnull List<Sorter> sorters) {
+	public void setSorters(
+		@Nonnull List<Sorter> sorters, @Nullable OrderingOccurrenceRegistry orderingOccurrenceRegistry
+	) {
 		this.sorters = sorters;
+		this.orderingOccurrenceRegistry = orderingOccurrenceRegistry;
 	}
 
 	/**
@@ -201,7 +217,7 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 * This is also where the winning index set is counted as **queried** ({@link IndexActivity}). The seam is here
 	 * rather than on {@link QueryPlan} because this is the last point that still holds the index *instances*, which
 	 * the plan itself does not - it carries only their description string. A query answered without any index at all
-	 * goes through {@link #empty(QueryPlanningContext)} instead and correctly counts no index.
+	 * goes through {@link #empty(QueryPlanningContext, TextMatchesOccurrences)} instead and correctly counts no index.
 	 *
 	 * **One increment means "the planner handed this plan back", not "this plan produced a response".** The set counted
 	 * is the one that won the cost comparison, and a losing variant is normally never built - but two callers build a
@@ -227,11 +243,15 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 * difference is not an
 	 * inconsistency: an index counts a physical read that genuinely happened again, while a capability counts a
 	 * question the query asked, and asking it a second time to verify the answer does not make it a second question.
-	 * The empty-plan short-circuit {@link #empty(QueryPlanningContext)} counts the capabilities but no index. It is
-	 * taken when index selection comes back empty, and the constraints of such a query are translated only to be
+	 * The empty-plan short-circuit {@link #empty(QueryPlanningContext, TextMatchesOccurrences)} counts capabilities.
+	 * It is taken when index selection comes back empty, and the constraints of such a query are translated only to be
 	 * checked - over empty indexes, by {@link QueryPlanner#planOverEmptyIndexes} - in a pass whose plan is thrown away.
 	 * What that translation accumulates is drained by the empty plan instead, because the query asked for it all the
 	 * same: counting it nowhere would make a flag only such queries use look dead.
+	 *
+	 * A plan built in the diagnostic planning tree that explains named entities records neither reading: it counts
+	 * no winning index, and the drain finds no capability, because no context of that tree accumulates one. The
+	 * explanation re-plans a query that was already counted, and counting it again would inflate both readings.
 	 *
 	 * The cost is `O(winning set)` volatile increments plus one per distinct capability the query named, both bounded
 	 * from below by the reads the query is about to perform on those very indexes.
@@ -240,7 +260,9 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	public QueryPlan build() {
 		ofNullable(this.queryContext.getQueryFinishedEvent())
 			.ifPresent(FinishedEvent::startExecuting);
-		final List<? extends Index<?>> winningIndexes = this.targetIndexes.getIndexes();
+		// a diagnostic planning tree only explains a query, so the indexes it reads record no activity
+		final List<? extends Index<?>> winningIndexes =
+			this.queryContext.isDiagnosticPlanning() ? List.of() : this.targetIndexes.getIndexes();
 		final List<SchemaCapabilityUsage> requestedCapabilities = this.queryContext.drainRequestedCapabilitiesToCount();
 		if (!winningIndexes.isEmpty() || !requestedCapabilities.isEmpty()) {
 			// one instant for both readings, so a single query cannot stamp them with two different moments
@@ -262,14 +284,20 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 		this.prefetchFormulaVisitor.addRequirement(
 			this.queryContext.getRequirementsToPrefetch()
 		);
+		final TextMatchesOccurrences occurrences = this.filterByVisitor.getTextMatchesOccurrences();
+		final Collection<Sorter> plannedSorters =
+			this.sorters == null || this.sorters.isEmpty() ? List.of(NoSorter.INSTANCE) : this.sorters;
 		return new QueryPlan(
 			this.queryContext,
 			this.targetIndexes.getIndexDescription(),
 			this.filterFormula,
 			this.prefetchFormulaVisitor.createPrefetcherIfNeededOrWorthwhile().orElse(null),
-			this.sorters == null || this.sorters.isEmpty() ? List.of(NoSorter.INSTANCE) : this.sorters,
+			plannedSorters,
 			this.slicer,
-			this.extraResultProducers
+			this.extraResultProducers,
+			occurrences,
+			this.orderingOccurrenceRegistry == null ? RankingPlanData.EMPTY :
+				this.orderingOccurrenceRegistry.freeze(this.filterFormula, occurrences, plannedSorters)
 		);
 	}
 }

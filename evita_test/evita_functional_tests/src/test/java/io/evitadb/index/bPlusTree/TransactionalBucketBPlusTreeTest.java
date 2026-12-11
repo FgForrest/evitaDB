@@ -72,6 +72,7 @@ import java.util.function.ToLongFunction;
 
 import static io.evitadb.test.TestTags.CACHE;
 import static io.evitadb.test.TestTags.DATA_TYPE;
+import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.SERIALIZATION;
 import static io.evitadb.test.TestTags.TRANSACTION;
@@ -432,6 +433,118 @@ class TransactionalBucketBPlusTreeTest {
 				(original, committed) -> {
 					assertEquals(40, committed.bucketCount());
 					verifyTreeConsistency(committed, keys.get());
+				}
+			);
+		}
+	}
+
+	/** The insert and removal that report whether the record was there, used to keep two adjacency trees in step. */
+	@Nested
+	@Tag(FULLTEXT)
+	@DisplayName("Checked insert and removal")
+	class CheckedRecordOperationsTest {
+
+		@Test
+		@DisplayName("a checked insert reports a record the single, array or bitmap tier already holds")
+		void shouldReportPresentRecordOnCheckedInsertInEveryTier() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+
+			assertTrue(tree.addRecordIfAbsent(1, 10), "a new bucket gains its record");
+			assertFalse(tree.addRecordIfAbsent(1, 10), "the single tier already holds the record");
+			assertTrue(tree.addRecordIfAbsent(1, 11), "a second record promotes the bucket to an array");
+			assertFalse(tree.addRecordIfAbsent(1, 11), "the array tier already holds the record");
+			for (int pk = 12; pk < 12 + OverflowRecords.SMALL_BUCKET_THRESHOLD; pk++) {
+				assertTrue(tree.addRecordIfAbsent(1, pk), "record " + pk + " is new");
+			}
+			assertFalse(tree.addRecordIfAbsent(1, 10), "the bitmap tier already holds the record");
+
+			assertEquals(OverflowRecords.SMALL_BUCKET_THRESHOLD + 2, tree.getRecordsEqualTo(1).size());
+			verifyTreeConsistency(tree, 1);
+		}
+
+		@Test
+		@DisplayName("a checked insert in a transaction reports a committed record and leaves the original tree")
+		void shouldReportCommittedRecordOnCheckedInsertInTransaction() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+			tree.addRecord(1, 11);
+
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					assertFalse(tested.addRecordIfAbsent(1, 10));
+					assertTrue(tested.addRecordIfAbsent(1, 12));
+					assertTrue(tested.addRecordIfAbsent(2, 20));
+				},
+				(original, committed) -> {
+					assertArrayEquals(new int[]{10, 11}, recordsOf(original, 1));
+					verifyTreeConsistency(original, 1);
+					assertArrayEquals(new int[]{10, 11, 12}, recordsOf(committed, 1));
+					verifyTreeConsistency(committed, 1, 2);
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("a checked insert is refused on a tree that carries impacts")
+		void shouldRefuseCheckedInsertOnImpactCarryingTree() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.enableImpacts();
+
+			assertEquals("A checked insertion without an impact requires a plain tree!",
+				assertThrows(GenericEvitaInternalError.class, () -> tree.addRecordIfAbsent(1, 10)).getMessage());
+		}
+
+		@Test
+		@DisplayName("a checked removal reports an unknown value or record and removes a present one")
+		void shouldReportAbsentRecordOnCheckedRemoval() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+			tree.addRecord(2, 20, 21);
+			for (int pk = 30; pk <= 30 + OverflowRecords.SMALL_BUCKET_THRESHOLD; pk++) {
+				tree.addRecord(3, pk);
+			}
+
+			assertFalse(tree.removeRecordIfPresent(4, 10), "the value has no bucket");
+			assertFalse(tree.removeRecordIfPresent(1, 11), "the single tier lacks the record");
+			assertFalse(tree.removeRecordIfPresent(2, 22), "the array tier lacks the record");
+			assertFalse(tree.removeRecordIfPresent(3, 29), "the bitmap tier lacks the record");
+			assertTrue(tree.removeRecordIfPresent(2, 21));
+			assertTrue(tree.removeRecordIfPresent(1, 10), "the last record leaves and takes its bucket");
+
+			assertArrayEquals(new int[]{20}, recordsOf(tree, 2));
+			assertEquals(OverflowRecords.SMALL_BUCKET_THRESHOLD + 1, tree.getRecordsEqualTo(3).size());
+			assertEquals(2, tree.bucketCount());
+			verifyTreeConsistency(tree, 2, 3);
+		}
+
+		@Test
+		@DisplayName("a checked removal in a transaction reports a record removed earlier in the same transaction")
+		void shouldReportRemovedRecordOnCheckedRemovalInTransaction() {
+			final TransactionalBucketBPlusTree<Integer> tree = new TransactionalBucketBPlusTree<>(
+				3, Integer.class, null
+			);
+			tree.addRecord(1, 10);
+			tree.addRecord(2, 20);
+
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					assertFalse(tested.removeRecordIfPresent(1, 11));
+					assertTrue(tested.removeRecordIfPresent(1, 10));
+					assertFalse(tested.removeRecordIfPresent(1, 10));
+				},
+				(original, committed) -> {
+					verifyTreeConsistency(original, 1, 2);
+					verifyTreeConsistency(committed, 2);
 				}
 			);
 		}
@@ -5718,6 +5831,151 @@ class TransactionalBucketBPlusTreeTest {
 					assertEveryReachableNodeIsFullyPublished(children[i], phase);
 				}
 			}
+		}
+	}
+
+	/**
+	 * The exact probe lane lookups run over the fulltext dictionary: it routes borrowed characters through the internal
+	 * nodes and decodes leaf keys into reused storage, so every answer is checked against what a bucket cursor reads
+	 * from the same tree.
+	 */
+	@Nested
+	@DisplayName("Exact lookup of naturally ordered string keys")
+	class StringLookupTest {
+		/**
+		 * Leaf block size: small enough for sixty keys to need internal nodes.
+		 */
+		private static final int BLOCK = 8;
+		/**
+		 * Internal node block size, which the tree requires to be odd.
+		 */
+		private static final int INTERNAL_BLOCK = 7;
+		/**
+		 * Minimum occupancy accepted for both block sizes.
+		 */
+		private static final int MIN_BLOCK = 3;
+
+		@Test
+		@DisplayName("reports the cardinality, postings and impacts a cursor reports, overflow buckets included")
+		void shouldAgreeWithCursorForEveryKey() {
+			final TransactionalBucketBPlusTree<String> tree = naturalStringTree();
+			for (int i = 0; i < 60; i++) {
+				for (int pk = 0; pk <= i % 4; pk++) {
+					tree.addRecord(key(i), 100 * i + pk, (byte) (pk + 1));
+				}
+			}
+			final TransactionalBucketBPlusTree<String>.StringBucketLookup lookup = tree.stringLookup();
+			final StringBuilder probe = new StringBuilder(16);
+			final BucketCursor<String> cursor = tree.cursor();
+			int overflowBuckets = 0;
+			while (cursor.next()) {
+				probe.setLength(0);
+				probe.append(cursor.value());
+
+				assertTrue(lookup.find(probe), cursor.value());
+
+				assertEquals(cursor.size(), lookup.size(), cursor.value());
+				assertArrayEquals(cursor.records().getArray(), lookup.records().getArray(), cursor.value());
+				assertArrayEquals(cursor.impacts().toArray(), lookup.impacts().toArray(), cursor.value());
+				overflowBuckets += cursor.size() > 1 ? 1 : 0;
+			}
+			assertTrue(overflowBuckets > 0, "the fixture must hold overflow buckets");
+			assertInstanceOf(BPlusInternalTreeNode.class, tree.getRoot(), "the fixture must span several leaves");
+		}
+
+		@Test
+		@DisplayName("misses keys before, between and after the stored ones and refuses to read a missed key")
+		void shouldMissAbsentKeys() {
+			assertFalse(naturalStringTree().stringLookup().find("key00"), "an empty tree holds no key");
+			final TransactionalBucketBPlusTree<String> tree = naturalStringTree();
+			for (int i = 0; i < 60; i++) {
+				tree.addRecord(key(i * 2), i, (byte) 1);
+			}
+			final TransactionalBucketBPlusTree<String>.StringBucketLookup lookup = tree.stringLookup();
+			assertTrue(lookup.find(key(2)));
+
+			for (final String absent : new String[]{"", "a", "key", "key0000", key(1), key(59), "zzz"}) {
+				assertFalse(lookup.find(absent), absent);
+				assertThrows(GenericEvitaInternalError.class, lookup::size, absent);
+				assertThrows(GenericEvitaInternalError.class, lookup::records, absent);
+				assertThrows(GenericEvitaInternalError.class, lookup::impacts, absent);
+			}
+		}
+
+		@Test
+		@DisplayName("sees keys the open transaction added and misses keys it removed")
+		void shouldReadTheTransactionalLayer() {
+			final TransactionalBucketBPlusTree<String> tree = naturalStringTree();
+			for (int i = 0; i < 60; i++) {
+				tree.addRecord(key(i * 2), i, (byte) 1);
+			}
+			assertStateAfterCommit(
+				tree,
+				tested -> {
+					tested.addRecord(key(1), 500, (byte) 2);
+					tested.addRecord(key(1), 501, (byte) 3);
+					tested.removeRecord(key(4), 2);
+					final TransactionalBucketBPlusTree<String>.StringBucketLookup lookup = tested.stringLookup();
+
+					assertTrue(lookup.find(key(1)));
+					assertEquals(2, lookup.size());
+					assertArrayEquals(new int[]{500, 501}, lookup.records().getArray());
+					assertArrayEquals(new byte[]{2, 3}, lookup.impacts().toArray());
+					assertFalse(lookup.find(key(4)));
+				},
+				(original, committed) -> {
+					assertFalse(original.stringLookup().find(key(1)), "the original snapshot must not see the add");
+					assertTrue(original.stringLookup().find(key(4)), "the original snapshot must keep the removed key");
+					assertTrue(committed.stringLookup().find(key(1)));
+					assertFalse(committed.stringLookup().find(key(4)));
+				}
+			);
+		}
+
+		@Test
+		@DisplayName("refuses trees whose key type, order or payload it cannot read")
+		@SuppressWarnings({"unchecked", "rawtypes"})
+		void shouldRefuseUnsupportedTrees() {
+			final ValueColumnFactory factory = ValueColumnFactory.forKey(String.class, null);
+			final TransactionalBucketBPlusTree<Integer> integers =
+				new TransactionalBucketBPlusTree<>(BLOCK, Integer.class, null);
+			final TransactionalBucketBPlusTree<String> reversed =
+				new TransactionalBucketBPlusTree<>(BLOCK, String.class, Comparator.reverseOrder());
+			final TransactionalBucketBPlusTree<String> longPayload = TransactionalBucketBPlusTree.withLongPayload(
+				BLOCK, MIN_BLOCK, INTERNAL_BLOCK, MIN_BLOCK, String.class, null, factory
+			);
+
+			assertThrows(GenericEvitaInternalError.class, integers::stringLookup);
+			assertThrows(GenericEvitaInternalError.class, reversed::stringLookup);
+			assertThrows(GenericEvitaInternalError.class, longPayload::stringLookup);
+		}
+
+		/**
+		 * Builds an empty impact-carrying tree in natural String order, wired to the column the production factory
+		 * selects - the shape of the fulltext dictionary.
+		 *
+		 * @return a new empty tree
+		 */
+		@Nonnull
+		@SuppressWarnings({"unchecked", "rawtypes"})
+		private static TransactionalBucketBPlusTree<String> naturalStringTree() {
+			final ValueColumnFactory factory = ValueColumnFactory.forKey(String.class, null);
+			final TransactionalBucketBPlusTree<String> tree = new TransactionalBucketBPlusTree<>(
+				BLOCK, MIN_BLOCK, INTERNAL_BLOCK, MIN_BLOCK, String.class, null, factory
+			);
+			tree.enableImpacts();
+			return tree;
+		}
+
+		/**
+		 * Formats a fixture key so that natural order follows the ordinal.
+		 *
+		 * @param ordinal the key's ordinal
+		 * @return the key
+		 */
+		@Nonnull
+		private static String key(int ordinal) {
+			return String.format(Locale.ROOT, "key%03d", ordinal);
 		}
 	}
 }

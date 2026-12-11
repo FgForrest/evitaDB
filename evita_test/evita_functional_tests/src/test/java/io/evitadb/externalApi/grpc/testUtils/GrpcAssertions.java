@@ -65,6 +65,8 @@ import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.AssociatedDataForm;
 import io.evitadb.externalApi.grpc.generated.*;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
+import io.evitadb.externalApi.grpc.requestResponse.RankingExplanationConverter;
+import io.evitadb.externalApi.grpc.requestResponse.TextMatchingExplanationConverter;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -852,6 +854,20 @@ public class GrpcAssertions {
 		assertArrayEquals(Arrays.stream(expectedQueryTelemetry.getArguments()).map(Object::toString).toArray(), actualQueryTelemetry.getArgumentsList().toArray());
 		assertQueryTelemetryMetrics(expectedQueryTelemetry, actualQueryTelemetry);
 		assertQueryTelemetryPlan(expectedQueryTelemetry, actualQueryTelemetry);
+		assertEquals(expectedQueryTelemetry.getTextMatching() != null, actualQueryTelemetry.hasTextMatching());
+		if (actualQueryTelemetry.hasTextMatching()) {
+			assertEquals(
+				expectedQueryTelemetry.getTextMatching(),
+				TextMatchingExplanationConverter.toTextMatchingExplanation(actualQueryTelemetry.getTextMatching())
+			);
+		}
+		assertEquals(expectedQueryTelemetry.getRanking() != null, actualQueryTelemetry.hasRanking());
+		if (actualQueryTelemetry.hasRanking()) {
+			assertEquals(
+				expectedQueryTelemetry.getRanking(),
+				RankingExplanationConverter.toRankingExplanation(actualQueryTelemetry.getRanking())
+			);
+		}
 		// the wall-clock anchor belongs to the root alone - every other node derives its position from it
 		assertEquals(expectedQueryTelemetry.getStartedAt() != null, actualQueryTelemetry.hasStartedAt());
 		assertEquals(expectedQueryTelemetry.getSteps().size(), actualQueryTelemetry.getStepsCount());

@@ -23,6 +23,11 @@
 
 package io.evitadb.externalApi.grpc.requestResponse;
 
+import io.evitadb.api.requestResponse.schema.ReferenceSearchMode;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedReferenceSearchMode;
+import io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchMode;
+import io.evitadb.externalApi.grpc.generated.GrpcReferenceSearchModes;
+import io.evitadb.externalApi.grpc.generated.GrpcScopedReferenceSearchMode;
 import io.evitadb.api.CatalogState;
 import io.evitadb.api.TransactionContract.CommitBehavior;
 import io.evitadb.api.observability.HealthProblem;
@@ -36,7 +41,13 @@ import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
+import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.OrderingStatus;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.StepKind;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.WeightOrigin;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.*;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictPolicy;
 import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolutionOverride;
@@ -45,6 +56,7 @@ import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.CatalogEvolutionMode;
 import io.evitadb.api.requestResponse.schema.EntityAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.EvolutionMode;
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.api.requestResponse.schema.AttributeFilterAccelerator;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.OrderBehaviour;
@@ -52,6 +64,7 @@ import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract.At
 import io.evitadb.api.requestResponse.schema.AttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.GlobalAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeUniquenessType;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.WordMatch;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeFilterAccelerators;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedGlobalAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
@@ -75,6 +88,10 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.grpc.generated.*;
+import io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.GrpcRankingOrderingStatus;
+import io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.GrpcRankingStepKind;
+import io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.GrpcRankingWeightOrigin;
+import io.evitadb.externalApi.grpc.generated.GrpcTextMatchingExplanation.*;
 import io.evitadb.utils.NamingConvention;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -2051,6 +2068,39 @@ public class EvitaEnumConverter {
 	}
 
 	/**
+	 * Decodes the exact-match outcome reported for an original search word.
+	 *
+	 * @param match the outcome received on the wire
+	 * @return the search word's exact-match outcome
+	 * @throws EvitaInvalidUsageException when the outcome is unspecified or unrecognized
+	 */
+	@Nonnull
+	public static WordMatch toWordMatch(@Nonnull GrpcWordMatch match) {
+		return switch (match) {
+			case WORD_MATCH_FOUND -> WordMatch.FOUND;
+			case WORD_MATCH_NOT_FOUND -> WordMatch.NOT_FOUND;
+			case WORD_MATCH_DROPPED -> WordMatch.DROPPED;
+			case WORD_MATCH_UNSPECIFIED, UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unsupported walkthrough word match: " + match);
+		};
+	}
+
+	/**
+	 * Encodes a search word's exact-match outcome for the response.
+	 *
+	 * @param match the outcome computed for the search word
+	 * @return the corresponding wire outcome
+	 */
+	@Nonnull
+	public static GrpcWordMatch toGrpcWordMatch(@Nonnull WordMatch match) {
+		return switch (match) {
+			case FOUND -> GrpcWordMatch.WORD_MATCH_FOUND;
+			case NOT_FOUND -> GrpcWordMatch.WORD_MATCH_NOT_FOUND;
+			case DROPPED -> GrpcWordMatch.WORD_MATCH_DROPPED;
+		};
+	}
+
+	/**
 	 * Converts {@link GrpcSchemaElementKind} to {@link ElementKind}.
 	 *
 	 * @param grpcElementKind the kind of schema element to convert
@@ -2130,6 +2180,546 @@ public class EvitaEnumConverter {
 			case BUCKETED -> GrpcSchemaCapability.SCHEMA_CAPABILITY_BUCKETED;
 			case HIERARCHICAL -> GrpcSchemaCapability.SCHEMA_CAPABILITY_HIERARCHY_INDEXED;
 			case PRICED -> GrpcSchemaCapability.SCHEMA_CAPABILITY_PRICE_INDEXED;
+		};
+	}
+	/**
+	 * Converts a declared reference composition mode to its wire representation.
+	 *
+	 * @param mode the composition mode to convert
+	 * @return the wire representation of the mode
+	 */
+	@Nonnull
+	public static GrpcReferenceSearchMode toGrpcReferenceSearchMode(@Nonnull ReferenceSearchMode mode) {
+		return switch (mode) {
+			case COMPOSITION -> GrpcReferenceSearchMode.REFERENCE_SEARCH_COMPOSITION;
+		};
+	}
+
+	/**
+	 * Converts a wire composition mode, refusing values this version does not know.
+	 *
+	 * @param mode the wire composition mode
+	 * @return the composition mode
+	 * @throws EvitaInvalidUsageException when the wire value is unrecognized, e.g. one a newer peer added
+	 */
+	@Nonnull
+	public static ReferenceSearchMode toReferenceSearchMode(@Nonnull GrpcReferenceSearchMode mode) {
+		return switch (mode) {
+			case REFERENCE_SEARCH_COMPOSITION -> ReferenceSearchMode.COMPOSITION;
+			case UNRECOGNIZED -> throw new EvitaInvalidUsageException("Unrecognized reference search mode: " + mode);
+		};
+	}
+
+	/**
+	 * Converts the search outcome recorded by the engine.
+	 *
+	 * @param value recorded search outcome
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcSearchOutcome toGrpcSearchOutcome(@Nonnull SearchOutcome value) {
+		return switch (value) {
+			case PREPARED -> GrpcSearchOutcome.SEARCH_OUTCOME_PREPARED;
+			case MATCHES_NOTHING -> GrpcSearchOutcome.SEARCH_OUTCOME_MATCHES_NOTHING;
+			case NOT_TRANSLATED -> GrpcSearchOutcome.SEARCH_OUTCOME_NOT_TRANSLATED;
+			case NO_DATA -> GrpcSearchOutcome.SEARCH_OUTCOME_NO_DATA;
+			case DETAIL_UNAVAILABLE -> GrpcSearchOutcome.SEARCH_OUTCOME_DETAIL_UNAVAILABLE;
+		};
+	}
+
+	/**
+	 * Reads the search outcome from a peer.
+	 *
+	 * @param value search outcome received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown search outcome
+	 */
+	@Nonnull
+	public static SearchOutcome toSearchOutcome(@Nonnull GrpcSearchOutcome value) {
+		return switch (value) {
+			case SEARCH_OUTCOME_PREPARED -> SearchOutcome.PREPARED;
+			case SEARCH_OUTCOME_MATCHES_NOTHING -> SearchOutcome.MATCHES_NOTHING;
+			case SEARCH_OUTCOME_NOT_TRANSLATED -> SearchOutcome.NOT_TRANSLATED;
+			case SEARCH_OUTCOME_NO_DATA -> SearchOutcome.NO_DATA;
+			case SEARCH_OUTCOME_DETAIL_UNAVAILABLE -> SearchOutcome.DETAIL_UNAVAILABLE;
+			case UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote search outcome: " + value);
+		};
+	}
+
+	/**
+	 * Converts the empty search reason recorded by the engine.
+	 *
+	 * @param value recorded empty search reason
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcEmptyReason toGrpcEmptyReason(@Nonnull EmptyReason value) {
+		return switch (value) {
+			case LOCALE_NOT_IN_SCHEMA -> GrpcEmptyReason.EMPTY_REASON_LOCALE_NOT_IN_SCHEMA;
+			case NO_SEARCHABLE_PLACE -> GrpcEmptyReason.EMPTY_REASON_NO_SEARCHABLE_PLACE;
+			case NO_ENTITIES_IN_SCOPE -> GrpcEmptyReason.EMPTY_REASON_NO_ENTITIES_IN_SCOPE;
+			case NO_TEXT_IN_LOCALE -> GrpcEmptyReason.EMPTY_REASON_NO_TEXT_IN_LOCALE;
+			case NO_WORDS -> GrpcEmptyReason.EMPTY_REASON_NO_WORDS;
+			case NO_CURRENT_PLACE -> GrpcEmptyReason.EMPTY_REASON_NO_CURRENT_PLACE;
+			case ALL_WORDS_DROPPED -> GrpcEmptyReason.EMPTY_REASON_ALL_WORDS_DROPPED;
+			case FINAL_WORD_WITHDRAWN -> GrpcEmptyReason.EMPTY_REASON_FINAL_WORD_WITHDRAWN;
+		};
+	}
+
+	/**
+	 * Reads the empty search reason from a peer.
+	 *
+	 * @param value empty search reason received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown empty search reason
+	 */
+	@Nonnull
+	public static EmptyReason toEmptyReason(@Nonnull GrpcEmptyReason value) {
+		return switch (value) {
+			case EMPTY_REASON_LOCALE_NOT_IN_SCHEMA -> EmptyReason.LOCALE_NOT_IN_SCHEMA;
+			case EMPTY_REASON_NO_SEARCHABLE_PLACE -> EmptyReason.NO_SEARCHABLE_PLACE;
+			case EMPTY_REASON_NO_ENTITIES_IN_SCOPE -> EmptyReason.NO_ENTITIES_IN_SCOPE;
+			case EMPTY_REASON_NO_TEXT_IN_LOCALE -> EmptyReason.NO_TEXT_IN_LOCALE;
+			case EMPTY_REASON_NO_WORDS -> EmptyReason.NO_WORDS;
+			case EMPTY_REASON_NO_CURRENT_PLACE -> EmptyReason.NO_CURRENT_PLACE;
+			case EMPTY_REASON_ALL_WORDS_DROPPED -> EmptyReason.ALL_WORDS_DROPPED;
+			case EMPTY_REASON_FINAL_WORD_WITHDRAWN -> EmptyReason.FINAL_WORD_WITHDRAWN;
+			case UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote empty search reason: " + value);
+		};
+	}
+
+	/**
+	 * Converts the search place skip reason recorded by the engine.
+	 *
+	 * @param value recorded search place skip reason
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcSkipReason toGrpcSkipReason(@Nonnull SkipReason value) {
+		return switch (value) {
+			case NO_INDEX -> GrpcSkipReason.SKIP_REASON_NO_INDEX;
+			case UNKNOWN_FIELD -> GrpcSkipReason.SKIP_REASON_UNKNOWN_FIELD;
+			case OUTDATED -> GrpcSkipReason.SKIP_REASON_OUTDATED;
+		};
+	}
+
+	/**
+	 * Reads the search place skip reason from a peer.
+	 *
+	 * @param value search place skip reason received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown search place skip reason
+	 */
+	@Nonnull
+	public static SkipReason toSkipReason(@Nonnull GrpcSkipReason value) {
+		return switch (value) {
+			case SKIP_REASON_NO_INDEX -> SkipReason.NO_INDEX;
+			case SKIP_REASON_UNKNOWN_FIELD -> SkipReason.UNKNOWN_FIELD;
+			case SKIP_REASON_OUTDATED -> SkipReason.OUTDATED;
+			case UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote search place skip reason: " + value);
+		};
+	}
+
+	/**
+	 * Converts the word preparation outcome recorded by the engine.
+	 *
+	 * @param value recorded word preparation outcome
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcWordOutcome toGrpcWordOutcome(@Nonnull WordOutcome value) {
+		return switch (value) {
+			case SEARCHED -> GrpcWordOutcome.WORD_OUTCOME_SEARCHED;
+			case CHAIN_EMPTY -> GrpcWordOutcome.WORD_OUTCOME_CHAIN_EMPTY;
+			case STOP_WORD -> GrpcWordOutcome.WORD_OUTCOME_STOP_WORD;
+			case KEPT_FOR_COMPLETION -> GrpcWordOutcome.WORD_OUTCOME_KEPT_FOR_COMPLETION;
+			case WITHDRAWN -> GrpcWordOutcome.WORD_OUTCOME_WITHDRAWN;
+		};
+	}
+
+	/**
+	 * Reads the word preparation outcome from a peer.
+	 *
+	 * @param value word preparation outcome received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown word preparation outcome
+	 */
+	@Nonnull
+	public static WordOutcome toWordOutcome(@Nonnull GrpcWordOutcome value) {
+		return switch (value) {
+			case WORD_OUTCOME_SEARCHED -> WordOutcome.SEARCHED;
+			case WORD_OUTCOME_CHAIN_EMPTY -> WordOutcome.CHAIN_EMPTY;
+			case WORD_OUTCOME_STOP_WORD -> WordOutcome.STOP_WORD;
+			case WORD_OUTCOME_KEPT_FOR_COMPLETION -> WordOutcome.KEPT_FOR_COMPLETION;
+			case WORD_OUTCOME_WITHDRAWN -> WordOutcome.WITHDRAWN;
+			case UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote word preparation outcome: " + value);
+		};
+	}
+
+	/**
+	 * Converts the variant lane recorded by the engine.
+	 *
+	 * @param value recorded variant lane
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcVariantLane toGrpcVariantLane(@Nonnull VariantLane value) {
+		return switch (value) {
+			case ANALYZED -> GrpcVariantLane.VARIANT_LANE_ANALYZED;
+			case SURFACE_FORM -> GrpcVariantLane.VARIANT_LANE_SURFACE_FORM;
+			case FRAGMENT -> GrpcVariantLane.VARIANT_LANE_FRAGMENT;
+		};
+	}
+
+	/**
+	 * Reads the variant lane from a peer.
+	 *
+	 * @param value variant lane received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown variant lane
+	 */
+	@Nonnull
+	public static VariantLane toVariantLane(@Nonnull GrpcVariantLane value) {
+		return switch (value) {
+			case VARIANT_LANE_ANALYZED -> VariantLane.ANALYZED;
+			case VARIANT_LANE_SURFACE_FORM -> VariantLane.SURFACE_FORM;
+			case VARIANT_LANE_FRAGMENT -> VariantLane.FRAGMENT;
+			case UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote variant lane: " + value);
+		};
+	}
+
+	/**
+	 * Converts the expanded term fate recorded by the engine.
+	 *
+	 * @param value recorded expanded term fate
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcTermFate toGrpcTermFate(@Nonnull TermFate value) {
+		return switch (value) {
+			case KEPT -> GrpcTermFate.TERM_FATE_KEPT;
+			case CUT_BY_BUDGET -> GrpcTermFate.TERM_FATE_CUT_BY_BUDGET;
+			case COMPLETION_WITHDRAWN -> GrpcTermFate.TERM_FATE_COMPLETION_WITHDRAWN;
+			case EXACT_PART_DROP -> GrpcTermFate.TERM_FATE_EXACT_PART_DROP;
+		};
+	}
+
+	/**
+	 * Reads the expanded term fate from a peer.
+	 *
+	 * @param value expanded term fate received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown expanded term fate
+	 */
+	@Nonnull
+	public static TermFate toTermFate(@Nonnull GrpcTermFate value) {
+		return switch (value) {
+			case TERM_FATE_KEPT -> TermFate.KEPT;
+			case TERM_FATE_CUT_BY_BUDGET -> TermFate.CUT_BY_BUDGET;
+			case TERM_FATE_COMPLETION_WITHDRAWN -> TermFate.COMPLETION_WITHDRAWN;
+			case TERM_FATE_EXACT_PART_DROP -> TermFate.EXACT_PART_DROP;
+			case UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote expanded term fate: " + value);
+		};
+	}
+
+	/**
+	 * Converts the retention budget unit recorded by the engine.
+	 *
+	 * @param value recorded retention budget unit
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcBudgetUnit toGrpcBudgetUnit(@Nonnull BudgetUnit value) {
+		return switch (value) {
+			case POSTINGS -> GrpcBudgetUnit.BUDGET_UNIT_POSTINGS;
+			case TARGET_AND_OWNER_POSTINGS -> GrpcBudgetUnit.BUDGET_UNIT_TARGET_AND_OWNER_POSTINGS;
+		};
+	}
+
+	/**
+	 * Reads the retention budget unit from a peer.
+	 *
+	 * @param value retention budget unit received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown retention budget unit
+	 */
+	@Nonnull
+	public static BudgetUnit toBudgetUnit(@Nonnull GrpcBudgetUnit value) {
+		return switch (value) {
+			case BUDGET_UNIT_POSTINGS -> BudgetUnit.POSTINGS;
+			case BUDGET_UNIT_TARGET_AND_OWNER_POSTINGS -> BudgetUnit.TARGET_AND_OWNER_POSTINGS;
+			case UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote retention budget unit: " + value);
+		};
+	}
+
+	/**
+	 * Converts the retention budget stop recorded by the engine.
+	 *
+	 * @param value recorded retention budget stop
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcBudgetStop toGrpcBudgetStop(@Nonnull BudgetStop value) {
+		return switch (value) {
+			case WITHIN_LIMIT -> GrpcBudgetStop.BUDGET_STOP_WITHIN_LIMIT;
+			case LIMIT_REACHED -> GrpcBudgetStop.BUDGET_STOP_LIMIT_REACHED;
+			case RESERVATION_OVER_LIMIT -> GrpcBudgetStop.BUDGET_STOP_RESERVATION_OVER_LIMIT;
+		};
+	}
+
+	/**
+	 * Reads the retention budget stop from a peer.
+	 *
+	 * @param value retention budget stop received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown retention budget stop
+	 */
+	@Nonnull
+	public static BudgetStop toBudgetStop(@Nonnull GrpcBudgetStop value) {
+		return switch (value) {
+			case BUDGET_STOP_WITHIN_LIMIT -> BudgetStop.WITHIN_LIMIT;
+			case BUDGET_STOP_LIMIT_REACHED -> BudgetStop.LIMIT_REACHED;
+			case BUDGET_STOP_RESERVATION_OVER_LIMIT -> BudgetStop.RESERVATION_OVER_LIMIT;
+			case UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote retention budget stop: " + value);
+		};
+	}
+
+	/**
+	 * Converts the fulltext field kind recorded by the engine.
+	 *
+	 * @param value recorded fulltext field kind
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcFulltextFieldKind toGrpcFulltextFieldKind(@Nonnull FulltextFieldKind value) {
+		return switch (value) {
+			case ATTRIBUTE -> GrpcFulltextFieldKind.FULLTEXT_FIELD_KIND_ATTRIBUTE;
+			case ASSOCIATED_DATA -> GrpcFulltextFieldKind.FULLTEXT_FIELD_KIND_ASSOCIATED_DATA;
+			case REFERENCE_ATTRIBUTE -> GrpcFulltextFieldKind.FULLTEXT_FIELD_KIND_REFERENCE_ATTRIBUTE;
+		};
+	}
+
+	/**
+	 * Reads the fulltext field kind from a peer.
+	 *
+	 * @param value fulltext field kind received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown fulltext field kind
+	 */
+	@Nonnull
+	public static FulltextFieldKind toFulltextFieldKind(@Nonnull GrpcFulltextFieldKind value) {
+		return switch (value) {
+			case FULLTEXT_FIELD_KIND_ATTRIBUTE -> FulltextFieldKind.ATTRIBUTE;
+			case FULLTEXT_FIELD_KIND_ASSOCIATED_DATA -> FulltextFieldKind.ASSOCIATED_DATA;
+			case FULLTEXT_FIELD_KIND_REFERENCE_ATTRIBUTE -> FulltextFieldKind.REFERENCE_ATTRIBUTE;
+			case UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote fulltext field kind: " + value);
+		};
+	}
+
+	/**
+	 * Converts the fulltext term exactness recorded by the engine.
+	 *
+	 * @param value recorded fulltext term exactness
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcFulltextTermExactness toGrpcFulltextTermExactness(@Nonnull FulltextTermExactness value) {
+		return switch (value) {
+			case EXACT -> GrpcFulltextTermExactness.FULLTEXT_TERM_EXACTNESS_EXACT;
+			case PREFIX -> GrpcFulltextTermExactness.FULLTEXT_TERM_EXACTNESS_PREFIX;
+			case FUZZY -> GrpcFulltextTermExactness.FULLTEXT_TERM_EXACTNESS_FUZZY;
+		};
+	}
+
+	/**
+	 * Reads the fulltext term exactness from a peer.
+	 *
+	 * @param value fulltext term exactness received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown fulltext term exactness
+	 */
+	@Nonnull
+	public static FulltextTermExactness toFulltextTermExactness(@Nonnull GrpcFulltextTermExactness value) {
+		return switch (value) {
+			case FULLTEXT_TERM_EXACTNESS_EXACT -> FulltextTermExactness.EXACT;
+			case FULLTEXT_TERM_EXACTNESS_PREFIX -> FulltextTermExactness.PREFIX;
+			case FULLTEXT_TERM_EXACTNESS_FUZZY -> FulltextTermExactness.FUZZY;
+			case UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote fulltext term exactness: " + value);
+		};
+	}
+
+	/**
+	 * Converts the fulltext variant origin recorded by the engine.
+	 *
+	 * @param value recorded fulltext variant origin
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcFulltextVariantOrigin toGrpcFulltextVariantOrigin(@Nonnull FulltextVariantOrigin value) {
+		return switch (value) {
+			case WORD -> GrpcFulltextVariantOrigin.FULLTEXT_VARIANT_ORIGIN_WORD;
+			case STEM -> GrpcFulltextVariantOrigin.FULLTEXT_VARIANT_ORIGIN_STEM;
+			case SYNONYM -> GrpcFulltextVariantOrigin.FULLTEXT_VARIANT_ORIGIN_SYNONYM;
+		};
+	}
+
+	/**
+	 * Reads the fulltext variant origin from a peer.
+	 *
+	 * @param value fulltext variant origin received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown fulltext variant origin
+	 */
+	@Nonnull
+	public static FulltextVariantOrigin toFulltextVariantOrigin(@Nonnull GrpcFulltextVariantOrigin value) {
+		return switch (value) {
+			case FULLTEXT_VARIANT_ORIGIN_WORD -> FulltextVariantOrigin.WORD;
+			case FULLTEXT_VARIANT_ORIGIN_STEM -> FulltextVariantOrigin.STEM;
+			case FULLTEXT_VARIANT_ORIGIN_SYNONYM -> FulltextVariantOrigin.SYNONYM;
+			case UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote fulltext variant origin: " + value);
+		};
+	}
+
+	/**
+	 * Writes a present declaration, including an explicitly empty replacement, which stays a present message.
+	 *
+	 * @param modes the scoped composition modes, possibly empty
+	 * @return the wire message carrying every scope and mode pair
+	 */
+	@Nonnull
+	public static GrpcReferenceSearchModes toGrpcReferenceSearchModes(@Nonnull ScopedReferenceSearchMode[] modes) {
+		final GrpcReferenceSearchModes.Builder builder = GrpcReferenceSearchModes.newBuilder();
+		for (final ScopedReferenceSearchMode mode : modes) {
+			builder.addModes(GrpcScopedReferenceSearchMode.newBuilder()
+				.setScope(toGrpcScope(mode.scope()))
+				.setMode(toGrpcReferenceSearchMode(mode.mode())));
+		}
+		return builder.build();
+	}
+
+	/**
+	 * Reads the complete present replacement declaration without discarding an empty list.
+	 *
+	 * @param modes the wire message of a present declaration
+	 * @return the scoped composition modes, empty when the message carries none
+	 * @throws EvitaInvalidUsageException when a mode on the wire is unrecognized
+	 */
+	@Nonnull
+	public static ScopedReferenceSearchMode[] toScopedReferenceSearchModes(@Nonnull GrpcReferenceSearchModes modes) {
+		return modes.getModesList().stream()
+			.map(mode -> new ScopedReferenceSearchMode(toScope(mode.getScope()), toReferenceSearchMode(mode.getMode())))
+			.toArray(ScopedReferenceSearchMode[]::new);
+	}
+
+	/**
+	 * Converts the ranking step kind to its protobuf representation.
+	 *
+	 * @param value step kind reported by the engine
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcRankingStepKind toGrpcRankingStepKind(@Nonnull StepKind value) {
+		return switch (value) {
+			case TEXT -> GrpcRankingStepKind.RANKING_STEP_KIND_TEXT;
+		};
+	}
+
+	/**
+	 * Restores the ranking step kind received from a peer.
+	 *
+	 * @param value step kind received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown step kind
+	 */
+	@Nonnull
+	public static StepKind toRankingStepKind(@Nonnull GrpcRankingStepKind value) {
+		return switch (value) {
+			case RANKING_STEP_KIND_TEXT -> StepKind.TEXT;
+			case RANKING_STEP_KIND_UNKNOWN, UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote ranking step kind: " + value);
+		};
+	}
+
+	/**
+	 * Converts the ranking ordering status to its protobuf representation.
+	 *
+	 * @param value ordering status reported by the engine
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcRankingOrderingStatus toGrpcRankingOrderingStatus(@Nonnull OrderingStatus value) {
+		return switch (value) {
+			case NO_TEXT_SOURCE -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_NO_TEXT_SOURCE;
+			case NOT_REACHED -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_NOT_REACHED;
+			case NO_WINDOW -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_NO_WINDOW;
+			case NO_CANDIDATES -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_NO_CANDIDATES;
+			case NOTHING_IN_SCOPE -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_NOTHING_IN_SCOPE;
+			case NONE_MATCHED -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_NONE_MATCHED;
+			case RANKED -> GrpcRankingOrderingStatus.RANKING_ORDERING_STATUS_RANKED;
+		};
+	}
+
+	/**
+	 * Restores the ranking ordering status received from a peer.
+	 *
+	 * @param value ordering status received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown ordering status
+	 */
+	@Nonnull
+	public static OrderingStatus toRankingOrderingStatus(@Nonnull GrpcRankingOrderingStatus value) {
+		return switch (value) {
+			case RANKING_ORDERING_STATUS_NO_TEXT_SOURCE -> OrderingStatus.NO_TEXT_SOURCE;
+			case RANKING_ORDERING_STATUS_NOT_REACHED -> OrderingStatus.NOT_REACHED;
+			case RANKING_ORDERING_STATUS_NO_WINDOW -> OrderingStatus.NO_WINDOW;
+			case RANKING_ORDERING_STATUS_NO_CANDIDATES -> OrderingStatus.NO_CANDIDATES;
+			case RANKING_ORDERING_STATUS_NOTHING_IN_SCOPE -> OrderingStatus.NOTHING_IN_SCOPE;
+			case RANKING_ORDERING_STATUS_NONE_MATCHED -> OrderingStatus.NONE_MATCHED;
+			case RANKING_ORDERING_STATUS_RANKED -> OrderingStatus.RANKED;
+			case RANKING_ORDERING_STATUS_UNKNOWN, UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote ranking ordering status: " + value);
+		};
+	}
+
+	/**
+	 * Converts the ranking weight origin to its protobuf representation.
+	 *
+	 * @param value weight origin reported by the engine
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcRankingWeightOrigin toGrpcRankingWeightOrigin(@Nonnull WeightOrigin value) {
+		return switch (value) {
+			case QUERY -> GrpcRankingWeightOrigin.RANKING_WEIGHT_ORIGIN_QUERY;
+			case SCHEMA -> GrpcRankingWeightOrigin.RANKING_WEIGHT_ORIGIN_SCHEMA;
+		};
+	}
+
+	/**
+	 * Restores the ranking weight origin received from a peer.
+	 *
+	 * @param value weight origin received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown weight origin
+	 */
+	@Nonnull
+	public static WeightOrigin toRankingWeightOrigin(@Nonnull GrpcRankingWeightOrigin value) {
+		return switch (value) {
+			case RANKING_WEIGHT_ORIGIN_QUERY -> WeightOrigin.QUERY;
+			case RANKING_WEIGHT_ORIGIN_SCHEMA -> WeightOrigin.SCHEMA;
+			case RANKING_WEIGHT_ORIGIN_UNKNOWN, UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote ranking weight origin: " + value);
 		};
 	}
 }

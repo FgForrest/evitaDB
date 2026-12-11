@@ -36,11 +36,14 @@ import io.evitadb.api.query.RequireConstraint;
  * {@link io.evitadb.api.query.descriptor.ConstraintDomain#QUERY_TELEMETRY} domain, wired in like any other
  * constraint: an entry in `ConstraintRegistry`, a factory in {@link io.evitadb.api.query.QueryConstraints}, a
  * grammar rule with its EvitaQL visitor method, and its own Kryo serializer registered at the tail of
- * `QuerySerializationKryoConfigurer`. The container, its serializer, the domain's data locator and the REST
- * constraint schema and resolver pick it up without being changed.
+ * `QuerySerializationKryoConfigurer`. The container, its serializer and the domain's data locator then
+ * recognize the part.
  *
  * Concrete implementations:
  * - {@link QueryTelemetryPlan} — adds the formula plan the query engine built
+ * - {@link QueryTelemetryTextMatching} — adds the text-matching record
+ * - {@link QueryTelemetryTextRanking} — adds the ranking record
+ * - {@link QueryTelemetryExplainMissingPrimaryKeys} — adds the explained-entities record
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */

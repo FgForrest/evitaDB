@@ -220,6 +220,30 @@ public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
 		// a registration added anywhere higher renumbers every one below it
 		kryo.register(QueryTelemetryPlan.class, new QueryTelemetryPlanSerializer(), index++);
 
+		// the fulltext constraints are appended at the very tail for the same reason as everything above them
+		kryo.register(TextMatches.class, new TextMatchesSerializer(), index++);
+		kryo.register(AttributeIn.class, new AttributeInSerializer(), index++);
+		kryo.register(RelevanceText.class, new RelevanceTextSerializer(), index++);
+
+		kryo.register(AssociatedDataIn.class, new AssociatedDataInSerializer(), index++);
+		kryo.register(ReferenceIn.class, new ReferenceInSerializer(), index++);
+		kryo.register(EntityIn.class, new EntityInSerializer(), index++);
+
+		kryo.register(AttributeWeight.class, new AttributeWeightSerializer(), index++);
+		kryo.register(AssociatedDataWeight.class, new AssociatedDataWeightSerializer(), index++);
+		kryo.register(ReferenceWeight.class, new ReferenceWeightSerializer(), index++);
+		kryo.register(EntityWeight.class, new EntityWeightSerializer(), index++);
+		// textMatching and its expandedTerms listing option
+		kryo.register(QueryTelemetryTextMatching.class, new QueryTelemetryTextMatchingSerializer(), index++);
+		kryo.register(QueryTelemetryExpandedTerms.class, new QueryTelemetryExpandedTermsSerializer(), index++);
+		// textRanking is appended so all previous registration ids stay in place
+		kryo.register(QueryTelemetryTextRanking.class, new QueryTelemetryTextRankingSerializer(), index++);
+		// explainMissingPrimaryKeys is appended so all previous registration ids stay in place
+		kryo.register(
+			QueryTelemetryExplainMissingPrimaryKeys.class, new QueryTelemetryExplainMissingPrimaryKeysSerializer(),
+			index++
+		);
+
 		Assert.isPremiseValid(index < 2000, "Index count overflow.");
 	}
 
