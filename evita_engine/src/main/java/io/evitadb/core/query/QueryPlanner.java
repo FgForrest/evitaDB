@@ -337,15 +337,8 @@ public class QueryPlanner {
 	private static void planOverEmptyIndexes(@Nonnull QueryPlanningContext context, boolean withExtraResults) {
 		final String entityType = context.getEvitaRequest().getEntityType();
 		if (entityType != null) {
-			final Set<Scope> requestedScopes = context.getScopes();
-			final List<GlobalEntityIndex> emptyIndexes = Arrays.stream(Scope.values())
-				.filter(requestedScopes::contains)
-				.map(scope -> GlobalEntityIndex.createEmptyIndex(entityType, scope))
-				.toList();
-			final List<TargetIndexes<GlobalEntityIndex>> targetIndexes = List.of(
-				new TargetIndexes<>(CONSTRAINT_CHECK_INDEX_DESCRIPTION, GlobalEntityIndex.class, emptyIndexes)
-			);
-			context.runWithoutPlanningMemoization(() -> {
+			final List<TargetIndexes<GlobalEntityIndex>> targetIndexes = emptyTargetIndexes(context, entityType);
+			context.runInConstraintCheckMode(() -> {
 				final List<QueryPlanBuilder> builders = createFilterFormula(
 					context, targetIndexes, context.getFilterBy(), true
 				);
@@ -355,6 +348,25 @@ public class QueryPlanner {
 				}
 			});
 		}
+	}
+
+	/**
+	 * Provides a global index stand-in for every scope searched by a filter or order check.
+	 *
+	 * @param context context supplying the searched scopes
+	 * @param entityType collection whose constraints are checked
+	 * @return a single candidate set containing the stand-ins
+	 */
+	@Nonnull
+	private static List<TargetIndexes<GlobalEntityIndex>> emptyTargetIndexes(
+		@Nonnull QueryPlanningContext context, @Nonnull String entityType
+	) {
+		final Set<Scope> requestedScopes = context.getScopes();
+		final List<GlobalEntityIndex> emptyIndexes = Arrays.stream(Scope.values())
+			.filter(requestedScopes::contains)
+			.map(scope -> GlobalEntityIndex.createEmptyIndex(entityType, scope))
+			.toList();
+		return List.of(new TargetIndexes<>(CONSTRAINT_CHECK_INDEX_DESCRIPTION, GlobalEntityIndex.class, emptyIndexes));
 	}
 
 	/**
@@ -438,7 +450,8 @@ public class QueryPlanner {
 	 * @param queryContext        planning context of the query
 	 * @param targetIndexes       candidate index sets to build a formula for
 	 * @param filterBy            filter to translate into a formula tree, NULL when the query has none
-	 * @param constraintCheckOnly whether to translate constraints for a discarded plan
+	 * @param constraintCheckOnly whether to translate constraints for a discarded plan without formula optimization,
+	 *                            prefetch analysis or cache analysis
 	 * @return plan builders ordered cheapest first - a single element unless a debug mode asked for all of them
 	 */
 	@Nonnull
@@ -460,14 +473,14 @@ public class QueryPlanner {
 							queryContext, targetIndexes, targetIndex, constraintCheckOnly
 						);
 
-						final PrefetchFormulaVisitor prefetchFormulaVisitor = new PrefetchFormulaVisitor(queryContext, targetIndex);
 						ofNullable(filterBy).ifPresent(filterByVisitor::visit);
-						adeptFormula = queryContext.analyse(
-							filterByVisitor.getFormula(
-								new FormulaOptimizer(),
-								prefetchFormulaVisitor
-							)
-						);
+						final PrefetchFormulaVisitor prefetchFormulaVisitor = constraintCheckOnly ?
+							null : new PrefetchFormulaVisitor(queryContext, targetIndex);
+						adeptFormula = constraintCheckOnly ?
+							filterByVisitor.getFormula() :
+							queryContext.analyse(
+								filterByVisitor.getFormula(new FormulaOptimizer(), prefetchFormulaVisitor)
+							);
 
 						final QueryPlanBuilder queryPlanBuilder = new QueryPlanBuilder(
 							queryContext, adeptFormula, filterByVisitor, targetIndex, prefetchFormulaVisitor
@@ -486,14 +499,14 @@ public class QueryPlanner {
 						// would otherwise leave nothing behind but a cost embedded in English. Rendering computes
 						// nothing - at this point not even the eventual winner has run, so the whole plan reports
 						// "not computed", and that is the honest answer rather than a gap to be filled in
-						if (builtFormula != null && queryContext.isTelemetryPlanCollected()) {
+						if (!constraintCheckOnly && builtFormula != null && queryContext.isTelemetryPlanCollected()) {
 							final QueryTelemetry alternativeStep = queryContext.getCurrentStep();
 							if (alternativeStep != null) {
 								alternativeStep.recordPlan(FormulaPlanVisitor.toPlan(builtFormula));
 							}
 						}
 						queryContext.popStep(
-							builtFormula == null ?
+							constraintCheckOnly || builtFormula == null ?
 								targetIndex::toString :
 								() -> targetIndex.toStringWithCosts(builtFormula.getEstimatedCost())
 						);
@@ -508,6 +521,8 @@ public class QueryPlanner {
 		} finally {
 			if (result.isEmpty()) {
 				queryContext.popStep(() -> "No index selected!");
+			} else if (constraintCheckOnly) {
+				queryContext.popStep(() -> CONSTRAINT_CHECK_INDEX_DESCRIPTION);
 			} else {
 				queryContext.popStep(() -> "Selected index: " + result.getFirst().getDescriptionWithCosts());
 			}
@@ -536,13 +551,15 @@ public class QueryPlanner {
 	 * Returns {@link EmptyFormula#INSTANCE} when `IndexSelectionVisitor` finds no eligible candidate (vanishingly
 	 * rare — the GLOBAL fallback is always offered when the schema has a global index).
 	 *
+	 * A schema-only pass translates the rewritten filter over empty indexes and discards its result.
+	 *
 	 * @param queryContext                planning context inherited from the outer query
 	 * @param filterBy                    rewritten `FilterBy` to plan
 	 * @param outerPrefetchFormulaVisitor the outer query's `PrefetchFormulaVisitor` to fold nested prefetch
 	 *                                    demand into; NULL skips the merge
 	 * @param stepDescriptionSupplier     description used in `PLANNING_FILTER_NESTED_QUERY` /
 	 *                                    `EXECUTION_FILTER_NESTED_QUERY` telemetry
-	 * @return the cheapest planned formula wrapped with execution telemetry
+	 * @return the cheapest planned formula, or an empty formula for a schema-only check
 	 */
 	@Nonnull
 	public static Formula planNestedFilteringFormula(
@@ -553,6 +570,12 @@ public class QueryPlanner {
 	) {
 		queryContext.pushStep(QueryPhase.PLANNING_FILTER_NESTED_QUERY, stepDescriptionSupplier);
 		try {
+			if (queryContext.isConstraintCheckOnly()) {
+				createFilterFormula(
+					queryContext, emptyTargetIndexes(queryContext, queryContext.getSchema().getName()), filterBy, true
+				);
+				return EmptyFormula.INSTANCE;
+			}
 			final IndexSelectionResult<?> indexSelectionResult = selectIndexes(queryContext, filterBy);
 			if (indexSelectionResult.isEmpty()) {
 				return EmptyFormula.INSTANCE;

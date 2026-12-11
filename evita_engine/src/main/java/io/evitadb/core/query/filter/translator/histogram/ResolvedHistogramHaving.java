@@ -23,17 +23,20 @@
 
 package io.evitadb.core.query.filter.translator.histogram;
 
+import io.evitadb.api.query.filter.GroupHaving;
 import io.evitadb.dataType.EvitaDataTypes;
+import io.evitadb.dataType.Scope;
+
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.math.BigDecimal;
+import java.util.Set;
 
 /**
- * Plan-time resolution of a single `histogramHaving` carrier produced by {@link HistogramHavingTranslator}
+ * Plan-time resolution of a single `histogramHaving` request produced by {@link HistogramHavingTranslator}
  * during filter translation and consumed by `ReferenceHistogramStatisticsTranslator` during extra-result
- * planning. Storing the fully resolved tuple on {@link io.evitadb.core.query.QueryPlanningContext}
- * eliminates a second walk of the filter tree and a duplicate group-selector bitmap resolution in the
- * extractor — the translator has already paid that cost once while building the rewrite.
+ * planning. Storing the tuple on the filter visitor lets the histogram planner reuse its slot and range.
+ * A schema-only check keeps the group selector and its scopes so identical scoped selectors can still be detected.
  *
  * All fields are final, materialised at the moment of translation, and independent of any further filter
  * manipulation performed downstream.
@@ -41,8 +44,8 @@ import java.math.BigDecimal;
  * @param referenceName the reference hosting the histogram slot
  * @param histogramName the resolved histogram name — the single-histogram shorthand has already been
  *                      resolved to the concrete name, so this is never null
- * @param groupPk       the resolved group primary key, or {@link #NON_GROUPED_SENTINEL} when the
- *                      `histogramHaving` carried no `groupSelector` (ungrouped slot)
+ * @param groupPk       the resolved group primary key, or {@link #NON_GROUPED_SENTINEL} when no key was resolved
+ * @param checkedGroupSelector schema-checked selector and searched scopes, NULL for an ungrouped or resolved slot
  * @param from          inclusive lower bound in {@link BigDecimal} form; `null` means "no lower bound"
  * @param to            inclusive upper bound in {@link BigDecimal} form; `null` means "no upper bound"
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
@@ -51,6 +54,7 @@ public record ResolvedHistogramHaving(
 	@Nonnull String referenceName,
 	@Nonnull String histogramName,
 	int groupPk,
+	@Nullable CheckedGroupSelector checkedGroupSelector,
 	@Nullable BigDecimal from,
 	@Nullable BigDecimal to
 ) {
@@ -64,5 +68,25 @@ public record ResolvedHistogramHaving(
 	 * enforces this with a hard throw.
 	 */
 	public static final int NON_GROUPED_SENTINEL = EvitaDataTypes.RESERVED_PRIMARY_KEY;
+
+	/**
+	 * Identifies equal group selectors only when they search the same scopes.
+	 *
+	 * @param selector group filter whose schema was checked
+	 * @param scopes scopes searched by the selector
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
+	public record CheckedGroupSelector(@Nonnull GroupHaving selector, @Nonnull Set<Scope> scopes) {
+
+		/**
+		 * Captures the scopes in effect at the point where the group filter was checked.
+		 *
+		 * @param selector group filter whose schema was checked
+		 * @param scopes scopes searched by the selector
+		 */
+		public CheckedGroupSelector {
+			scopes = Set.copyOf(scopes);
+		}
+	}
 
 }

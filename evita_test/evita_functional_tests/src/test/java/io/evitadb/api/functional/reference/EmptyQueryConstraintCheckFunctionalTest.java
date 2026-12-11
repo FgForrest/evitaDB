@@ -25,24 +25,37 @@ package io.evitadb.api.functional.reference;
 
 import io.evitadb.api.exception.EntityCollectionRequiredException;
 import io.evitadb.api.exception.RollbackException;
+import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.api.query.FilterConstraint;
+import io.evitadb.api.query.OrderConstraint;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.order.OrderDirection;
+import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.extraResult.Hierarchy;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaEditor;
 import io.evitadb.api.requestResponse.schema.Cardinality;
+import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.statistics.SchemaCapabilityUsageStatistics.Capability;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.exception.AttributeNotFilterableException;
 import io.evitadb.core.exception.AttributeNotSortableException;
+import io.evitadb.core.exception.ReferenceNotIndexedException;
 import io.evitadb.core.query.QueryPlanner;
+import io.evitadb.core.query.QueryPlanningContext;
+import io.evitadb.core.session.EvitaSession;
 import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.index.EntityIndexKey;
+import io.evitadb.index.ReferencedTypeEntityIndex;
 import io.evitadb.index.usage.SchemaCapabilityKey;
 import io.evitadb.index.usage.SchemaCapabilityUsageRegistry.UsageEntry;
 import io.evitadb.test.annotation.DataSet;
@@ -53,24 +66,33 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.verification.VerificationMode;
 
 import javax.annotation.Nonnull;
+import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import static io.evitadb.api.SessionTraits.SessionFlags.DRY_RUN;
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
+import static io.evitadb.api.query.require.EmptyHierarchicalEntityBehaviour.LEAVE_EMPTY;
+import static io.evitadb.api.query.require.FacetStatisticsDepth.COUNTS;
 import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.parallel.ExecutionMode.SAME_THREAD;
+import static org.mockito.Mockito.*;
 
 /**
  * Exercises schema checks of the same reference chain with and without owner rows. The target collections always
@@ -79,6 +101,7 @@ import static org.junit.jupiter.api.Assertions.*;
  */
 @DisplayName("Constraint checking for queries with no matches")
 @ExtendWith(EvitaParameterResolver.class)
+@Execution(SAME_THREAD)
 @Tag(ENGINE)
 @Tag(REFERENCE)
 class EmptyQueryConstraintCheckFunctionalTest {
@@ -89,8 +112,11 @@ class EmptyQueryConstraintCheckFunctionalTest {
 	private static final String TAG = "tag";
 	private static final String MARKER = "marker";
 	private static final String UNUSED_BRAND = "unusedBrand";
+	private static final String UNINDEXED_BRAND = "unindexedBrand";
 	private static final String CODE = "code";
 	private static final String NOTE = "note";
+	private static final String SCORE = "score";
+	private static final String CATALOG_REGISTRY = "catalog";
 	private static final String MATCH = "match";
 	private static final List<String> ENTITY_TYPES = List.of(PRODUCT, BRAND, TAG, MARKER);
 
@@ -118,7 +144,10 @@ class EmptyQueryConstraintCheckFunctionalTest {
 	class Telemetry {
 
 		/**
-		 * Requires a schema check in index selection and in the empty pass, with a matching query as a control.
+		 * Requires one schema check for both index selection and the empty pass, with a matching query as a control.
+		 *
+		 * @param empty catalog with no product rows
+		 * @param populated catalog with a matching product
 		 */
 		@Test
 		@DisplayName("Checks a nested filter for empty products without planning or executing it over data")
@@ -136,8 +165,8 @@ class EmptyQueryConstraintCheckFunctionalTest {
 			assertNoNestedDataWork(emptyTelemetry);
 			assertTrue(hasPhase(step(emptyTelemetry, QueryPhase.PLANNING_INDEX_USAGE),
 				QueryPhase.PLANNING_FILTER_NESTED_QUERY), emptyTelemetry::toString);
-			assertTrue(hasPhase(emptyAlternative(emptyTelemetry),
-				QueryPhase.PLANNING_FILTER_NESTED_QUERY), emptyTelemetry::toString);
+			assertFalse(hasPhase(emptyAlternative(emptyTelemetry), QueryPhase.PLANNING_FILTER_NESTED_QUERY),
+				emptyTelemetry::toString);
 
 			final EvitaResponse<SealedEntity> populatedResponse = execute(populated, query);
 			assertEquals(1, populatedResponse.getTotalRecordCount());
@@ -214,6 +243,248 @@ class EmptyQueryConstraintCheckFunctionalTest {
 				QueryPhase.PLANNING_FILTER_NESTED_QUERY), telemetry::toString);
 			assertNoNestedDataWork(telemetry);
 		}
+
+		/**
+		 * Exercises predicates on populated targets reached from filter, ordering and require translations.
+		 *
+		 * @param surface query clause containing the nested predicate
+		 * @param empty catalog with no product rows
+		 * @param populated catalog with a matching product
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {
+			"summary", "summary group", "facet relation", "segment", "hierarchy node", "hierarchy content",
+			"hierarchy parent filter", "hierarchy root filter", "histogram group", "summary order"
+		})
+		@DisplayName("Checks predicates without planning or executing nested data queries")
+		void shouldOnlyCheckPredicateWhenOwnerCollectionIsEmpty(
+			@Nonnull String surface,
+			@Nonnull @UseDataSet(EMPTY) Evita empty,
+			@Nonnull @UseDataSet(POPULATED) Evita populated
+		) {
+			final Query query = predicateQuery(surface, CODE);
+			final Map<String, Map<SchemaCapabilityKey, Long>> emptyBefore = requestedCounts(empty);
+			final Map<String, Map<SchemaCapabilityKey, Long>> populatedBefore = requestedCounts(populated);
+			final QueryTelemetry emptyTelemetry = emptyPlanTelemetry(execute(empty, query));
+			assertNoNestedDataWork(emptyTelemetry);
+
+			final EvitaResponse<SealedEntity> populatedResponse = execute(populated, query);
+			assertEquals(1, populatedResponse.getTotalRecordCount());
+			final QueryTelemetry populatedTelemetry = telemetry(populatedResponse);
+			assertTrue(hasPhase(populatedTelemetry, QueryPhase.PLANNING_NESTED_QUERY), populatedTelemetry::toString);
+			assertEquals(requestedCountsSince(populated, populatedBefore), requestedCountsSince(empty, emptyBefore));
+		}
+
+		/**
+		 * Requires a discarded check to expose its telemetry span without exposing an executable formula tree.
+		 *
+		 * @param empty catalog with no product rows
+		 * @param populated catalog with a matching product
+		 */
+		@Test
+		@DisplayName("Records a formula plan only for data alternatives")
+		void shouldOmitFormulaPlanWhenAlternativeOnlyChecksConstraints(
+			@Nonnull @UseDataSet(EMPTY) Evita empty,
+			@Nonnull @UseDataSet(POPULATED) Evita populated
+		) {
+			final Query query = query(
+				collection(PRODUCT),
+				filterBy(referenceHaving(BRAND, entityPrimaryKeyInSet(1))),
+				require(entityFetch(), queryTelemetry(plan()))
+			);
+			assertNull(emptyAlternative(emptyPlanTelemetry(execute(empty, query))).getPlan());
+			assertTrue(steps(telemetry(execute(populated, query))).anyMatch(
+				step -> step.getOperation() == QueryPhase.PLANNING_FILTER_ALTERNATIVE && step.getPlan() != null
+			));
+		}
+	}
+
+
+	/**
+	 * Observes index reads separately from nested-query telemetry.
+	 *
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
+	 */
+	@Nested
+	@DisplayName("Tree and partition reads")
+	class IndexReads {
+
+		/**
+		 * Uses a mandatory unlinked reference to force a check over a populated owner, whose other reference
+		 * still has a real partition and a populated target.
+		 *
+		 * @param surface query clause whose index reads are measured
+		 * @param evita catalog holding the matching owner and its reference targets
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {
+			"hierarchy filter", "hierarchy statistics", "hierarchy content", "traversal order", "pick-first order",
+			"summary order"
+		})
+		@DisplayName("Leaves target trees and reference partitions unread during the check")
+		void shouldAvoidIndexReadsWhenOwnerFilterCannotMatch(
+			@Nonnull String surface,
+			@Nonnull @UseDataSet(POPULATED) Evita evita
+		) {
+			verifyPlanningIndexReads(evita, surface, true, never());
+			verifyPlanningIndexReads(evita, surface, false, atLeastOnce());
+		}
+	}
+
+	/**
+	 * Uses the regular planner with a context and target collection that count the measured lookups.
+	 *
+	 * @param evita catalog holding the collections
+	 * @param surface query clause using the target index
+	 * @param discard whether a mandatory unlinked reference makes the query enter the empty pass
+	 * @param reads expected access count for the target index
+	 */
+	private static void verifyPlanningIndexReads(
+		@Nonnull Evita evita, @Nonnull String surface, boolean discard, @Nonnull VerificationMode reads
+	) {
+		final FilterConstraint emptyFilter = discard ? referenceHaving(UNUSED_BRAND, entityPrimaryKeyInSet(1)) : null;
+		final FilterConstraint hierarchy = "hierarchy filter".equals(surface) ?
+			or(hierarchyWithin(BRAND, entityPrimaryKeyInSet(1)), entityPrimaryKeyInSet(99)) : null;
+		final OrderConstraint pkOrder = entityPrimaryKeyNatural(OrderDirection.ASC);
+		final OrderConstraint order = switch (surface) {
+			case "traversal order" -> referenceProperty(
+				BRAND, traverseByEntityProperty(pkOrder), entityProperty(pkOrder)
+			);
+			case "pick-first order" -> referenceProperty(
+				BRAND, pickFirstByEntityProperty(pkOrder), entityProperty(pkOrder)
+			);
+			default -> null;
+		};
+		final RequireConstraint extra = switch (surface) {
+			case "hierarchy statistics" -> hierarchyOfReference(BRAND, fromRoot("tree"));
+			case "hierarchy content" -> entityFetch(referenceContent(BRAND, entityFetch(hierarchyContent(
+				stopAt(node(filterBy(attributeEquals(CODE, MATCH))))
+			))));
+			case "summary order" -> referenceSummaryOfReference(BRAND, COUNTS, orderBy(pkOrder));
+			default -> null;
+		};
+		final Query query = query(
+			collection(PRODUCT), filterBy(emptyFilter, hierarchy), orderBy(order), require(extra, queryTelemetry())
+		);
+		final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
+		final EntityCollection target = spy(catalog.getCollectionForEntityInternal(BRAND).orElseThrow());
+		final QueryPlanningContext context = spy(planningContext(catalog, query));
+		doReturn(Optional.of(target)).when(context).getEntityCollection(BRAND);
+		QueryPlanner.planQuery(context);
+		if (discard) {
+			emptyAlternative(context.getTelemetryRoot());
+		}
+
+		switch (surface) {
+			case "hierarchy filter" -> verify(context, reads).resolvePartitionsOfTargetsForRead(
+				any(), any(), eq(Set.of(Scope.LIVE)), any()
+			);
+			case "traversal order" -> verify(context, reads).splitPartitionsForRead(
+				eq(PRODUCT), eq(BRAND), any(), eq(Scope.LIVE)
+			);
+			case "pick-first order" -> verify(context, reads).getIndexIfExists(
+				new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, Scope.LIVE, BRAND),
+				ReferencedTypeEntityIndex.class
+			);
+			case "hierarchy statistics", "hierarchy content", "summary order" -> verify(target, reads)
+				.getIndexByKeyIfExists(new EntityIndexKey(EntityIndexType.GLOBAL, Scope.LIVE));
+			default -> throw new IllegalArgumentException("Unsupported query clause " + surface);
+		}
+	}
+
+
+	/**
+	 * Confirms that checking the predicate of a histogram group does not evaluate its match count.
+	 *
+	 * @param empty catalog with no product rows
+	 * @param populated catalog with a matching product
+	 */
+	@Test
+	@DisplayName("Evaluates the group match count only when planning over data")
+	void shouldCheckHistogramGroupWithoutCountingMatchesWhenOwnerCollectionIsEmpty(
+		@Nonnull @UseDataSet(EMPTY) Evita empty,
+		@Nonnull @UseDataSet(POPULATED) Evita populated
+	) {
+		final Query query = query(
+			collection(PRODUCT),
+			filterBy(
+				referenceHaving(BRAND, entityPrimaryKeyInSet(1)),
+				histogramHaving(BRAND, SCORE, 1, 10, groupHaving(attributeEquals(CODE, "missing")))
+			),
+			require(entityFetch(), queryTelemetry())
+		);
+		assertNoNestedDataWork(emptyPlanTelemetry(execute(empty, query)));
+		final EvitaInvalidUsageException exception = assertThrowsExactly(
+			EvitaInvalidUsageException.class, () -> execute(populated, query)
+		);
+		assertTrue(exception.getMessage().contains("(got 0 matches)"), exception::getMessage);
+	}
+
+	/**
+	 * Confirms that two identical selectors still conflict without resolving either one to a group key.
+	 *
+	 * @param empty catalog with no product rows
+	 * @param populated catalog with a matching product
+	 */
+	@Test
+	@DisplayName("Refuses duplicate histogram group selectors without reading the matching group")
+	void shouldRefuseDuplicateHistogramGroupSelectorsWhenOwnerCollectionIsEmpty(
+		@Nonnull @UseDataSet(EMPTY) Evita empty,
+		@Nonnull @UseDataSet(POPULATED) Evita populated
+	) {
+		final Query query = query(
+			collection(PRODUCT),
+			filterBy(
+				referenceHaving(BRAND, entityPrimaryKeyInSet(1)),
+				histogramHaving(BRAND, SCORE, 1, 6, groupHaving(attributeEquals(CODE, MATCH))),
+				histogramHaving(BRAND, SCORE, 4, 10, groupHaving(attributeEquals(CODE, MATCH)))
+			),
+			require(referenceSummaryOfReferenceWithHistograms(BRAND, COUNTS, null, null, histogramStatistics(5, SCORE)))
+		);
+		final String message = assertThrowsExactly(
+			EvitaInvalidUsageException.class, () -> execute(populated, query)
+		).getMessage();
+		assertTrue(message.contains("multiple `histogramHaving` siblings"), message);
+		assertEquals(message, assertThrowsExactly(
+			EvitaInvalidUsageException.class, () -> execute(empty, query)
+		).getMessage());
+	}
+
+	/**
+	 * Asks for a hierarchy that is returned independently of whether the owner collection holds rows.
+	 *
+	 * @param empty catalog whose product collection has no index key
+	 */
+	@Test
+	@DisplayName("Returns the requested hierarchy for a collection without any entity index")
+	void shouldReturnHierarchyWhenOwnerCollectionHasNoGlobalIndex(@Nonnull @UseDataSet(EMPTY) Evita empty) {
+		final Query query = query(
+			collection(PRODUCT),
+			filterBy(entityPrimaryKeyInSet(99)),
+			require(entityFetch(), hierarchyOfReference(BRAND, LEAVE_EMPTY, fromRoot("tree")), queryTelemetry())
+		);
+		final Catalog catalog = (Catalog) empty.getCatalogInstanceOrThrowException(TEST_CATALOG);
+		assertFalse(planningContext(catalog, query).hasEntityGlobalIndex());
+		final EvitaResponse<SealedEntity> response = execute(empty, query);
+		assertEquals(0, response.getTotalRecordCount());
+		final Hierarchy hierarchy = response.getExtraResult(Hierarchy.class);
+		assertNotNull(hierarchy);
+		assertEquals(1, hierarchy.getReferenceHierarchy(BRAND, "tree").size());
+	}
+
+	/**
+	 * Creates a planning context with the collection's real indexes.
+	 *
+	 * @param catalog catalog supplying the collection and indexes
+	 * @param query query whose plan is inspected
+	 * @return the planning context of the product collection
+	 */
+	@Nonnull
+	private static QueryPlanningContext planningContext(@Nonnull Catalog catalog, @Nonnull Query query) {
+		return catalog.getCollectionForEntityInternal(PRODUCT).orElseThrow().createQueryContext(
+			new EvitaRequest(query.normalizeQuery(), OffsetDateTime.now(), SealedEntity.class, null),
+			mock(EvitaSession.class)
+		);
 	}
 
 	/**
@@ -324,6 +595,60 @@ class EmptyQueryConstraintCheckFunctionalTest {
 				AttributeNotSortableException.class, TAG
 			);
 		}
+
+
+		/**
+		 * Records the refusal produced before the filter visitor would reach the invalid owner attribute.
+		 *
+		 * @param empty catalog whose product collection has no entity index
+		 * @param populated catalog with a matching product
+		 */
+		@Test
+		@DisplayName("Refuses the unindexed hierarchy option before translating the owner attribute")
+		void shouldRefuseUnindexedHierarchyOptionBeforeOwnerAttribute(
+			@Nonnull @UseDataSet(EMPTY) Evita empty,
+			@Nonnull @UseDataSet(POPULATED) Evita populated
+		) {
+			final Query query = query(
+				collection(PRODUCT),
+				filterBy(attributeEquals(NOTE, MATCH), hierarchyWithin(UNINDEXED_BRAND, entityPrimaryKeyInSet(1))),
+				require(entityFetch())
+			);
+			final String message = assertThrowsExactly(
+				ReferenceNotIndexedException.class, () -> execute(populated, query)
+			).getMessage();
+			assertEquals(message, assertThrowsExactly(
+				ReferenceNotIndexedException.class, () -> execute(empty, query)
+			).getMessage());
+		}
+
+		/**
+		 * Verifies that every predicate still reaches the schema of its nested target.
+		 *
+		 * @param surface query clause containing the invalid predicate
+		 * @param empty catalog with no product rows
+		 * @param populated catalog with matching owners
+		 */
+		@ParameterizedTest
+		@ValueSource(strings = {
+			"summary", "summary group", "facet relation", "segment", "hierarchy node", "hierarchy content",
+			"hierarchy parent filter", "hierarchy root filter", "histogram group", "summary order"
+		})
+		@DisplayName("Refuses a non-filterable attribute inside a checked predicate")
+		void shouldRefuseInvalidPredicateWhenOwnerCollectionIsEmpty(
+			@Nonnull String surface,
+			@Nonnull @UseDataSet(EMPTY) Evita empty,
+			@Nonnull @UseDataSet(POPULATED) Evita populated
+		) {
+			final Query query = predicateQuery(surface, NOTE);
+			final String message = assertThrowsExactly(
+				AttributeNotFilterableException.class, () -> execute(populated, query)
+			).getMessage();
+			assertEquals(message, assertThrowsExactly(
+				AttributeNotFilterableException.class, () -> execute(empty, query)
+			).getMessage());
+		}
+
 	}
 
 	/**
@@ -364,6 +689,63 @@ class EmptyQueryConstraintCheckFunctionalTest {
 		}
 		assertEquals(populatedDelta, requestedCountsSince(empty, emptyBefore));
 		assertNoNestedDataWork(emptyPlanTelemetry(emptyResponse));
+	}
+
+
+	/**
+	 * Compares whole registry deltas for one and three occurrences of the same nested filter in both catalogs.
+	 *
+	 * @param empty catalog with no product rows
+	 * @param populated catalog with a matching product
+	 */
+	@Test
+	@DisplayName("Checks repeated nested filters once and records the same capabilities")
+	void shouldCheckRepeatedNestedFilterOnce(
+		@Nonnull @UseDataSet(EMPTY) Evita empty,
+		@Nonnull @UseDataSet(POPULATED) Evita populated
+	) {
+		final FilterConstraint nested = entityHaving(attributeEquals(CODE, MATCH));
+		final Query once = query(
+			collection(PRODUCT), filterBy(referenceHaving(BRAND, nested)), require(entityFetch(), queryTelemetry())
+		);
+		final Query repeated = query(
+			collection(PRODUCT),
+			filterBy(
+				referenceHaving(BRAND, nested),
+				referenceHaving(BRAND, entityPrimaryKeyInSet(1, 2), nested),
+				referenceHaving(BRAND, entityPrimaryKeyInSet(1, 3), nested)
+			),
+			require(entityFetch(), queryTelemetry())
+		);
+		final Map<String, Map<SchemaCapabilityKey, Long>> expected = capabilityDelta(populated, once, 1);
+		assertEquals(1L, expected.get(BRAND).get(
+			SchemaCapabilityKey.entityAttribute(CODE, Capability.FILTERABLE, Scope.LIVE)
+		));
+		assertEquals(expected, capabilityDelta(populated, repeated, 1));
+		assertEquals(expected, capabilityDelta(empty, once, 0));
+		final Map<String, Map<SchemaCapabilityKey, Long>> before = requestedCounts(empty);
+		final QueryTelemetry telemetry = emptyPlanTelemetry(execute(empty, repeated));
+		assertEquals(expected, requestedCountsSince(empty, before));
+		assertEquals(1, steps(telemetry).filter(
+			step -> step.getOperation() == QueryPhase.PLANNING_FILTER_NESTED_QUERY
+		).count(), telemetry::toString);
+	}
+
+	/**
+	 * Runs a query and records the whole change in requested capability counters.
+	 *
+	 * @param evita catalog to query
+	 * @param query query whose capabilities are measured
+	 * @param expectedCount expected number of matching owners
+	 * @return all nonzero deltas per registry
+	 */
+	@Nonnull
+	private static Map<String, Map<SchemaCapabilityKey, Long>> capabilityDelta(
+		@Nonnull Evita evita, @Nonnull Query query, int expectedCount
+	) {
+		final Map<String, Map<SchemaCapabilityKey, Long>> before = requestedCounts(evita);
+		assertEquals(expectedCount, execute(evita, query).getTotalRecordCount());
+		return requestedCountsSince(evita, before);
 	}
 
 	/**
@@ -407,6 +789,9 @@ class EmptyQueryConstraintCheckFunctionalTest {
 
 	/**
 	 * Defines the reference-chain schemas and populates the target collections in both fixtures.
+	 *
+	 * @param evita catalog to initialize
+	 * @param withProducts whether to populate the product collection
 	 */
 	private static void setUpCatalog(@Nonnull Evita evita, boolean withProducts) {
 		evita.updateCatalog(TEST_CATALOG, session -> {
@@ -429,29 +814,98 @@ class EmptyQueryConstraintCheckFunctionalTest {
 			session.defineEntitySchema(BRAND)
 				.withoutGeneratedPrimaryKey()
 				.withHierarchyIndexedInScope(Scope.values())
+				.withAttribute(SCORE, Integer.class, AttributeSchemaEditor::filterable)
 				.withAttribute(CODE, String.class, attr -> attr.filterableInScope(Scope.values()))
 				.withAttribute(NOTE, String.class, AttributeSchemaEditor::nullable)
 				.withReferenceToEntity(TAG, TAG, Cardinality.ZERO_OR_ONE,
 					ref -> ref.indexedForFilteringAndPartitioningInScope(Scope.values()))
 				.updateVia(session);
-			session.upsertEntity(session.createNewEntity(BRAND, 1).setAttribute(CODE, MATCH).setReference(TAG, 1));
+			session.upsertEntity(
+				session.createNewEntity(BRAND, 1).setAttribute(CODE, MATCH).setAttribute(SCORE, 5).setReference(TAG, 1)
+			);
 
 			session.defineEntitySchema(PRODUCT)
 				.withoutGeneratedPrimaryKey()
 				.withAttribute(CODE, String.class, attr -> attr.filterableInScope(Scope.values()))
 				.withReferenceToEntity(BRAND, BRAND, Cardinality.ZERO_OR_ONE,
-					ref -> ref.indexedForFilteringAndPartitioningInScope(Scope.values()).facetedInScope(Scope.LIVE))
+					ref -> ref.indexedForFilteringAndPartitioningInScope(Scope.values())
+						.indexedWithComponents(ReferenceIndexedComponents.values())
+						.facetedInScope(Scope.LIVE)
+						.withGroupTypeRelatedToEntity(TAG)
+						.bucketed(SCORE, ExpressionFactory.parse("$reference.referencedEntity?.attributes['score']"))
+				)
+				.withReferenceToEntity(UNINDEXED_BRAND, BRAND, Cardinality.ZERO_OR_ONE)
 				.withReferenceToEntity(UNUSED_BRAND, BRAND, Cardinality.ZERO_OR_ONE,
 					ref -> ref.indexedForFilteringAndPartitioningInScope(Scope.values()))
 				.updateVia(session);
 			if (withProducts) {
 				session.upsertEntity(
-					session.createNewEntity(PRODUCT, 1).setAttribute(CODE, MATCH).setReference(BRAND, 1)
+					session.createNewEntity(PRODUCT, 1).setAttribute(CODE, MATCH)
+						.setReference(BRAND, 1, ref -> ref.setGroup(TAG, 1))
 				);
 				session.upsertEntity(session.createNewEntity(PRODUCT, 2).setAttribute(CODE, MATCH));
 				session.archiveEntity(PRODUCT, 2);
 			}
 		});
+	}
+
+
+	/**
+	 * Places the same kind of nested predicate in the requested query clause.
+	 *
+	 * @param surface query clause where the predicate is evaluated
+	 * @param attribute leaf attribute in the nested filter
+	 * @return query matching one owner when the predicate is valid
+	 */
+	@Nonnull
+	private static Query predicateQuery(@Nonnull String surface, @Nonnull String attribute) {
+		final FilterConstraint tagFilter = referenceHaving(TAG, entityHaving(attributeEquals(attribute, MATCH)));
+		final FilterConstraint markerFilter = referenceHaving(
+			MARKER, entityHaving(attributeEquals(attribute, MATCH))
+		);
+		final FilterConstraint ownerFilter = referenceHaving(BRAND, entityHaving(attributeEquals(attribute, MATCH)));
+		final FilterConstraint mandatory = referenceHaving(BRAND, entityPrimaryKeyInSet(1));
+		final FilterConstraint extraFilter = switch (surface) {
+			case "hierarchy parent filter" -> or(hierarchyWithin(BRAND, tagFilter), entityPrimaryKeyInSet(99));
+			case "hierarchy root filter" -> or(
+				hierarchyWithinRoot(BRAND, having(tagFilter)), entityPrimaryKeyInSet(99)
+			);
+			case "histogram group" -> histogramHaving(BRAND, SCORE, 1, 10, groupHaving(markerFilter));
+			default -> null;
+		};
+		final OrderConstraint order = "segment".equals(surface) ? segmentedBy(ownerFilter) : null;
+		final RequireConstraint extra = switch (surface) {
+			case "summary" -> referenceSummary(filterBy(tagFilter));
+			case "summary group" -> referenceSummaryOfReference(BRAND, COUNTS, filterGroupBy(markerFilter));
+			case "facet relation" -> facetGroupsConjunction(BRAND, filterBy(markerFilter));
+			case "hierarchy node" -> hierarchyOfReference(BRAND, fromNode("branch", node(filterBy(tagFilter))));
+			case "histogram group" -> referenceSummaryOfReferenceWithHistograms(
+				BRAND, COUNTS, null, null, histogramStatistics(5, SCORE)
+			);
+			case "summary order" -> referenceSummaryOfReference(BRAND, COUNTS, orderBy(segmentedBy(tagFilter)));
+			default -> null;
+		};
+		final RequireConstraint fetch = "hierarchy content".equals(surface) ?
+			entityFetch(referenceContent(BRAND, entityFetch(hierarchyContent(stopAt(node(filterBy(tagFilter))))))) :
+			entityFetch();
+		return query(
+			collection(PRODUCT), filterBy(mandatory, extraFilter), orderBy(order),
+			require(fetch, extra, queryTelemetry())
+		);
+	}
+
+	/**
+	 * Orders the matching segment first and keeps the remaining owners sortable by their keys.
+	 *
+	 * @param predicate filter selecting the first segment
+	 * @return ordering split into two segments
+	 */
+	@Nonnull
+	private static OrderConstraint segmentedBy(@Nonnull FilterConstraint predicate) {
+		return segments(
+			segment(entityHaving(predicate), orderBy(entityPrimaryKeyNatural(OrderDirection.ASC))),
+			segment(orderBy(entityPrimaryKeyNatural(OrderDirection.DESC)))
+		);
 	}
 
 	/**
@@ -527,12 +981,20 @@ class EmptyQueryConstraintCheckFunctionalTest {
 	}
 
 	/**
-	 * Returns the requested capability counter of every registry entry in each fixture collection.
+	 * Reads the requested capability counters for the catalog and its collections.
+	 *
+	 * @param evita catalog whose registries are inspected
+	 * @return the counters grouped by registry
 	 */
 	@Nonnull
 	private static Map<String, Map<SchemaCapabilityKey, Long>> requestedCounts(@Nonnull Evita evita) {
 		final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
 		final Map<String, Map<SchemaCapabilityKey, Long>> counts = new HashMap<>();
+		final Map<SchemaCapabilityKey, Long> catalogCounts = new HashMap<>();
+		for (final UsageEntry entry : catalog.getUsageRegistry().listUsages()) {
+			catalogCounts.put(entry.key(), entry.usage().getRequestedCount());
+		}
+		counts.put(CATALOG_REGISTRY, catalogCounts);
 		for (final String entityType : ENTITY_TYPES) {
 			final Map<SchemaCapabilityKey, Long> registryCounts = new HashMap<>();
 			for (final UsageEntry entry : catalog.getCollectionForEntityInternal(entityType).orElseThrow()

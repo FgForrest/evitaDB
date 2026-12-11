@@ -405,7 +405,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	/**
 	 * Returns the global index of the entity type in every requested scope, or an empty one in a scope the entity type
 	 * holds no entity of - see {@link #createFormulaForTheFilter(QueryPlanningContext, Set, FilterBy, FilterBy, String,
-	 * Supplier)} for why a scope without data is planned as well.
+	 * Supplier)} for why a scope without data is planned as well. A schema-only translation uses empty indexes in
+	 * every scope after resolving the target collection.
 	 *
 	 * @param queryContext    used for accessing the global indexes
 	 * @param requestedScopes the scopes the filter is planned in
@@ -418,6 +419,12 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		@Nonnull Set<Scope> requestedScopes,
 		@Nonnull String entityType
 	) {
+		if (queryContext.isConstraintCheckOnly()) {
+			queryContext.getEntityCollectionOrThrowException(entityType, "access entity index");
+			return requestedScopes.stream()
+				.map(scope -> GlobalEntityIndex.createEmptyIndex(entityType, scope))
+				.toList();
+		}
 		return requestedScopes
 			.stream()
 			.map(
@@ -428,18 +435,18 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	}
 
 	/**
-	 * Method creates a new formula that looks for entity primary keys in global index of `entityType` collection that
-	 * match the `filterBy` constraint.
+	 * Translates a filter over the supplied indexes, inheriting any active check of the enclosing query.
+	 * The searched scopes come from those indexes.
 	 *
-	 * The filter is processed in the scopes of `indexesToUse` only, not in all scopes of the query: a constraint that
-	 * discovers further indexes by the processing scopes would otherwise reach the entities of a scope the caller did
-	 * not ask about.
-	 *
-	 * @param queryContext            used for accessing global index, global cache and recording query telemetry
-	 * @param filterBy                the filter constraints the entities must match
-	 * @param entitySchema            the entity schema of the entity that is looked up
-	 * @param stepDescriptionSupplier the message supplier for the query telemetry
-	 * @return output {@link Formula} that is able to produce the matching entity primary keys
+	 * @param queryContext context carrying telemetry and requested capabilities
+	 * @param indexType type of the supplied indexes
+	 * @param indexesToUse indexes used by the translation
+	 * @param filterBy filter being translated
+	 * @param rootFilterBy enclosing filter, NULL when absent
+	 * @param entitySchema schema of the filtered entities, NULL for an unmanaged type
+	 * @param stepDescriptionSupplier description of this translation for telemetry
+	 * @param <T> type of the supplied indexes
+	 * @return formula representing the translated filter
 	 */
 	@Nonnull
 	public static <T extends EntityIndex> Formula createFormulaForTheFilter(
@@ -452,7 +459,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		@Nonnull Supplier<String> stepDescriptionSupplier
 	) {
 		return createFormulaForTheFilter(
-			queryContext, indexType, indexesToUse, filterBy, rootFilterBy, entitySchema, stepDescriptionSupplier, false
+			queryContext, indexType, indexesToUse, filterBy, rootFilterBy, entitySchema, stepDescriptionSupplier,
+			queryContext.isConstraintCheckOnly()
 		);
 	}
 
@@ -461,7 +469,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * constraint - see {@link #createFormulaForTheFilter(QueryPlanningContext, Class, List, FilterBy, FilterBy,
 	 * EntitySchemaContract, Supplier)} - by a visitor that only checks the filter when `constraintCheckOnly` is true
 	 * (see {@link #isConstraintCheckOnly()}). A check of a nested filter passes true, so that the check stays one
-	 * however deep the filter nests further reference constraints.
+	 * however deep the filter nests further reference constraints. It skips analysis for caching.
 	 *
 	 * The schema capabilities the filter requests are recorded in the passed context, whether the filter is only checked
 	 * or evaluated, and whichever entity type it selects - the context counts each of them on the registry of the
@@ -523,35 +531,35 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 				for (final T index : indexesToUse) {
 					indexScopes.add(index.getIndexKey().scope());
 				}
-				theFormula = theFilterByVisitor.getProcessingScope().doWithScope(
+				final Formula translated = theFilterByVisitor.getProcessingScope().doWithScope(
 					indexScopes,
-					() -> queryContext.analyse(
-						theFilterByVisitor.executeInContextAndIsolatedFormulaStack(
-							indexType,
-							() -> indexesToUse,
-							null,
-							entitySchema,
-							null,
-							// the filter is a part of the query whichever plan evaluates it, so it records what it names -
-							// whether the context counts it or hands it over is up to the caller
-							new AttributeSchemaAccessor(
-								queryContext.getCatalogSchema(), entitySchema, null, queryContext
-							),
-							(entityContract, attributeName, locale) -> Stream.of(entityContract.getAttributeValue(attributeName, locale)),
-							() -> {
-								// initialize root constraint for the execution
-								if (rootFilterBy != null) {
-									// we don't need to pop it, because the filter by visitor is going to be discarded
-									getProcessingScope(theFilterByVisitor.scope).pushConstraint(rootFilterBy);
-								}
-
-								filterBy.accept(theFilterByVisitor);
-								// get the result and clear the visitor internal structures
-								return theFilterByVisitor.getFormulaAndClear();
+					() -> theFilterByVisitor.executeInContextAndIsolatedFormulaStack(
+						indexType,
+						() -> indexesToUse,
+						null,
+						entitySchema,
+						null,
+						// the filter is a part of the query whichever plan evaluates it, so it records what it names -
+						// whether the context counts it or hands it over is up to the caller
+						new AttributeSchemaAccessor(
+							queryContext.getCatalogSchema(), entitySchema, null, queryContext
+						),
+						(entityContract, attributeName, locale) ->
+							Stream.of(entityContract.getAttributeValue(attributeName, locale)),
+						() -> {
+							// initialize root constraint for the execution
+							if (rootFilterBy != null) {
+								// we don't need to pop it, because the filter by visitor is going to be discarded
+								getProcessingScope(theFilterByVisitor.scope).pushConstraint(rootFilterBy);
 							}
-						)
+
+							filterBy.accept(theFilterByVisitor);
+							// get the result and clear the visitor internal structures
+							return theFilterByVisitor.getFormulaAndClear();
+						}
 					)
 				);
+				theFormula = constraintCheckOnly ? translated : queryContext.analyse(translated);
 			}
 		} finally {
 			queryContext.popStep();
@@ -644,14 +652,19 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	}
 
 	/**
-	 * Creates a visitor that translates the filter for the given candidate index set.
+	 * Creates a visitor for the given index set, inheriting any active check of the enclosing query.
+	 *
+	 * @param queryContext planning context that receives the requested schema capabilities
+	 * @param targetIndexes all candidate index sets of the query
+	 * @param indexSetToUse the index set to translate against
+	 * @param <T> type of the supplied indexes
 	 */
 	public <T extends Index<?>> FilterByVisitor(
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<TargetIndexes<T>> targetIndexes,
 		@Nonnull TargetIndexes<T> indexSetToUse
 	) {
-		this(queryContext, targetIndexes, indexSetToUse, false);
+		this(queryContext, targetIndexes, indexSetToUse, queryContext.isConstraintCheckOnly());
 	}
 
 	/**
@@ -690,7 +703,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	private void runInConstraintCheckMode(@Nonnull Runnable translation) {
 		this.constraintCheckDepth++;
 		try {
-			this.queryContext.runWithoutPlanningMemoization(translation);
+			this.queryContext.runInConstraintCheckMode(translation);
 		} finally {
 			this.constraintCheckDepth--;
 		}
@@ -1157,6 +1170,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 *
 	 * When an indexed reference has no type index, its body is checked against the schemas.
 	 *
+	 * A schema-only check splits empty candidates without opening the real reference type indexes.
+	 *
 	 * @param referenceHaving the constraint whose reference is being discovered
 	 * @param scope           scopes to discover in
 	 * @return the candidate partitions and the means to resolve them
@@ -1201,7 +1216,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		final String referenceName = referenceSchema.getName();
 		final Scope[] scopes = scope.toArray(Scope[]::new);
 		final QueryPlanningContext theQueryContext = this.queryContext;
-		final Function<Bitmap, ReferencePartitionSplit> splitter =
+		final Function<Bitmap, ReferencePartitionSplit> splitter = isConstraintCheckOnly() ?
+			ReferencePartitions::split :
 			candidates -> theQueryContext.splitPartitionsForRead(entityType, referenceName, candidates, scopes);
 		// a candidate without an index object may be a row the reference left in the registry while it was indexed
 		// for filtering only - the registry is consulted only then, so a candidate with an index object costs nothing
@@ -1538,7 +1554,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * The filter is translated in every scope to look up, also in a scope where the reference is indexed but no
 	 * entity references anything by it, so there is no type index - an empty index stands in for it, the filter is
 	 * checked against the reference schema there, and the scope contributes nothing to the result. Any nested
-	 * entity or group filter in this body is checked without planning a data query.
+	 * entity or group filter in this body is checked without planning a data query. A schema-only check
+	 * resolves the collection and uses the same stand-in regardless of the indexes it holds.
 	 *
 	 * @param entitySchema                       the schema of the entity being queried
 	 * @param referenceSchema                    the reference schema
@@ -1576,9 +1593,15 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 					}
 					final EntityIndexKey entityIndexKey = new EntityIndexKey(indexType, scope, referenceName);
 					final boolean checking = isConstraintCheckOnly();
-					final Optional<ReferencedTypeEntityIndex> entityIndex = checking ?
-						Optional.empty() :
-						getEntityIndex(entitySchema.getName(), entityIndexKey, ReferencedTypeEntityIndex.class);
+					final Optional<ReferencedTypeEntityIndex> entityIndex;
+					if (checking) {
+						getEntityCollectionOrThrowException(entitySchema.getName(), "access entity index");
+						entityIndex = Optional.empty();
+					} else {
+						entityIndex = getEntityIndex(
+							entitySchema.getName(), entityIndexKey, ReferencedTypeEntityIndex.class
+						);
+					}
 
 					ReferencedTypeEntityIndex targetReferencedTypeIndex;
 					// a visitor that only checks the filter reads no type index either - the empty one stands in for

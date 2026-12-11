@@ -43,6 +43,7 @@ import io.evitadb.core.query.algebra.filter.HistogramHavingFormula;
 import io.evitadb.core.query.common.translator.SelfTraversingTranslator;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
+import io.evitadb.core.query.filter.translator.histogram.ResolvedHistogramHaving.CheckedGroupSelector;
 import io.evitadb.core.query.filter.translator.FilteringConstraintTranslator;
 import io.evitadb.core.query.filter.translator.reference.HavingTranslatorHelper;
 import io.evitadb.dataType.Scope;
@@ -63,6 +64,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import static io.evitadb.api.query.QueryConstraints.*;
 
@@ -173,6 +175,15 @@ public class HistogramHavingTranslator
 		// no UserFilter ancestor — any container shape is legitimate outside userFilter
 	}
 
+	/**
+	 * Validates the histogram and translates its range into a reference filter.
+	 * When a check encounters a missing group index component, it resolves the real group key so the usual
+	 * reference filter can report the same refusal as a data plan.
+	 *
+	 * @param histogramHaving histogram slot, range and optional group selector
+	 * @param filterByVisitor visitor translating the filter
+	 * @return formula for the rewritten reference filter
+	 */
 	@Nonnull
 	@Override
 	public Formula translate(
@@ -201,9 +212,18 @@ public class HistogramHavingTranslator
 		final BigDecimal from = histogramHaving.getFrom();
 		final BigDecimal to = histogramHaving.getTo();
 
-		final Integer resolvedGroupPk = resolveGroupPk(
-			histogramHaving.getGroupHaving(), referenceSchema, scopes, filterByVisitor
-		);
+		final GroupHaving groupSelector = histogramHaving.getGroupHaving();
+		final QueryPlanningContext queryContext = filterByVisitor.getQueryContext();
+		final boolean missingGroupComponent = groupSelector != null && filterByVisitor.isConstraintCheckOnly() &&
+			!HavingTranslatorHelper.getScopesMissingGroupComponent(referenceSchema, scopes).isEmpty();
+		final Integer resolvedGroupPk = missingGroupComponent
+			? queryContext.resolveDataForConstraintRefusal(
+				() -> resolveGroupPk(groupSelector, referenceSchema, scopes, queryContext)
+			)
+			: resolveGroupPk(groupSelector, referenceSchema, scopes, queryContext);
+		final CheckedGroupSelector checkedGroupSelector = groupSelector != null && resolvedGroupPk == null
+			? new CheckedGroupSelector(groupSelector, scopes)
+			: null;
 
 		// stash the resolved tuple on the visitor so ReferenceHistogramStatisticsTranslator can
 		// consume it without re-walking the filter tree or re-running the group-selector bitmap
@@ -217,13 +237,15 @@ public class HistogramHavingTranslator
 				resolvedGroupPk == null
 					? ResolvedHistogramHaving.NON_GROUPED_SENTINEL
 					: resolvedGroupPk,
+				checkedGroupSelector,
 				from,
 				to
 			)
 		);
 
+		// The check still translates the group part of the rewrite, including its scope and index requirements.
 		final FilterConstraint rewrite = buildRewrite(
-			referenceSchema, descriptor, from, to, resolvedGroupPk
+			referenceSchema, descriptor, from, to, checkedGroupSelector == null ? resolvedGroupPk : Integer.valueOf(1)
 		);
 
 		// dispatch through the visitor so the standard pipeline produces the underlying Formula; the
@@ -299,21 +321,21 @@ public class HistogramHavingTranslator
 	 * evaluated against the referenced-group's global index across all active scopes; the resulting bitmap must
 	 * contain exactly one primary key — otherwise an {@link EvitaInvalidUsageException} is thrown.
 	 *
-	 * Returns `null` when no `groupSelector` was supplied — the caller omits the inner group-narrowing
-	 * `referenceHaving` in that case.
+	 * In check mode the selector is translated over empty indexes. Its cardinality is evaluated during data
+	 * planning and when the check needs the actual group key for a missing group component refusal.
 	 *
 	 * @param groupSelector   the optional group selector from the {@link HistogramHaving} constraint
 	 * @param referenceSchema the reference schema whose `referencedGroupType` identifies the target entity type
 	 * @param scopes          the active scopes to consult when looking up the group entity
-	 * @param filterByVisitor the visitor providing access to the planning context
-	 * @return the single resolved group primary key, or null when `groupSelector` is absent
+	 * @param queryContext planning context carrying the mode and indexes for resolving the selector
+	 * @return the resolved group primary key, NULL when absent or when only checking the selector
 	 */
 	@Nullable
 	private static Integer resolveGroupPk(
 		@Nullable GroupHaving groupSelector,
 		@Nonnull ReferenceSchemaContract referenceSchema,
 		@Nonnull Set<Scope> scopes,
-		@Nonnull FilterByVisitor filterByVisitor
+		@Nonnull QueryPlanningContext queryContext
 	) {
 		if (groupSelector == null) {
 			return null;
@@ -327,8 +349,15 @@ public class HistogramHavingTranslator
 		final FilterConstraint innerSelector = HavingTranslatorHelper.conjunctionOf(selectorChildren);
 		final String groupEntityType = getGroupEntityType(referenceSchema);
 
-		final QueryPlanningContext queryContext = filterByVisitor.getQueryContext();
-		final FilterBy groupFilterBy = filterBy(innerSelector);
+		final FilterBy groupFilterBy = Objects.requireNonNull(filterBy(innerSelector));
+		final Supplier<String> description = () -> "resolving `histogramHaving` group selector on `" +
+			groupEntityType + "`";
+		if (queryContext.isConstraintCheckOnly()) {
+			FilterByVisitor.createFormulaForTheFilter(
+				queryContext, scopes, groupFilterBy, groupEntityType, description
+			);
+			return null;
+		}
 		// collect the global entity indexes for the group type across active scopes; they form the
 		// `computeOnlyOnce` cache key alongside `innerSelector` so a repeated group selector (duplicate
 		// `histogramHaving` with the same selector, or planner retries) reuses the memoised formula
@@ -348,10 +377,9 @@ public class HistogramHavingTranslator
 			() -> FilterByVisitor.createFormulaForTheFilter(
 				queryContext,
 				scopes,
-				Objects.requireNonNull(groupFilterBy),
-				null,
+				groupFilterBy,
 				groupEntityType,
-				() -> "resolving `histogramHaving` group selector on `" + groupEntityType + "`"
+				description
 			)
 		);
 		final Bitmap resolved = groupFormula.compute();

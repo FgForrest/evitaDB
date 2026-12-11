@@ -48,9 +48,9 @@ import javax.annotation.Nullable;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
-import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static java.util.Optional.ofNullable;
 
@@ -97,8 +97,9 @@ public class HierarchyWithinRootTranslator extends AbstractHierarchyTranslator<H
 	 * @param hierarchyWithinRoot the translated constraint
 	 * @param filterByVisitor     the visitor translating the constraint
 	 * @param scope               the scope to select the nodes in
-	 * @return the formula of the nodes selected in the scope, {@link EmptyFormula} when the scope has no index - the
-	 *         node filters are then checked over an empty index
+	 * @return the formula of the selected nodes, {@link EmptyFormula} for a check or for a scope with no index
+	 * @throws io.evitadb.core.exception.ReferenceNotIndexedException when a managed reference has no index in the
+	 *                                                               checked scope
 	 */
 	@Nonnull
 	public static Formula createFormulaFromHierarchyIndex(
@@ -107,12 +108,11 @@ public class HierarchyWithinRootTranslator extends AbstractHierarchyTranslator<H
 		@Nonnull Scope scope
 	) {
 		final QueryPlanningContext queryContext = filterByVisitor.getQueryContext();
-		final Optional<String> referenceName = hierarchyWithinRoot.getReferenceName();
-
+		final boolean checkOnly = filterByVisitor.isConstraintCheckOnly();
 		final EntitySchemaContract entitySchema = filterByVisitor.getSchema();
-		final ReferenceSchemaContract referenceSchema = referenceName
-			.map(entitySchema::getReferenceOrThrowException)
-			.orElse(null);
+		final ReferenceSchemaContract referenceSchema = resolveHierarchyReferenceSchema(
+			hierarchyWithinRoot, entitySchema, checkOnly, scope
+		);
 		final EntitySchemaContract targetEntitySchema = ofNullable(referenceSchema)
 			.map(it -> filterByVisitor.getSchema(it.getReferencedEntityType()))
 			.orElse(entitySchema);
@@ -125,19 +125,23 @@ public class HierarchyWithinRootTranslator extends AbstractHierarchyTranslator<H
 		);
 
 		final Set<Scope> scopeToLookup = EnumSet.of(scope);
+		final Supplier<HierarchyFilteringPredicate> nodePredicateFactory = () -> createAndStoreHavingPredicate(
+			hierarchyWithinRoot,
+			null,
+			queryContext,
+			scopeToLookup,
+			hierarchyWithinRoot.getHavingChildrenFilter(),
+			hierarchyWithinRoot.getHavingAnyChildFilter(),
+			hierarchyWithinRoot.getExcludedChildrenFilter(),
+			referenceSchema
+		);
+		if (checkOnly) {
+			queryContext.getEntityCollectionOrThrowException(targetEntitySchema.getName(), "access entity index");
+			nodePredicateFactory.get();
+			return EmptyFormula.INSTANCE;
+		}
 		final Function<EntityIndex, Formula> nodesFormulaFactory = targetEntityIndex -> createFormulaFromHierarchyIndex(
-			createAndStoreHavingPredicate(
-				hierarchyWithinRoot,
-				null,
-				queryContext,
-				scopeToLookup,
-				hierarchyWithinRoot.getHavingChildrenFilter(),
-				hierarchyWithinRoot.getHavingAnyChildFilter(),
-				hierarchyWithinRoot.getExcludedChildrenFilter(),
-				referenceSchema
-			),
-			hierarchyWithinRoot.isDirectRelation(),
-			targetEntityIndex
+			nodePredicateFactory.get(), hierarchyWithinRoot.isDirectRelation(), targetEntityIndex
 		);
 		final Formula nodes = queryContext.getEntityIndex(
 				targetEntitySchema.getName(), new EntityIndexKey(EntityIndexType.GLOBAL, scope), EntityIndex.class

@@ -199,12 +199,12 @@ class ReferenceHistogramStatisticsTranslatorTest {
 	) throws Exception {
 		final Method method = ReferenceHistogramStatisticsTranslator.class.getDeclaredMethod(
 			"extractRequestedBucketRanges",
-			List.class, String.class, String.class
+			List.class, String.class, String.class, boolean.class
 		);
 		method.setAccessible(true);
 		try {
 			return (Map<Integer, RequestedBucketRange>) method.invoke(
-				null, resolvedHistogramHavings, referenceName, histogramName
+				null, resolvedHistogramHavings, referenceName, histogramName, false
 			);
 		} catch (final InvocationTargetException ite) {
 			if (ite.getCause() instanceof RuntimeException re) {
@@ -355,6 +355,15 @@ class ReferenceHistogramStatisticsTranslatorTest {
 	@DisplayName("extractRequestedBucketRanges — slot filtering and bound handling")
 	class ExtractRequestedBucketRange {
 
+		/**
+		 * Creates a range for a histogram with no group selector.
+		 *
+		 * @param referenceName reference hosting the histogram
+		 * @param histogramName histogram slot name
+		 * @param from inclusive lower bound, NULL when absent
+		 * @param to inclusive upper bound, NULL when absent
+		 * @return the ungrouped range
+		 */
 		@Nonnull
 		private static ResolvedHistogramHaving ungrouped(
 			@Nonnull String referenceName,
@@ -363,7 +372,7 @@ class ReferenceHistogramStatisticsTranslatorTest {
 			@Nullable BigDecimal to
 		) {
 			return new ResolvedHistogramHaving(
-				referenceName, histogramName, ResolvedHistogramHaving.NON_GROUPED_SENTINEL, from, to
+				referenceName, histogramName, ResolvedHistogramHaving.NON_GROUPED_SENTINEL, null, from, to
 			);
 		}
 
@@ -488,14 +497,17 @@ class ReferenceHistogramStatisticsTranslatorTest {
 	@DisplayName("extractRequestedBucketRanges — per-group keying (no cross-contamination)")
 	class ExtractRequestedBucketRangesPerGroup {
 
+		/**
+		 * Ensures each resolved group has its own requested range.
+		 */
 		@Test
 		@DisplayName("should key ranges by resolved group PK when sibling entries target different groups")
 		void shouldKeyRangesByResolvedGroupPkWhenSiblingEntriesTargetDifferentGroups() throws Exception {
 			// two registry entries address different group slots — extractor must surface a per-group
 			// map keyed by resolved PK so each group's histogram gets its OWN range applied
 			final List<ResolvedHistogramHaving> registry = List.of(
-				new ResolvedHistogramHaving(REF_NAME, HIST_NAME, 7, new BigDecimal("50"), new BigDecimal("120")),
-				new ResolvedHistogramHaving(REF_NAME, HIST_NAME, 11, new BigDecimal("90"), new BigDecimal("140"))
+				new ResolvedHistogramHaving(REF_NAME, HIST_NAME, 7, null, new BigDecimal("50"), new BigDecimal("120")),
+				new ResolvedHistogramHaving(REF_NAME, HIST_NAME, 11, null, new BigDecimal("90"), new BigDecimal("140"))
 			);
 
 			final Map<Integer, RequestedBucketRange> rangesByGroupPk =

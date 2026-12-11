@@ -62,7 +62,6 @@ import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
-import io.evitadb.index.usage.SchemaCapabilityUsage;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
@@ -346,8 +345,8 @@ public class HavingTranslatorHelper {
 
 	/**
 	 * Translates one check pass over empty global indexes for its targeted scopes. The visitor recursively checks
-	 * nested filters, discards the resulting formula and hands its requested schema capabilities to the enclosing
-	 * context for counting with the logical query, as described in {@link #planNestedQuery}.
+	 * nested filters and discards the formula. Its requested schema capabilities are shared with subsequent
+	 * checks of the same filter and handed to the enclosing context for counting with the logical query.
 	 *
 	 * @param targetEntityCollection  the collection of the target entity type
 	 * @param filterBy                the nested filter
@@ -365,25 +364,27 @@ public class HavingTranslatorHelper {
 		@Nonnull Supplier<String> taskDescriptionSupplier
 	) {
 		final String targetEntityType = targetEntityCollection.getEntityType();
-		final QueryPlanningContext nestedQueryContext = createNestedQueryContext(
-			targetEntityCollection, filterBy, checkedScopes, requestedScopes, filterByVisitor
+		filterByVisitor.getQueryContext().checkNestedFilterOnce(
+			targetEntityType, filterBy, checkedScopes, requestedScopes,
+			() -> {
+				final QueryPlanningContext nestedQueryContext = createNestedQueryContext(
+					targetEntityCollection, filterBy, checkedScopes, requestedScopes, filterByVisitor
+				);
+				FilterByVisitor.createFormulaForTheFilter(
+					nestedQueryContext,
+					GlobalEntityIndex.class,
+					checkedScopes.stream()
+						.map(scope -> GlobalEntityIndex.createEmptyIndex(targetEntityType, scope))
+						.toList(),
+					filterBy,
+					null,
+					nestedQueryContext.getSchema(),
+					taskDescriptionSupplier,
+					true
+				);
+				return nestedQueryContext.drainRequestedCapabilities();
+			}
 		);
-		FilterByVisitor.createFormulaForTheFilter(
-			nestedQueryContext,
-			GlobalEntityIndex.class,
-			checkedScopes.stream()
-				.map(scope -> GlobalEntityIndex.createEmptyIndex(targetEntityType, scope))
-				.toList(),
-			filterBy,
-			null,
-			nestedQueryContext.getSchema(),
-			taskDescriptionSupplier,
-			true
-		);
-		final QueryPlanningContext queryContext = filterByVisitor.getQueryContext();
-		for (final SchemaCapabilityUsage requestedCapability : nestedQueryContext.drainRequestedCapabilities()) {
-			queryContext.registerRequestedCapability(requestedCapability);
-		}
 	}
 
 	/**
@@ -515,18 +516,7 @@ public class HavingTranslatorHelper {
 		@Nonnull ReferenceSchemaContract referenceSchema,
 		@Nonnull Set<Scope> scopes
 	) {
-		final EnumSet<Scope> missingScopes = EnumSet.noneOf(Scope.class);
-		for (final Scope scope : Scope.values()) {
-			if (
-				scopes.contains(scope) &&
-					referenceSchema.isIndexedInScope(scope) &&
-					!referenceSchema.getIndexedComponents(scope).contains(
-						ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY
-					)
-			) {
-				missingScopes.add(scope);
-			}
-		}
+		final Set<Scope> missingScopes = getScopesMissingGroupComponent(referenceSchema, scopes);
 		if (missingScopes.isEmpty()) {
 			return;
 		}
@@ -543,6 +533,32 @@ public class HavingTranslatorHelper {
 				"type alone builds no group index, so the constraint could never match anything there. " + fix +
 				storedDataNotReindexed() + narrowingRemedy(missingScopes, scopes)
 		);
+	}
+
+	/**
+	 * Identifies scopes in which an indexed reference cannot answer a group filter. Histogram checks use this
+	 * schema prerequisite to decide whether the refusal needs the actual group key in its message.
+	 *
+	 * @param referenceSchema reference whose group component is required
+	 * @param scopes scopes searched by the group filter
+	 * @return indexed scopes lacking the group component, in declaration order
+	 */
+	@Nonnull
+	public static Set<Scope> getScopesMissingGroupComponent(
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		@Nonnull Set<Scope> scopes
+	) {
+		final EnumSet<Scope> missingScopes = EnumSet.noneOf(Scope.class);
+		for (final Scope scope : scopes) {
+			if (
+				referenceSchema.isIndexedInScope(scope) &&
+					!referenceSchema.getIndexedComponents(scope)
+						.contains(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY)
+			) {
+				missingScopes.add(scope);
+			}
+		}
+		return missingScopes;
 	}
 
 	/**

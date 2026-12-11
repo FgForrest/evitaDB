@@ -110,10 +110,11 @@ public class FilteringFormulaHierarchyEntityPredicate implements HierarchyFilter
 
 	/**
 	 * This constructor should be used from filtering translators that need to take the attributes on references
-	 * into an account.
+	 * into account. A schema-only translation checks both predicates with stand-in indexes.
 	 *
 	 * @param parent          identification of the root node this predicate relates to
 	 * @param queryContext    current query context
+	 * @param requestedScopes scopes of the searched tree
 	 * @param filterBy        the filtering that targets reference attributes but may also contain {@link EntityHaving}
 	 *                        constraint (but only when reference schema is not null and the entity targets different entity hierarchy)
 	 * @param anyChildFilter  the filtering that means, node is included in hierarchy tree if it has at least one child
@@ -155,6 +156,7 @@ public class FilteringFormulaHierarchyEntityPredicate implements HierarchyFilter
 			final Formula theFormula;
 			final Formula theAnyChildFormula;
 			final Scope scope = requestedScopes.iterator().next();
+			final boolean checkOnly = queryContext.isConstraintCheckOnly();
 			final GlobalEntityIndex globalEntityIndex;
 			if (referenceSchema == null) {
 				Assert.isTrue(
@@ -168,8 +170,10 @@ public class FilteringFormulaHierarchyEntityPredicate implements HierarchyFilter
 				final AttributeSchemaAccessor attributeSchemaAccessor = new AttributeSchemaAccessor(queryContext);
 				// a scope holding no entity of the tree has no index of it, yet the node filter is checked against
 				// the schema all the same, over an empty index matching nothing
-				globalEntityIndex = queryContext.getGlobalEntityIndexIfExists(scope)
-					.orElseGet(() -> GlobalEntityIndex.createEmptyIndex(queryContext.getSchema().getName(), scope));
+				globalEntityIndex = checkOnly ?
+					GlobalEntityIndex.createEmptyIndex(this.targetEntityType, scope) :
+					queryContext.getGlobalEntityIndexIfExists(scope)
+						.orElseGet(() -> GlobalEntityIndex.createEmptyIndex(this.targetEntityType, scope));
 				final List<GlobalEntityIndex> globalEntityIndices = Collections.singletonList(globalEntityIndex);
 				// the node filter is processed in the scope of the searched tree only - a unique attribute must resolve
 				// to the node of that tree and the filterability is checked against that scope alone
@@ -210,7 +214,7 @@ public class FilteringFormulaHierarchyEntityPredicate implements HierarchyFilter
 						queryContext, requestedScopes, anyChildFilter,
 						this.targetEntityType, stepDescriptionSupplier
 					);
-				globalEntityIndex = anyChildFilter == null ?
+				globalEntityIndex = anyChildFilter == null || checkOnly ?
 					null :
 					queryContext.getGlobalEntityIndexIfExists(this.targetEntityType, scope).orElse(null);
 			}
