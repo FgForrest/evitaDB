@@ -1761,13 +1761,12 @@ public final class ContainerizedLocalMutationExecutor
 	}
 
 	/**
-	 * Verifies that the duplicates of every touched target stay distinguishable by their representative values.
-	 * The collector calls it once all batches of this entity were applied - before the mutation is recorded as
-	 * successful and before any cross-entity index trigger is dispatched - on every write path, WAL replay included.
+	 * Verifies as part of the entity consistency check that the duplicates of every touched target stay
+	 * distinguishable by their representative values.
 	 *
 	 * @throws InvalidMutationException when surviving duplicates have the same representative values
 	 */
-	public void verifyDistinctDuplicateReferences() {
+	private void verifyDistinctDuplicateReferences() {
 		if (this.touchedDuplicateReferenceTargets == null || this.entityRemovedEntirely) {
 			return;
 		}
@@ -1869,6 +1868,7 @@ public final class ContainerizedLocalMutationExecutor
 	@Override
 	public void verifyConsistency() {
 		if (!this.entityRemovedEntirely) {
+			verifyDistinctDuplicateReferences();
 			if (this.entityContainer.isNew()) {
 				verifyMandatoryAssociatedData(this.entityContainer);
 				verifyReferenceCardinalities(this.referencesStorageContainer);
