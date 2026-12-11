@@ -611,6 +611,8 @@ public class HavingTranslatorHelper {
 	 * Translates a having constraint (either {@link io.evitadb.api.query.filter.EntityHaving} or
 	 * {@link GroupHaving}) into a formula that selects candidate partitions during discovery or computes
 	 * owner entity primary keys for matching reference rows during row evaluation.
+	 * During reduced entity index evaluation, the nested entity filter is computed when the first eligible index
+	 * needs its result.
 	 *
 	 * @param filterConstraint          the child filter constraint from the having container
 	 * @param filterByVisitor           the visitor for traversing filter constraints
@@ -746,40 +748,11 @@ public class HavingTranslatorHelper {
 						// the guard names the ABSTRACT class deliberately: a scope declared with the superclass must
 						// reach this branch too, and `ReducedEntityIndex.class.isAssignableFrom(...)` of the
 						// superclass is FALSE. Dispatching on the actual indexes rather than on the declared class is
-						// what the filter below does.
+						// what `matchingTargetOwnersFormula` does.
 						if (nestedResult.globalIndex() == null) {
 							return EmptyFormula.INSTANCE;
 						}
-						// A reduced entity index is keyed by the one referenced entity it holds rows for, so the
-						// nested query's verdict is the same for every row in it: all of its owners, or none. The
-						// verdict is therefore settled here, once per index, against the nested result computed a
-						// single time - rather than by a per-index formula that scans the whole nested result at
-						// execution to find its one target. That per-index formula also embedded the nested filter,
-						// so every one of them carried a copy of its transactional ids, which every enclosing `or`
-						// concatenated again: quadratic in time and in memory in the size of the index family.
-						// The membership decision lives in the SHAPE of the tree (which indexes contribute), so a
-						// changed nested result yields a different formula and can never be served a stale cache
-						// hit; each contribution is a constant over the index's own transactional bitmap.
-						// The nested filter was initialised by `computeOnlyOnce` in `planNestedQuery` and memoizes
-						// its result, so every plan alternative and every per-index call shares one computation.
-						final Bitmap matchingTargets = nestedResult.filter().compute();
-						if (matchingTargets.isEmpty()) {
-							return EmptyFormula.INSTANCE;
-						}
-						// an index whose target does not match contributes nothing and is not tagged at all: the
-						// transposer reads an absent tag exactly as an empty one - dropped under `or`, emptying the
-						// row under `and`, and the row's whole owner set under a negation
-						return FormulaFactory.or(
-							processingScope
-								.getIndexStream()
-								.filter(it -> processingScope.getScopes().contains(it.getIndexKey().scope()))
-								.filter(ReducedEntityIndex.class::isInstance)
-								.map(ReducedEntityIndex.class::cast)
-								.filter(it -> matchingTargets.contains(it.getReferenceKey().primaryKey()))
-								.map(HavingTranslatorHelper::createIndexLocalTargetFormula)
-								.filter(it -> it != EmptyFormula.INSTANCE)
-								.toArray(Formula[]::new)
-						);
+						return matchingTargetOwnersFormula(processingScope, nestedResult);
 					} else {
 						throw new GenericEvitaInternalError(
 							"Unsupported processing scope for having constraint: index type `" +
@@ -790,6 +763,62 @@ public class HavingTranslatorHelper {
 				})
 				.toArray(Formula[]::new)
 		);
+	}
+
+	/**
+	 * Evaluates an `entityHaving` body in a reduced entity index scope, one index at a time.
+	 *
+	 * A reduced entity index is keyed by the one referenced entity it holds rows for, so the nested query's verdict
+	 * is the same for every row in it: all of its owners, or none. The verdict is therefore settled here, once per
+	 * index, against the nested result - rather than by a per-index formula that scans the whole nested result at
+	 * execution to find its one target. That per-index formula also embedded the nested filter, so every one of them
+	 * carried a copy of its transactional ids, which every enclosing `or` concatenated again: quadratic in time and
+	 * in memory in the size of the index family.
+	 *
+	 * The nested result is computed when the first {@link ReducedEntityIndex} of a processed scope is met, so a scope
+	 * holding none does not evaluate the nested filter here at all. The nested filter was initialised by
+	 * `computeOnlyOnce` in `planNestedQuery` and memoizes its result, so every plan alternative and every per-index
+	 * call shares one computation.
+	 *
+	 * The membership decision lives in the SHAPE of the tree (which indexes contribute), so a changed nested result
+	 * yields a different formula and can never be served a stale cache hit; each contribution is a constant over the
+	 * index's own transactional bitmap.
+	 *
+	 * @param processingScope the reduced entity index scope whose indexes are evaluated
+	 * @param nestedResult    the planned nested query over the global index of the referenced entity type
+	 * @return the disjunction of the tagged owner formulas of the matching indexes, or {@link EmptyFormula#INSTANCE}
+	 *         when no index contributes an owner
+	 */
+	@Nonnull
+	private static Formula matchingTargetOwnersFormula(
+		@Nonnull ProcessingScope<EntityIndex> processingScope,
+		@Nonnull GlobalIndexAndFormula nestedResult
+	) {
+		final Set<Scope> scopes = processingScope.getScopes();
+		final List<Formula> contributions = new ArrayList<>();
+		Bitmap matchingTargets = null;
+		for (EntityIndex index : processingScope.getIndexes()) {
+			if (!scopes.contains(index.getIndexKey().scope()) ||
+				!(index instanceof ReducedEntityIndex reducedIndex)) {
+				continue;
+			}
+			if (matchingTargets == null) {
+				matchingTargets = nestedResult.filter().compute();
+				if (matchingTargets.isEmpty()) {
+					return EmptyFormula.INSTANCE;
+				}
+			}
+			// a non-matching index contributes nothing and is not tagged at all: the transposer reads an absent tag
+			// exactly as an empty one - dropped under `or`, emptying the row under `and`, and the row's whole owner
+			// set under a negation
+			if (matchingTargets.contains(reducedIndex.getReferenceKey().primaryKey())) {
+				final Formula contribution = createIndexLocalTargetFormula(reducedIndex);
+				if (contribution != EmptyFormula.INSTANCE) {
+					contributions.add(contribution);
+				}
+			}
+		}
+		return FormulaFactory.or(contributions.toArray(Formula[]::new));
 	}
 
 	/**
