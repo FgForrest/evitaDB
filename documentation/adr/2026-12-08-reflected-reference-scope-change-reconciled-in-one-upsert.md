@@ -1,11 +1,11 @@
 ---
 title: A scope change and reference edits in one upsert reconcile the reflected ends inside that upsert, gated on the move
 date: 2026-12-08
-updated: 2026-12-11 01:17
+updated: 2026-12-11 14:24
 status: accepted
 kind: fix
 issues: [2223, 2238, 2239]
-prs: [2243, 2269]
+prs: [2243, 2269, 2271]
 areas:
   - evita_engine/src/main/java/io/evitadb/index/mutation/storagePart/ContainerizedLocalMutationExecutor.java
   - evita_engine/src/main/java/io/evitadb/index/mutation/local/EntityIndexLocalMutationExecutor.java
@@ -26,9 +26,10 @@ was left behind or kept a different internal key. A later removal of the referen
 reference ... - reference doesn't exist!`, and the owner could no longer be republished. The storage executor now
 reconciles both ends within the one upsert. It tracks which mirror keys the batch retires, rekeys mirrors once
 their primaries have keys, and removes or keeps mirrors by the visibility rule of the source and the destination
-scope. That reconciliation runs only when the batch moves an existing entity. References that allow duplicates also
-need same-scope handling (see *Key technical details*). One builder-made shape with duplicate self-references still
-fails and is tracked separately in #2238.
+scope. That reconciliation runs only when the batch moves an existing entity. PR #2269 handles duplicate edits and
+removals in any scope. PR #2271 delegates self-counterparts on creation to the outgoing pass and pairs mirrors with
+the owner's assigned key in any scope. The outgoing pass also resolves the builder-made scope-gain case in #2238.
+*Same-scope parity* below describes both exceptions to the move gate.
 
 ## Why
 
@@ -61,7 +62,8 @@ move, then reconcile visibility and inserts in the destination, recording exact 
 a row another pass is removing.
 
 - **Pros:** one owner revision, one WAL record and one CDC envelope per upsert, exactly as on `dev`. Uniqueness and
-  required-attribute checks see the values in the order the builder intended.
+  required-attribute checks see the values in the order the builder intended. The gate limits the work to moves,
+  subject to the *Same-scope parity* exceptions below.
 - **Cons:** a large, stateful addition to the storage executor (retirement sets, replacement maps, a finishing
   step in the collector). Review kept finding new raw shapes, so the frozen corpus below is the evidence that
   matters, not the unit of change.
@@ -103,21 +105,27 @@ Proposed with the report: let `removeExistingEntityPks` look up the internal key
   upgrade guidance for the release that carries the fix is a full reindex, which rebuilds both ends from the
   primary references. Revisit if a catalog that cannot be reindexed turns up with mismatched pairs.
 
-### Option D — keep `dev`'s same-scope path (declined)
+### Option D — keep `dev`'s code whenever the move flag is false (declined)
 
-Fix the edit-and-remove shape only when the move flag is true. With the flag false, keeping `dev`'s path would
-avoid the extra counterpart lookups for same-scope writes.
+Limit the fixes to batches with the move flag set. This would avoid extra counterpart lookups for same-scope writes.
 
-- **Rejected because** a same-scope edit and removal would still fail as on `dev`. Revisit only if the duplicate-aware
-  path measurably slows same-scope writes of references that allow duplicates.
+- **Rejected because** a same-scope duplicate edit and removal would still fail as on `dev`. Revisit this part
+  only if the duplicate-aware path measurably slows same-scope writes of references that allow duplicates.
+- **Also rejected because** a new entity with a self-reference would still fail with `EntityMissingException`.
+  A same-scope mirror-side write beside other holders of the same target was refused with
+  `All references must be replaced!` in a counterfactual run of the fix using `dev`'s partition selection.
+  Predicting the key from the owner's stored counter also let writes commit with unequal keys. Revisit this part
+  if ordinary propagation can directly use staged self-references, holder-specific partitions and the owner's
+  assigned key.
 
 ## Decision
 
 **Chosen: Option A.** It is the only option that keeps the upsert atomic in every observable way: one revision,
 one WAL record, one CDC envelope, and the builder's priority order for uniqueness and default checks. The gate
-confines the cost of move reconciliation. The same-scope cost for references that allow duplicates is described
-under *Key technical details*. Option B would win only if the engine could stage the first pass without a second
-revision bump and record the execution order durably.
+confines the cost of move reconciliation. The *Same-scope parity* exceptions describe the same-scope duplicate
+lookups. Deferred rekeying adds one empty check to a same-scope write that generates no primary. Option B would
+win only if the engine could stage the first pass without a second revision bump and record the execution order
+durably.
 
 Two narrower choices belong to the same decision:
 
@@ -137,35 +145,46 @@ Two narrower choices belong to the same decision:
   pass none. `ContainerizedLocalMutationExecutor#prepareScopeChange` compares the mask with the loaded entity body,
   and `isChangingExistingEntityScope` gates move reconciliation. It is false for a new entity (including one created
   directly in ARCHIVED), for a scope mutation that keeps the current scope, and for every batch that carries no scope
-  mutation at all.
-- **Same-scope parity is an invariant, not an optimization.** Move-specific branches such as
-  `isReflectionInsertionNeeded` return `dev`'s expression first when the flag is false. A future change must keep
-  move reconciliation state behind the flag.
+  mutation at all. The incoming self-counterpart skip and deferred mirror rekey still apply on creation.
+- **Same-scope parity.** Move-specific branches in `isReflectionInsertionNeeded` and
+  `EntityIndexLocalMutationExecutor` select `dev`'s expression first when the flag is false. Keep move reconciliation
+  state behind the flag. Two fixes also need to act when the flag is false.
 
-  **Exception for references that allow duplicates.** In any scope,
-  `EntityIndexLocalMutationExecutor#getRepresentativeReferenceKeys` keeps the stored representative key when the same
-  run edits and then removes a reference. Without a move, `ContainerizedLocalMutationExecutor#removeCounterparts`
-  (formerly `removeScopeCounterparts`) removes the exact mirror by internal key.
-  `propagateOrphanedReferenceAttributeMutations` skips edits of a row the batch removed, and
-  `isInsertedWithoutExactCounterpart` lets the insertion pass create a counterpart for a duplicate the upsert inserts
-  when no live counterpart has its exact key.
-
-  On `dev`, editing a duplicate to its sibling's representative value and removing it in one upsert moved the row
-  into the sibling's partition and then deleted that partition. Queries for the sibling's value failed with
-  `Reference partition ... was unexpectedly not found`, and the removed duplicate's mirror stayed on the referenced
-  entity. The defect occurs in the same scope as well, so the duplicate-aware handling runs with the move flag off.
+  1. **Duplicate-aware edit and removal (PR #2269).** In any scope,
+     `EntityIndexLocalMutationExecutor#getRepresentativeReferenceKeys` keeps the stored representative key when the
+     same run edits and then removes a reference. Without a move, `removeCounterparts` (formerly
+     `removeScopeCounterparts`) removes the exact mirror by internal key.
+     `propagateOrphanedReferenceAttributeMutations` skips edits of a row the batch removed, and
+     `isInsertedWithoutExactCounterpart` allows creation of an inserted duplicate's mirror when no live counterpart
+     has its exact key. On `dev`, an edit to the sibling's representative value moved the duplicate into the
+     sibling's partition. The removal could then delete that partition or leave the removed duplicate's mirror.
+     Queries for the sibling's value failed with `Reference partition ... was unexpectedly not found`. The same
+     defect occurred without a move.
+  2. **Self-counterparts and mirror-side writes (PR #2271).** On creation or a move,
+     `createAndRegisterReferencePropagationMutation` skips the entity's own counterparts so the outgoing pass can
+     build their mirrors from the staged references. The stored references part lacks those rows, so creating an
+     entity with a self-reference failed on `dev` with `EntityMissingException`. The reflected branch of
+     `generateMissing` only reads partitions listing the entity being written, for every owner, because a target's
+     partitions list every holder's mirrors. If the owner has no primary with the mirror's representative values,
+     the insert uses `ReferenceKeyManager#newReplacementPrimaryKey` and queues the mirror via
+     `registerMirrorReplacement`. `finishMirrorReplacements` copies the owner's assigned key to the mirror. The
+     collector calls it on a move and `applyChanges` calls it otherwise, including on creation. Predicting the key
+     from the owner's stored counter let pairs commit with unequal internal keys when the allocator assigned a
+     different key.
 - **Order inside a moving batch.** Explicit removals are propagated from the **source** scope before the move.
   `ReferenceKeyManager` records exact retired keys (collection, entity, reference name, target, internal key), so
   the insertion scan and the scope cleanup skip rows another pass is already removing. Mirror replacements wait
   until the primary batch assigns its key; `LocalMutationExecutorCollector` then calls
   `finishMirrorReplacements`, which rekeys mirrors through `ReferencesStoragePart#replaceReferenceKeys` before
-  consistency checks and triggers run.
+  the root consistency check and triggers run.
 - **Representative partitions on the source side.** A ranked reference leaving its only indexed scope reuses the
   representative key that an earlier write in the batch already selected
   (`EntityIndexLocalMutationExecutor#getSourceRepresentativeKey`), so rank writes on both sides of a raw move
   unindex the partition they indexed.
 
 ## Verification
+
+These results were recorded for PR #2243.
 
 - `ReflectedReferenceScopeChangeRemovalTest` (75 cases): the reported scenarios and every reproduction found during
   review, in both directions (LIVE → ARCHIVED and ARCHIVED → LIVE), with key agreement asserted on both ends, the
@@ -178,10 +197,10 @@ Two narrower choices belong to the same decision:
   fails 4 of the 30 moving cases: a scope change plus a removal left the mirror behind.
 - Counterfactual: with the gate forced off for moving batches, exactly those 4 builder cases fail again.
 - A frozen corpus of 235 review probes ran against the fix and against atomic `dev`: 213 pass on the fix, 86 on
-  `dev`, and every probe that passes on `dev` passes on the fix. The 22 still red fail on `dev` too. Eighteen are
-  the shapes under *Consequences*. Two assert a fresh key on a positive-key re-insert (`dev` refuses the upsert),
-  and two expect the self-mirror shape above to commit (`dev` commits it with unequal keys). Both contracts changed
-  deliberately; see *Decision*.
+  `dev`, and every probe that passes on `dev` passes on the fix. The other 22 failed on both. Eighteen cover the
+  raw hand-built shapes under *Consequences*. Two assert a fresh key on a positive-key re-insert (`dev` refuses
+  the upsert), and two expect the self-mirror shape above to commit (`dev` commits it with unequal keys). Both
+  contracts changed deliberately as described in *Decision*.
 - The whole `evita_functional_tests` suite (`-P unitAndFunctional`, which also holds the engine's unit tests):
   41,163 tests, 0 failures, 0 errors, 70 skipped.
 
@@ -190,25 +209,38 @@ Two narrower choices belong to the same decision:
 - **Damaged catalogs are not repaired.** A pair whose keys already differ stays damaged; the next removal of that
   reference still fails. The upgrade note on the issue recommends a full reindex for catalogs that combined scope
   changes with reference edits in one upsert.
-- **Unmeasured cost on archive and restore.** With the gate on, `removeCounterparts` loads each counterpart's
-  `ReferencesStoragePart` to find the exact mirror row, where `dev` decided from index partitions alone. Same-scope
-  writes of references allowing duplicates load it too: a removal retires the exact counterpart through
-  `removeCounterparts`, and a duplicate the upsert inserts is matched to its counterpart by exact key. Not
-  benchmarked; measure it on a production WAL replay before optimizing.
-- **Raw hand-built batches still fail as they do on `dev`.** These are a ranked positive-key primary replacement,
-  a surviving-rank edit during a move, plain rank writes on both sides of a move with both scopes indexed, and a
-  plain row edited to a surviving row's rank and then removed during a move (the destination query then fails on
-  a missing partition). The builder cannot produce these shapes. It turns edit-then-remove into a plain removal
-  and orders every attribute upsert after the move.
-- **Duplicate-reference defects are filed separately.**
-  - #2238: adding a ranked self-reference while the entity gains the scope its mirrors are indexed in fails the
-    upsert with `GenericEvitaInternalError: Reference ... (generic) ... was not found!`. The entity builder still
-    reaches it. PR #2269 handles the raw upsert that edits a duplicate's representative value and removes it in one
-    uninterrupted run, so the removed duplicate's mirror is removed too.
-  - #2239: PR #2269 fixes the partition breakage when a duplicate is edited and removed in one uninterrupted run.
-    Duplicates sharing a representative value are still accepted.
+- **Unmeasured cost on archive, restore and same-scope writes.** With the gate on, `removeCounterparts` loads each
+  counterpart's `ReferencesStoragePart` to find the exact mirror row, where `dev` decided from index partitions alone.
+  Same-scope writes of references allowing duplicates load it too. A removal retires the exact counterpart through
+  `removeCounterparts`, and a duplicate the upsert inserts is matched to its counterpart by exact key. Same-scope
+  costs are limited to the *Same-scope parity* exceptions and the empty `applyChanges` check. Measure these costs
+  on a production WAL replay before optimizing.
+- **Raw hand-built batches from the original scope-change review.** On both builds, the PR #2243 probes failed for
+  a ranked positive-key primary replacement, a surviving-rank edit during a move, plain rank writes on both sides
+  of a move with both scopes indexed, and a plain row edited to a surviving row's rank and then removed during a
+  move (the destination query then failed on a missing partition). The builder cannot produce these shapes. It
+  turns edit-then-remove into a plain removal and orders every attribute upsert after the move.
+- **Duplicate-reference defects have separate issues.** The original scope-change report (#2223) concerned
+  removal during a move.
+  - #2238 covers adding a ranked self-reference while the entity gains the scope its mirrors are indexed in. The
+    builder could produce the failed upsert, which raised
+    `GenericEvitaInternalError: Reference ... (generic) ... was not found!`. PR #2271 resolves that case by leaving
+    the entity's own counterparts to the outgoing pass, which reads the staged references. PR #2269 separately
+    handles the raw upsert that edits a duplicate's representative value and removes it in one uninterrupted
+    run, including removal of its mirror.
+  - #2239 covers indistinguishable duplicates and the partition breakage when one is removed. PR #2269 fixes the
+    partition breakage for an edit and removal in one uninterrupted run. Writes could still leave duplicate rows
+    sharing representative values after #2269. PR #2270 refuses indistinguishable duplicates in touched groups
+    when consistency validation runs.
   - An unrelated mutation between a colliding edit and the removal, a value swap between two duplicates, and an
-    edit reverted within one upsert still fail as on `dev`.
+    edit reverted within one upsert still failed as on `dev` in the PR #2269 probes.
+- **F1 — Temporary key issuance (latent, found by code reading only).** Issuing temporary keys is not idempotent.
+  A repeated `generateMissing` call could leave the first generated primary without a mirror. The current pass
+  runs `generateMissing` at most once per reference and owner. The move-only `isMirrorHandled` guard does not
+  cover same-scope writes.
+- **F2 — Pairing failure ordering (latent, found by code reading only).** A same-scope failure in
+  `finishMirrorReplacements` would surface after index-trigger dispatch and after the traffic record is marked
+  successful. The savepoint still rolls back the upsert.
 - **The retired-key lookup** (`isScopeRetiredReference`) relies on `ReferenceKey#equals`, which treats an unknown
   internal key as a wildcard. Builder-made removals carry complete stored keys, and the lookup rejects the negative
   keys of new rows, so only a hand-built removal with internal key 0 on a duplicate reference could match the wrong
@@ -219,8 +251,8 @@ Two narrower choices belong to the same decision:
 ## Related work
 
 - [Self-reference work runs on the entity executor](2026-11-24-self-reference-work-runs-on-the-entity-executor.md):
-  the outgoing pass that rebuilds a self-reference group from in-flight primary rows, which this fix relies on for
-  self-mirrors on a move.
+  the outgoing pass rebuilds a self-reference group from in-flight primary rows to create self-mirrors on creation
+  or a move.
 - [Indexed reference scope requires the entity component](2026-09-28-indexed-reference-scope-requires-entity-component.md):
   the scope-span rule that decides whether a relation is maintained in a scope, which drives which mirrors the move
   keeps.
@@ -230,3 +262,5 @@ Two narrower choices belong to the same decision:
 - **2026-12-07** — reported with a reproduction test against the 2026.2 release
 - **2026-12-08** — two-pass split prototyped and declined; atomic reconciliation bounded and gated on the move, PR #2243 opened
 - **2026-12-11** — duplicate-aware same-scope handling for an edit and a removal in one upsert, PR #2269
+- **2026-12-11** — the outgoing pass handles self-counterparts of entities being created or moved. Mirror-side
+  writes take the owner's assigned key in PR #2271.

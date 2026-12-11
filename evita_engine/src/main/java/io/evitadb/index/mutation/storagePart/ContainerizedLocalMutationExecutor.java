@@ -128,7 +128,6 @@ import java.io.Serializable;
 import java.util.*;
 import java.util.Map.Entry;
 import java.util.PrimitiveIterator.OfInt;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
@@ -352,8 +351,9 @@ public final class ContainerizedLocalMutationExecutor
 	 * This can be particularly demanding, because we need to fetch external entities reference storage container
 	 * content to read internal primary keys of those entities.
 	 * On a scope change, a reflection explicitly removed by the current upsert is skipped because its primary
-	 * counterpart is about to be removed as well, and a self-reference whose group lost a row in the upsert is left to
-	 * the outgoing pass, which resolves its surviving rows from the in-flight references.
+	 * counterpart is about to be removed as well. Self-counterparts of an entity that is being created or moved are
+	 * skipped too: the stored references part this pass reads lacks the rows staged by the current upsert, so the
+	 * outgoing pass, which reads the staged references, creates their missing mirrors instead.
 	 *
 	 * @param entityPrimaryKey           the primary key of the entity to which the references should point
 	 * @param scope                      the scope this entity lives in (or is being moved to)
@@ -423,15 +423,15 @@ public final class ContainerizedLocalMutationExecutor
 			final OfInt it = referencingEntities.iterator();
 			while (it.hasNext()) {
 				final int epk = it.nextInt();
+				if ((this.changingExistingEntityScope || this.entityContainer.isNew()) &&
+					isSelfCounterpart(epk, entityPrimaryKey, referenceSchema.getReferencedEntityType())) {
+					// The stored references part read below lacks the rows staged by this upsert; the outgoing pass
+					// creates their mirrors from the staged part.
+					continue;
+				}
 				final ReferenceKey primaryKey = new ReferenceKey(
 					referenceSchema.getReflectedReferenceName(), entityPrimaryKey
 				);
-				if (this.changingExistingEntityScope &&
-					isSelfCounterpart(epk, entityPrimaryKey, referenceSchema.getReferencedEntityType()) &&
-					getReferenceKeyManager().hasScopeRetirementInGroup(primaryKey)) {
-					// The outgoing pass resolves every surviving row of this self-reference from the in-flight part.
-					continue;
-				}
 				final ReferenceKey primaryRefKeyWithInternalPk = findPrimaryReferenceKeyOrThrow(
 					referenceSchema, targetDataStoreReader, epk, primaryKey, rrk.representativeAttributeValues()
 				);
@@ -540,50 +540,6 @@ public final class ContainerizedLocalMutationExecutor
 	}
 
 	/**
-	 * Finds the primary reference key associated with the given {@code genericReferenceKey}.
-	 * Validates that the reference has a known internal primary key and is present in the reference storage.
-	 *
-	 * @param dataStoreReader The data store reader instance to fetch reference storage part data.
-	 * @param entityPrimaryKey The primary key of the entity to which the reference belongs.
-	 * @param genericReferenceKey The generic reference key whose associated primary reference key is to be found.
-	 * @param defaultValueProvider The function that provides a default value if the reference or reference storage part
-	 *                             is not found - must never return null value.
-	 * @return The primary reference key with a known internal primary key or empty value
-	 */
-	@Nonnull
-	private ReferenceKey findPrimaryReferenceKey(
-		@Nonnull DataStoreReader dataStoreReader,
-		int entityPrimaryKey,
-		@Nonnull ReferenceSchema referenceSchema,
-		@Nonnull ReferenceKey genericReferenceKey,
-		@Nonnull Serializable[] representativeAttributeValues,
-		@Nonnull Function<ReferencesStoragePart, ReferenceKey> defaultValueProvider
-	) {
-		final Optional<ReferencesStoragePart> otherReferenceStoragePart = ofNullable(
-			fetchCompleteReferences(dataStoreReader, entityPrimaryKey)
-		);
-		final ReferenceKey primaryRefKeyWithInternalPk = otherReferenceStoragePart
-			.flatMap(
-				it -> it.findReference(
-					referenceSchema, genericReferenceKey, representativeAttributeValues
-				)
-			)
-			.map(ReferenceContract::getReferenceKey)
-			.orElseGet(
-				() -> otherReferenceStoragePart
-					.map(defaultValueProvider)
-					.orElseGet(() -> defaultValueProvider.apply(null))
-			);
-
-		Assert.isPremiseValid(
-			primaryRefKeyWithInternalPk.isKnownInternalPrimaryKey(),
-			"The primary reference must have known an internal primary key!"
-		);
-
-		return primaryRefKeyWithInternalPk;
-	}
-
-	/**
 	 * Generates missing references for entities by verifying the existence of referenced entities
 	 * and creating the necessary references if they are absent. This method ensures that the
 	 * entities conform to the expected reference structure within the schema.
@@ -603,10 +559,13 @@ public final class ContainerizedLocalMutationExecutor
 	 * exact key, even if the counterpart entity holds a row with the same representative values. That row mirrors
 	 * another reference the upsert edits away from those values, and its edit or removal reaches the counterpart later.
 	 *
+	 * For a reflected reference, only partitions that list this entity can supply rows. The partitions of one target
+	 * also list the mirrors of every other entity referencing it, and this entity has no mirror to rekey in those.
+	 * If a selected mirror has no primary yet, its key stays in place until the generated primary receives its key.
+	 *
 	 * @param entityPrimaryKey           The primary key of the entity for which the missing
 	 *                                    references need to be generated.
 	 * @param mutationCollector          Collector used to store the generated mutations.
-	 * @param dataStoreReader            Resolved data reader for the referenced entity type.
 	 * @param existingEntityPks          Bitmap of existing entity primary keys used for
 	 *                                    iterating and identifying existing entities.
 	 * @param referenceSchema            The reference schema used to generate the missing
@@ -633,7 +592,6 @@ public final class ContainerizedLocalMutationExecutor
 	private void generateMissing(
 		int entityPrimaryKey,
 		@Nonnull MutationCollector mutationCollector,
-		@Nonnull DataStoreReader dataStoreReader,
 		@Nonnull PersistentRoaringBitmap existingEntityPks,
 		@Nonnull ReferenceSchema referenceSchema,
 		@Nonnull String referencedSchemaName,
@@ -648,26 +606,31 @@ public final class ContainerizedLocalMutationExecutor
 		// attribute propagation, which must still carry the edits of references whose counterpart survives
 		final boolean scopeChanged = this.initialEntityScope != this.entityContainer.getScope();
 		final PeekableIntIterator existingPrimaryKeysIterator = existingEntityPks.getIntIterator();
-		final AtomicInteger nonExistentRefCounter = new AtomicInteger(0);
 		while (existingPrimaryKeysIterator.hasNext()) {
 			// this is the primary key of the referenced entity - the owner of a newly created reference
 			final int ownerEntityPrimaryKey = existingPrimaryKeysIterator.next();
+			final boolean movingSelfCounterpart = this.changingExistingEntityScope && scopeChanged &&
+				isSelfCounterpart(ownerEntityPrimaryKey, entityPrimaryKey, referencedEntityType);
 			// the explicit removal pass may have queued removal of this entity's own mirror, which must not get its
 			// primary recreated below
-			final boolean checkPendingSelfRemoval = this.changingExistingEntityScope && scopeChanged &&
-				isSelfCounterpart(ownerEntityPrimaryKey, entityPrimaryKey, referencedEntityType) &&
+			final boolean checkPendingSelfRemoval = movingSelfCounterpart &&
 				getReferenceKeyManager().hasPendingSelfRemovals();
 			//noinspection rawtypes
 			final List<LocalMutation> localMutations = new ArrayList<>(32);
 			// but we need to match only those, our entity refers to via this reference and doesn't exist
 			final ReferencePartition[] partitions = partitionsProvider.apply(ownerEntityPrimaryKey);
 			if (referenceSchema instanceof ReflectedReferenceSchema rrs) {
-				// if we work with the reflected reference schema
-				// we need to look up for reference internal PKs in external referenceStoragePart (fetch)
+				final ReferenceKeyManager keyManager = getReferenceKeyManager();
 				final ReferenceKey reflectedReferenceKey = new ReferenceKey(rrs.getName(), ownerEntityPrimaryKey);
+				final ReferenceKey primaryGroup = new ReferenceKey(referencedSchemaName, entityPrimaryKey);
 				final ArrayList<PrimaryReferenceKeyWithRepresentativeAttributes> primaryReferenceKeys =
 					new ArrayList<>(partitions.length);
 				for (final ReferencePartition partition : partitions) {
+					// The target's partitions also list mirrors held by other entities. A partition that does not
+					// list this entity has no mirror of it to rekey and would fail the replace-count check below.
+					if (!partition.getAllPrimaryKeys().contains(entityPrimaryKey)) {
+						continue;
+					}
 					final Serializable[] representativeAttributeValues = partition
 						.getRepresentativeReferenceKey()
 						.representativeAttributeValues();
@@ -680,44 +643,38 @@ public final class ContainerizedLocalMutationExecutor
 							removedRepresentativeReferenceKeyPredicate.test(rrk)
 					) {
 						if (this.changingExistingEntityScope && scopeChanged &&
-							(checkPendingSelfRemoval || getReferenceKeyManager().hasMirrorReplacements())) {
+							(checkPendingSelfRemoval || keyManager.hasMirrorReplacements())) {
 							final ReferenceContract mirror = this.referencesStorageContainer.findReference(
 								referenceSchema, reflectedReferenceKey, representativeAttributeValues
 							).orElse(null);
-							if (mirror != null && getReferenceKeyManager().isMirrorHandled(mirror.getReferenceKey())) {
+							if (mirror != null && keyManager.isMirrorHandled(mirror.getReferenceKey())) {
 								continue;
 							}
 						}
+						final ReferenceContract primary = getReferencesStoragePart(
+							referencedEntityType, ownerEntityPrimaryKey
+						)
+							.findReference(rrs, primaryGroup, representativeAttributeValues)
+							.orElse(null);
+						final ReferenceKey primaryKey = primary == null ?
+							keyManager.newReplacementPrimaryKey(primaryGroup) : primary.getReferenceKey();
+						Assert.isPremiseValid(
+							primary == null || primaryKey.isKnownInternalPrimaryKey(),
+							"The primary reference must have known an internal primary key!"
+						);
 						primaryReferenceKeys.add(
 							new PrimaryReferenceKeyWithRepresentativeAttributes(
-								findPrimaryReferenceKey(
-									dataStoreReader,
-									ownerEntityPrimaryKey,
-									rrs,
-									new ReferenceKey(rrs.getReflectedReferenceName(), entityPrimaryKey),
-									representativeAttributeValues,
-									referencesStoragePart -> {
-										final int lastUsedPrimaryKey = referencesStoragePart == null ?
-											0 : referencesStoragePart.getLastUsedPrimaryKey();
-										// make up new internal primary key from the known last used primary key
-										// target container will adapt the key we assign here
-										return new ReferenceKey(
-											rrs.getReflectedReferenceName(),
-											entityPrimaryKey,
-											// if the reference storage part is not present, we will start from 1
-											// (created reference will be the first one)
-											lastUsedPrimaryKey + nonExistentRefCounter.incrementAndGet()
-										);
-									}
-								),
-								representativeAttributeValues
+								primaryKey, representativeAttributeValues
 							)
 						);
 					}
 				}
+				if (primaryReferenceKeys.isEmpty()) {
+					continue;
+				}
 
-				// now we need to replace assigned reflected reference internal PKs according to the found ones
-				// in the primary container, entire operation needs to be performed in a single procedure
+				// Rekey mirrors of existing primaries together so an old key can also be another mirror's final key.
+				final ReferenceKey[] pendingMirrorKeys = new ReferenceKey[primaryReferenceKeys.size()];
 				final int replacedReferencesCount = this.referencesStorageContainer.replaceReferences(
 					rrs, reflectedReferenceKey,
 					examinedRepresentativeAttributeValues -> {
@@ -734,15 +691,18 @@ public final class ContainerizedLocalMutationExecutor
 						return -1;
 					},
 					(index, reference) -> {
-						final Reference newReference = new Reference(
-							primaryReferenceKeys.get(index).referenceKey().internalPrimaryKey(),
-							reference
-						);
+						final ReferenceKey primaryKey = primaryReferenceKeys.get(index).referenceKey();
 						final ReferenceKey oldKey = reference.getReferenceKey();
-						if (scopeChanged) {
-							getReferenceKeyManager().markReferenceForCreationPropagation(oldKey);
+						if (scopeChanged || primaryKey.isNewReference()) {
+							keyManager.markReferenceForCreationPropagation(oldKey);
 						}
-						getReferenceKeyManager().reassignReferenceKey(
+						if (primaryKey.isNewReference()) {
+							pendingMirrorKeys[index] = oldKey;
+							keyManager.registerMirrorReplacement(oldKey, primaryKey);
+							return reference;
+						}
+						final Reference newReference = new Reference(primaryKey.internalPrimaryKey(), reference);
+						keyManager.reassignReferenceKey(
 							oldKey, newReference.getReferenceKey(), this.changingExistingEntityScope
 						);
 						return newReference;
@@ -752,22 +712,25 @@ public final class ContainerizedLocalMutationExecutor
 					primaryReferenceKeys.size() == replacedReferencesCount,
 					"All references must be replaced!"
 				);
-				// after that we can generate attribute mutations - the reference key is now stable
-				for (PrimaryReferenceKeyWithRepresentativeAttributes primaryReferenceKey : primaryReferenceKeys) {
-					final ReferenceKey refKey = primaryReferenceKey.referenceKey();
-					Assert.isPremiseValid(
-						refKey.isKnownInternalPrimaryKey(),
-						"Expected known internal primary key here!"
-					);
-					addMutations(
-						localMutations,
-						entityPrimaryKey, ownerEntityPrimaryKey,
-						getReferenceKeyManager().isReferenceMarkedForCreationPropagation(
-							new ReferenceKey(rrs.getName(), ownerEntityPrimaryKey, refKey.internalPrimaryKey())
-						),
-						refKey,
-						referencedSchemaName, referenceSchema.getName(), referenceAttributeSupplier
-					);
+				for (int i = 0; i < primaryReferenceKeys.size(); i++) {
+					final ReferenceKey refKey = primaryReferenceKeys.get(i).referenceKey();
+					final ReferenceKey pendingMirrorKey = pendingMirrorKeys[i];
+					if (pendingMirrorKey != null) {
+						localMutations.add(new InsertReferenceMutation(refKey));
+						referenceAttributeSupplier.apply(pendingMirrorKey).forEach(
+							it -> localMutations.add(new ReferenceAttributeMutation(refKey, it.getAttributeMutation()))
+						);
+					} else {
+						addMutations(
+							localMutations,
+							entityPrimaryKey, ownerEntityPrimaryKey,
+							keyManager.isReferenceMarkedForCreationPropagation(
+								new ReferenceKey(rrs.getName(), ownerEntityPrimaryKey, refKey.internalPrimaryKey())
+							),
+							refKey,
+							referencedSchemaName, referenceSchema.getName(), referenceAttributeSupplier
+						);
+					}
 				}
 			} else {
 				// if we work with the standard reference schema,
@@ -801,10 +764,8 @@ public final class ContainerizedLocalMutationExecutor
 									return;
 								}
 								if (this.changingExistingEntityScope && scopeChanged) {
-									final boolean selfCounterpart = isSelfCounterpart(
-										ownerEntityPrimaryKey, entityPrimaryKey, referencedEntityType
-									);
-									if (selfCounterpart && getReferenceKeyManager().isSelfPrimaryHandled(refKey)) {
+									if (movingSelfCounterpart &&
+										getReferenceKeyManager().isSelfPrimaryHandled(refKey)) {
 										return;
 									}
 									// A dropped row may have briefly taken this rank, so the counterpart found by
@@ -814,7 +775,7 @@ public final class ContainerizedLocalMutationExecutor
 									if (!counterpartMissing && referenceSchema.getCardinality().allowsDuplicates() &&
 										hasSurvivingExactCounterpart(
 											referencedSchemaName, referencedEntityType, ownerEntityPrimaryKey,
-											entityPrimaryKey, refKey, selfCounterpart
+											entityPrimaryKey, refKey, movingSelfCounterpart
 										)) {
 										return;
 									}
@@ -1857,6 +1818,15 @@ public final class ContainerizedLocalMutationExecutor
 			// called for its side effect: it caches the container the scope-change propagation reads
 			getReferencesStoragePart(this.entityType, this.entityPrimaryKey);
 		}
+	}
+
+	/**
+	 * Finalizes pending mirror keys after same-scope counterpart batches, before any storage changes are published.
+	 * Scope moves may already have finalized their mirrors before consistency verification.
+	 */
+	@Override
+	public void applyChanges() {
+		finishMirrorReplacements();
 	}
 
 	/**
@@ -3225,9 +3195,8 @@ public final class ContainerizedLocalMutationExecutor
 	}
 
 	/**
-	 * Verifies the applied primary rows and copies their keys to the replacement mirrors. Must run after the
-	 * counterpart batches of the upsert have been applied: before that, the premise checks fail because the replacement
-	 * primaries do not exist yet.
+	 * Verifies the applied primary rows and copies their keys to the mirrors awaiting rekeying.
+	 * The counterpart batches must have applied the primary rows before this method runs.
 	 */
 	public void finishMirrorReplacements() {
 		if (this.referenceKeyManager == null || !this.referenceKeyManager.hasMirrorReplacements()) {
@@ -3266,13 +3235,13 @@ public final class ContainerizedLocalMutationExecutor
 	}
 
 	/**
-	 * Resolves the final key of a replacement primary. A primary that already has a known key keeps it; a generated
-	 * replacement primary carries a temporary key until the counterpart batch applies it in the owner's in-flight
+	 * Resolves the final key of a primary. A primary that already has a known key keeps it. A generated
+	 * primary carries a temporary key until the counterpart batch applies it in the owner's in-flight
 	 * executor, which translates it to the assigned one.
 	 *
 	 * @param primaryType     collection of the entity holding the primary
 	 * @param ownerPrimaryKey primary key of the entity holding the primary
-	 * @param primaryKey      key the replacement pass registered for the primary
+	 * @param primaryKey      key registered for the primary
 	 * @return the primary's key as assigned in the owner's references
 	 */
 	@Nonnull
@@ -3451,7 +3420,6 @@ public final class ContainerizedLocalMutationExecutor
 								generateMissing(
 									entityPrimaryKey,
 									mutationCollector,
-									dataStoreReader,
 									pksInScope,
 									referenceSchema,
 									referencedSchemaName,
