@@ -236,9 +236,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 */
 	private final AtomicBoolean beingClosed = new AtomicBoolean(false);
 	/**
-	 * Future that is instantiated when the session is closed.
-	 * When initialized, subsequent calls of the close method will return the same future.
-	 * When the future is non-null any calls after {@link #close()} method has been called.
+	 * The stage of {@link #commitProgress} at which a close of this session counts as done, or an already completed
+	 * future when a go-live closes the session. A close assigns it before completing {@link #closingSequenceFuture},
+	 * also when its flush or commit fails. The session is active while this is `null`, and afterwards only while its
+	 * termination callback runs - see {@link #isActive()}.
 	 */
 	private volatile CompletionStage<CommitVersions> closedFuture;
 	/**
@@ -1954,6 +1955,10 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * A repeated call - the owner closing twice, or the session drain forcing a close on a session whose own close is
 	 * still running - returns the progress of the close already under way and never completes it ahead of that close.
 	 *
+	 * Once this call has claimed the closing sequence, it publishes the close - assigns {@link #closedFuture}, then
+	 * completes {@link #closingSequenceFuture} - also when the warm-up flush, its dispatch or the transaction cleanup
+	 * fails, so that no repeated or concurrent close waits forever. Publishing does not swallow the failure.
+	 *
 	 * @param commitBehavior determines in which commit stage the session should be considered as closed
 	 * @return A {@code CommitProgress} instance, representing the progress and
 	 * completion status of the closure operation. It encapsulates version
@@ -1986,10 +1991,14 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				this.commitProgress.setTerminationStage(commitBehavior);
 
 				if (this.catalog.getCatalogState() == CatalogState.WARMING_UP) {
-					isPremiseValid(
-						transaction == null,
-						"In warming-up mode no transaction is expected to be opened!"
-					);
+					if (transaction != null) {
+						final GenericEvitaInternalError failure = new GenericEvitaInternalError(
+							"In warming-up mode no transaction is expected to be opened!"
+						);
+						failWarmUpClose(failure);
+						publishClosingSequence(commitBehavior);
+						throw failure;
+					}
 					final ProgressingFuture<Void> flushFuture;
 					try {
 						try {
@@ -2042,8 +2051,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						flushFuture = this.catalog.flush();
 					} catch (Throwable ex) {
 						failWarmUpClose(ex);
-						this.closedFuture = this.commitProgress.on(commitBehavior);
-						this.closingSequenceFuture.get().complete(this.closedFuture);
+						publishClosingSequence(commitBehavior);
 						return this.commitProgress;
 					}
 					// register the completion callback BEFORE dispatching to the executor — otherwise a
@@ -2075,13 +2083,13 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 					try {
 						flushFuture.execute(this.evita.getTransactionExecutor());
 					} catch (Throwable ex) {
-						// execute() threw synchronously (e.g. RejectedExecutionException from a shut-down
-						// executor) — the flush will never run, so we must fail the progress record
-						// ourselves to unblock any client awaiting it. The flush itself is settled too: it has
-						// popped changes no later flush can recover, and its own failure handler is what bars
-						// the catalog from publishing and counts the flush out of the ones in progress
+						// ProgressingFuture#execute dispatches nested collection flushes one at a time.
+						// A later rejection can leave an earlier flush running. The failure handler raises
+						// the publication barrier so writes by any running nested flush are never published,
+						// and counts this flush out. Fail the close progress to release its waiters.
 						flushFuture.completeExceptionally(ex);
 						failWarmUpClose(ex);
+						publishClosingSequence(commitBehavior);
 						throw ex;
 					}
 				} else {
@@ -2093,6 +2101,14 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 							}
 						} catch (Exception ex) {
 							this.commitProgress.completeExceptionally(ex);
+						} catch (Error error) {
+							// TransactionWalFinalizer#commit closes resources before Catalog#commitWal, and
+							// closeRegisteredCloseables catches only Exception. TransactionManager#commit runs
+							// nothing after SubmissionPublisher#offer. If offer throws an Error, the task can
+							// never be consumed. If rollback already settled the progress, its outcome is preserved.
+							this.commitProgress.completeExceptionally(error);
+							publishClosingSequence(commitBehavior);
+							throw error;
 						}
 					} else {
 						// immediately complete future
@@ -2104,12 +2120,7 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 						);
 					}
 				}
-				// join both futures together and apply termination callback
-				this.closedFuture = this.commitProgress
-					// complete session on desired commit behaviour
-					.on(commitBehavior);
-
-				this.closingSequenceFuture.get().complete(this.closedFuture);
+				publishClosingSequence(commitBehavior);
 			} else {
 				// wait until the closed future is finally created
 				this.closingSequenceFuture.get().join();
@@ -2128,6 +2139,16 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			completeWarmUpClose(this.closedFuture.toCompletableFuture().getNow(null));
 		}
 		return this.commitProgress;
+	}
+
+	/**
+	 * Publishes the selected close stage before releasing callers waiting for the closing sequence to be set up.
+	 *
+	 * @param commitBehavior the stage at which the session is considered closed
+	 */
+	private void publishClosingSequence(@Nonnull CommitBehavior commitBehavior) {
+		this.closedFuture = this.commitProgress.on(commitBehavior);
+		this.closingSequenceFuture.get().complete(this.closedFuture);
 	}
 
 	/**
