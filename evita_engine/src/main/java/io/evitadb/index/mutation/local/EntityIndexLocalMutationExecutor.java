@@ -1955,6 +1955,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 					// re-indexes the owner's references, and the fan-out of a reference or entity mutation re-reads
 					// every row through this non-memoized method (ReferenceIndexMutator). A later removal must not
 					// rewind the key then, or the row would stay in a partition other than the one they look for.
+					// currentRAV takes a copy of storedRAV on the first value change and keeps it through the loop.
 					//noinspection ArrayEquality
 					referenceRunInterrupted |= currentRAV != storedRAV;
 				}
