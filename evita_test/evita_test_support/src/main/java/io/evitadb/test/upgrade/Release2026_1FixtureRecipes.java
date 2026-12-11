@@ -79,6 +79,11 @@ public final class Release2026_1FixtureRecipes {
 	 * Fixture of an inline `BigDecimalNumberRange` FILTER in which 2026.1 folded `[12, 90]` and `[1.2, 9]`.
 	 */
 	public static final String D15 = "d15";
+	/**
+	 * `until(12:00+02:00)`: an open bound an hour after {@link ReleaseFixtureValues#U1}, at another offset, and
+	 * distinct from it in the release and today.
+	 */
+	public static final DateTimeRange UNTIL_NOON_PLUS_TWO = DateTimeRange.until(U2.getPreciseTo().plusHours(1));
 
 	/**
 	 * A reference filter matching no existing reference, so `setOrUpdateReference` always adds a new duplicate.
@@ -109,6 +114,7 @@ public final class Release2026_1FixtureRecipes {
 			uniqueReferenceDateTimeRanges("uniqueReferenceDateTimeCollision", U2, false),
 			uniqueReferenceDateTimeRanges("uniqueReferenceDateTimeCollisionOpened", U2, false).thenOpenedBy2026_2(),
 			uniqueReferenceDateTimeRanges("uniqueReferenceDateTimeDistinctKeys", FAR, false),
+			uniqueReferenceDateTimeRanges("uniqueReferenceDateTimeDistinctOpenKeys", UNTIL_NOON_PLUS_TWO, false),
 			uniqueReferenceDateTimeRanges("uniqueReferenceDateTimeMixedAdvice", U2, true).thenOpenedBy2026_2(),
 			uniqueReflectedRanges("uniqueReflectedRangeCollision"),
 			uniqueReflectedRanges("uniqueReflectedRangeCollisionOpened").thenOpenedBy2026_2()

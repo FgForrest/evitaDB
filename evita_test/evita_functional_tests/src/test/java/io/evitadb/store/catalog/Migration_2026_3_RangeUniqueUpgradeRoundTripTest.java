@@ -97,6 +97,7 @@ import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.referenceHaving;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.STORAGE;
+import static io.evitadb.test.upgrade.Release2026_1FixtureRecipes.UNTIL_NOON_PLUS_TWO;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.BASE;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.FAR;
 import static io.evitadb.test.upgrade.ReleaseFixtureValues.U1;
@@ -385,6 +386,17 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 		assertTrue(message.contains("`[0.20,0.20]` held by reference partition 4" + ownerIndex), message);
 	}
 
+	/** A reflection whose source collection is gone cannot name its group type, which must not stop the refusal. */
+	@Test
+	@DisplayName("Should refuse date-time range collisions in the group index of an unbound reflected reference")
+	void shouldRefuseDateTimeRangeCollisionsInUnboundReflectedGroupIndex() {
+		final String message = assertReleasedCatalogRefusal("uniqueUnboundReflectedGroupRangeCollision", 6);
+		assertTrue(message.contains("`" + U1 + "` held by reference partition "), message);
+		assertTrue(message.contains("`" + U2 + "` held by reference partition "), message);
+		assertTrue(message.contains("REFERENCED_GROUP_ENTITY_TYPE - manufacturer"), message);
+		assertTrue(message.contains("Load the affected collections from source into a new catalog"), message);
+	}
+
 	@Test
 	@DisplayName("Should refuse a retained group key that collides with a live key after rehydration")
 	void shouldRefuseCollisionWithWithdrawnGroupRange() {
@@ -407,17 +419,19 @@ class Migration_2026_3_RangeUniqueUpgradeRoundTripTest implements EvitaTestSuppo
 			"must be corrected in the source first. Collisions: attribute `brand.validity`"), message);
 	}
 
-	@Test
+	/** Both a closed range and another open bound must stay apart from the open bound of `U1`. */
+	@ParameterizedTest
+	@CsvSource({"uniqueReferenceDateTimeDistinctKeys,false", "uniqueReferenceDateTimeDistinctOpenKeys,true"})
 	@DisplayName("Should upgrade and query distinct date-time ranges in separate reference partitions")
-	void shouldUpgradeDistinctUniqueReferenceDateTimeRanges() {
-		final String catalog = "uniqueReferenceDateTimeDistinctKeys";
+	void shouldUpgradeDistinctUniqueReferenceDateTimeRanges(@Nonnull String catalog, boolean openBound) {
+		final DateTimeRange second = openBound ? UNTIL_NOON_PLUS_TWO : FAR;
 		this.harness.withUpgradedCatalog(catalog, evita -> {
 			assertEquals(PersistenceService.STORAGE_PROTOCOL_VERSION,
 				ReleaseFixtureHarness.headerStorageProtocol(evita, catalog));
 			assertEquals(List.of(1), ReleaseFixtureHarness.pks(evita, catalog, query(collection("product"),
 				filterBy(referenceHaving("brand", attributeEquals("validity", U1))))));
 			assertEquals(List.of(2), ReleaseFixtureHarness.pks(evita, catalog, query(collection("product"),
-				filterBy(referenceHaving("brand", attributeEquals("validity", FAR))))));
+				filterBy(referenceHaving("brand", attributeEquals("validity", second))))));
 		});
 	}
 

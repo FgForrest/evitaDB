@@ -2406,9 +2406,9 @@ public interface Migration_2026_3 {
 	 * {@link LegacyDecimalRangeFilterIndexCorrection} unions the owners of keys that meet once rescaled.
 	 * When that frozen scale differs from the schema scale, the owners meeting at one key are compared at the schema
 	 * scale as well: a pair equal there is reported for correction in the source, any other with the key's first owner.
-	 * In a type-level reference index, two distinct partition ids meeting at one range key require a rebuild
-	 * from source. This also refuses healthy catalogs when a bucket retains a withdrawn spelling that folds onto a
-	 * live key.
+	 * In a type-level reference index the owners are partition ids, and two of them meeting at one range key always
+	 * get rebuild-from-source advice, whatever the schema-scale comparison says. This also refuses healthy catalogs
+	 * when a bucket retains a withdrawn spelling that folds onto a live key.
 	 */
 	private static void findUniqueRangeFilterCollisions(
 		long catalogVersion,
@@ -2435,13 +2435,7 @@ public interface Migration_2026_3 {
 			(scaleMismatch ? ", with keys equal at the index's inherited " + indexScale +
 				" decimal places while the schema declares " + schemaScale.getAsInt() : "");
 		final boolean global = indexKey.type() == EntityIndexType.GLOBAL;
-		final String referenceName = indexKey.referenceName();
-		final String targetDescription = typeLevelReference && referenceName != null ?
-			schema.getReference(referenceName)
-				.map(indexKey.type() == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE ?
-					ReferenceSchemaContract::getReferencedGroupType : ReferenceSchemaContract::getReferencedEntityType)
-				.map(target -> " targeting `" + target + "`")
-				.orElse("") : "";
+		final String targetDescription = describeTargetType(schema, indexKey);
 		final IntFunction<String> describeOwner = owner ->
 			describeOwnerRecord(entityType, indexPart, global, owner) + targetDescription;
 		// per stored key, the first spelling and owner of every key a fresh load would build at the schema scale
@@ -2942,6 +2936,29 @@ public interface Migration_2026_3 {
 	}
 
 	/**
+	 * Names the entity type the partitions of a type-level reference index point to, empty for any other index.
+	 * A reflection whose source is gone cannot tell its group type, so its group index names no target.
+	 */
+	@Nonnull
+	private static String describeTargetType(@Nonnull EntitySchema schema, @Nonnull EntityIndexKey indexKey) {
+		final String referenceName = indexKey.referenceName();
+		if (referenceName == null || !isTypeLevelReferenceIndex(indexKey.type())) {
+			return "";
+		}
+		final Optional<ReferenceSchemaContract> reference = schema.getReference(referenceName);
+		final Optional<String> target;
+		if (indexKey.type() == EntityIndexType.REFERENCED_GROUP_ENTITY_TYPE) {
+			target = reference
+				.filter(it -> !(it instanceof ReflectedReferenceSchema reflected) ||
+					reflected.isReflectedReferenceAvailable())
+				.map(ReferenceSchemaContract::getReferencedGroupType);
+		} else {
+			target = reference.map(ReferenceSchemaContract::getReferencedEntityType);
+		}
+		return target.map(type -> " targeting `" + type + "`").orElse("");
+	}
+
+	/**
 	 * Names an attribute index key the way an operator recognizes it: reference, attribute and locale.
 	 */
 	@Nonnull
@@ -3215,7 +3232,11 @@ public interface Migration_2026_3 {
 			"Start the evitaDB version that wrote this catalog on it, change or remove one value of every pair, " +
 				"and then start this version again."
 		),
-		/** Keys distinct at the schema scale can be built directly from the source; equal ones are refused there. */
+		/**
+		 * Keys distinct at the schema scale can be built directly from the source; equal ones are refused there. Every
+		 * range-key collision in a type-level reference index gets this advice too, because its live values may be
+		 * distinct and only a withdrawn spelling the index still retains collides.
+		 */
 		REBUILD_FROM_SOURCE(
 			"Load the affected collections from source into a new catalog on this version, which builds indexes " +
 				"at their schema scales; values that are equal at the schema scale are refused there as unique " +
