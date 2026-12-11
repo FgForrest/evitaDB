@@ -96,10 +96,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Timeout(value = 60, unit = SECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
 class EvitaSessionTerminationTest implements EvitaTestSupport {
 	private static final String TRAFFIC_CLOSE_ERROR = "Test traffic recorder close failure";
+	private static final String CALLBACK_ERROR = "Test termination callback failure";
 	private final Map<UUID, Integer> terminationCounts = CollectionUtils.createConcurrentHashMap(2);
 	private TestPaths paths;
 	private Evita evita;
-	private UUID failingSessionId;
+	private volatile UUID failingSessionId;
 	private volatile Consumer<UUID> terminationObserver = sessionId -> {};
 
 	/**
@@ -118,7 +119,7 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 				this.terminationCounts.merge(sessionId, 1, Integer::sum);
 				this.terminationObserver.accept(sessionId);
 				if (sessionId.equals(this.failingSessionId)) {
-					throw new IllegalStateException("Test termination callback failure");
+					throw new IllegalStateException(CALLBACK_ERROR);
 				}
 			},
 			true
@@ -258,12 +259,12 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 	}
 
 	/**
-	 * The failure an updater throws may be an instance shared by every caller, so the recorder failure that follows it
-	 * is logged rather than attached to it.
+	 * The failure an updater throws may be an instance shared by every caller, so the termination callback and traffic
+	 * recorder failures that follow it are logged rather than attached to it.
 	 */
 	@Test
-	@DisplayName("Logs a traffic recorder failure after a failed update without changing the update's failure")
-	void shouldLogTrafficRecorderFailureWithoutChangingUpdateFailure() {
+	@DisplayName("Logs later termination failures after a failed update without changing the update's failure")
+	void shouldLogLaterTerminationFailuresWithoutChangingUpdateFailure() {
 		final Catalog catalog = (Catalog) this.evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
 		final TrafficRecordingEngine recording = catalog.getTrafficRecordingEngine();
 		final EvitaInvalidUsageException updateFailure = new EvitaInvalidUsageException("Test update failure");
@@ -274,33 +275,34 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 		final ListAppender<ILoggingEvent> logEvents = new ListAppender<>();
 		logEvents.start();
 		rootLogger.addAppender(logEvents);
-		startRecordingWithFault(recording);
 		try {
-			final CommitProgress progress = this.evita.updateCatalogAsync(
-				TEST_CATALOG,
-				(Consumer<EvitaSessionContract>) session -> {
-					throw updateFailure;
-				},
-				CommitBehavior.WAIT_FOR_CHANGES_VISIBLE
-			);
-			for (final CommitBehavior behavior : CommitBehavior.values()) {
-				final ExecutionException stageFailure = assertThrows(
-					ExecutionException.class, () -> progress.on(behavior).toCompletableFuture().get(30, SECONDS)
+			startRecordingWithFault(recording);
+			try {
+				final CommitProgress progress = this.evita.updateCatalogAsync(
+					TEST_CATALOG,
+					(Consumer<EvitaSessionContract>) session -> {
+						this.failingSessionId = session.getId();
+						throw updateFailure;
+					},
+					CommitBehavior.WAIT_FOR_CHANGES_VISIBLE
 				);
-				assertSame(updateFailure, stageFailure.getCause());
+				for (final CommitBehavior behavior : CommitBehavior.values()) {
+					final ExecutionException stageFailure = assertThrows(
+						ExecutionException.class, () -> progress.on(behavior).toCompletableFuture().get(30, SECONDS)
+					);
+					assertSame(updateFailure, stageFailure.getCause());
+				}
+			} finally {
+				recording.stopRecording();
 			}
 		} finally {
-			recording.stopRecording();
 			rootLogger.detachAppender(logEvents);
 			logEvents.stop();
 		}
-		final long recorderFailureReports = logEvents.list.stream()
-			.filter(event -> event.getLevel() == Level.ERROR && event.getThrowableProxy() != null)
-			.filter(event -> TRAFFIC_CLOSE_ERROR.equals(event.getThrowableProxy().getMessage()))
-			.count();
 		assertAll(
 			() -> assertEquals(0, updateFailure.getSuppressed().length, "failures attached to the update's failure"),
-			() -> assertEquals(1, recorderFailureReports, "logged traffic recorder failures")
+			() -> assertEquals(1, countLoggedErrors(logEvents, CALLBACK_ERROR), "logged callback failures"),
+			() -> assertEquals(1, countLoggedErrors(logEvents, TRAFFIC_CLOSE_ERROR), "logged traffic recorder failures")
 		);
 	}
 
@@ -342,6 +344,16 @@ class EvitaSessionTerminationTest implements EvitaTestSupport {
 			assertEquals(1, this.terminationCounts.getOrDefault(sessionId, 0));
 			assertFalse(session.isActive());
 		}
+	}
+
+	/**
+	 * Counts the captured ERROR events whose throwable carries the given message.
+	 */
+	private static long countLoggedErrors(@Nonnull ListAppender<ILoggingEvent> logEvents, @Nonnull String message) {
+		return logEvents.list.stream()
+			.filter(event -> event.getLevel() == Level.ERROR && event.getThrowableProxy() != null)
+			.filter(event -> message.equals(event.getThrowableProxy().getMessage()))
+			.count();
 	}
 
 	/**
