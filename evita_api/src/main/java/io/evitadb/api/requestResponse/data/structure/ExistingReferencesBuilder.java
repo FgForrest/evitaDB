@@ -52,6 +52,7 @@ import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceGroupMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.RemoveReferenceMutation;
 import io.evitadb.api.requestResponse.data.mutation.reference.SetReferenceGroupMutation;
+import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceAttributeValueSerializablePredicate;
 import io.evitadb.api.requestResponse.data.structure.predicate.ReferenceContractSerializablePredicate;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.Cardinality;
@@ -60,6 +61,7 @@ import io.evitadb.api.requestResponse.schema.EvolutionMode;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.dto.ReferenceSchema;
+import io.evitadb.api.requestResponse.schema.dto.RepresentativeAttributeDefinition;
 import io.evitadb.dataType.DataChunk;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.PlainChunk;
@@ -992,6 +994,13 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 		return this.referenceMutations == null ? Map.of() : this.referenceMutations;
 	}
 
+	/**
+	 * Builds the effective change set and validates the final state of the touched duplicate reference groups whose
+	 * representative values were all fetched; the engine validates the others when the mutation is applied.
+	 *
+	 * @return the mutations that change the base entity
+	 * @throws InvalidMutationException when surviving duplicates have the same representative values
+	 */
 	@Nonnull
 	@Override
 	public Stream<? extends ReferenceMutation<?>> buildChangeSet() {
@@ -1015,6 +1024,9 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 			for (Map.Entry<ReferenceKey, Map<Integer, List<ReferenceMutation<?>>>> bulkEntry : this.referenceMutations.entrySet()) {
 				final ReferenceKey referenceKey = bulkEntry.getKey();
 				final Map<Integer, List<ReferenceMutation<?>>> mutationsByInternalId = bulkEntry.getValue();
+				final Map<Integer, ReferenceContract> duplicateGroup = collectDuplicateGroup(
+					referenceKey, mutationsByInternalId.size()
+				);
 
 				// handle each reference one by one
 				for (Map.Entry<Integer, List<ReferenceMutation<?>>> entry : mutationsByInternalId.entrySet()) {
@@ -1027,9 +1039,9 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 					);
 
 					// retrieve to base reference if it exists to start mutation from it
-					ReferenceContract updatedReference = this.baseReferences
-						.getReferenceWithoutSchemaCheck(composedReferenceKey)
-						.orElse(null);
+					ReferenceContract updatedReference = duplicateGroup == null ?
+						this.baseReferences.getReferenceWithoutSchemaCheck(composedReferenceKey).orElse(null) :
+						duplicateGroup.get(internalId);
 
 					// apply all mutations in the order they were added
 					final List<ReferenceMutation<?>> mutations = entry.getValue();
@@ -1057,11 +1069,95 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 							updatedReference = newReference;
 						}
 					}
+					if (duplicateGroup != null && updatedReference != null) {
+						duplicateGroup.put(internalId, updatedReference);
+					}
 				}
+
+				verifyFinalDuplicateGroup(referenceKey, duplicateGroup);
 			}
 
 			return filtered.stream();
 		}
+	}
+
+	/**
+	 * Seeds the group with base references, including siblings that the mutation does not change.
+	 *
+	 * @param referenceKey business key of the touched reference group
+	 * @param mutationBucketCount upper bound on the number of new references
+	 * @return references keyed by internal primary key, or null when the group cannot contain duplicates
+	 */
+	@Nullable
+	private Map<Integer, ReferenceContract> collectDuplicateGroup(
+		@Nonnull ReferenceKey referenceKey,
+		int mutationBucketCount
+	) {
+		if (!getReferenceSchemaOrThrowException(referenceKey.referenceName()).getCardinality().allowsDuplicates()) {
+			return null;
+		}
+		final List<ReferenceContract> base = this.baseReferences.getReferencesWithoutSchemaCheck(referenceKey);
+		final int maxSize = base.size() + mutationBucketCount;
+		if (maxSize < 2) {
+			return null;
+		}
+		final Map<Integer, ReferenceContract> group = CollectionUtils.createHashMap(maxSize);
+		for (final ReferenceContract reference : base) {
+			group.put(reference.getReferenceKey().internalPrimaryKey(), reference);
+		}
+		return group;
+	}
+
+	/**
+	 * Verifies the final state of one touched duplicate group, unless the client cannot see its representative
+	 * values.
+	 *
+	 * @param referenceKey business key of the touched reference group
+	 * @param duplicateGroup final references of the group keyed by internal primary key, or null when the group
+	 *                       cannot contain duplicates
+	 * @throws InvalidMutationException when surviving duplicates have the same representative values
+	 */
+	private void verifyFinalDuplicateGroup(
+		@Nonnull ReferenceKey referenceKey,
+		@Nullable Map<Integer, ReferenceContract> duplicateGroup
+	) {
+		if (duplicateGroup == null || duplicateGroup.size() < 2) {
+			return;
+		}
+		final Collection<ReferenceContract> finalReferences = duplicateGroup.values();
+		final RepresentativeAttributeDefinition definition =
+			getReferenceBundleForUpdate(referenceKey.referenceName(), 8)
+				.getInitializedRepresentativeAttributeDefinition(finalReferences.iterator().next());
+		// a value the client did not fetch reads as missing and fakes a collision - the engine checks then
+		if (areRepresentativeValuesFetched(referenceKey.referenceName(), definition)) {
+			RepresentativeReferenceKey.verifyDistinct(finalReferences, definition);
+		}
+	}
+
+	/**
+	 * Tells whether the base entity carries every representative value of the reference. A builder over a raw
+	 * entity sees all of them, while a builder over a fetched entity sees only the reference attributes the query
+	 * requested - an unrequested one is absent on the client and would make distinct duplicates look equal.
+	 *
+	 * @param referenceName the name of the reference
+	 * @param definition the representative attributes of the reference
+	 * @return true when the final state of a duplicate group can be verified on the client
+	 */
+	private boolean areRepresentativeValuesFetched(
+		@Nonnull String referenceName,
+		@Nonnull RepresentativeAttributeDefinition definition
+	) {
+		if (this.referencePredicate == ReferenceContractSerializablePredicate.DEFAULT_INSTANCE) {
+			return true;
+		}
+		final ReferenceAttributeValueSerializablePredicate attributePredicate =
+			this.referencePredicate.getAttributePredicate(referenceName);
+		for (final String attributeName : definition.getAttributeNames()) {
+			if (!attributePredicate.wasFetched(attributeName)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	@Override
@@ -1234,20 +1330,14 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 	}
 
 	/**
-	 * Replaces the current set of mutations (change set) associated with the given internal reference key
-	 * in the reference mutations index. The method also updates or inserts the reference into the specified
-	 * reference bundle, handling duplicate references if necessary.
+	 * Registers the reference and replaces its queued mutations. An edit of an existing reference may share its
+	 * representative key with another reference until {@link #buildChangeSet()} verifies the final state.
 	 *
-	 * @param internalReferenceKey    The unique identifier (key) of the internal reference whose change set
-	 *                                is to be replaced in the reference mutations index.
-	 * @param reference               The {@link ReferenceContract} object representing the reference to be updated or inserted.
-	 *                                Must not be null.
-	 * @param referenceBundle         The {@link BuilderReferenceBundle} object representing the bundle where the reference
-	 *                                should be updated or inserted. Must not be null.
-	 * @param referenceMutationsIndex A map that maintains associations between internal reference keys and
-	 *                                their corresponding lists of reference mutations. Must not be null.
-	 * @param changeSet               A list of {@link ReferenceMutation} objects representing the new change set to be associated
-	 *                                with the specified internal reference key in the reference mutations index. Must not be null.
+	 * @param internalReferenceKey the internal primary key of the reference
+	 * @param reference the reference to insert or update
+	 * @param referenceBundle the bundle tracking registrations of the reference name
+	 * @param referenceMutationsIndex the queued mutations keyed by internal primary key
+	 * @param changeSet the new queue for this reference
 	 */
 	private void replaceChangeSet(
 		int internalReferenceKey,
@@ -1259,7 +1349,8 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 		referenceBundle.upsertWithDuplicateReferenceConversion(
 			reference,
 			rk -> getReference(rk)
-				.orElseThrow(() -> new GenericEvitaInternalError("Reference disappeared!"))
+				.orElseThrow(() -> new GenericEvitaInternalError("Reference disappeared!")),
+			reference instanceof ExistingReferenceBuilder
 		);
 
 		referenceMutationsIndex.put(internalReferenceKey, changeSet);
@@ -1656,6 +1747,7 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 	 * @param referenceName   The name of the reference to be processed. Must not be null.
 	 * @param referenceBundle The builder reference bundle where the references are upserted
 	 *                        based on their duplicated or non-duplicated status. Must not be null.
+	 * @param shouldIncludeReference additional condition for whether a reference belongs in the bundle
 	 */
 	private void initReferenceBundle(
 		@Nonnull String referenceName,
@@ -1678,15 +1770,15 @@ public class ExistingReferencesBuilder implements ReferencesBuilder {
 			for (ReferenceContract reference : references) {
 				if (combinedPredicate.test(reference)) {
 					if (converted) {
-						referenceBundle.upsertDuplicateReference(reference);
+						referenceBundle.upsertDuplicateReference(reference, true);
 					} else if (firstReference == null) {
 						firstReference = reference;
 						referenceBundle.upsertWithDuplicateReferenceConversion(
-							reference, rk -> getReference(rk).orElseThrow()
+							reference, rk -> getReference(rk).orElseThrow(), true
 						);
 					} else {
 						// we have more than one reference - we need to convert the first one as well
-						referenceBundle.convertToDuplicateReference(reference, firstReference);
+						referenceBundle.convertToDuplicateReference(reference, firstReference, true);
 						converted = true;
 					}
 				}

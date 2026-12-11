@@ -1870,14 +1870,21 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 	}
 
 	/**
-	 * Retrieves the representative reference key for the given reference key. Depending on the cardinality
-	 * of the reference schema, the method calculates representative attributes for all existing references
-	 * of the specified type if duplicates are allowed. If no duplicates are allowed, a representative key
-	 * is created directly based on the specified reference key.
+	 * Computes the two representative keys of a reference: the stored one, which the index holds the reference under
+	 * now, and the current one, which it will hold once the local mutations of this run apply. Without duplicates both
+	 * are the plain reference key. With duplicates the stored key carries the stored row's representative attribute
+	 * values (defaults when there is no row yet) and the current key applies the run's representative attribute edits
+	 * to them; a reference the run inserts is also recorded as created.
 	 *
-	 * @param referenceKey the key of the reference for which the representative key is to be retrieved
-	 * @return the representative reference key, which may carry additional representative attributes
-	 * if the reference supports duplicates
+	 * An existing reference the run edits and then removes keeps the stored key as its current key, so the edit and
+	 * the removal address the same partition. That does not hold when another mutation, other than a removal of
+	 * another row with the same name and target, runs between the edit and the removal, because it may read the
+	 * edited key.
+	 *
+	 * @param referenceKey the key of the reference whose representative keys are computed
+	 * @param referencePresenceExpected whether the reference must already be present in storage; an absent reference
+	 *                                  then throws
+	 * @return the stored and current representative keys for indexing this reference
 	 */
 	@Nonnull
 	public RepresentativeReferenceKeys getRepresentativeReferenceKeys(
@@ -1887,7 +1894,7 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 		final EntitySchema entitySchema = getEntitySchema();
 		final ReferenceSchema referenceSchema = entitySchema.getReferenceOrThrowException(referenceKey.referenceName());
 		if (referenceSchema.getCardinality().allowsDuplicates()) {
-			// we need to calculate representative attributes for all existing references of this type
+			// representative values of this one reference: its stored row (if any), then this run's edits to it
 			final RepresentativeAttributeDefinition rad = referenceSchema.getRepresentativeAttributeDefinition();
 			final ReferencesStoragePart referencesStoragePart = getReferencesStoragePart();
 			final Optional<ReferenceContract> reference = referencePresenceExpected ?
@@ -1902,11 +1909,17 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 			// this prevents from reindexing data when local mutations are gradually applied one by one
 			if (this.localMutations != null) {
 				boolean created = false;
+				// the reference is removed and no mutation that may read its edited key ran before the removal
+				boolean removedInSameRun = false;
+				// a mutation that may read the edited key ran after the edit changed it
+				boolean referenceRunInterrupted = false;
 				for (LocalMutation<?, ?> localMutation : this.localMutations) {
 					if (localMutation instanceof ReferenceMutation<?> rm) {
 						if (ReferenceKey.FULL_COMPARATOR.compare(rm.getReferenceKey(), referenceKey) == 0) {
 							if (localMutation instanceof InsertReferenceMutation) {
 								created = true;
+							} else if (localMutation instanceof RemoveReferenceMutation) {
+								removedInSameRun = !referenceRunInterrupted;
 							} else if (localMutation instanceof ReferenceAttributeMutation ram) {
 								final String attributeName = ram.getAttributeKey().attributeName();
 								final OptionalInt attributeNameIndex = rad.getAttributeNameIndex(attributeName);
@@ -1929,14 +1942,32 @@ public class EntityIndexLocalMutationExecutor implements LocalMutationExecutor {
 									}
 								}
 							}
+							continue;
+						}
+						if (localMutation instanceof RemoveReferenceMutation &&
+							rm.getReferenceKey().equalsInGeneral(referenceKey)) {
+							// a removal of another row with this name and target never reads this row's key: it
+							// addresses its own memoized key and its fan-out skips rows to the same target
+							continue;
 						}
 					}
+					// Once the edit changed the key, any other mutation may read the edited key: a scope move
+					// re-indexes the owner's references, and the fan-out of a reference or entity mutation re-reads
+					// every row through this non-memoized method (ReferenceIndexMutator). A later removal must not
+					// rewind the key then, or the row would stay in a partition other than the one they look for.
+					// currentRAV takes a copy of storedRAV on the first value change and keeps it through the loop.
+					//noinspection ArrayEquality
+					referenceRunInterrupted |= currentRAV != storedRAV;
 				}
 				if (created) {
 					if (this.createdReferences == null) {
 						this.createdReferences = CollectionUtils.createHashSet(16);
 					}
 					this.createdReferences.add(new RepresentativeReferenceKey(referenceKey, currentRAV));
+				} else if (removedInSameRun) {
+					// The edit and the removal must address the same partition. Moving the row first could move it
+					// into a surviving sibling's partition, and the removal would then delete the sibling's entry.
+					currentRAV = storedRAV;
 				}
 			}
 
