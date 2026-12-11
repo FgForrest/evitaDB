@@ -604,6 +604,9 @@ class LocalMutationExecutorCollector implements InFlightEntityAccessorLookup {
 			if (changingExistingEntityScope) {
 				changeCollector.finishMirrorReplacements();
 			}
+			// every batch of this entity has been applied by now; unlike the consistency check below this one runs in
+			// WAL replay too, because a replayed pair of indistinguishable duplicates must not be accepted either
+			changeCollector.verifyDistinctDuplicateReferences();
 
 			// Verify consistency BEFORE dispatching any cross-entity index trigger mutations (index-trigger phase).
 			// The container consistency check is independent of the index-trigger phase; running it first means a
