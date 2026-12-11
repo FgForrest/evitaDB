@@ -2253,8 +2253,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				// Only the termination claimant writes this flag.
 				this.beingClosed.set(false);
 				try {
-					// Direct go-live runs termination before submitting the publication mutation.
-					// ALIVE sessions notify through the transaction commit (`Evita#replaceCatalogReference`).
+					// Emitted in cleanup so a throwing callback or recorder does not swallow the schema-update signal:
+					// the schema mutation is already persistent, so observers are notified regardless. Direct go-live
+					// runs termination before it submits the publication mutation, so the catalog is still warming up.
+					// ALIVE sessions notify through the transaction commit (`Evita#replaceCatalogReference`); read-only
+					// and pure data sessions fall through (newSchemaVersion == startCatalogSchemaVersion).
 					final int newSchemaVersion = theCatalog.getSchema().version();
 					if (theCatalog.getCatalogState() != CatalogState.ALIVE
 						&& newSchemaVersion > this.startCatalogSchemaVersion) {
