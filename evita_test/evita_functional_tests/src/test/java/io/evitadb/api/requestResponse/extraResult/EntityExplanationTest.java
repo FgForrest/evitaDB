@@ -24,6 +24,7 @@
 package io.evitadb.api.requestResponse.extraResult;
 
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.*;
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.exception.GenericEvitaInternalError;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -34,9 +35,13 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
-import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.EntityState.IN_RESULT_OFF_PAGE;
+import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.EntityState.*;
 import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenReason.*;
+import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextSourceStatus.*;
+import static io.evitadb.api.requestResponse.extraResult.FulltextTermExactness.*;
 import static io.evitadb.api.requestResponse.extraResult.RankingExplanation.OrderingStatus.*;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason.NO_CURRENT_PLACE;
+import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate.*;
 import static io.evitadb.dataType.Scope.LIVE;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.FULLTEXT;
@@ -71,7 +76,7 @@ class EntityExplanationTest {
 				new OrderingRank(9, null, RANKED, true, true, false, null, null, null, null, null),
 				new OrderingRank(10, null, RANKED, true, true, false, 1, 2, score, null, null),
 				new OrderingRank(11, null, RANKED, true, true, false, 4, null, score, null, null)
-			)
+			), List.of()
 		)));
 		assertEquals("""
 			#7 IN_RESULT_OFF_PAGE · scope LIVE · taken by segment 0
@@ -99,7 +104,7 @@ class EntityExplanationTest {
 				new NotTakenBy(0, FILTER, null), new NotTakenBy(1, LIMIT, true), new NotTakenBy(2, LIMIT, null),
 				new NotTakenBy(3, NOT_SORTABLE, false), new NotTakenBy(4, NOT_RECEIVED, null),
 				new NotTakenBy(5, NOT_ASSESSED, null)
-			), List.of()
+			), List.of(), List.of()
 		)));
 		assertEquals("""
 			#7 IN_RESULT_OFF_PAGE · scope LIVE · taken by segment 6
@@ -131,7 +136,7 @@ class EntityExplanationTest {
 		for (int i = 0; i < decisions.size(); i++) {
 			final EntityExplanation explanation = new EntityExplanation(List.of(new ExplainedEntity(
 				7, IN_RESULT_OFF_PAGE, LIVE, null, List.of(), null, List.of(),
-				List.of(makeComparisonRow(onPage, lowerScores.get(i)))
+				List.of(makeComparisonRow(onPage, lowerScores.get(i))), List.of()
 			)));
 			assertEquals("    last on the page: #3 · rank 2 · position 3 · words 2, typos 1, inexact 1, strength 2 · " +
 				decisions.get(i), explanation.toString().lines().toList().getLast());
@@ -147,13 +152,14 @@ class EntityExplanationTest {
 		for (final EntityState state : EntityState.values()) {
 			if (state != IN_RESULT_OFF_PAGE) {
 				assertThrows(GenericEvitaInternalError.class, () -> new ExplainedEntity(
-					7, state, LIVE, null, List.of(), 0, List.of(), List.of()
+					7, state, LIVE, null, List.of(), 0, List.of(), List.of(), List.of()
 				));
 				assertThrows(GenericEvitaInternalError.class, () -> new ExplainedEntity(
-					7, state, LIVE, null, List.of(), null, List.of(new NotTakenBy(0, FILTER, null)), List.of()
+					7, state, LIVE, null, List.of(), null, List.of(new NotTakenBy(0, FILTER, null)),
+					List.of(), List.of()
 				));
 				assertThrows(GenericEvitaInternalError.class, () -> new ExplainedEntity(
-					7, state, LIVE, null, List.of(), null, List.of(), List.of(ordering)
+					7, state, LIVE, null, List.of(), null, List.of(), List.of(ordering), List.of()
 				));
 			}
 		}
@@ -226,7 +232,7 @@ class EntityExplanationTest {
 		final List<NotTakenBy> segments = new ArrayList<>(List.of(segment));
 		final List<OrderingRank> orderings = new ArrayList<>(List.of(ordering));
 		final ExplainedEntity key = new ExplainedEntity(
-			7, IN_RESULT_OFF_PAGE, LIVE, null, List.of(), null, segments, orderings
+			7, IN_RESULT_OFF_PAGE, LIVE, null, List.of(), null, segments, orderings, List.of()
 		);
 		final List<ExplainedEntity> keys = new ArrayList<>(List.of(key));
 		final EntityExplanation record = new EntityExplanation(keys);
@@ -248,7 +254,7 @@ class EntityExplanationTest {
 		final TextScore score = new TextScore(1, 0, 0, BigDecimal.ONE);
 		final EntityExplanation explanation = new EntityExplanation(List.of(new ExplainedEntity(
 			7, IN_RESULT_OFF_PAGE, LIVE, null, List.of(), null, List.of(new NotTakenBy(0, LIMIT, true)),
-			List.of(makeComparisonRow(score, score))
+			List.of(makeComparisonRow(score, score)), List.of()
 		)));
 		assertEquals("""
 			OVERALL: 0
@@ -261,6 +267,149 @@ class EntityExplanationTest {
 			""",
 			QueryTelemetry.root(QueryTelemetry.QueryPhase.OVERALL).recordExplainedEntities(explanation).toString()
 		);
+	}
+
+	/** Renders every available status, word class, cut fate and kind of skipped field. */
+	@Test
+	@DisplayName("Prints text sources, words and skipped places in the telemetry root")
+	void shouldRenderTextSourcesWhenEvidenceVaries() {
+		final String path = "filterBy › textMatches";
+		final List<TextSource> sources = List.of(
+			new TextSource(0, path, "lamp\r\nshade", MATCHED, null, List.of(
+				new SourceWord(0, "lamp", EXACT, List.of()),
+				new SourceWord(1, "shade", PREFIX, List.of()),
+				new SourceWord(3, "holder", FUZZY, List.of())
+			), List.of()),
+			new TextSource(1, path, "lamp shade", WORDS_MISSING, null, List.of(
+				new SourceWord(0, "lamp", null, List.of(
+					new CutTerm(0, "lump", FUZZY, 1, CUT_BY_BUDGET),
+					new CutTerm(1, "lamps", PREFIX, 0, COMPLETION_WITHDRAWN),
+					new CutTerm(0, "limp", FUZZY, 1, EXACT_PART_DROP)
+				)),
+				new SourceWord(1, "shade", null, List.of())
+			), List.of(
+				new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title"),
+				new TextPlace(FulltextFieldKind.ASSOCIATED_DATA, null, "notes"),
+				new TextPlace(FulltextFieldKind.REFERENCE_ATTRIBUTE, "label", "caption")
+			)),
+			new TextSource(2, path, "", MATCHES_NOTHING, NO_CURRENT_PLACE, List.of(), List.of()),
+			new TextSource(3, "filterBy › referenceHaving › textMatches", "lamp",
+				NOT_EVALUATED, null, List.of(), List.of()),
+			new TextSource(4, path, "sapphire", MATCHED, null, List.of(), List.of()),
+			new TextSource(5, path, "zircon", WORDS_MISSING, null, List.of(), List.of())
+		);
+		final EntityExplanation record = new EntityExplanation(List.of(new ExplainedEntity(
+			7, EXCLUDED_BY_FILTER, LIVE, null, List.of(), null, List.of(), List.of(), sources
+		)));
+		assertEquals("""
+			OVERALL: 0
+			   · explainedEntities:
+			     #7 EXCLUDED_BY_FILTER · scope LIVE
+			       textMatches('lamp\\r\\nshade') · source 0 · filterBy › textMatches · MATCHED
+			         word 1 "lamp": EXACT
+			         word 2 "shade": PREFIX
+			         word 4 "holder": FUZZY
+			       textMatches('lamp shade') · source 1 · filterBy › textMatches · WORDS_MISSING
+			         word 1 "lamp": missing · would have matched: FUZZY lump d=1 CUT_BY_BUDGET, \
+			part 1 · PREFIX lamps d=0 COMPLETION_WITHDRAWN, FUZZY limp d=1 EXACT_PART_DROP
+			         word 2 "shade": missing
+			         OUTDATED place title: holds text, not searched
+			         OUTDATED place notes (associated data): holds text, not searched
+			         OUTDATED place label.caption: holds text, not searched
+			       textMatches('') · source 2 · filterBy › textMatches · MATCHES_NOTHING (NO_CURRENT_PLACE)
+			       textMatches('lamp') · source 3 · filterBy › referenceHaving › textMatches · NOT_EVALUATED
+			       textMatches('sapphire') · source 4 · filterBy › textMatches · MATCHED · detail not recorded
+			       textMatches('zircon') · source 5 · filterBy › textMatches · WORDS_MISSING · detail not recorded
+			""", QueryTelemetry.root(QueryTelemetry.QueryPhase.OVERALL).recordExplainedEntities(record).toString());
+	}
+
+	/** Only keys that reach the filter checks can carry text details. */
+	@Test
+	@DisplayName("Rejects text sources when the entity state does not carry text details")
+	void shouldRejectTextSourcesWhenTheEntityStateDoesNotSupportThem() {
+		final TextSource source = new TextSource(0, "filterBy › textMatches", "lamp",
+			MATCHED, null, List.of(), List.of());
+		for (final EntityState state : List.of(PRIMARY_KEY_ABSENT, NOT_IN_SCOPE, NO_VALUES_IN_LOCALE)) {
+			assertThrows(GenericEvitaInternalError.class, () -> new ExplainedEntity(
+				7, state, LIVE, null, List.of(), null, List.of(), List.of(), List.of(source)
+			));
+		}
+	}
+
+	/** Each source premise fails independently when its status, word ids or cut terms contradict it. */
+	@Test
+	@DisplayName("Rejects inconsistent statuses, word ids and cut terms")
+	void shouldRejectSourceEvidenceWhenItIsInconsistent() {
+		final String path = "filterBy › textMatches";
+		final SourceWord hit = new SourceWord(0, "lamp", EXACT, List.of());
+		final SourceWord miss = new SourceWord(1, "shade", null, List.of());
+		final CutTerm cut = new CutTerm(0, "lump", FUZZY, 1, CUT_BY_BUDGET);
+		assertAll(
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new TextSource(-1, path, "lamp", MATCHED, null, List.of(hit), List.of())),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new TextSource(0, path, "lamp", MATCHED, NO_CURRENT_PLACE, List.of(hit), List.of())),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new TextSource(0, path, "lamp", NOT_EVALUATED, null, List.of(hit), List.of())),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new TextSource(0, path, "lamp", MATCHED, null, List.of(hit),
+					List.of(new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title")))),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new TextSource(0, path, "lamp", MATCHED, null,
+					List.of(new SourceWord(-1, "lamp", EXACT, List.of())), List.of())),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new TextSource(0, path, "lamp lamp", MATCHED, null, List.of(hit, hit), List.of())),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new TextSource(0, path, "shade", MATCHED, null, List.of(miss), List.of())),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new TextSource(0, path, "lamp", WORDS_MISSING, null, List.of(hit), List.of())),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new TextSource(0, path, "lamp", MATCHED, null,
+					List.of(new SourceWord(0, "lamp", EXACT, List.of(cut))), List.of())),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new TextSource(0, path, "lamp", WORDS_MISSING, null, List.of(new SourceWord(
+					0, "lamp", null, List.of(new CutTerm(-1, "lump", FUZZY, 1, CUT_BY_BUDGET))
+				)), List.of())),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new TextSource(0, path, "lamp", WORDS_MISSING, null, List.of(new SourceWord(
+					0, "lamp", null, List.of(new CutTerm(0, "lump", FUZZY, -1, CUT_BY_BUDGET))
+				)), List.of())),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new TextSource(0, path, "lamp", WORDS_MISSING, null, List.of(new SourceWord(
+					0, "lamp", null, List.of(new CutTerm(0, "lump", FUZZY, 1, KEPT))
+				)), List.of()))
+		);
+	}
+
+	/** Mutating any source list after construction cannot change the published evidence. */
+	@Test
+	@DisplayName("Copies the text evidence lists into unmodifiable lists")
+	void shouldCopyListsWhenTextEvidenceIsConstructed() {
+		final CutTerm cut = new CutTerm(0, "lump", FUZZY, 1, CUT_BY_BUDGET);
+		final List<CutTerm> cuts = new ArrayList<>(List.of(cut));
+		final SourceWord word = new SourceWord(0, "lamp", null, cuts);
+		final List<SourceWord> words = new ArrayList<>(List.of(word));
+		final TextPlace place = new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title");
+		final List<TextPlace> places = new ArrayList<>(List.of(place));
+		final TextSource source = new TextSource(
+			0, "filterBy › textMatches", "lamp", WORDS_MISSING, null, words, places
+		);
+		final List<TextSource> sources = new ArrayList<>(List.of(source));
+		final ExplainedEntity key = new ExplainedEntity(
+			7, FILTER_RESULT_MISMATCH, LIVE, null, List.of(), null, List.of(), List.of(), sources
+		);
+		cuts.clear();
+		words.clear();
+		places.clear();
+		sources.clear();
+		assertEquals(List.of(cut), word.wouldHaveMatched());
+		assertEquals(List.of(word), source.words());
+		assertEquals(List.of(place), source.outdatedPlaces());
+		assertEquals(List.of(source), key.textSources());
+		assertThrows(UnsupportedOperationException.class, () -> word.wouldHaveMatched().clear());
+		assertThrows(UnsupportedOperationException.class, () -> source.words().clear());
+		assertThrows(UnsupportedOperationException.class, () -> source.outdatedPlaces().clear());
+		assertThrows(UnsupportedOperationException.class, () -> key.textSources().clear());
 	}
 
 	/**

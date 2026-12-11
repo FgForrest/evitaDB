@@ -1642,9 +1642,8 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 	 * @param scoringPolicy schema place weights and coefficient
 	 * @param sourceIdentity structural search origin, excluding the processed scopes used by preparation
 	 * @param evidence empty evidence for this memo miss, filled before every return and carrying the reason when the
-	 *                 result is empty; null when preparation facts are not requested. Only when the root demand asks
-	 *                 for the text-matching output does it also receive the expansion rows with the place of each
-	 *                 field view and each budget pass; otherwise the expansion and the budget run with null sinks
+	 *                 result is empty, or null when preparation facts are not requested. The text-matching and
+	 *                 explained-entities outputs also record expansion rows with each field view and budget pass
 	 * @param expansionTextSplit whether the shared split applied query text analysis, used only when recording
 	 * @return retained union preparation used directly at top level and as the reference matcher's scoring input,
 	 *         or empty when no word survives preparation
@@ -1657,10 +1656,16 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		@Nonnull FulltextScoringPolicy scoringPolicy, @Nonnull SourceIdentity sourceIdentity,
 		@Nullable FulltextPreparationEvidence evidence, boolean expansionTextSplit
 	) {
-		final boolean recordExpansionDetails = evidence != null &&
-			context.getRootTextMatchesOccurrenceDemand().contains(TextMatchesOccurrenceDemand.Output.TEXT_MATCHING);
-		if (recordExpansionDetails) {
-			evidence.requestExpansion();
+		final boolean recordExpansionDetails;
+		if (evidence == null) {
+			recordExpansionDetails = false;
+		} else {
+			final TextMatchesOccurrenceDemand rootDemand = context.getRootTextMatchesOccurrenceDemand();
+			recordExpansionDetails = rootDemand.contains(TextMatchesOccurrenceDemand.Output.TEXT_MATCHING) ||
+				rootDemand.contains(TextMatchesOccurrenceDemand.Output.EXPLAINED_ENTITIES);
+			if (recordExpansionDetails) {
+				evidence.requestExpansion();
+			}
 		}
 		final PreparationDetails detail = evidence == null ? null :
 			new PreparationDetails(groups.size(), tokens, unfinished, recordExpansionDetails);
@@ -1918,9 +1923,9 @@ public class TextMatchesTranslator implements FilteringConstraintTranslator<Text
 		/** The original word position for each compacted word still admitted. */
 		private final List<Integer> originalWords;
 
-		/** Whether the text-matching output requires expansion and budget evidence. */
+		/** Whether text matching or explained entities requires expansion and budget evidence. */
 		private final boolean recordExpansionDetails;
-		/** Expansion batches and target place maps keyed by execution group, empty without text matching. */
+		/** Expansion batches and target place maps keyed by execution group, empty unless expansion is recorded. */
 		@Nonnull private final Map<Integer, UnbudgetedGroup> expansionGroups;
 		/** Views removed before retention by an exact hit in a part. */
 		@Nonnull private final Set<ExpandedTerm> exactPartDrops;

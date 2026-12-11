@@ -76,6 +76,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
@@ -94,6 +95,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -183,6 +185,22 @@ class FulltextFormulaTest {
 			0, term, primaryKeys.length == 0 ? EmptyBitmap.INSTANCE : new ArrayBitmap(primaryKeys),
 			ImpactView.of(impacts), distance,
 			distance == 0 ? FulltextTermExactness.EXACT : FulltextTermExactness.FUZZY, 0, 1.0f
+		);
+	}
+
+	/**
+	 * Creates a prefix expansion over the supplied postings and impacts.
+	 *
+	 * @param text the matched term
+	 * @param postings pairs of primary keys and impacts
+	 * @return the prefix term in field 0
+	 */
+	@Nonnull
+	private static ExpandedTerm prefixTerm(@Nonnull String text, @Nonnull int... postings) {
+		final ExpandedTerm exact = term(text, 0, postings);
+		return new ExpandedTerm(
+			exact.fieldId(), exact.term(), exact.postings(), exact.impacts(), 0, FulltextTermExactness.PREFIX,
+			exact.placeId(), exact.weight()
 		);
 	}
 
@@ -381,6 +399,106 @@ class FulltextFormulaTest {
 			token(term("kol", 0, 1, 10, 2, 20, 5, 50), term("kolo", 1, 3, 30)),
 			token(term("hrad", 0, 2, 200, 3, 100, 7, 70))
 		);
+	}
+
+	/** Checks the retained word classes with real postings and the formula's membership as the oracle. */
+	@Nested
+	@DisplayName("Word classes")
+	class WordClasses {
+
+		/** A later better class replaces an earlier hit, and a worse class cannot replace it. */
+		@Test
+		@DisplayName("Chooses the strongest class when term postings overlap")
+		void shouldUseBestClassWhenPostingsOverlap() {
+			final FulltextFormula formula = query(token(
+				term("lump", 1, 1, 1, 2, 1, 3, 1),
+				prefixTerm("lamps", 1, 1, 2, 1),
+				term("lamp", 0, 1, 1),
+				term("limp", 1, 2, 1)
+			));
+			assertArrayEquals(new FulltextTermExactness[]{FulltextTermExactness.EXACT}, formula.getWordClasses(1));
+			assertArrayEquals(new FulltextTermExactness[]{FulltextTermExactness.PREFIX}, formula.getWordClasses(2));
+			assertArrayEquals(new FulltextTermExactness[]{FulltextTermExactness.FUZZY}, formula.getWordClasses(3));
+			assertArrayEquals(new FulltextTermExactness[]{null}, formula.getWordClasses(4));
+			assertWordClassesAgreeWithMembership(formula);
+		}
+
+		/** An exact split part takes precedence over a fuzzy part that holds the same key. */
+		@Test
+		@DisplayName("Chooses the strongest class across the original and split parts")
+		void shouldUseBestPartWhenTheWordIsSplit() {
+			final FulltextFormula formula = new FulltextFormula(
+				new ExpandedTerm[][]{token(
+					term("lamp123", 0, 1, 1), term("lamp", 0, 2, 1), term("124", 1, 2, 1, 3, 1)
+				)},
+				new int[][]{{1, 2, 3}}, defaultScoringPolicy(), Map.of(), null
+			);
+			assertArrayEquals(new FulltextTermExactness[]{FulltextTermExactness.EXACT}, formula.getWordClasses(1));
+			assertArrayEquals(new FulltextTermExactness[]{FulltextTermExactness.EXACT}, formula.getWordClasses(2));
+			assertArrayEquals(new FulltextTermExactness[]{FulltextTermExactness.FUZZY}, formula.getWordClasses(3));
+			assertArrayEquals(new FulltextTermExactness[]{null}, formula.getWordClasses(4));
+			assertWordClassesAgreeWithMembership(formula);
+		}
+
+		/** The entries remain in formula token order even when only one token has a hit. */
+		@Test
+		@DisplayName("Reads the classes of two tokens independently")
+		void shouldReadClassesIndependentlyWhenThereAreTwoTokens() {
+			final FulltextFormula formula = query(
+				token(term("lamp", 0, 1, 1, 2, 1)),
+				token(prefixTerm("holder", 2, 1, 3, 1))
+			);
+			assertArrayEquals(
+				new FulltextTermExactness[]{FulltextTermExactness.EXACT, null}, formula.getWordClasses(1)
+			);
+			assertArrayEquals(
+				new FulltextTermExactness[]{FulltextTermExactness.EXACT, FulltextTermExactness.PREFIX},
+				formula.getWordClasses(2)
+			);
+			assertArrayEquals(
+				new FulltextTermExactness[]{null, FulltextTermExactness.PREFIX}, formula.getWordClasses(3)
+			);
+			assertWordClassesAgreeWithMembership(formula);
+		}
+
+		/** An empty token always has a null class, even alongside a token that holds the key. */
+		@Test
+		@DisplayName("Misses a token with no terms")
+		void shouldMissWhenATokenHasNoTerms() {
+			final FulltextFormula formula = query(token(term("lamp", 0, 1, 1)), token());
+			assertArrayEquals(
+				new FulltextTermExactness[]{FulltextTermExactness.EXACT, null}, formula.getWordClasses(1)
+			);
+			assertWordClassesAgreeWithMembership(formula);
+		}
+
+		/** Changes made to one returned array never affect the next read. */
+		@Test
+		@DisplayName("Returns a fresh array on every class lookup")
+		void shouldReturnFreshClassesWhenTheCallerChangesTheArray() {
+			final FulltextFormula formula = query(token(term("lamp", 0, 1, 1)));
+			final FulltextTermExactness[] classes = formula.getWordClasses(1);
+			classes[0] = FulltextTermExactness.FUZZY;
+			assertArrayEquals(new FulltextTermExactness[]{FulltextTermExactness.EXACT}, formula.getWordClasses(1));
+			assertWordClassesAgreeWithMembership(formula);
+		}
+
+		/**
+		 * Reads each key before evaluating the formula, then compares with the computed membership.
+		 *
+		 * @param formula formula with known test postings
+		 */
+		private void assertWordClassesAgreeWithMembership(@Nonnull FulltextFormula formula) {
+			final boolean[] matches = new boolean[11];
+			for (int key = 0; key < matches.length; key++) {
+				matches[key] = Arrays.stream(formula.getWordClasses(key)).noneMatch(Objects::isNull);
+				assertNull(formula.getMemoizedResult());
+			}
+			final Bitmap membership = formula.compute();
+			for (int key = 0; key < matches.length; key++) {
+				assertEquals(membership.contains(key), matches[key], "key " + key);
+			}
+		}
 	}
 
 	@Nested

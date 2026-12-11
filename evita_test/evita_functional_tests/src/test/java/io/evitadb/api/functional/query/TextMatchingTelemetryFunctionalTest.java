@@ -31,7 +31,13 @@ import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.require.Require;
 import io.evitadb.api.requestResponse.EvitaResponse;
+import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.SourceWord;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextPlace;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextSource;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextSourceStatus;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
@@ -111,6 +117,7 @@ import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSIT
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.*;
 import static io.evitadb.core.query.QueryPlanningTestSupport.*;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.NONE;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.EXPLAINED_ENTITIES;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.RANKING;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
@@ -447,6 +454,376 @@ class TextMatchingTelemetryFunctionalTest {
 						Locale.ENGLISH, LIVE, false, DETAIL_UNAVAILABLE, null, null)
 				), frameSearches(explanation(recorded(evita, session, query))));
 			});
+		}
+	}
+
+	/** Checks text search evidence when the query names the keys to explain. */
+	@Nested
+	@DisplayName("Text searches for explained keys")
+	class ExplainedKeys {
+
+		/**
+		 * Verifies stale field presence for both a missing word and an empty search.
+		 *
+		 * @param evita engine with the stale field fixture
+		 */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Names an outdated place when only an outdated field holds the word")
+		void shouldNameTheOutdatedPlaceWhenOnlyAnOutdatedFieldHoldsTheWord(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query missing = articleSearch(textMatches("antique "));
+				final EntityExplanation record = queryWithExplainedText(session, missing, 1, 2);
+				assertEquals("""
+					#1 EXCLUDED_BY_FILTER · scope LIVE · filterBy › textMatches: textMatches('antique ')
+					  textMatches('antique ') · source 0 · filterBy › textMatches · WORDS_MISSING
+					    word 1 "antique": missing
+					    OUTDATED place legacy: holds text, not searched
+					#2 NOT_IN_SCOPE · scope ARCHIVED
+					""", record.toString());
+				final List<TextPlace> outdated = List.of(new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "legacy"));
+				final TextSearch oracle = explanation(recorded(evita, session, missing)).searches().getFirst();
+				assertEquals(PREPARED, oracle.outcome());
+				assertTrue(oracle.preparation().places().stream()
+					.anyMatch(place -> place.name().equals("legacy") && place.skipped() == OUTDATED));
+
+				final Query empty = articleSearch(textMatches("antique ", inAttribute("legacy")));
+				final TextSearch emptyOracle = explanation(recorded(evita, session, empty)).searches().getFirst();
+				assertEquals(MATCHES_NOTHING, emptyOracle.outcome());
+				assertEquals(NO_CURRENT_PLACE, emptyOracle.emptyReason());
+				assertEquals(List.of(new TextSource(
+					0, "filterBy › textMatches", "antique ", TextSourceStatus.MATCHES_NOTHING,
+					emptyOracle.emptyReason(), List.of(), outdated
+				)), queryWithExplainedText(session, empty, 1, 2).entities().getFirst().textSources());
+
+				final Query matched = articleSearch(textMatches("sapphire "));
+				final EntityExplanation matchedRecord = queryWithExplainedText(session, matched, 1, 2);
+				assertEquals(EntityExplanation.EntityState.ON_PAGE, matchedRecord.entities().getFirst().state());
+				final TermExpansion sapphire = explanation(recorded(evita, session, matched)).searches().getFirst()
+					.preparation().words().getFirst().groups().stream().flatMap(group -> group.expansions().stream())
+					.filter(term -> term.term().equals("sapphir") && term.fate() == TermFate.KEPT)
+					.findFirst().orElseThrow();
+				assertEquals(FulltextTermExactness.EXACT, sapphire.kind());
+				assertEquals(List.of(new TextSource(
+					0, "filterBy › textMatches", "sapphire ", TextSourceStatus.MATCHED, null,
+					List.of(new SourceWord(0, "sapphire", sapphire.kind(), List.of())), List.of()
+				)), matchedRecord.entities().getFirst().textSources());
+			});
+		}
+
+		/**
+		 * Verifies each word's class against the retained term rows of the matching record.
+		 *
+		 * @param evita engine with the exact and prefix expansion fixture
+		 */
+		@Test
+		@UseDataSet(EXPANSION_RECORD_DATA)
+		@DisplayName("Gives each query word its own matching class")
+		void shouldGiveEachWordItsOwnClassWhenWordsMatchDifferently(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = articleSearch(textMatches("quartz zircona"));
+				final EntityExplanation record = queryWithExplainedText(session, shape, 1);
+				assertEquals(EntityExplanation.EntityState.ON_PAGE, record.entities().getFirst().state());
+				final List<QueryWord> words = explanation(recorded(evita, session, shape)).searches().getFirst()
+					.preparation().words();
+				final TermExpansion quartz = words.getFirst().groups().getFirst().expansions().stream()
+					.filter(term -> term.term().equals("quartz") && term.fate() == TermFate.KEPT)
+					.findFirst().orElseThrow();
+				final List<TermExpansion> lastTerms = words.get(1).groups().getFirst().expansions().stream()
+					.filter(term -> term.fate() == TermFate.KEPT).toList();
+				assertTrue(lastTerms.stream().noneMatch(term -> term.kind() == FulltextTermExactness.EXACT));
+				final TermExpansion completion = lastTerms.stream()
+					.filter(term -> term.kind() == FulltextTermExactness.PREFIX).findFirst().orElseThrow();
+				assertEquals(FulltextTermExactness.EXACT, quartz.kind());
+				assertEquals(List.of(new TextSource(
+					0, "filterBy › textMatches", "quartz zircona", TextSourceStatus.MATCHED, null, List.of(
+						new SourceWord(0, "quartz", quartz.kind(), List.of()),
+						new SourceWord(1, "zircona", completion.kind(), List.of())
+					), List.of()
+				)), record.entities().getFirst().textSources());
+			});
+		}
+
+		/**
+		 * Checks owner-key safety for direct and nested reference predicates, and skips negated searches.
+		 *
+		 * @param evita engine with the shared reference fixture
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Reports reference text as unevaluated and omits negated text")
+		void shouldNotEvaluateReferenceTextAndSkipNegatedText(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query direct = search(referenceHaving(LABELS, textMatches("onyx ")));
+				final Query nested = search(referenceHaving(LABELS,
+					entityHaving(and(textMatches("amber "), textMatches("green "))),
+					groupHaving(textMatches("silver "))));
+				final Query negated = search(not(textMatches("onyx ")));
+				for (final Query shape : List.of(direct, nested, negated)) {
+					final int[] keys = session.query(
+						query(shape.getCollection(), shape.getFilterBy()), EntityReference.class
+					).getPrimaryKeys();
+					assertTrue(keys.length > 0, shape::toString);
+					final List<TextSource> sources = queryWithExplainedText(session, shape, keys[0])
+						.entities().getFirst().textSources();
+					if (shape == negated) {
+						assertEquals(List.of(), sources);
+					} else {
+						final List<TextSearch> oracle = explanation(recorded(evita, session, shape)).searches();
+						assertEquals(shape == direct ? 1 : 3, oracle.size());
+						assertEquals(oracle.stream().map(source -> new TextSource(
+							source.source(), source.path(), source.text(), TextSourceStatus.NOT_EVALUATED,
+							null, List.of(), List.of()
+						)).toList(), sources);
+					}
+				}
+			});
+		}
+
+		/**
+		 * Compares filter plans and results with and without the named-key demand across preparation shapes.
+		 *
+		 * @param evita engine with own, stale and composed places
+		 */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Keeps results and formula plans when the query explains keys")
+		void shouldKeepResultsAndPlansWhenKeysAreExplained(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterConstraint dropped = textMatches("když kdyz amber ", inAttribute("title"));
+				final Query completion = articleSearch(textMatches("amber když", inAttribute("title")));
+				final Query annotated = articleSearch(textMatches("amber "));
+				final Query composed = articleSearch(scope(LIVE, ARCHIVED), textMatches("canopy "));
+				final List<Query> shapes = List.of(
+					articleSearch(dropped),
+					articleSearch(textMatches("abc123 ", inAttribute("title"))),
+					query(completion.getCollection(), completion.getFilterBy(), orderBy(relevanceText())),
+					annotated,
+					articleSearch(scope(LIVE, ARCHIVED), textMatches("sapphire ")),
+					articleSearch(and(dropped, not(dropped))),
+					composed
+				);
+				final TextMatchesOccurrenceDemand demand = TextMatchesOccurrenceDemand.of(EXPLAINED_ENTITIES)
+					.withExplainedPrimaryKeys(1, 2);
+				for (final Query shape : shapes) {
+					final Query query = query(shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
+						require(queryTelemetry(plan())));
+					final EvitaResponse<?> baseline = QueryPlanner.planQuery(context(evita, CATALOG, session, query,
+						null)).execute();
+					final EvitaResponse<?> response = QueryPlanner.planQuery(context(evita, CATALOG, session, query,
+						demand)).execute();
+					assertEquals(keys(baseline), keys(response), query::toString);
+					assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount(), query::toString);
+					final FormulaPlan ordinaryPlan = baseline.getExtraResult(QueryTelemetry.class).getPlan();
+					final FormulaPlan explainedPlan = response.getExtraResult(QueryTelemetry.class).getPlan();
+					if (shape == composed) {
+						assertSameFormulaPlan(
+							withoutComposedPlanHashes(ordinaryPlan), withoutComposedPlanHashes(explainedPlan), query
+						);
+					} else {
+						assertSameFormulaPlan(ordinaryPlan, explainedPlan, query);
+					}
+					if (shape == annotated) {
+						assertFalse(ordinaryPlan.toString().contains(" · sources 0"));
+						assertFalse(ordinaryPlan.toString().contains(" = word 1"));
+						assertTrue(explainedPlan.toString().contains(" · sources 0"));
+						assertTrue(explainedPlan.toString().contains(" = word 1"));
+					}
+				}
+			});
+		}
+
+		/**
+		 * Discards hashes of a composed plan, since each lift makes a fresh impact view used in the hash.
+		 *
+		 * @param plan composed formula plan
+		 * @return the same plan with identity-sensitive hashes cleared
+		 */
+		@Nonnull
+		private FormulaPlan withoutComposedPlanHashes(@Nonnull FormulaPlan plan) {
+			return new FormulaPlan(
+				plan.id(), plan.refTo(), 0, plan.description(), plan.estimatedCost(), plan.actualCost(),
+				plan.resultCount(), plan.children().stream().map(this::withoutComposedPlanHashes).toList()
+			);
+		}
+
+		/**
+		 * Verifies the published explanation and measured entity fetches when a query explains keys.
+		 *
+		 * @param evita engine with stored article bodies
+		 */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Keeps nonzero IO statistics when the query explains keys")
+		void shouldKeepIoStatisticsWhenKeysAreExplained(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final String missingText = "zircon antique ";
+				final Query shape = articleSearch(or(textMatches("zircon "), textMatches(missingText)));
+				final RequireConstraint fetch = entityFetch(attributeContentAll(), associatedDataContentAll());
+				final EvitaResponse<SealedEntity> baseline = session.query(query(
+					shape.getCollection(), shape.getFilterBy(), require(fetch, queryTelemetry())
+				), SealedEntity.class);
+				final EvitaResponse<SealedEntity> explained = session.query(query(
+					shape.getCollection(), shape.getFilterBy(),
+					require(fetch, queryTelemetry(explainMissingPrimaryKeys(1, 2)))
+				), SealedEntity.class);
+				assertTrue(baseline.getIoFetchCount() > 0);
+				assertEquals(baseline.getIoFetchCount(), explained.getIoFetchCount());
+				assertEquals(baseline.getIoFetchedSizeBytes(), explained.getIoFetchedSizeBytes());
+
+				final Query matching = query(
+					shape.getCollection(), shape.getFilterBy(), require(queryTelemetry(textMatching()))
+				);
+				final TextMatchingExplanation matchingRecord = explanation(
+					session.query(matching, EntityReference.class)
+				);
+				final TextSearch oracle = matchingRecord.searches().stream()
+					.filter(search -> search.text().equals(missingText)).findFirst().orElseThrow();
+				assertEquals(PREPARED, oracle.outcome());
+				final QueryWord missing = oracle.preparation().words().get(1);
+				assertEquals("antique", missing.text());
+				assertTrue(missing.groups().stream().flatMap(group -> group.expansions().stream())
+					.noneMatch(term -> term.fate() == TermFate.KEPT));
+				final EntityExplanation record = explained.getExtraResult(QueryTelemetry.class).getExplainedEntities();
+				assertNotNull(record);
+				final EntityExplanation.ExplainedEntity entity = record.entities().getFirst();
+				assertEquals(1, entity.primaryKey());
+				assertEquals(EntityExplanation.EntityState.ON_PAGE, entity.state());
+				final TextSource source = entity.textSources().stream().filter(text -> text.source() == oracle.source())
+					.findFirst().orElseThrow();
+				assertEquals(TextSourceStatus.WORDS_MISSING, source.status());
+				assertEquals(new SourceWord(missing.word(), missing.text(), null, List.of()), source.words().get(1));
+			});
+		}
+
+		/**
+		 * Verifies that each key is described by the formula of its own scope. Both scopes prepare a formula and each
+		 * key holds one word in its own scope only, so a key described by the other scope's formula would miss both.
+		 *
+		 * @param evita engine with a live and an archived article searchable in both scopes
+		 */
+		@Test
+		@UseDataSet(PREPARATION_DATA)
+		@DisplayName("Describes each key by the search of its own scope")
+		void shouldDescribeEachKeyByItsOwnScopeWhenSeveralScopesAreSearched(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = articleSearch(scope(LIVE, ARCHIVED), textMatches("glacier sapphire "));
+				final List<TextSearch> oracle = explanation(recorded(evita, session, shape)).searches();
+				assertEquals(List.of(LIVE, ARCHIVED), oracle.stream().map(TextSearch::scope).toList());
+				assertEquals(List.of(PREPARED, PREPARED), oracle.stream().map(TextSearch::outcome).toList());
+				final List<TextPlace> outdated = List.of(new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "legacy"));
+
+				final List<EntityExplanation.ExplainedEntity> entities =
+					queryWithExplainedText(session, shape, 1, 2).entities();
+				assertEquals(List.of(sourceHolding(oracle.get(0), 1, outdated)), entities.get(0).textSources());
+				assertEquals(List.of(sourceHolding(oracle.get(1), 0, outdated)), entities.get(1).textSources());
+			});
+		}
+
+		/**
+		 * Builds the source of a key that holds a single word of the search exactly.
+		 *
+		 * @param search published search of the key's scope
+		 * @param heldWord original id of the word the key holds
+		 * @param outdated outdated places holding text for the key
+		 * @return the expected source
+		 */
+		@Nonnull
+		private TextSource sourceHolding(@Nonnull TextSearch search, int heldWord, @Nonnull List<TextPlace> outdated) {
+			final List<QueryWord> words = search.preparation().words();
+			final List<SourceWord> expected = new ArrayList<>(words.size());
+			for (final QueryWord word : words) {
+				final FulltextTermExactness kind = word.word() == heldWord ? FulltextTermExactness.EXACT : null;
+				expected.add(new SourceWord(word.word(), word.text(), kind, List.of()));
+			}
+			return new TextSource(
+				search.source(), search.path(), search.text(), TextSourceStatus.WORDS_MISSING, null, expected, outdated
+			);
+		}
+
+		/**
+		 * Verifies that two negations cancel and that facet text adds no source, as in the published sources.
+		 *
+		 * @param evita engine with the shared reference fixture
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Lists doubly negated text as a source and omits facet text")
+		void shouldListDoublyNegatedTextAndOmitFacetText(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = search(
+					not(not(textMatches("onyx "))), facetHaving(LABELS, entityHaving(textMatches("amber ")))
+				);
+				final List<TextSearch> oracle = explanation(recorded(evita, session, shape)).searches();
+				assertEquals(1, oracle.size());
+				final TextSearch onyx = oracle.getFirst();
+				assertFalse(onyx.negated());
+				final QueryWord word = onyx.preparation().words().getFirst();
+				final SourceWord matched = new SourceWord(
+					word.word(), word.text(), FulltextTermExactness.EXACT, List.of()
+				);
+
+				final EntityExplanation.ExplainedEntity entity = queryWithExplainedText(session, shape, 1)
+					.entities().getFirst();
+				assertEquals(EntityExplanation.EntityState.ON_PAGE, entity.state());
+				assertEquals(List.of(new TextSource(
+					onyx.source(), onyx.path(), onyx.text(), TextSourceStatus.MATCHED, null, List.of(matched), List.of()
+				)), entity.textSources());
+			});
+		}
+
+		/**
+		 * Verifies that a key in the result but outside the returned page carries its text sources.
+		 *
+		 * @param evita engine with three live owners holding the searched word
+		 */
+		@Test
+		@UseDataSet(DATA)
+		@DisplayName("Lists text sources for a key in the result outside the page")
+		void shouldListSourcesWhenTheKeyIsInTheResultButOffThePage(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query shape = search(textMatches("amber "));
+				final TextSearch oracle = explanation(recorded(evita, session, shape)).searches().getFirst();
+				final QueryWord word = oracle.preparation().words().getFirst();
+				final SourceWord matched = new SourceWord(
+					word.word(), word.text(), FulltextTermExactness.EXACT, List.of()
+				);
+
+				final EvitaResponse<EntityReference> response = session.query(query(
+					shape.getCollection(), shape.getFilterBy(),
+					require(page(1, 1), queryTelemetry(explainMissingPrimaryKeys(3)))
+				), EntityReference.class);
+				assertEquals(List.of(1), keys(response));
+				final EntityExplanation record = response.getExtraResult(QueryTelemetry.class).getExplainedEntities();
+				assertNotNull(record);
+				final EntityExplanation.ExplainedEntity entity = record.entities().getFirst();
+				assertEquals(EntityExplanation.EntityState.IN_RESULT_OFF_PAGE, entity.state());
+				assertEquals(List.of(new TextSource(
+					oracle.source(), oracle.path(), oracle.text(), TextSourceStatus.MATCHED, null, List.of(matched),
+					List.of()
+				)), entity.textSources());
+			});
+		}
+
+		/**
+		 * Executes the filter through the session API and reads the entity record.
+		 *
+		 * @param session session over the dataset
+		 * @param shape query defining the text filter
+		 * @param primaryKeys keys requested for explanation
+		 * @return the published entity explanation
+		 */
+		@Nonnull
+		private EntityExplanation queryWithExplainedText(
+			@Nonnull EvitaSessionContract session, @Nonnull Query shape, @Nonnull int... primaryKeys
+		) {
+			final EvitaResponse<EntityReference> response = session.query(query(
+				shape.getCollection(), shape.getFilterBy(), shape.getOrderBy(),
+				require(queryTelemetry(explainMissingPrimaryKeys(primaryKeys)))
+			), EntityReference.class);
+			final EntityExplanation record = response.getExtraResult(QueryTelemetry.class).getExplainedEntities();
+			assertNotNull(record);
+			return record;
 		}
 	}
 

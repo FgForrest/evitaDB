@@ -24,6 +24,10 @@
 package io.evitadb.api.requestResponse.extraResult;
 
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation.OrderingStatus;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason;
+import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.TermFate;
+import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
+import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.Scope;
 import io.evitadb.utils.Assert;
 
@@ -50,7 +54,7 @@ public record EntityExplanation(@Nonnull List<ExplainedEntity> entities) impleme
 	}
 
 	/**
-	 * Prints each key's diagnostic state and available details, followed by any off-page ordering evidence.
+	 * Prints each key's diagnostic state, followed by any off-page ordering evidence and text search details.
 	 *
 	 * @return the explanations in primary-key order, each terminated by a newline
 	 */
@@ -78,8 +82,66 @@ public record EntityExplanation(@Nonnull List<ExplainedEntity> entities) impleme
 			for (final OrderingRank ordering : entity.orderings()) {
 				appendOffPageOrdering(result, entity.primaryKey(), ordering);
 			}
+			for (final TextSource source : entity.textSources()) {
+				appendTextSource(result, source);
+			}
 		}
 		return result.toString();
+	}
+
+	/**
+	 * Prints a text source and its recorded words, cut terms and skipped places.
+	 *
+	 * @param result destination for the text search lines
+	 * @param source search details for the key
+	 */
+	private static void appendTextSource(@Nonnull StringBuilder result, @Nonnull TextSource source) {
+		result.append("  textMatches(")
+			.append(EvitaDataTypes.formatValue(source.text()).replace("\r", "\\r").replace("\n", "\\n"))
+			.append(") · source ").append(source.source()).append(" · ").append(source.path())
+			.append(" · ").append(source.status());
+		if (source.emptyReason() != null) {
+			result.append(" (").append(source.emptyReason()).append(')');
+		}
+		if ((source.status() == TextSourceStatus.MATCHED || source.status() == TextSourceStatus.WORDS_MISSING) &&
+			source.words().isEmpty()) {
+			result.append(" · detail not recorded");
+		}
+		result.append('\n');
+		for (final SourceWord word : source.words()) {
+			result.append("    word ").append(word.word() + 1).append(" \"").append(word.text()).append("\": ")
+				.append(word.matchedAs() == null ? "missing" : word.matchedAs());
+			boolean first = true;
+			for (final CutTerm cut : word.wouldHaveMatched()) {
+				result.append(first ? " · would have matched: " : ", ");
+				if (cut.part() > 0) {
+					result.append("part ").append(cut.part()).append(" · ");
+				}
+				result.append(cut.kind()).append(' ').append(cut.term()).append(" d=").append(cut.distance())
+					.append(' ').append(cut.fate());
+				first = false;
+			}
+			result.append('\n');
+		}
+		for (final TextPlace place : source.outdatedPlaces()) {
+			result.append("    OUTDATED place ").append(entityTextPlaceLabel(place))
+				.append(": holds text, not searched\n");
+		}
+	}
+
+	/**
+	 * Qualifies the name of a place by the kind of entity data it indexes.
+	 *
+	 * @param place place whose label will be rendered
+	 * @return the place's display label
+	 */
+	@Nonnull
+	private static String entityTextPlaceLabel(@Nonnull TextPlace place) {
+		return switch (place.kind()) {
+			case ATTRIBUTE -> place.name();
+			case ASSOCIATED_DATA -> place.name() + " (associated data)";
+			case REFERENCE_ATTRIBUTE -> place.reference() + "." + place.name();
+		};
 	}
 
 	/**
@@ -233,6 +295,7 @@ public record EntityExplanation(@Nonnull List<ExplainedEntity> entities) impleme
 	 * @param takenBy segment that took an off-page key, null when no numbered segment took it
 	 * @param notTakenBy reasons preceding segments left an off-page key behind
 	 * @param orderings evidence from each planned relevance ordering for an off-page key, in ordering id order
+	 * @param textSources evidence from text searches in source id order
 	 */
 	public record ExplainedEntity(
 		int primaryKey,
@@ -242,10 +305,11 @@ public record EntityExplanation(@Nonnull List<ExplainedEntity> entities) impleme
 		@Nonnull List<ExcludingConstraint> excludedBy,
 		@Nullable Integer takenBy,
 		@Nonnull List<NotTakenBy> notTakenBy,
-		@Nonnull List<OrderingRank> orderings
+		@Nonnull List<OrderingRank> orderings,
+		@Nonnull List<TextSource> textSources
 	) implements Serializable {
 		/**
-		 * Freezes the evidence lists and checks that ordering and segment details explain an off-page key.
+		 * Freezes the evidence lists and checks that the details agree with the key's state.
 		 *
 		 * @param primaryKey key requested by the query
 		 * @param state outcome of the diagnostic checks
@@ -255,17 +319,178 @@ public record EntityExplanation(@Nonnull List<ExplainedEntity> entities) impleme
 		 * @param takenBy segment that took an off-page key, null when no numbered segment took it
 		 * @param notTakenBy reasons preceding segments left an off-page key behind
 		 * @param orderings evidence from each planned relevance ordering for an off-page key, in ordering id order
+		 * @param textSources evidence from text searches in source id order
 		 */
 		public ExplainedEntity {
+			final List<TextSource> sources = List.copyOf(textSources);
 			Assert.isPremiseValid(
 				state == EntityState.IN_RESULT_OFF_PAGE ||
 					(takenBy == null && notTakenBy.isEmpty() && orderings.isEmpty()),
 				() -> "Key #" + primaryKey + " in state " + state + " cannot carry off-page segment or ordering data."
 			);
+			Assert.isPremiseValid(
+				sources.isEmpty() || switch (state) {
+					case EXCLUDED_BY_FILTER, ON_PAGE, IN_RESULT_OFF_PAGE, FILTER_RESULT_MISMATCH -> true;
+					default -> false;
+				},
+				() -> "Key #" + primaryKey + " in state " + state + " cannot carry text source " +
+					sources.get(0).source() + "."
+			);
 			excludedBy = List.copyOf(excludedBy);
 			notTakenBy = List.copyOf(notTakenBy);
 			orderings = List.copyOf(orderings);
+			textSources = sources;
 		}
+	}
+
+	/**
+	 * Index evidence for one text search and entity.
+	 *
+	 * @param source zero-based occurrence id
+	 * @param path position of the text search in the query filter
+	 * @param text text requested by the search
+	 * @param status outcome of the search for the key
+	 * @param emptyReason cause of an empty search when available
+	 * @param words retained words in their original order, empty when details are unavailable
+	 * @param outdatedPlaces places holding indexed text for the entity from an outdated generation,
+	 *                       skipped until rebuilt
+	 */
+	public record TextSource(
+		int source, @Nonnull String path, @Nonnull String text, @Nonnull TextSourceStatus status,
+		@Nullable EmptyReason emptyReason, @Nonnull List<SourceWord> words, @Nonnull List<TextPlace> outdatedPlaces
+	) implements Serializable {
+
+		/**
+		 * Freezes the evidence and checks that the words, cut terms and skipped places agree with the source status.
+		 *
+		 * @param source zero-based occurrence id
+		 * @param path position of the text search in the query filter
+		 * @param text text requested by the search
+		 * @param status outcome of the search for the key
+		 * @param emptyReason cause of an empty search when available
+		 * @param words retained words in their original order, empty when details are unavailable
+		 * @param outdatedPlaces places holding indexed text for the entity from an outdated generation,
+		 *                       skipped until rebuilt
+		 */
+		public TextSource {
+			final List<SourceWord> recordedWords = List.copyOf(words);
+			Assert.isPremiseValid(source >= 0, () -> "Text source " + source + " must have a nonnegative id.");
+			Assert.isPremiseValid(
+				emptyReason == null || status == TextSourceStatus.MATCHES_NOTHING,
+				() -> "Text source " + source + " in state " + status + " cannot carry an empty reason."
+			);
+			Assert.isPremiseValid(
+				words.isEmpty() || status == TextSourceStatus.MATCHED || status == TextSourceStatus.WORDS_MISSING,
+				() -> "Text source " + source + " in state " + status +
+					" cannot carry word " + recordedWords.get(0).word() + "."
+			);
+			Assert.isPremiseValid(
+				outdatedPlaces.isEmpty() || status == TextSourceStatus.WORDS_MISSING ||
+					status == TextSourceStatus.MATCHES_NOTHING,
+				() -> "Text source " + source + " in state " + status + " cannot carry outdated places."
+			);
+			int previousWord = -1;
+			boolean missing = false;
+			for (final SourceWord word : words) {
+				Assert.isPremiseValid(
+					word.word() > previousWord,
+					() -> "Text source " + source + " has a negative or out-of-order word id " + word.word() + "."
+				);
+				previousWord = word.word();
+				missing |= word.matchedAs() == null;
+				Assert.isPremiseValid(
+					status != TextSourceStatus.MATCHED || word.matchedAs() != null,
+					() -> "Matched text source " + source + " is missing word " + word.word() + "."
+				);
+				Assert.isPremiseValid(
+					word.matchedAs() == null || word.wouldHaveMatched().isEmpty(),
+					() -> "Text source " + source + " has cut terms on matched word " + word.word() + "."
+				);
+				for (final CutTerm cut : word.wouldHaveMatched()) {
+					Assert.isPremiseValid(
+						cut.part() >= 0,
+						() -> "Text source " + source + " word " + word.word() + " has a negative cut term part."
+					);
+					Assert.isPremiseValid(
+						cut.distance() >= 0,
+						() -> "Text source " + source + " word " + word.word() + " has a negative cut term distance."
+					);
+					Assert.isPremiseValid(
+						cut.fate() != TermFate.KEPT,
+						() -> "Text source " + source + " word " + word.word() + " lists a kept term as cut."
+					);
+				}
+			}
+			Assert.isPremiseValid(
+				status != TextSourceStatus.WORDS_MISSING || words.isEmpty() || missing,
+				() -> "Text source " + source + " must have at least one missing word among its recorded words."
+			);
+			words = recordedWords;
+			outdatedPlaces = List.copyOf(outdatedPlaces);
+		}
+	}
+
+	/** Outcomes of one text search for the explained entity. */
+	public enum TextSourceStatus implements Serializable {
+		/** Every retained word has a term that holds the key. */
+		MATCHED,
+		/** At least one retained word has no term that holds the key. */
+		WORDS_MISSING,
+		/** The search prepared no matching formula in the entity's scope. */
+		MATCHES_NOTHING,
+		/** No owner-key evaluation is available for this search in the entity's scope. */
+		NOT_EVALUATED
+	}
+
+	/**
+	 * Best retained match and cut alternatives for a single query word.
+	 *
+	 * @param word zero-based original id of the word
+	 * @param text word from the original split
+	 * @param matchedAs best matching class, null when the word misses the key
+	 * @param wouldHaveMatched cut terms whose postings hold the key
+	 */
+	public record SourceWord(
+		int word, @Nonnull String text, @Nullable FulltextTermExactness matchedAs,
+		@Nonnull List<CutTerm> wouldHaveMatched
+	) implements Serializable {
+
+		/**
+		 * Freezes the list of cut terms.
+		 *
+		 * @param word zero-based original id of the word
+		 * @param text word from the original split
+		 * @param matchedAs best matching class, null when the word misses the key
+		 * @param wouldHaveMatched cut terms whose postings hold the key
+		 */
+		public SourceWord {
+			wouldHaveMatched = List.copyOf(wouldHaveMatched);
+		}
+	}
+
+	/**
+	 * A removed expansion that would have held the key.
+	 *
+	 * @param part zero for the original word or the one-based number of its split part
+	 * @param term dictionary term removed from the search
+	 * @param kind matching class of the expansion
+	 * @param distance edit distance of the expansion
+	 * @param fate reason the expansion was removed
+	 */
+	public record CutTerm(
+		int part, @Nonnull String term, @Nonnull FulltextTermExactness kind, int distance, @Nonnull TermFate fate
+	) implements Serializable {
+	}
+
+	/**
+	 * A field holding indexed text for the entity.
+	 *
+	 * @param kind kind of entity data indexed
+	 * @param reference reference owning the field, null for attributes and associated data of the entity
+	 * @param name name of the indexed field
+	 */
+	public record TextPlace(@Nonnull FulltextFieldKind kind, @Nullable String reference, @Nonnull String name)
+		implements Serializable {
 	}
 
 	/**

@@ -599,6 +599,35 @@ public class FulltextFormula extends AbstractFormula implements NonCacheableForm
 		return CLASS_ID;
 	}
 
+	/**
+	 * Reads the best matching class for each retained token, over the original word and all its split parts, where
+	 * best is earliest in the {@link FulltextTermExactness} preference order.
+	 * The tokens already reflect the exact-part drop and the postings budget. The key belongs to {@link #compute()}
+	 * exactly when no entry is null. A call walks the retained terms, with at most one postings check per term,
+	 * without computing or initializing the formula.
+	 *
+	 * @param primaryKey key to look up in the retained postings
+	 * @return a fresh array in token order, with null for each token that misses the key
+	 */
+	@Nonnull
+	public FulltextTermExactness[] getWordClasses(int primaryKey) {
+		final FulltextTermExactness[] classes = new FulltextTermExactness[this.tokens.length];
+		for (int i = 0; i < this.tokens.length; i++) {
+			FulltextTermExactness best = null;
+			for (final ExpandedTerm term : this.tokens[i]) {
+				final FulltextTermExactness kind = term.exactness();
+				if ((best == null || kind.ordinal() < best.ordinal()) && term.postings().contains(primaryKey)) {
+					best = kind;
+					if (best == FulltextTermExactness.EXACT) {
+						break;
+					}
+				}
+			}
+			classes[i] = best;
+		}
+		return classes;
+	}
+
 	@Nonnull
 	@Override
 	protected Bitmap computeInternal() {

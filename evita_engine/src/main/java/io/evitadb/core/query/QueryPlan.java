@@ -613,7 +613,8 @@ public class QueryPlan {
 	 *
 	 * The explained-entities record plans the filter once more in an isolated diagnostic planning tree, after the
 	 * execution and within the same step. For matched keys outside the page it also reads the executed sort's
-	 * ordering and segment evidence when available. If diagnostic planning fails, the requested query fails.
+	 * ordering and segment evidence when available. Text details come from the executed plan's search bindings.
+	 * If diagnostic planning fails, the requested query fails.
 	 *
 	 * @param executionContext context that determines which requested records reach the response
 	 * @param textMatchesIds registry from formula plan rendering, or null when the plan did not need one
@@ -659,7 +660,8 @@ public class QueryPlan {
 		if (executionContext.isTelemetryOutputCollected(Output.EXPLAINED_ENTITIES)) {
 			this.queryContext.getTelemetryRoot().recordExplainedEntities(
 				EntityExplanationFactory.create(
-					this.queryContext, this.filter.compute(), this.primaryKeys, offsetAndLimit.offset(),
+					this.queryContext, this.textMatchesOccurrences, this.filter.compute(), this.primaryKeys,
+					offsetAndLimit.offset(),
 					this.queryContext.getTextMatchesOccurrenceDemand().getExplainedPrimaryKeys(),
 					executionContext.getRankingCollector(), getOrderingOccurrences().size(),
 					getSegmentOccurrences().size()

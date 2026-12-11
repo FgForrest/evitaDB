@@ -155,6 +155,9 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 	/**
 	 * Existence, filter and page record stored only on the telemetry root when requested and computed.
 	 * Matched keys outside the page include the executed sort's ordering and segment evidence when available.
+	 * Keys excluded by the filter, in the result, or judged differently by the diagnostic and executed filters also
+	 * carry the index evidence of the main filter's text searches, including outdated places that hold their text
+	 * but are not searched until rebuilt.
 	 */
 	@Nullable private EntityExplanation explainedEntities;
 	/**

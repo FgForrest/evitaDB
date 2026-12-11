@@ -39,12 +39,15 @@ import io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenBy;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenReason;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.OrderingRank;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextScore;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextSource;
 import io.evitadb.core.query.QueryPlanner.FutureNotFormula;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.NotFormula;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterConstraintPath;
 import io.evitadb.core.query.filter.translator.behavioral.FilterInScopeTranslator.InScopeFormulaPostProcessor;
+import io.evitadb.core.query.filter.translator.fulltext.EntityTextFactory;
+import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.core.query.sort.fulltext.NamedKeyRanking;
 import io.evitadb.core.query.sort.fulltext.NamedKeySegmentOutcome;
@@ -82,6 +85,7 @@ final class EntityExplanationFactory {
 	 * Evaluates the diagnostic root and its captured nodes once, then checks each named key against their bitmaps.
 	 *
 	 * @param queryContext context of the executed query
+	 * @param textMatchesOccurrences text searches and bindings from the executed plan
 	 * @param executedResult membership reported by the executed filter
 	 * @param page primary keys in the sorted page that was returned
 	 * @param pageOffset zero-based offset of the returned page in the entire result
@@ -94,6 +98,7 @@ final class EntityExplanationFactory {
 	@Nonnull
 	static EntityExplanation create(
 		@Nonnull QueryPlanningContext queryContext,
+		@Nonnull TextMatchesOccurrences textMatchesOccurrences,
 		@Nonnull Bitmap executedResult,
 		@Nonnull int[] page,
 		int pageOffset,
@@ -164,16 +169,23 @@ final class EntityExplanationFactory {
 			final int key = primaryKeys[i];
 			final Scope scope = findScope(key, keysByScope);
 			if (scope == null) {
-				entities.add(withoutDetails(key, EntityState.PRIMARY_KEY_ABSENT, null));
+				entities.add(withoutFilterOrSortDetails(key, EntityState.PRIMARY_KEY_ABSENT, null, List.of()));
+				continue;
 			} else if (!queriedScopes.contains(scope)) {
-				entities.add(withoutDetails(key, EntityState.NOT_IN_SCOPE, scope));
+				entities.add(withoutFilterOrSortDetails(key, EntityState.NOT_IN_SCOPE, scope, List.of()));
+				continue;
 			} else if (locale != null && !executedResult.contains(key) && !diagnosticResult.contains(key) &&
 				!localeKeysByScope.get(scope).contains(key)) {
 				// only a key neither filter matched is blamed on the locale - the request locale may come from
 				// under `or`, `not` or another scope's container, none of which requires the key to have it
-				entities.add(withoutDetails(key, EntityState.NO_VALUES_IN_LOCALE, scope));
-			} else if (diagnosticResult.contains(key) != executedResult.contains(key)) {
-				entities.add(withoutDetails(key, EntityState.FILTER_RESULT_MISMATCH, scope));
+				entities.add(withoutFilterOrSortDetails(key, EntityState.NO_VALUES_IN_LOCALE, scope, List.of()));
+				continue;
+			}
+			final List<TextSource> textSources = EntityTextFactory.explain(
+				textMatchesOccurrences, queryContext, key, scope
+			);
+			if (diagnosticResult.contains(key) != executedResult.contains(key)) {
+				entities.add(withoutFilterOrSortDetails(key, EntityState.FILTER_RESULT_MISMATCH, scope, textSources));
 			} else if (!diagnosticResult.contains(key)) {
 				Assert.isPremiseValid(
 					capturedRoot != null && filterBy != null, "A filter exclusion requires a filter."
@@ -183,21 +195,25 @@ final class EntityExplanationFactory {
 					collectExclusions(child, key, filterBy, membership, exclusions);
 				}
 				entities.add(new ExplainedEntity(
-					key, EntityState.EXCLUDED_BY_FILTER, scope, null, exclusions, null, List.of(), List.of()
+					key, EntityState.EXCLUDED_BY_FILTER, scope, null, exclusions, null, List.of(), List.of(),
+					textSources
 				));
 			} else if (pagePositions[i] != 0) {
 				entities.add(new ExplainedEntity(
-					key, EntityState.ON_PAGE, scope, pagePositions[i], List.of(), null, List.of(), List.of()
+					key, EntityState.ON_PAGE, scope, pagePositions[i], List.of(), null, List.of(), List.of(),
+					textSources
 				));
 			} else {
-				entities.add(explainOffPageKey(key, scope, page, pageOffset, rankingCollector, segmentCount));
+				entities.add(explainOffPageKey(
+					key, scope, page, pageOffset, rankingCollector, segmentCount, textSources
+				));
 			}
 		}
 		return new EntityExplanation(entities);
 	}
 
 	/**
-	 * Explains a matched key outside the page using only facts retained from the executed sort.
+	 * Explains a matched key outside the page using retained sort and text evidence.
 	 *
 	 * @param key matched key outside the page
 	 * @param scope scope whose global index holds the key
@@ -205,20 +221,21 @@ final class EntityExplanationFactory {
 	 * @param pageOffset zero-based offset of the returned page in the entire result
 	 * @param rankingCollector evidence from the sort, null when the plan needed no capture
 	 * @param segmentCount number of planned numbered segments
-	 * @return the off-page record with evidence from orderings and preceding segments
+	 * @param textSources evidence from the executed text searches
+	 * @return the off-page record with evidence from orderings, preceding segments and text searches
 	 */
 	@Nonnull
 	private static ExplainedEntity explainOffPageKey(
 		int key, @Nonnull Scope scope, @Nonnull int[] page, int pageOffset,
-		@Nullable RankingCollector rankingCollector, int segmentCount
+		@Nullable RankingCollector rankingCollector, int segmentCount, @Nonnull List<TextSource> textSources
 	) {
 		if (rankingCollector == null) {
-			return withoutDetails(key, EntityState.IN_RESULT_OFF_PAGE, scope);
+			return withoutFilterOrSortDetails(key, EntityState.IN_RESULT_OFF_PAGE, scope, textSources);
 		}
 		final List<NamedKeyRanking> rankings = rankingCollector.getNamedKeyRankings(key);
 		final List<NamedKeySegmentOutcome> outcomes = rankingCollector.getNamedKeySegmentOutcomes(key);
 		if (rankings.isEmpty() && outcomes.isEmpty()) {
-			return withoutDetails(key, EntityState.IN_RESULT_OFF_PAGE, scope);
+			return withoutFilterOrSortDetails(key, EntityState.IN_RESULT_OFF_PAGE, scope, textSources);
 		}
 		final List<OrderingRank> orderings = new ArrayList<>(rankings.size());
 		for (final NamedKeyRanking ranking : rankings) {
@@ -236,7 +253,8 @@ final class EntityExplanationFactory {
 						outcome.segment() + "."
 				);
 				return new ExplainedEntity(
-					key, EntityState.IN_RESULT_OFF_PAGE, scope, null, List.of(), segment, notTakenBy, orderings
+					key, EntityState.IN_RESULT_OFF_PAGE, scope, null, List.of(), segment, notTakenBy, orderings,
+					textSources
 				);
 			}
 			notTakenBy.add(new NotTakenBy(
@@ -244,7 +262,7 @@ final class EntityExplanationFactory {
 			));
 		}
 		return new ExplainedEntity(
-			key, EntityState.IN_RESULT_OFF_PAGE, scope, null, List.of(), null, notTakenBy, orderings
+			key, EntityState.IN_RESULT_OFF_PAGE, scope, null, List.of(), null, notTakenBy, orderings, textSources
 		);
 	}
 
@@ -461,11 +479,14 @@ final class EntityExplanationFactory {
 	 * @param key primary key being explained
 	 * @param state outcome of the diagnostic checks
 	 * @param scope scope whose global index holds the key, null when the entity is absent
-	 * @return explanation without position and excluding constraints
+	 * @param textSources evidence from the executed text searches when the key was evaluated
+	 * @return explanation without position, exclusions or sort evidence
 	 */
 	@Nonnull
-	private static ExplainedEntity withoutDetails(int key, @Nonnull EntityState state, @Nullable Scope scope) {
-		return new ExplainedEntity(key, state, scope, null, List.of(), null, List.of(), List.of());
+	private static ExplainedEntity withoutFilterOrSortDetails(
+		int key, @Nonnull EntityState state, @Nullable Scope scope, @Nonnull List<TextSource> textSources
+	) {
+		return new ExplainedEntity(key, state, scope, null, List.of(), null, List.of(), List.of(), textSources);
 	}
 
 	/**

@@ -122,6 +122,14 @@ class TextMatchesOccurrenceDemandTest {
 	@DisplayName("Named primary keys")
 	class NamedPrimaryKeys {
 
+		/** The entity record alone needs preparation evidence while a request with no outputs does not. */
+		@Test
+		@DisplayName("Needs preparation evidence when only named keys are explained")
+		void shouldNeedPreparationEvidenceWhenOnlyKeysAreExplained() {
+			assertTrue(of(EXPLAINED_ENTITIES).withExplainedPrimaryKeys(1).needsPreparationEvidence());
+			assertFalse(NONE.needsPreparationEvidence());
+		}
+
 		/** Signed keys are detached, sorted and deduplicated while preserving the original demand. */
 		@Test
 		@DisplayName("Sorts and deduplicates a copy of the named primary keys")

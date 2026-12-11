@@ -50,7 +50,11 @@ import io.evitadb.api.requestResponse.extraResult.EntityExplanation.LastOnPage;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenBy;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenReason;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.OrderingRank;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.SourceWord;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextScore;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextSource;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextSourceStatus;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
@@ -1876,13 +1880,19 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 					  ordering 0 (segment 1, RANKED) · rank 3 · words 1, typos 0, inexact 0, strength 226
 					    last on the page: #2 · rank 2 · position 3 · words 1, typos 0, inexact 0, strength 231 · \
 					same quality, decided by strength: 231 vs 226
+					  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+					    word 1 "quartz": EXACT
 					#4 IN_RESULT_OFF_PAGE · scope LIVE · taken by segment 0
 					  ordering 0 (segment 1, RANKED) · taken by segment 0
+					  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+					    word 1 "quartz": EXACT
 					#6 IN_RESULT_OFF_PAGE · scope LIVE
 					  not taken by segment 0: failed its filter · segment 1: not assessed
 					  ordering 0 (segment 1, RANKED) · rank 5 · words 1, typos 0, inexact 0, strength 168
 					    last on the page: #2 · rank 2 · position 3 · words 1, typos 0, inexact 0, strength 231 · \
 					same quality, decided by strength: 231 vs 168
+					  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+					    word 1 "quartz": EXACT
 					""", record.toString());
 			});
 		}
@@ -1968,8 +1978,13 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 					assertNull(row.rank());
 					assertNull(row.score());
 					assertEquals(size == 5, row.handedOn());
-					assertEquals("  ordering 0 (RANKED) · scored nothing, " + (size == 5 ? "handed on" : "window full"),
-						record.toString().lines().toList().getLast());
+					assertTrue(record.toString().endsWith(
+						"  ordering 0 (RANKED) · scored nothing, " + (size == 5 ? "handed on" : "window full") + "\n" +
+							"""
+							  textMatches('plain ') · source 0 · filterBy › or › textMatches · WORDS_MISSING
+							    word 1 "plain": missing
+							"""
+					), record::toString);
 				}
 			});
 		}
@@ -2003,7 +2018,11 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				assertCapturedPageBoundary(ranking, first, 2, 2, 2);
 				assertEquals(new OrderingRank(1, 1, NOT_REACHED, false, false, false, null, null, null, null, null),
 					key.orderings().getLast());
-				assertEquals("  ordering 1 (segment 1, NOT_REACHED)", record.toString().lines().toList().getLast());
+				assertTrue(record.toString().endsWith("""
+					  ordering 1 (segment 1, NOT_REACHED)
+					  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+					    word 1 "quartz": EXACT
+					"""), record::toString);
 			});
 		}
 
@@ -2069,7 +2088,11 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				assertTrue(key.notTakenBy().isEmpty());
 				assertEquals(new OrderingRank(0, null, RANKED, false, false, false, null, null, null, null, null),
 					key.orderings().getFirst());
-				assertEquals("  ordering 0 (RANKED) · not received", record.toString().lines().toList().getLast());
+				assertTrue(record.toString().endsWith("""
+					  ordering 0 (RANKED) · not received
+					  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+					    word 1 "quartz": EXACT
+					"""), record::toString);
 
 				final EvitaResponse<EntityReference> segmented = session.query(query(collection("SegmentedText"),
 					segmentedTextFilter(), orderBy(attributeNatural("score", DESC),
@@ -2161,10 +2184,18 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 						page(1, 2), queryTelemetry(explainMissingPrimaryKeys(1), withRanking ? textRanking() : null)
 					)
 				), EntityReference.class));
+				final List<TextSource> sources = List.of(new TextSource(
+					0, "filterBy › textMatches", "quartz ", TextSourceStatus.MATCHED, null,
+					List.of(new SourceWord(0, "quartz", FulltextTermExactness.EXACT, List.of())), List.of()
+				));
 				assertEquals(new ExplainedEntity(
-					1, IN_RESULT_OFF_PAGE, LIVE, null, List.of(), null, List.of(), List.of()
+					1, IN_RESULT_OFF_PAGE, LIVE, null, List.of(), null, List.of(), List.of(), sources
 				), record.entities().getFirst());
-				assertEquals("#1 IN_RESULT_OFF_PAGE · scope LIVE\n", record.toString());
+				assertEquals("""
+					#1 IN_RESULT_OFF_PAGE · scope LIVE
+					  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+					    word 1 "quartz": EXACT
+					""", record.toString());
 
 				final EvitaResponse<EntityReference> pastEnd = session.query(query(
 					collection("SegmentedText"), segmentedTextFilter(), orderBy(segments(
@@ -2177,9 +2208,13 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				assertArrayEquals(new int[0], pastEnd.getPrimaryKeys());
 				assertEquals(6, pastEnd.getTotalRecordCount());
 				final EntityExplanation pastEndRecord = readExplainedOffPageKeys(pastEnd);
-				assertEquals("#4 IN_RESULT_OFF_PAGE · scope LIVE\n", pastEndRecord.toString());
+				assertEquals("""
+					#4 IN_RESULT_OFF_PAGE · scope LIVE
+					  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+					    word 1 "quartz": EXACT
+					""", pastEndRecord.toString());
 				assertEquals(new ExplainedEntity(
-					4, IN_RESULT_OFF_PAGE, LIVE, null, List.of(), null, List.of(), List.of()
+					4, IN_RESULT_OFF_PAGE, LIVE, null, List.of(), null, List.of(), List.of(), sources
 				), pastEndRecord.entities().getFirst());
 			});
 		}

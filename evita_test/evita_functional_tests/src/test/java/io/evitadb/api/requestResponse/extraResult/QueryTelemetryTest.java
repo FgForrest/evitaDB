@@ -401,7 +401,9 @@ class QueryTelemetryTest implements EvitaTestSupport {
 			final QueryTelemetry root = new QueryTelemetry(QueryPhase.OVERALL);
 			root.recordTextMatching(new TextMatchingExplanation(List.of()));
 			root.recordExplainedEntities(new EntityExplanation(List.of(
-				new ExplainedEntity(7, EntityState.ON_PAGE, Scope.LIVE, 1, List.of(), null, List.of(), List.of())
+				new ExplainedEntity(
+					7, EntityState.ON_PAGE, Scope.LIVE, 1, List.of(), null, List.of(), List.of(), List.of()
+				)
 			)));
 			root.addStep(QueryPhase.PLANNING);
 			final QueryTelemetry execution = root.addStep(QueryPhase.EXECUTION);

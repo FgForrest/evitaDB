@@ -638,16 +638,45 @@ may have rejected the key with its filter, filled its limit, been unable to sort
   not taken by segment 0: limit full (sortability not established) · segment 1: not assessed
   ordering 0 (segment 1, RANKED) · rank 3 · words 1, typos 0, inexact 0, strength 226
     last on the page: #2 · rank 2 · position 3 · words 1, typos 0, inexact 0, strength 231 · same quality, decided by strength: 231 vs 226
+  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+    word 1 "quartz": EXACT
 #4 IN_RESULT_OFF_PAGE · scope LIVE · taken by segment 0
   ordering 0 (segment 1, RANKED) · taken by segment 0
+  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+    word 1 "quartz": EXACT
 #6 IN_RESULT_OFF_PAGE · scope LIVE
   not taken by segment 0: failed its filter · segment 1: not assessed
   ordering 0 (segment 1, RANKED) · rank 5 · words 1, typos 0, inexact 0, strength 168
     last on the page: #2 · rank 2 · position 3 · words 1, typos 0, inexact 0, strength 231 · same quality, decided by strength: 231 vs 168
+  textMatches('quartz ') · source 0 · filterBy › textMatches · MATCHED
+    word 1 "quartz": EXACT
 ```
 
 The record leaves segments the page never reached unassessed, gives no position to a rank past the ordering's
 window, and leaves sortability unknown when an attribute ordering fills a segment's limit.
+
+### Text searches
+
+Keys in `EXCLUDED_BY_FILTER`, `ON_PAGE`, `IN_RESULT_OFF_PAGE`, and `FILTER_RESULT_MISMATCH` can carry text
+details. Each positive text search in the main filter gets a line (two negations cancel, and searches inside facet
+or hierarchy predicates are excluded), using the same source number as in the `textMatching()` record and showing
+`MATCHED`, `WORDS_MISSING`, `MATCHES_NOTHING` with its reason, or `NOT_EVALUATED`.
+
+Each retained word shows its best match class (`EXACT`, `PREFIX`, or `FUZZY`) or is marked missing. For missing
+words, the record lists terms removed during preparation, such as by the postings budget or the completion gate,
+that would have held the entity. When a search misses the key, the record names any `OUTDATED` fields on the entity
+that hold indexed text from an outdated generation. Searches skip those fields until they are rebuilt. Text reached
+through a reference is unevaluated, and a search that matches nothing gives its reason in place of word details.
+
+```plain
+#600000 IN_RESULT_OFF_PAGE · scope LIVE
+  textMatches('lamp with') · source 0 · filterBy › textMatches · MATCHED
+    word 1 "lamp": EXACT
+#800000 EXCLUDED_BY_FILTER · scope LIVE · filterBy › textMatches: textMatches('lamp with')
+  textMatches('lamp with') · source 0 · filterBy › textMatches · WORDS_MISSING
+    word 1 "lamp": missing · would have matched: FUZZY lump d=1 CUT_BY_BUDGET
+#2000000 PRIMARY_KEY_ABSENT
+```
 
 </LS>
 

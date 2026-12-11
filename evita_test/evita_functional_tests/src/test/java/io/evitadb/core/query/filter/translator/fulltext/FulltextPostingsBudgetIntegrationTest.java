@@ -25,8 +25,16 @@ package io.evitadb.core.query.filter.translator.fulltext;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.CutTerm;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.ExplainedEntity;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.SourceWord;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextSource;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextSourceStatus;
+import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.BudgetPass;
@@ -55,6 +63,7 @@ import io.evitadb.api.index.EntityIndexType;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.bPlusTree.TransactionalBucketBPlusTree;
 import io.evitadb.index.bitmap.BaseBitmap;
+import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.TransactionalBitmap;
 import io.evitadb.index.fulltext.FulltextIndex;
 import io.evitadb.index.fulltext.FulltextTermKeys;
@@ -271,6 +280,93 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 	@DisplayName("Preparation record")
 	class PreparationRecord {
 
+		/** A cut typo holds an excluded key, while the withdrawn word is absent from every entity's details. */
+		@Test
+		@DisplayName("Lists a cut term when the postings budget removed the term holding the key")
+		void shouldListTheCutTermWhenTheBudgetCutTheTermHoldingTheKey() throws ReflectiveOperationException {
+			loadWithdrawalFixture();
+			FulltextPostingsBudgetIntegrationTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+				final FilterBy filter = filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("lamp with"));
+				final EvitaResponse<EntityReference> baseline = session.query(
+					query(collection("product"), filter, require(page(1, 1))), EntityReference.class
+				);
+				final EvitaResponse<EntityReference> response = session.query(query(collection("product"), filter,
+					require(page(1, 1), queryTelemetry(explainMissingPrimaryKeys(600_000, 800_000, 2_000_000)))),
+					EntityReference.class);
+				assertEquals(700_000, response.getTotalRecordCount());
+				assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount());
+				final EntityExplanation record = response.getExtraResult(QueryTelemetry.class).getExplainedEntities();
+				assertEquals("""
+					#600000 IN_RESULT_OFF_PAGE · scope LIVE
+					  textMatches('lamp with') · source 0 · filterBy › textMatches · MATCHED
+					    word 1 "lamp": EXACT
+					#800000 EXCLUDED_BY_FILTER · scope LIVE · filterBy › textMatches: textMatches('lamp with')
+					  textMatches('lamp with') · source 0 · filterBy › textMatches · WORDS_MISSING
+					    word 1 "lamp": missing · would have matched: FUZZY lump d=1 CUT_BY_BUDGET
+					#2000000 PRIMARY_KEY_ABSENT
+					""", record.toString());
+
+				for (final ExplainedEntity entity : record.entities()) {
+					final boolean matched = entity.textSources().stream()
+						.anyMatch(source -> source.status() == TextSourceStatus.MATCHED);
+					assertEquals(entity.primaryKey() >= 1 && entity.primaryKey() <= 700_000, matched);
+				}
+				final TextSearch oracle = budgetSearch(session.query(query(collection("product"), filter,
+					require(page(1, 1), queryTelemetry(textMatching()))), EntityReference.class));
+				final List<TermExpansion> terms = oracle.preparation().words().getFirst().groups().getFirst()
+					.expansions();
+				final TermExpansion lamp = terms.stream().filter(row -> row.term().equals("lamp"))
+					.findFirst().orElseThrow();
+				assertEquals(KEPT, lamp.fate());
+				assertEquals(lamp.kind(), record.entities().getFirst().textSources().getFirst().words().getFirst()
+					.matchedAs());
+				final TermExpansion lump = terms.stream().filter(row -> row.term().equals("lump"))
+					.findFirst().orElseThrow();
+				assertEquals(CUT_BY_BUDGET, lump.fate());
+				assertEquals(FulltextTermExactness.FUZZY, lump.kind());
+				assertEquals(List.of(new CutTerm(lump.part(), lump.term(), lump.kind(), lump.distance(), lump.fate())),
+					record.entities().get(1).textSources().getFirst().words().getFirst().wouldHaveMatched());
+			});
+		}
+
+		/** A fuzzy hit on one part and an exact hit on another key are both matches for the split word. */
+		@Test
+		@DisplayName("Classifies a split word by the best retained part holding the key")
+		void shouldClassifyASplitWordByItsBestPartWhenPartsMatchDifferently() throws ReflectiveOperationException {
+			loadProfileSplitFixture();
+			FulltextPostingsBudgetIntegrationTest.this.evita.queryCatalog(TEST_CATALOG, session -> {
+				final FilterBy filter = filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("lamp123"));
+				final EvitaResponse<EntityReference> response = session.query(query(collection("product"), filter,
+					require(page(1, 1), queryTelemetry(explainMissingPrimaryKeys(500_000, 1_500_000)))),
+					EntityReference.class);
+				final QueryPlan baseline = budgetPlan(session, "lamp123", null);
+				assertEquals(baseline.execute().getTotalRecordCount(), response.getTotalRecordCount());
+				final Bitmap membership = baseline.getFilter().getMemoizedResult();
+				assertNotNull(membership);
+				final EntityExplanation record = response.getExtraResult(QueryTelemetry.class).getExplainedEntities();
+				assertEquals(List.of(500_000, 1_500_000),
+					record.entities().stream().map(ExplainedEntity::primaryKey).toList());
+				final TextSearch oracle = budgetSearch(session.query(query(collection("product"), filter,
+					require(page(1, 1), queryTelemetry(textMatching()))), EntityReference.class));
+				final List<TermExpansion> terms = oracle.preparation().words().getFirst().groups().stream()
+					.flatMap(group -> group.expansions().stream()).filter(row -> row.fate() == KEPT).toList();
+				final TermExpansion lump = terms.stream().filter(row -> row.term().equals("lump"))
+					.findFirst().orElseThrow();
+				final TermExpansion lamp = terms.stream().filter(row -> row.term().equals("lamp"))
+					.findFirst().orElseThrow();
+				assertEquals(FulltextTermExactness.FUZZY, lump.kind());
+				assertEquals(FulltextTermExactness.EXACT, lamp.kind());
+				for (final ExplainedEntity entity : record.entities()) {
+					assertEquals(1, entity.textSources().size());
+					final TextSource source = entity.textSources().getFirst();
+					assertEquals(TextSourceStatus.MATCHED, source.status());
+					assertEquals(membership.contains(entity.primaryKey()), source.status() == TextSourceStatus.MATCHED);
+					final TermExpansion expected = entity.primaryKey() == 500_000 ? lump : lamp;
+					assertEquals(List.of(new SourceWord(0, "lamp123", expected.kind(), List.of())), source.words());
+				}
+			});
+		}
+
 		/** A completion on its own fits the budget because no earlier word consumes the allowance. */
 		@Test
 		@DisplayName("Reports a stop word that participates through its completion")
@@ -469,6 +565,76 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 					new BudgetPass(TARGET_AND_OWNER_POSTINGS, secondLimit, reservation, WITHIN_LIMIT,
 						null, new LiftingWork(3, 2, 1, 0, 1))
 				), passes);
+			});
+		}
+
+		/** The first view of the cut stem lifts target keys 1 and 2 to owner 1. */
+		@Test
+		@DisplayName("Lists a cut composed term only for the owner reached by the partial lift")
+		void shouldReportCutComposedTermForLiftedOwnerWhenBudgetRunsOut() throws ReflectiveOperationException {
+			final Evita evita = FulltextPostingsBudgetIntegrationTest.this.evita;
+			defineCategoryComposition();
+			final int documents = 500_000;
+			final long limit = FulltextPostingsBudget.limit(3, documents);
+			final long reservation = limit - 3;
+			final GlobalEntityIndex global = global(Scope.LIVE);
+			final TransactionalBitmap full = range(1, documents + 1);
+			widenScope(global, Map.of(Locale.ENGLISH, full), documents + 1);
+			final FulltextIndex index = global.getFulltextIndex(Locale.ENGLISH);
+			final int[] fields = {index.getFieldId(FulltextFieldKey.attribute("title")),
+				index.getFieldId(FulltextFieldKey.attribute("body")),
+				index.getFieldId(FulltextFieldKey.attribute("subtitle"))};
+			Arrays.sort(fields);
+			// Reserve all but three postings and keep exact lamp off owner keys 1 and 2.
+			final TransactionalBitmap otherOwners = range(3, documents + 1);
+			final int lastLampCount = Math.toIntExact(reservation - 5L * documents + 2);
+			loadPostings(index, new int[]{fields[0], fields[0], fields[0], fields[1], fields[1], fields[2], fields[2]},
+				new String[]{"bright", "lamp", "raven", "bright", "lamp", "bright", "lamp"},
+				full, otherOwners, range(1, 2), full, otherOwners, full, range(3, 3 + lastLampCount));
+			final FulltextIndex target = composedTargetIndex(evita);
+			final int name = target.getFieldId(FulltextFieldKey.attribute("name"));
+			final int description = target.getFieldId(FulltextFieldKey.attribute("description"));
+			final int firstField = Math.min(name, description);
+			final int secondField = Math.max(name, description);
+			// Only category 1 has a referencing owner. Lifting the first lump view costs two targets and one owner.
+			loadPostings(target, new int[]{firstField, firstField, secondField}, new String[]{"lamp", "lump", "lump"},
+				range(2, 3), range(1, 3), range(1, 3));
+
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final FilterBy filter = filterBy(
+					entityLocaleEquals(Locale.ENGLISH), textMatches("the lamp bright raven ")
+				);
+				final TextSearch oracle = budgetSearch(session.query(query(collection("product"), filter,
+					require(page(1, 1), queryTelemetry(textMatching()))), EntityReference.class));
+				final SearchPreparation preparation = oracle.preparation();
+				final WordInGroup cutGroup = preparation.words().get(1).groups().getLast();
+				assertEquals("category", preparation.groups().get(cutGroup.group()).through());
+				final TermExpansion cut = cutGroup.expansions().stream()
+					.filter(row -> row.term().equals("lump")).findFirst().orElseThrow();
+				assertEquals(CUT_BY_BUDGET, cut.fate());
+				assertEquals(FulltextTermExactness.FUZZY, cut.kind());
+				assertEquals(1, cut.distance());
+				assertEquals(4, cut.documents());
+				assertEquals(new TermLift(null, 5L), cut.lift(), preparation::toString);
+				final BudgetPass pass = preparation.budget().getFirst();
+				assertEquals(reservation, pass.reserved());
+				assertEquals(LIMIT_REACHED, pass.stop());
+				assertEquals(new FirstCut(1, cutGroup.group(), 0, "lump"), pass.firstCut());
+
+				final EvitaResponse<EntityReference> response = session.query(query(collection("product"), filter,
+					require(page(1, 1), queryTelemetry(explainMissingPrimaryKeys(1, 2)))), EntityReference.class);
+				final EntityExplanation record = response.getExtraResult(QueryTelemetry.class).getExplainedEntities();
+				assertNotNull(record);
+				assertEquals(List.of(1, 2), record.entities().stream().map(ExplainedEntity::primaryKey).toList());
+				final List<SourceWord> missingLamp = record.entities().stream().map(entity -> {
+					assertEquals(1, entity.textSources().size());
+					final TextSource source = entity.textSources().getFirst();
+					assertEquals(TextSourceStatus.WORDS_MISSING, source.status());
+					return source.words().getFirst();
+				}).toList();
+				final CutTerm expected = new CutTerm(cut.part(), cut.term(), cut.kind(), cut.distance(), cut.fate());
+				assertEquals(new SourceWord(1, "lamp", null, List.of(expected)), missingLamp.getFirst(), "Owner #1");
+				assertEquals(new SourceWord(1, "lamp", null, List.of()), missingLamp.getLast(), "Owner #2");
 			});
 		}
 

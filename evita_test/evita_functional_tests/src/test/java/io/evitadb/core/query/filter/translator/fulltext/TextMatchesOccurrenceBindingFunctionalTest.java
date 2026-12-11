@@ -887,7 +887,7 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 			assertEquals(
 				matching ? 3 : DEFAULT_EXPANDED_TERMS_LIMIT, demand.getExpandedTermsLimit()
 			);
-			assertEquals(matching || ranking, demand.needsPreparationEvidence());
+			assertEquals(matching || ranking || explaining, demand.needsPreparationEvidence());
 			if (!(matching || ranking || explaining)) {
 				assertSame(TextMatchesOccurrenceDemand.NONE, demand);
 			}

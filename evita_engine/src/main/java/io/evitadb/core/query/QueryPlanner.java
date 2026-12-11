@@ -162,7 +162,8 @@ public class QueryPlanner {
 	 * A query the index selection proves to match nothing is answered by an empty plan, but its phases 1, 2 and 4
 	 * are still planned over empty indexes and thrown away - see {@link #planOverEmptyIndexes}.
 	 *
-	 * The occurrence formulas, text matching and ranking outputs all use the main filter's enumeration and bindings.
+	 * The occurrence formulas, text matching and ranking outputs all use the main filter's enumeration and bindings,
+	 * and so does a named-key explanation whose main filter contains text.
 	 * Ranking also makes the binder track scorer identities and gives the sorter an ordering occurrence registry.
 	 * A named-key explanation needs that capture only for root relevance orderings or numbered segments.
 	 *
@@ -202,11 +203,14 @@ public class QueryPlanner {
 			final boolean rankingRequested = demand != TextMatchesOccurrenceDemand.NONE &&
 				(demand.contains(Output.RANKING) ||
 					(demand.contains(Output.EXPLAINED_ENTITIES) && hasNamedKeyOrdering(context.getOrderBy())));
-			final List<TextMatchesOccurrence> occurrences =
-				demand != TextMatchesOccurrenceDemand.NONE &&
-					(rankingRequested || demand.contains(Output.OCCURRENCE_FORMULAS) ||
-						demand.contains(Output.TEXT_MATCHING)) ?
-					context.getTextMatchesOccurrenceEnumeration() : null;
+			final boolean textOccurrencesRequested = rankingRequested || demand.contains(Output.OCCURRENCE_FORMULAS) ||
+				demand.contains(Output.TEXT_MATCHING);
+			final List<TextMatchesOccurrence> enumeratedOccurrences = demand != TextMatchesOccurrenceDemand.NONE &&
+				(textOccurrencesRequested || demand.contains(Output.EXPLAINED_ENTITIES)) ?
+				context.getTextMatchesOccurrenceEnumeration() : null;
+			// A request only explaining keys needs a binder only when its filter contains text.
+			final List<TextMatchesOccurrence> occurrences = enumeratedOccurrences != null &&
+				(textOccurrencesRequested || !enumeratedOccurrences.isEmpty()) ? enumeratedOccurrences : null;
 
 			// if we found empty target index, we may quickly return empty result - one key condition is not fulfilled
 			// - but only after the query was checked exactly as it is where the entities exist

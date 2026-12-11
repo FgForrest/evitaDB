@@ -186,12 +186,13 @@ public final class TextMatchesOccurrenceDemand {
 	/**
 	 * Checks whether the request needs preparation evidence. Every output whose record names words, groups
 	 * or places joins this predicate. Ranking needs the evidence to map places and token indexes to the place
-	 * and word ids used by text matching.
+	 * and word ids used by text matching. The entity record uses it to explain the named keys' text searches.
 	 *
 	 * @return true when a requested output needs preparation evidence
 	 */
 	public boolean needsPreparationEvidence() {
-		return this != NONE && (contains(Output.TEXT_MATCHING) || contains(Output.RANKING));
+		return this != NONE &&
+			(contains(Output.TEXT_MATCHING) || contains(Output.RANKING) || contains(Output.EXPLAINED_ENTITIES));
 	}
 
 	/**
@@ -238,7 +239,8 @@ public final class TextMatchesOccurrenceDemand {
 		/**
 		 * Existence, filter and page record of the primary keys named through
 		 * {@link TextMatchesOccurrenceDemand#withExplainedPrimaryKeys(int...)}, together with capture of how
-		 * the executed plan's relevance orderings and numbered segments treated them.
+		 * the executed plan's relevance orderings and numbered segments treated them, and the index evidence of the
+		 * main filter's text searches for them, which turns on preparation evidence and expansion recording.
 		 */
 		EXPLAINED_ENTITIES
 	}
