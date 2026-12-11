@@ -152,7 +152,10 @@ public class QueryTelemetry implements EvitaResponseExtraResult {
 	 * `queryTelemetry(textRanking())`.
 	 */
 	@Nullable @Getter private RankingExplanation ranking;
-	/** Existence, filter and page record stored only on the telemetry root when requested and computed. */
+	/**
+	 * Existence, filter and page record stored only on the telemetry root when requested and computed.
+	 * Matched keys outside the page include the executed sort's ordering and segment evidence when available.
+	 */
 	@Nullable private EntityExplanation explainedEntities;
 	/**
 	 * Duration of this phase in nanoseconds, covering the phase itself and everything nested below it. It stays `0`

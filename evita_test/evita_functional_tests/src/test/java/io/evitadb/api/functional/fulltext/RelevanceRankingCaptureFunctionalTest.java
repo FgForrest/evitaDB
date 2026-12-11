@@ -44,8 +44,19 @@ import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.ExplainedEntity;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.LastOnPage;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenBy;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenReason;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.OrderingRank;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextScore;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.RankingEntity;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.RankingOrdering;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation.TextRank;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
@@ -127,6 +138,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -156,6 +169,11 @@ import static io.evitadb.api.query.order.OrderDirection.ASC;
 import static io.evitadb.api.query.order.OrderDirection.DESC;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TREES;
+import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.EntityState.IN_RESULT_OFF_PAGE;
+import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenReason.LIMIT;
+import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenReason.NOT_ASSESSED;
+import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenReason.NOT_RECEIVED;
+import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenReason.NOT_SORTABLE;
 import static io.evitadb.api.requestResponse.schema.OrderBehaviour.NULLS_LAST;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.asciiFolding;
 import static io.evitadb.api.requestResponse.schema.analysis.AnalysisSteps.lowercase;
@@ -272,6 +290,15 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 			}
 			session.upsertEntity(session.createNewEntity("SegmentedText", 7).setScope(ARCHIVED)
 				.setAttribute("text", Locale.ENGLISH, "quartz").setAttribute("code", "G"));
+			session.defineEntitySchema("TypoText").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("text", String.class, attr -> attr.localized().searchable())
+				.updateVia(session);
+			for (int pk = 1; pk <= 5; pk++) {
+				session.upsertEntity(session.createNewEntity("TypoText", pk)
+					.setAttribute("text", Locale.ENGLISH, "blackberry"));
+			}
+			session.upsertEntity(session.createNewEntity("TypoText", 9)
+				.setAttribute("text", Locale.ENGLISH, "blackbarry"));
 			session.defineEntitySchema("IndexedSortText").withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
 				.withAttribute("text", String.class, attr -> attr.localized().searchableInScope(LIVE, ARCHIVED))
 				.withAttribute("code", String.class, attr -> attr.filterableInScope(LIVE, ARCHIVED)
@@ -1735,6 +1762,558 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				}
 			});
 		}
+	}
+
+	/** Checks the public entity record against the scores and page placements in the ranking record. */
+	@Nested
+	@Tag(ENGINE)
+	@Tag(QUERY)
+	@Tag(FULLTEXT)
+	@DisplayName("Explaining entities off the page")
+	class ExplainedOffThePage {
+
+		/**
+		 * A typo pushes a matching key below the page, while the page and its ranking stay intact.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Compares a lower-ranked typo match with the last entity this ordering placed")
+		void shouldCompareTheKeyWithTheLastEntityOnThePageWhenItRanksBelowThePage(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final FilterBy filter = filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("blackberry "));
+				final OrderBy order = orderBy(relevanceText());
+				final Query plain = query(collection("TypoText"), filter, order, require(page(1, 3)));
+				final Query explained = query(collection("TypoText"), filter, order,
+					require(page(1, 3), queryTelemetry(explainMissingPrimaryKeys(9))));
+				final EvitaResponse<EntityReference> baseline = session.query(plain, EntityReference.class);
+				final EvitaResponse<EntityReference> response = session.query(explained, EntityReference.class);
+				assertEquals(baseline.getRecordPage(), response.getRecordPage());
+				assertEquals(baseline.getTotalRecordCount(), response.getTotalRecordCount());
+
+				final EntityExplanation record = readExplainedOffPageKeys(response);
+				final OrderingRank row = record.entities().getFirst().orderings().getFirst();
+				assertEquals(RANKED, row.status());
+				assertEquals(6, row.rank());
+				assertNull(row.position());
+				assertEquals(1, row.score().typoDistance());
+				assertCapturedOffPageScore(readDefaultPolicyRanking(session, plain), 9, row);
+
+				final RankingExplanation ranking = readPageRanking(session.query(
+					query(collection("TypoText"), filter, order, require(page(1, 3), queryTelemetry(textRanking()))),
+					EntityReference.class
+				));
+				final EvitaResponse<EntityReference> combined = session.query(query(collection("TypoText"), filter,
+					order, require(page(1, 3), queryTelemetry(explainMissingPrimaryKeys(9), textRanking()))),
+					EntityReference.class);
+				assertEquals(ranking, readPageRanking(combined));
+				assertEquals(record, readExplainedOffPageKeys(combined));
+				final RankingOrdering ordering = ranking.orderings().getFirst();
+				assertEquals(ordering.ordering(), row.ordering());
+				assertEquals(ordering.status(), row.status());
+				assertCapturedPageBoundary(ranking, row, 3, 3, 3);
+				assertEquals(0, row.lastOnPage().score().typoDistance());
+				assertTrue(record.toString().contains("decided by quality: typos 0 vs 1"));
+			});
+		}
+
+		/**
+		 * A skipped take, an attribute limit and a failed predicate leave different evidence.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Explains a skipped take, a full attribute limit and a failed segment filter")
+		void shouldExplainTakenByLimitAndFilterWhenAnEarlierSegmentRan(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final OrderBy order = orderBy(segments(
+					segment(entityHaving(attributeGreaterThan("score", 10)), orderBy(attributeNatural("score", DESC)),
+						limit(1)),
+					segment(orderBy(relevanceText()))
+				));
+				final Query explained = query(collection("SegmentedText"), segmentedTextFilter(), order,
+					require(strip(1, 2), queryTelemetry(explainMissingPrimaryKeys(3, 4, 6))));
+				final EvitaResponse<EntityReference> response = session.query(explained, EntityReference.class);
+				assertArrayEquals(new int[]{1, 2}, response.getPrimaryKeys());
+				final EntityExplanation record = readExplainedOffPageKeys(response);
+				final List<ExplainedEntity> keys = record.entities();
+				assertEquals(List.of(3, 4, 6), keys.stream().map(ExplainedEntity::primaryKey).toList());
+				final ExplainedEntity limited = keys.getFirst();
+				final ExplainedEntity taken = keys.get(1);
+				final ExplainedEntity excluded = keys.getLast();
+				assertEquals(0, taken.takenBy());
+				assertTrue(taken.notTakenBy().isEmpty());
+				assertEquals(0, taken.orderings().getFirst().ordering());
+				assertEquals(0, taken.orderings().getFirst().takenBy());
+
+				assertEquals(List.of(new NotTakenBy(0, LIMIT, null), new NotTakenBy(1, NOT_ASSESSED, true)),
+					limited.notTakenBy());
+				final OrderingRank limitedRow = limited.orderings().getFirst();
+				assertEquals(3, limitedRow.rank());
+				assertNull(limitedRow.position());
+				assertEquals(
+					List.of(new NotTakenBy(0, NotTakenReason.FILTER, null), new NotTakenBy(1, NOT_ASSESSED, true)),
+					excluded.notTakenBy()
+				);
+				final OrderingRank excludedRow = excluded.orderings().getFirst();
+				assertEquals(5, excludedRow.rank());
+
+				final RankingExplanation oracle = readDefaultPolicyRanking(session, explained);
+				assertCapturedOffPageScore(oracle, 3, limitedRow);
+				assertCapturedOffPageScore(oracle, 6, excludedRow);
+				final RankingExplanation samePage = readPageRanking(session.query(
+					query(collection("SegmentedText"), segmentedTextFilter(), order,
+						require(strip(1, 2), queryTelemetry(explainMissingPrimaryKeys(3, 4, 6), textRanking()))),
+					EntityReference.class
+				));
+				assertCapturedPageBoundary(samePage, limitedRow, 2, 2, 3);
+				assertCapturedPageBoundary(samePage, excludedRow, 2, 2, 3);
+				assertEquals("""
+					#3 IN_RESULT_OFF_PAGE · scope LIVE
+					  not taken by segment 0: limit full (sortability not established) · segment 1: not assessed
+					  ordering 0 (segment 1, RANKED) · rank 3 · words 1, typos 0, inexact 0, strength 226
+					    last on the page: #2 · rank 2 · position 3 · words 1, typos 0, inexact 0, strength 231 · \
+					same quality, decided by strength: 231 vs 226
+					#4 IN_RESULT_OFF_PAGE · scope LIVE · taken by segment 0
+					  ordering 0 (segment 1, RANKED) · taken by segment 0
+					#6 IN_RESULT_OFF_PAGE · scope LIVE
+					  not taken by segment 0: failed its filter · segment 1: not assessed
+					  ordering 0 (segment 1, RANKED) · rank 5 · words 1, typos 0, inexact 0, strength 168
+					    last on the page: #2 · rank 2 · position 3 · words 1, typos 0, inexact 0, strength 231 · \
+					same quality, decided by strength: 231 vs 168
+					""", record.toString());
+			});
+		}
+
+		/**
+		 * A nonzero composite proves the first segment could have placed the key beyond its limit.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Establishes sortability when relevance fills a segment limit")
+		void shouldReportAnExactLimitWhenRelevanceFilledTheSegment(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query explained = segmentedTextQuery(
+					require(page(1, 3), queryTelemetry(explainMissingPrimaryKeys(4)))
+				);
+				final ExplainedEntity key = readExplainedOffPageKeys(session.query(explained, EntityReference.class))
+					.entities().getFirst();
+				assertEquals(List.of(new NotTakenBy(0, LIMIT, true), new NotTakenBy(1, NOT_ASSESSED, null)),
+					key.notTakenBy());
+				final OrderingRank row = key.orderings().getFirst();
+				assertEquals(0, row.ordering());
+				assertEquals(0, row.segment());
+				assertEquals(4, row.rank());
+				assertCapturedOffPageScore(readDefaultPolicyRanking(session, explained), 4, row);
+				final RankingExplanation ranking = readPageRanking(session.query(segmentedTextQuery(
+					require(page(1, 3), queryTelemetry(explainMissingPrimaryKeys(4), textRanking()))
+				), EntityReference.class));
+				assertCapturedPageBoundary(ranking, row, 2, 2, 2);
+			});
+		}
+
+		/**
+		 * When the attribute segment finishes with space, it can establish that a key is unsortable.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Distinguishes an unsortable key from a limit reached by the earlier segment")
+		void shouldReportNotSortableWhenTheSegmentEndedBelowItsLimit(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final OrderBy order = orderBy(segments(
+					segment(orderBy(attributeNatural("score", DESC)), limit(5)), segment(orderBy(relevanceText()))
+				));
+				final Query explained = query(collection("SegmentedText"), segmentedTextFilter(), order,
+					require(page(1, 4), queryTelemetry(explainMissingPrimaryKeys(5))));
+				final ExplainedEntity key = readExplainedOffPageKeys(session.query(explained, EntityReference.class))
+					.entities().getFirst();
+				assertEquals(List.of(new NotTakenBy(0, NOT_SORTABLE, false), new NotTakenBy(1, NOT_ASSESSED, true)),
+					key.notTakenBy());
+				final OrderingRank row = key.orderings().getFirst();
+				assertEquals(2, row.rank());
+				assertCapturedOffPageScore(readDefaultPolicyRanking(session, explained), 5, row);
+				final RankingExplanation ranking = readPageRanking(session.query(query(collection("SegmentedText"),
+					segmentedTextFilter(), order, require(page(1, 4),
+						queryTelemetry(explainMissingPrimaryKeys(5), textRanking()))), EntityReference.class));
+				assertCapturedPageBoundary(ranking, row, 1, 1, 4);
+			});
+		}
+
+		/**
+		 * A zero-scoring candidate may be handed on or discarded when the relevance window fills.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Distinguishes an unscored candidate handed on from one cut by the window")
+		void shouldTellAZeroHandedOnFromAZeroCutByTheWindow(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final FilterBy filter = filterBy(entityLocaleEquals(Locale.ENGLISH),
+					or(textMatches("plain "), entityPrimaryKeyInSet(1)));
+				for (final int size : new int[]{5, 3}) {
+					final EntityExplanation record = readExplainedOffPageKeys(session.query(query(
+						collection("SegmentedText"), filter, orderBy(relevanceText()),
+						require(page(1, size), queryTelemetry(explainMissingPrimaryKeys(1)))
+					), EntityReference.class));
+					final OrderingRank row = record.entities().getFirst().orderings().getFirst();
+					assertTrue(row.received());
+					assertTrue(row.candidate());
+					assertNull(row.rank());
+					assertNull(row.score());
+					assertEquals(size == 5, row.handedOn());
+					assertEquals("  ordering 0 (RANKED) · scored nothing, " + (size == 5 ? "handed on" : "window full"),
+						record.toString().lines().toList().getLast());
+				}
+			});
+		}
+
+		/**
+		 * The record includes the ordering and segment that the page never let run.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Reports unreached orderings and segments without inventing evidence")
+		void shouldReportAnOrderingThePageNeverReached(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final OrderBy order = orderBy(segments(
+					segment(orderBy(relevanceText()), limit(2)), segment(orderBy(relevanceText()))
+				));
+				final Query explained = query(collection("SegmentedText"), segmentedTextFilter(), order,
+					require(page(1, 2), queryTelemetry(explainMissingPrimaryKeys(3))));
+				final EntityExplanation record =
+					readExplainedOffPageKeys(session.query(explained, EntityReference.class));
+				final ExplainedEntity key = record.entities().getFirst();
+				assertEquals(List.of(new NotTakenBy(0, LIMIT, true), new NotTakenBy(1, NOT_ASSESSED, null)),
+					key.notTakenBy());
+				final OrderingRank first = key.orderings().getFirst();
+				assertEquals(3, first.rank());
+				assertCapturedOffPageScore(readDefaultPolicyRanking(session, explained), 3, first);
+				final RankingExplanation ranking = readPageRanking(session.query(query(collection("SegmentedText"),
+					segmentedTextFilter(), order, require(page(1, 2),
+						queryTelemetry(explainMissingPrimaryKeys(3), textRanking()))), EntityReference.class));
+				assertCapturedPageBoundary(ranking, first, 2, 2, 2);
+				assertEquals(new OrderingRank(1, 1, NOT_REACHED, false, false, false, null, null, null, null, null),
+					key.orderings().getLast());
+				assertEquals("  ordering 1 (segment 1, NOT_REACHED)", record.toString().lines().toList().getLast());
+			});
+		}
+
+		/**
+		 * A zero-length page lets the first segment skip keys without writing any, so it has nothing to compare with.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Keeps a skipped position and omits the page comparison when the page holds no entity")
+		void shouldOmitThePageComparisonWhenAZeroLengthPageWroteNothing(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final OrderBy order = orderBy(segments(
+					segment(orderBy(relevanceText()), limit(2)), segment(orderBy(relevanceText()))
+				));
+				final Query explained = query(collection("SegmentedText"), segmentedTextFilter(), order,
+					require(strip(2, 0), queryTelemetry(explainMissingPrimaryKeys(2, 3))));
+				final EvitaResponse<EntityReference> response = session.query(explained, EntityReference.class);
+				assertArrayEquals(new int[0], response.getPrimaryKeys());
+				final EntityExplanation record = readExplainedOffPageKeys(response);
+				final RankingExplanation oracle = readDefaultPolicyRanking(session, explained);
+
+				final ExplainedEntity skipped = record.entities().getFirst();
+				assertEquals(0, skipped.takenBy());
+				final OrderingRank skippedRow = skipped.orderings().getFirst();
+				assertEquals(2, skippedRow.rank());
+				assertEquals(2, skippedRow.position());
+				assertNull(skippedRow.lastOnPage());
+				assertCapturedOffPageScore(oracle, 2, skippedRow);
+
+				final ExplainedEntity beyondWindow = record.entities().getLast();
+				assertEquals(List.of(new NotTakenBy(0, LIMIT, true), new NotTakenBy(1, NOT_ASSESSED, null)),
+					beyondWindow.notTakenBy());
+				final OrderingRank row = beyondWindow.orderings().getFirst();
+				assertEquals(3, row.rank());
+				assertNull(row.position());
+				assertNull(row.lastOnPage());
+				assertCapturedOffPageScore(oracle, 3, row);
+				assertEquals(NOT_REACHED, beyondWindow.orderings().getLast().status());
+				assertFalse(record.toString().contains("last on the page"));
+			});
+		}
+
+		/**
+		 * Earlier attribute sorting can skip the key before either a relevance ordering or a segment receives it.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Leaves segment attribution empty when an earlier top-level sorter consumed the key")
+		void shouldNotBlameASegmentWhenAnEarlierSorterConsumedTheKey(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Require requirements = require(strip(1, 3), queryTelemetry(explainMissingPrimaryKeys(4)));
+				final EvitaResponse<EntityReference> response = session.query(query(collection("SegmentedText"),
+					segmentedTextFilter(), orderBy(attributeNatural("score", DESC), relevanceText()), requirements),
+					EntityReference.class);
+				assertArrayEquals(new int[]{3, 2, 1}, response.getPrimaryKeys());
+				final EntityExplanation record = readExplainedOffPageKeys(response);
+				final ExplainedEntity key = record.entities().getFirst();
+				assertNull(key.takenBy());
+				assertTrue(key.notTakenBy().isEmpty());
+				assertEquals(new OrderingRank(0, null, RANKED, false, false, false, null, null, null, null, null),
+					key.orderings().getFirst());
+				assertEquals("  ordering 0 (RANKED) · not received", record.toString().lines().toList().getLast());
+
+				final EvitaResponse<EntityReference> segmented = session.query(query(collection("SegmentedText"),
+					segmentedTextFilter(), orderBy(attributeNatural("score", DESC),
+						segments(segment(orderBy(relevanceText())))), requirements), EntityReference.class);
+				final ExplainedEntity notReceived = readExplainedOffPageKeys(segmented).entities().getFirst();
+				assertArrayEquals(new int[]{3, 2, 1}, segmented.getPrimaryKeys());
+				assertNull(notReceived.takenBy());
+				assertEquals(List.of(new NotTakenBy(0, NOT_RECEIVED, null)), notReceived.notTakenBy());
+			});
+		}
+
+		/**
+		 * An off-page key placed in the skipped prefix keeps its real global position.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Reports the position of a key skipped before the page")
+		void shouldShowThePositionOfAKeySkippedBeforeThePage(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query explained = query(collection("SegmentedText"), segmentedTextFilter(),
+					orderBy(relevanceText()), require(page(2, 2), queryTelemetry(explainMissingPrimaryKeys(1))));
+				final EntityExplanation record =
+					readExplainedOffPageKeys(session.query(explained, EntityReference.class));
+				final OrderingRank row = record.entities().getFirst().orderings().getFirst();
+				assertEquals(1, row.rank());
+				assertEquals(1, row.position());
+				assertNull(row.lastOnPage());
+				assertCapturedOffPageScore(readDefaultPolicyRanking(session, explained), 1, row);
+			});
+		}
+
+		/**
+		 * The next ordering's comparison accounts for the spacing gap and the earlier segment's skipped take.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(DATASET)
+		@DisplayName("Compares with the next ordering's last entity after a spacing gap and a skipped segment take")
+		void shouldCompareWithTheNextOrderingWhenSpacingAndSegmentTakeSkipKeys(@Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final Query spaced = query(collection("SegmentedText"), segmentedTextFilter(), orderBy(segments(
+					segment(orderBy(attributeNatural("score", DESC)), limit(1)),
+					segment(orderBy(relevanceText()))
+				)), require(page(2, 3, spacing(gap(1, "$pageNumber % 2 == 0")))));
+				final EvitaResponse<EntityReference> response = session.query(
+					withRankingFixtureTelemetry(spaced, explainMissingPrimaryKeys(4, 6)), EntityReference.class
+				);
+				assertArrayEquals(new int[]{3, 5}, response.getPrimaryKeys());
+				final EntityExplanation record = readExplainedOffPageKeys(response);
+				final ExplainedEntity skipped = record.entities().getFirst();
+				assertEquals(4, skipped.primaryKey());
+				assertEquals(0, skipped.takenBy());
+				assertEquals(0, skipped.orderings().getFirst().takenBy());
+
+				final ExplainedEntity belowPage = record.entities().getLast();
+				assertEquals(6, belowPage.primaryKey());
+				final OrderingRank row = belowPage.orderings().getFirst();
+				assertEquals(1, row.segment());
+				assertEquals(5, row.rank());
+				assertNull(row.position());
+				assertCapturedOffPageScore(readDefaultPolicyRanking(session, spaced), 6, row);
+				final EvitaResponse<EntityReference> combined = session.query(
+					withRankingFixtureTelemetry(spaced, explainMissingPrimaryKeys(4, 6), textRanking()),
+					EntityReference.class
+				);
+				assertEquals(record, readExplainedOffPageKeys(combined));
+				assertCapturedPageBoundary(readPageRanking(combined), row, 5, 4, 5);
+			});
+		}
+
+		/**
+		 * A plain attribute sort can have an empty collector, and a past-end strip can leave every segment unreached.
+		 *
+		 * @param withRanking whether to request the ranking record alongside the explanation
+		 * @param evita engine holding the shared dataset
+		 */
+		@ParameterizedTest(name = "textRanking requested = {0}")
+		@ValueSource(booleans = {false, true})
+		@UseDataSet(DATASET)
+		@DisplayName("Prints only the key's state and scope when there are no relevance or segment details")
+		void shouldPrintNoDetailsWhenNoRelevanceOrSegmentRan(boolean withRanking, @Nonnull Evita evita) {
+			evita.queryCatalog(TEST_CATALOG, session -> {
+				final EntityExplanation record = readExplainedOffPageKeys(session.query(query(
+					collection("SegmentedText"), segmentedTextFilter(), orderBy(attributeNatural("code", DESC)),
+					require(
+						page(1, 2), queryTelemetry(explainMissingPrimaryKeys(1), withRanking ? textRanking() : null)
+					)
+				), EntityReference.class));
+				assertEquals(new ExplainedEntity(
+					1, IN_RESULT_OFF_PAGE, LIVE, null, List.of(), null, List.of(), List.of()
+				), record.entities().getFirst());
+				assertEquals("#1 IN_RESULT_OFF_PAGE · scope LIVE\n", record.toString());
+
+				final EvitaResponse<EntityReference> pastEnd = session.query(query(
+					collection("SegmentedText"), segmentedTextFilter(), orderBy(segments(
+						segment(orderBy(attributeNatural("score", DESC)), limit(1)),
+						segment(orderBy(attributeNatural("code", DESC)))
+					)), require(
+						strip(20, 2), queryTelemetry(explainMissingPrimaryKeys(4), withRanking ? textRanking() : null)
+					)
+				), EntityReference.class);
+				assertArrayEquals(new int[0], pastEnd.getPrimaryKeys());
+				assertEquals(6, pastEnd.getTotalRecordCount());
+				final EntityExplanation pastEndRecord = readExplainedOffPageKeys(pastEnd);
+				assertEquals("#4 IN_RESULT_OFF_PAGE · scope LIVE\n", pastEndRecord.toString());
+				assertEquals(new ExplainedEntity(
+					4, IN_RESULT_OFF_PAGE, LIVE, null, List.of(), null, List.of(), List.of()
+				), pastEndRecord.entities().getFirst());
+			});
+		}
+	}
+
+	/**
+	 * Extracts the entity explanation and verifies that all requested keys are off the page.
+	 *
+	 * @param response response with the requested explanation
+	 * @return the root's explanation record
+	 */
+	@Nonnull
+	private static EntityExplanation readExplainedOffPageKeys(@Nonnull EvitaResponse<?> response) {
+		final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
+		assertNotNull(telemetry);
+		final EntityExplanation explanation = telemetry.getExplainedEntities();
+		assertNotNull(explanation);
+		assertFalse(explanation.entities().isEmpty());
+		for (final ExplainedEntity key : explanation.entities()) {
+			assertEquals(IN_RESULT_OFF_PAGE, key.state());
+			assertNull(key.position());
+		}
+		return explanation;
+	}
+
+	/**
+	 * Locates the single ranking record attached to the executed sort step.
+	 *
+	 * @param response response with ranking requested
+	 * @return the sort step's ranking record
+	 */
+	@Nonnull
+	private static RankingExplanation readPageRanking(@Nonnull EvitaResponse<?> response) {
+		final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
+		assertNotNull(telemetry);
+		final List<RankingExplanation> records = new ArrayList<>(1);
+		collectOffPageRankingRecords(telemetry, records);
+		assertEquals(1, records.size());
+		return records.getFirst();
+	}
+
+	/**
+	 * Walks the telemetry tree to collect ranking records.
+	 *
+	 * @param step telemetry node currently visited
+	 * @param records destination for ranking records found in the subtree
+	 */
+	private static void collectOffPageRankingRecords(
+		@Nonnull QueryTelemetry step, @Nonnull List<RankingExplanation> records
+	) {
+		if (step.getRanking() != null) {
+			records.add(step.getRanking());
+		}
+		for (final QueryTelemetry child : step.getSteps()) {
+			collectOffPageRankingRecords(child, records);
+		}
+	}
+
+	/**
+	 * Reads the ranking record for the entire filtered result with one ordinary relevance ordering.
+	 *
+	 * @param session session that executed the explained query
+	 * @param explained query whose collection and filter define the oracle result
+	 * @return the ranking record covering all matching keys
+	 */
+	@Nonnull
+	private static RankingExplanation readDefaultPolicyRanking(
+		@Nonnull EvitaSessionContract session, @Nonnull Query explained
+	) {
+		// All these orderings use the same default policy with no weight override, so their score lanes are comparable.
+		return readPageRanking(session.query(query(explained.getCollection(), explained.getFilterBy(),
+			orderBy(relevanceText()), require(page(1, 20), queryTelemetry(textRanking()))), EntityReference.class));
+	}
+
+	/**
+	 * Compares a ranked key's captured score with its published score in the entire filtered result.
+	 *
+	 * @param oracle ranking record for the same filter with a plain relevance ordering
+	 * @param key primary key ranked in both records
+	 * @param row off-page ordering evidence for the key
+	 */
+	private static void assertCapturedOffPageScore(
+		@Nonnull RankingExplanation oracle, int key, @Nonnull OrderingRank row
+	) {
+		assertEquals(offPageTextScore(findRankedEntity(oracle, key).text()), row.score());
+	}
+
+	/**
+	 * Checks the captured page comparison against the same query's ranking record and expected placement.
+	 *
+	 * @param oracle ranking record for the original page
+	 * @param row off-page ordering evidence with the last entity it placed
+	 * @param key expected key of the last entity that ordering placed on the page
+	 * @param rank expected local rank of the on-page entity
+	 * @param position expected global position of the on-page entity
+	 */
+	private static void assertCapturedPageBoundary(
+		@Nonnull RankingExplanation oracle, @Nonnull OrderingRank row, int key, int rank, int position
+	) {
+		final RankingEntity ranked = findRankedEntity(oracle, key);
+		assertEquals(row.ordering(), ranked.ordering());
+		assertEquals(row.segment(), ranked.segment());
+		final TextRank text = ranked.text();
+		assertNotNull(text);
+		assertEquals(rank, text.rank());
+		assertEquals(position, ranked.position());
+		assertEquals(new LastOnPage(key, text.rank(), ranked.position(), offPageTextScore(text)), row.lastOnPage());
+	}
+
+	/**
+	 * Looks up a key in a ranking record, failing when the record does not contain it.
+	 *
+	 * @param oracle ranking record to search
+	 * @param key primary key to find
+	 * @return the key's entry in the record
+	 */
+	@Nonnull
+	private static RankingEntity findRankedEntity(@Nonnull RankingExplanation oracle, int key) {
+		return oracle.entities().stream().filter(it -> it.primaryKey() == key).findFirst().orElseThrow();
+	}
+
+	/**
+	 * Projects the composite lanes published by the ranking record.
+	 *
+	 * @param text published ranking for an entity placed by relevance
+	 * @return the quality and strength lanes present in both records
+	 */
+	@Nonnull
+	private static TextScore offPageTextScore(@Nonnull TextRank text) {
+		assertNotNull(text);
+		return new TextScore(
+			text.quality().wordsMatched(), text.quality().typoDistance(), text.quality().inexactWords(),
+			text.strength().total()
+		);
 	}
 
 	/** Supplies both named-key demand forms, with and without the ranking output. */

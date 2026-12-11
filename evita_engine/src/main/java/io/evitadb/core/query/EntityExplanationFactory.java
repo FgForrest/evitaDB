@@ -34,6 +34,11 @@ import io.evitadb.api.requestResponse.extraResult.EntityExplanation;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.EntityState;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.ExcludingConstraint;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.ExplainedEntity;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.LastOnPage;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenBy;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenReason;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.OrderingRank;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextScore;
 import io.evitadb.core.query.QueryPlanner.FutureNotFormula;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.algebra.base.NotFormula;
@@ -41,14 +46,20 @@ import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterConstraintPath;
 import io.evitadb.core.query.filter.translator.behavioral.FilterInScopeTranslator.InScopeFormulaPostProcessor;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
+import io.evitadb.core.query.sort.fulltext.NamedKeyRanking;
+import io.evitadb.core.query.sort.fulltext.NamedKeySegmentOutcome;
+import io.evitadb.core.query.sort.fulltext.OrderingInvocation;
+import io.evitadb.core.query.sort.fulltext.RankingCollector;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
+import io.evitadb.index.fulltext.FulltextScoringPolicy;
 import io.evitadb.utils.Assert;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.math.BigDecimal;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -75,6 +86,9 @@ final class EntityExplanationFactory {
 	 * @param page primary keys in the sorted page that was returned
 	 * @param pageOffset zero-based offset of the returned page in the entire result
 	 * @param primaryKeys sorted, distinct primary keys to explain
+	 * @param rankingCollector ordering and segment evidence from execution, null when no capture was needed
+	 * @param orderingCount number of planned relevance orderings
+	 * @param segmentCount number of planned numbered segments
 	 * @return complete explanations to attach to the telemetry root
 	 */
 	@Nonnull
@@ -83,10 +97,18 @@ final class EntityExplanationFactory {
 		@Nonnull Bitmap executedResult,
 		@Nonnull int[] page,
 		int pageOffset,
-		@Nonnull int[] primaryKeys
+		@Nonnull int[] primaryKeys,
+		@Nullable RankingCollector rankingCollector,
+		int orderingCount,
+		int segmentCount
 	) {
 		Assert.isPremiseValid(primaryKeys.length > 0, "Explained entities require at least one primary key.");
 		Assert.isPremiseValid(queryContext.isEntityTypeKnown(), "Explaining primary keys requires a collection.");
+		Assert.isPremiseValid(
+			rankingCollector != null || (orderingCount == 0 && segmentCount == 0),
+			() -> "Explaining keys " + Arrays.toString(primaryKeys) + " requires capture for the " + orderingCount +
+				" planned relevance orderings and " + segmentCount + " planned segments."
+		);
 		final QueryPlanningContext diagnosticContext = queryContext.createEntityDiagnosticContext();
 		final Set<Scope> queriedScopes = diagnosticContext.getScopes();
 		final Locale locale = diagnosticContext.getLocale();
@@ -160,14 +182,167 @@ final class EntityExplanationFactory {
 				for (final CapturedFilterNode child : capturedRoot.children()) {
 					collectExclusions(child, key, filterBy, membership, exclusions);
 				}
-				entities.add(new ExplainedEntity(key, EntityState.EXCLUDED_BY_FILTER, scope, null, exclusions));
+				entities.add(new ExplainedEntity(
+					key, EntityState.EXCLUDED_BY_FILTER, scope, null, exclusions, null, List.of(), List.of()
+				));
 			} else if (pagePositions[i] != 0) {
-				entities.add(new ExplainedEntity(key, EntityState.ON_PAGE, scope, pagePositions[i], List.of()));
+				entities.add(new ExplainedEntity(
+					key, EntityState.ON_PAGE, scope, pagePositions[i], List.of(), null, List.of(), List.of()
+				));
 			} else {
-				entities.add(withoutDetails(key, EntityState.IN_RESULT_OFF_PAGE, scope));
+				entities.add(explainOffPageKey(key, scope, page, pageOffset, rankingCollector, segmentCount));
 			}
 		}
 		return new EntityExplanation(entities);
+	}
+
+	/**
+	 * Explains a matched key outside the page using only facts retained from the executed sort.
+	 *
+	 * @param key matched key outside the page
+	 * @param scope scope whose global index holds the key
+	 * @param page primary keys in the sorted page that was returned
+	 * @param pageOffset zero-based offset of the returned page in the entire result
+	 * @param rankingCollector evidence from the sort, null when the plan needed no capture
+	 * @param segmentCount number of planned numbered segments
+	 * @return the off-page record with evidence from orderings and preceding segments
+	 */
+	@Nonnull
+	private static ExplainedEntity explainOffPageKey(
+		int key, @Nonnull Scope scope, @Nonnull int[] page, int pageOffset,
+		@Nullable RankingCollector rankingCollector, int segmentCount
+	) {
+		if (rankingCollector == null) {
+			return withoutDetails(key, EntityState.IN_RESULT_OFF_PAGE, scope);
+		}
+		final List<NamedKeyRanking> rankings = rankingCollector.getNamedKeyRankings(key);
+		final List<NamedKeySegmentOutcome> outcomes = rankingCollector.getNamedKeySegmentOutcomes(key);
+		if (rankings.isEmpty() && outcomes.isEmpty()) {
+			return withoutDetails(key, EntityState.IN_RESULT_OFF_PAGE, scope);
+		}
+		final List<OrderingRank> orderings = new ArrayList<>(rankings.size());
+		for (final NamedKeyRanking ranking : rankings) {
+			orderings.add(mapNamedOrdering(ranking, page, pageOffset));
+		}
+		final List<NotTakenBy> notTakenBy = new ArrayList<>(segmentCount);
+		// Walk the plan ordinals alongside the ordered outcomes, which contain only segments that ran.
+		for (int segment = 0, next = 0; segment < segmentCount; segment++) {
+			final NamedKeySegmentOutcome outcome = next < outcomes.size() && outcomes.get(next).segment() == segment ?
+				outcomes.get(next++) : null;
+			if (outcome != null && outcome.taken()) {
+				Assert.isPremiseValid(
+					next == segment + 1,
+					() -> "Key #" + outcome.primaryKey() + " lacks an outcome before taking segment " +
+						outcome.segment() + "."
+				);
+				return new ExplainedEntity(
+					key, EntityState.IN_RESULT_OFF_PAGE, scope, null, List.of(), segment, notTakenBy, orderings
+				);
+			}
+			notTakenBy.add(new NotTakenBy(
+				segment, readNotTakenReason(outcome), outcome == null ? null : outcome.sortable()
+			));
+		}
+		return new ExplainedEntity(
+			key, EntityState.IN_RESULT_OFF_PAGE, scope, null, List.of(), null, notTakenBy, orderings
+		);
+	}
+
+	/**
+	 * Selects the first reason supported by a segment's execution.
+	 *
+	 * @param outcome evidence from a segment that did not take the key, null for a segment that never ran
+	 * @return the reason the segment did not take the key
+	 */
+	@Nonnull
+	private static NotTakenReason readNotTakenReason(@Nullable NamedKeySegmentOutcome outcome) {
+		if (outcome == null) {
+			return NotTakenReason.NOT_ASSESSED;
+		}
+		if (!outcome.inInput()) {
+			return NotTakenReason.NOT_RECEIVED;
+		}
+		if (Boolean.FALSE.equals(outcome.passedFilter())) {
+			return NotTakenReason.FILTER;
+		}
+		if (Boolean.FALSE.equals(outcome.sortable())) {
+			return NotTakenReason.NOT_SORTABLE;
+		}
+		return outcome.limitReached() ? NotTakenReason.LIMIT : NotTakenReason.NOT_ASSESSED;
+	}
+
+	/**
+	 * Converts an ordering's named-key evidence and checks that any assigned position precedes the page.
+	 *
+	 * @param ranking evidence of one planned ordering for the off-page key
+	 * @param page primary keys in the sorted page that was returned
+	 * @param pageOffset zero-based offset of the returned page in the entire result
+	 * @return the public ordering row with its score and page comparison when available
+	 */
+	@Nonnull
+	private static OrderingRank mapNamedOrdering(
+		@Nonnull NamedKeyRanking ranking, @Nonnull int[] page, int pageOffset
+	) {
+		final Integer rank = ranking.localRank();
+		Assert.isPremiseValid(
+			(rank != null) == (ranking.composite() != 0),
+			() -> "Key #" + ranking.primaryKey() + " in ordering " + ranking.ordering() +
+				" must have a rank exactly when it has a nonzero composite."
+		);
+		final Integer position = ranking.position();
+		Assert.isPremiseValid(
+			position == null || position <= pageOffset,
+			() -> "Off-page key #" + ranking.primaryKey() + " in ordering " + ranking.ordering() +
+				" was placed at position " + position + " after the page offset " + pageOffset + "."
+		);
+		return new OrderingRank(
+			ranking.ordering(), ranking.segment(), ranking.status(), ranking.inInput(), ranking.candidate(),
+			ranking.handedOn(), rank, position, rank == null ? null : decodeNamedTextScore(ranking.composite()),
+			ranking.takenBy(), rank != null && position == null ? findLastOnPage(ranking, page, pageOffset) : null
+		);
+	}
+
+	/**
+	 * Finds the last entity this invocation wrote and checks its placement against the actual page.
+	 *
+	 * @param ranking named evidence from an invocation that ranked the key beyond its window
+	 * @param page primary keys in the sorted page that was returned
+	 * @param pageOffset zero-based offset of the returned page in the entire result
+	 * @return the invocation's last on-page entity, null if it wrote no entity
+	 */
+	@Nullable
+	private static LastOnPage findLastOnPage(@Nonnull NamedKeyRanking ranking, @Nonnull int[] page, int pageOffset) {
+		final Integer lastRank = ranking.lastWrittenRank();
+		if (lastRank == null) {
+			return null;
+		}
+		final OrderingInvocation invocation = ranking.invocation();
+		final int key = invocation.keys()[lastRank - 1];
+		final int position = invocation.incomingSkipped() + invocation.incomingPeak() + lastRank;
+		final int pageIndex = position - pageOffset - 1;
+		Assert.isPremiseValid(
+			position > pageOffset && pageIndex < page.length && page[pageIndex] == key,
+			() -> "Key #" + ranking.primaryKey() + " in ordering " + ranking.ordering() +
+				" compares with key #" + key + " at position " + position + ", which does not match the returned page."
+		);
+		return new LastOnPage(key, lastRank, position, decodeNamedTextScore(invocation.composites()[lastRank - 1]));
+	}
+
+	/**
+	 * Reads the quality and strength lanes stored by the scorer.
+	 *
+	 * @param composite nonzero combined score of a ranked key
+	 * @return exact quality and strength, with strength converted from fixed-point units to points
+	 */
+	@Nonnull
+	private static TextScore decodeNamedTextScore(long composite) {
+		return new TextScore(
+			FulltextScoringPolicy.decodeMatchedUnits(composite),
+			FulltextScoringPolicy.decodeTypoPenalty(composite),
+			FulltextScoringPolicy.decodeExactnessPenalty(composite),
+			BigDecimal.valueOf(FulltextScoringPolicy.strength(composite))
+				.divide(BigDecimal.valueOf(FulltextScoringPolicy.STRENGTH_SCALE))
+		);
 	}
 
 	/**
@@ -290,7 +465,7 @@ final class EntityExplanationFactory {
 	 */
 	@Nonnull
 	private static ExplainedEntity withoutDetails(int key, @Nonnull EntityState state, @Nullable Scope scope) {
-		return new ExplainedEntity(key, state, scope, null, List.of());
+		return new ExplainedEntity(key, state, scope, null, List.of(), null, List.of(), List.of());
 	}
 
 	/**

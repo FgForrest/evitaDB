@@ -238,7 +238,7 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 				assertEquals(
 					new ExplainedEntity(2, EXCLUDED_BY_FILTER, LIVE, null, List.of(
 						new ExcludingConstraint("filterBy › attributeEquals", "attributeEquals('available',true)")
-					)),
+					), null, List.of(), List.of()),
 					explanation(execute(evita, session, query, 2)).entities().getFirst()
 				);
 			});
@@ -258,13 +258,13 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 				final EvitaResponse<?> response = plan.execute();
 				assertArrayEquals(new int[]{1}, response.getPrimaryKeys());
 				assertEquals(List.of(
-					new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of()),
+					new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of(), null, List.of(), List.of()),
 					new ExplainedEntity(2, EXCLUDED_BY_FILTER, LIVE, null, List.of(
 						new ExcludingConstraint("filterBy › attributeEquals", "attributeEquals('available',true)")
-					)),
+					), null, List.of(), List.of()),
 					new ExplainedEntity(3, EXCLUDED_BY_FILTER, LIVE, null, List.of(
 						new ExcludingConstraint("filterBy › hierarchyWithin", hierarchy.toString())
-					))
+					), null, List.of(), List.of())
 				), explanation(response).entities());
 			});
 		}
@@ -298,8 +298,8 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 				assertEquals(List.of(
 					new ExplainedEntity(1, EXCLUDED_BY_FILTER, LIVE, null, List.of(
 						new ExcludingConstraint("filterBy › inScope", scoped.toString())
-					)),
-					new ExplainedEntity(101, ON_PAGE, ARCHIVED, 1, List.of())
+					), null, List.of(), List.of()),
+					new ExplainedEntity(101, ON_PAGE, ARCHIVED, 1, List.of(), null, List.of(), List.of())
 				), explanation(execute(evita, session, query, 101, 1)).entities());
 			});
 		}
@@ -331,8 +331,8 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 			evita.queryCatalog(CATALOG, session -> {
 				final Query query = search(OWNER, filterBy(scope(LIVE)));
 				assertEquals(List.of(
-					new ExplainedEntity(4, NOT_IN_SCOPE, ARCHIVED, null, List.of()),
-					new ExplainedEntity(999, PRIMARY_KEY_ABSENT, null, null, List.of())
+					new ExplainedEntity(4, NOT_IN_SCOPE, ARCHIVED, null, List.of(), null, List.of(), List.of()),
+					new ExplainedEntity(999, PRIMARY_KEY_ABSENT, null, null, List.of(), null, List.of(), List.of())
 				), explanation(execute(evita, session, query, 999, 4, 4)).entities());
 			});
 		}
@@ -344,7 +344,7 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 		void shouldExplainLiveEntityOutsideArchivedOnlyQuery(@Nonnull Evita evita) {
 			evita.queryCatalog(CATALOG, session -> {
 				final Query emptyScope = search(GROUP, filterBy(scope(ARCHIVED)));
-				assertEquals(new ExplainedEntity(1, NOT_IN_SCOPE, LIVE, null, List.of()),
+				assertEquals(new ExplainedEntity(1, NOT_IN_SCOPE, LIVE, null, List.of(), null, List.of(), List.of()),
 					explanation(execute(evita, session, emptyScope, 1)).entities().getFirst());
 			});
 		}
@@ -356,7 +356,8 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 		void shouldExplainMissingLocaleValues(@Nonnull Evita evita) {
 			evita.queryCatalog(CATALOG, session -> {
 				final Query query = search(OWNER, filterBy(entityLocaleEquals(Locale.FRENCH)));
-				assertEquals(new ExplainedEntity(1, NO_VALUES_IN_LOCALE, LIVE, null, List.of()),
+				assertEquals(new ExplainedEntity(
+					1, NO_VALUES_IN_LOCALE, LIVE, null, List.of(), null, List.of(), List.of()),
 					explanation(execute(evita, session, query, 1)).entities().getFirst());
 			});
 		}
@@ -373,21 +374,22 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 						final EvitaResponse<?> disjunction = execute(evita, session,
 							search(OWNER, filterBy(or(french, entityPrimaryKeyInSet(1)))), 1);
 						assertArrayEquals(new int[]{1}, disjunction.getPrimaryKeys());
-						assertEquals(new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of()),
+						assertEquals(new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of(), null, List.of(), List.of()),
 							explanation(disjunction).entities().getFirst());
 					},
 					() -> {
 						final EvitaResponse<?> negation = execute(evita, session,
 							search(OWNER, filterBy(not(french))), 1);
 						assertArrayEquals(new int[]{1, 2, 3}, negation.getPrimaryKeys());
-						assertEquals(new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of()),
+						assertEquals(new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of(), null, List.of(), List.of()),
 							explanation(negation).entities().getFirst());
 					},
 					() -> {
 						final EvitaResponse<?> otherScope = execute(evita, session,
 							search(OWNER, filterBy(scope(LIVE, ARCHIVED), inScope(LIVE, french))), 4);
 						assertArrayEquals(new int[]{4}, otherScope.getPrimaryKeys());
-						assertEquals(new ExplainedEntity(4, ON_PAGE, ARCHIVED, 1, List.of()),
+						assertEquals(new ExplainedEntity(
+							4, ON_PAGE, ARCHIVED, 1, List.of(), null, List.of(), List.of()),
 							explanation(otherScope).entities().getFirst());
 					}
 				);
@@ -410,12 +412,13 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 					for (int i = 0; i < pageKeys.length; i++) {
 						assertEquals(
 							new ExplainedEntity(pageKeys[i], ON_PAGE, LIVE, page.getFirstPageItemNumber() + i + 1,
-								List.of()),
+								List.of(), null, List.of(), List.of()),
 							explanation.entities().get(pageKeys[i] - 1)
 						);
 					}
 					final int offPageKey = pageNumber == 1 ? 4 : 1;
-					assertEquals(new ExplainedEntity(offPageKey, IN_RESULT_OFF_PAGE, LIVE, null, List.of()),
+					assertEquals(new ExplainedEntity(
+						offPageKey, IN_RESULT_OFF_PAGE, LIVE, null, List.of(), null, List.of(), List.of()),
 						explanation.entities().get(offPageKey - 1));
 				}
 			});
@@ -459,11 +462,11 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 				assertEquals(List.of(
 					new ExplainedEntity(1, EXCLUDED_BY_FILTER, LIVE, null, List.of(
 						new ExcludingConstraint("filterBy › attributeGreaterThan", size.toString())
-					)),
-					new ExplainedEntity(2, ON_PAGE, LIVE, 1, List.of()),
+					), null, List.of(), List.of()),
+					new ExplainedEntity(2, ON_PAGE, LIVE, 1, List.of(), null, List.of(), List.of()),
 					new ExplainedEntity(3, EXCLUDED_BY_FILTER, LIVE, null, List.of(
 						new ExcludingConstraint("filterBy › entityPrimaryKeyInSet", primaryKeys.toString())
-					))
+					), null, List.of(), List.of())
 				), explanation(prefetched).entities());
 			});
 		}
@@ -536,14 +539,14 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 				final EvitaResponse<?> response = QueryPlanner.planQuery(context).execute();
 				assertArrayEquals(new int[]{1}, response.getPrimaryKeys());
 				assertEquals(List.of(
-					new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of()),
+					new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of(), null, List.of(), List.of()),
 					new ExplainedEntity(2, EXCLUDED_BY_FILTER, LIVE, null, List.of(
 						new ExcludingConstraint("filterBy › attributeEquals", name.toString())
-					)),
+					), null, List.of(), List.of()),
 					new ExplainedEntity(3, EXCLUDED_BY_FILTER, LIVE, null, List.of(
 						new ExcludingConstraint("filterBy › priceBetween", price.toString())
-					)),
-					new ExplainedEntity(4, NOT_IN_SCOPE, ARCHIVED, null, List.of())
+					), null, List.of(), List.of()),
+					new ExplainedEntity(4, NOT_IN_SCOPE, ARCHIVED, null, List.of(), null, List.of(), List.of())
 				), explanation(response).entities());
 			});
 		}
@@ -777,7 +780,8 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 					session.query(query(collection(PRODUCT), filter, requirement), EntityReference.class);
 				assertEquals(expected, scoped.getRecordData());
 				assertEquals(
-					List.of(new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of())), explanation(scoped).entities()
+					List.of(new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of(), null, List.of(), List.of())),
+					explanation(scoped).entities()
 				);
 			});
 		}
@@ -798,7 +802,8 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 				final EvitaResponse<? extends ProductPrimaryKey> response = session.query(query, resultType);
 				assertEquals(List.of(1), response.getRecordData().stream().map(ProductPrimaryKey::getId).toList());
 				assertEquals(
-					List.of(new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of())), explanation(response).entities()
+					List.of(new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of(), null, List.of(), List.of())),
+					explanation(response).entities()
 				);
 				assertEquals(1, session.queryOne(query, resultType).orElseThrow().getId());
 				assertEquals(List.of(1), session.queryList(query, resultType).stream()
@@ -854,11 +859,11 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 					session.query(availabilityQuery(explainMissingPrimaryKeys(2, 1, 25)), EntityReference.class);
 
 				assertEquals(List.of(
-					new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of()),
+					new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of(), null, List.of(), List.of()),
 					new ExplainedEntity(2, EXCLUDED_BY_FILTER, LIVE, null, List.of(
 						new ExcludingConstraint("filterBy › attributeEquals", "attributeEquals('available',true)")
-					)),
-					new ExplainedEntity(25, PRIMARY_KEY_ABSENT, null, null, List.of())
+					), null, List.of(), List.of()),
+					new ExplainedEntity(25, PRIMARY_KEY_ABSENT, null, null, List.of(), null, List.of(), List.of())
 				), explanation(response).entities());
 			});
 		}
@@ -1091,14 +1096,16 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 			final List<ExcludingConstraint> exclusions =
 				new ArrayList<>(List.of(new ExcludingConstraint("filterBy › attributeEquals", "a\r\nb")));
 			final List<ExplainedEntity> entities =
-				new ArrayList<>(List.of(new ExplainedEntity(7, EXCLUDED_BY_FILTER, LIVE, null, exclusions)));
+				new ArrayList<>(List.of(new ExplainedEntity(
+					7, EXCLUDED_BY_FILTER, LIVE, null, exclusions, null, List.of(), List.of()
+				)));
 			final EntityExplanation explanation = new EntityExplanation(entities);
 			exclusions.clear();
 			entities.clear();
 
 			assertEquals(List.of(new ExplainedEntity(7, EXCLUDED_BY_FILTER, LIVE, null, List.of(
 				new ExcludingConstraint("filterBy › attributeEquals", "a\r\nb")
-			))), explanation.entities());
+			), null, List.of(), List.of())), explanation.entities());
 			assertEquals("#7 EXCLUDED_BY_FILTER · scope LIVE · filterBy › attributeEquals: a\\r\\nb\n",
 				explanation.toString());
 			assertEquals("""
@@ -1120,7 +1127,7 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 				assertEquals("""
 					#1 ON_PAGE · scope LIVE · position 1
 					#2 EXCLUDED_BY_FILTER · scope LIVE · filterBy › not › attributeEquals: attributeEquals('size',20)
-					#3 IN_RESULT_OFF_PAGE · scope LIVE · rank not assessed
+					#3 IN_RESULT_OFF_PAGE · scope LIVE
 					#101 NOT_IN_SCOPE · scope ARCHIVED
 					#999 PRIMARY_KEY_ABSENT
 					""", explanation.toString());
@@ -1135,7 +1142,7 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 					     #1 ON_PAGE · scope LIVE · position 1
 					     #2 EXCLUDED_BY_FILTER · scope LIVE · filterBy › not › attributeEquals: \
 					attributeEquals('size',20)
-					     #3 IN_RESULT_OFF_PAGE · scope LIVE · rank not assessed
+					     #3 IN_RESULT_OFF_PAGE · scope LIVE
 					     #101 NOT_IN_SCOPE · scope ARCHIVED
 					     #999 PRIMARY_KEY_ABSENT
 					""", root.toString());

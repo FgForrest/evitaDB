@@ -618,8 +618,36 @@ The record assigns one state to each key.
 - `EXCLUDED_BY_FILTER` means the entity failed the filter. The record lists the excluding constraints and their
   paths in the filter when they can be identified.
 - `ON_PAGE` means the entity appears on the returned page. The record gives its one-based position in the full result.
-- `IN_RESULT_OFF_PAGE` means the entity matched and is outside the returned page. Its rank is not assessed.
+- `IN_RESULT_OFF_PAGE` means the entity matched and is outside the returned page. The record includes any
+  ordering and segment evidence collected for it.
 - `FILTER_RESULT_MISMATCH` means the diagnostic filter and the executed filter disagree on whether the entity matched.
+
+### Entities off the page
+
+The record shows how each relevance ordering handled the key. A ranked key has a local rank, match quality
+(matched words, typo distance and inexact words), and strength. When that rank falls beyond the ordering's window
+and the ordering placed an entity on the returned page, the record compares the key with the last entity it placed
+and names the deciding score component or primary-key tie-breaker.
+
+`takenBy` identifies the numbered segment that took the key, including a key skipped before the page.
+`notTakenBy` explains why earlier segments left it behind, or why each segment did when none took it. A segment
+may have rejected the key with its filter, filled its limit, been unable to sort it, or never received it.
+
+```plain
+#3 IN_RESULT_OFF_PAGE · scope LIVE
+  not taken by segment 0: limit full (sortability not established) · segment 1: not assessed
+  ordering 0 (segment 1, RANKED) · rank 3 · words 1, typos 0, inexact 0, strength 226
+    last on the page: #2 · rank 2 · position 3 · words 1, typos 0, inexact 0, strength 231 · same quality, decided by strength: 231 vs 226
+#4 IN_RESULT_OFF_PAGE · scope LIVE · taken by segment 0
+  ordering 0 (segment 1, RANKED) · taken by segment 0
+#6 IN_RESULT_OFF_PAGE · scope LIVE
+  not taken by segment 0: failed its filter · segment 1: not assessed
+  ordering 0 (segment 1, RANKED) · rank 5 · words 1, typos 0, inexact 0, strength 168
+    last on the page: #2 · rank 2 · position 3 · words 1, typos 0, inexact 0, strength 231 · same quality, decided by strength: 231 vs 168
+```
+
+The record leaves segments the page never reached unassessed, gives no position to a rank past the ordering's
+window, and leaves sortability unknown when an attribute ordering fills a segment's limit.
 
 </LS>
 
