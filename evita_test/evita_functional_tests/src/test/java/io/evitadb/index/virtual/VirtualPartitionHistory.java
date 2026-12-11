@@ -329,7 +329,7 @@ final class VirtualPartitionHistory implements AutoCloseable {
 		int owner
 	) {
 		final VirtualReferencePartition row =
-			SingleOwnerPartitionFixture.findRegistered(this.evita, entityType, scope, key);
+			SingleOwnerPartitionFixture.findRegistered(this.evita, entityType, scope, key, owner);
 		assertNotNull(row, "the catalog must hold the row of " + key + " in " + scope);
 		assertEquals(owner, row.ownerPrimaryKey(), "the owner of the row of " + key + " in " + scope);
 		final EntityCollection collection = SingleOwnerPartitionFixture.collectionOf(this.evita, entityType);
@@ -367,7 +367,7 @@ final class VirtualPartitionHistory implements AutoCloseable {
 			owners, partition.getAllPrimaryKeys().getArray(),
 			"the owners of the partition of " + key + " in " + scope
 		);
-		assertNoRow(entityType, scope, key);
+		assertNoRow(entityType, scope, key, owners[0]);
 		return partition.getPrimaryKey();
 	}
 
@@ -377,10 +377,16 @@ final class VirtualPartitionHistory implements AutoCloseable {
 	 * @param entityType the entity type owning the reference
 	 * @param scope      the scope
 	 * @param key        the key of the partition
+	 * @param owner      the primary key of the owner under test
 	 */
-	void assertNoRow(@Nonnull String entityType, @Nonnull Scope scope, @Nonnull RepresentativeReferenceKey key) {
+	void assertNoRow(
+		@Nonnull String entityType,
+		@Nonnull Scope scope,
+		@Nonnull RepresentativeReferenceKey key,
+		int owner
+	) {
 		assertNull(
-			SingleOwnerPartitionFixture.findRegistered(this.evita, entityType, scope, key),
+			SingleOwnerPartitionFixture.findRegistered(this.evita, entityType, scope, key, owner),
 			"the catalog must hold no row of " + key + " in " + scope
 		);
 	}

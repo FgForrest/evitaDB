@@ -90,7 +90,9 @@ import static io.evitadb.api.query.QueryConstraints.filterBy;
 import static io.evitadb.api.query.QueryConstraints.referenceContent;
 import static io.evitadb.api.query.QueryConstraints.referenceContentAllWithAttributes;
 import static io.evitadb.api.query.QueryConstraints.referenceContentWithAttributes;
+import static io.evitadb.api.query.QueryConstraints.referenceHaving;
 import static io.evitadb.api.query.QueryConstraints.require;
+import static io.evitadb.api.query.QueryConstraints.scope;
 import static io.evitadb.test.TestTags.INDEXING;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.TRAFFIC_ENGINE;
@@ -965,6 +967,49 @@ class IndistinguishableDuplicateReferenceRefusalTest implements EvitaTestSupport
 				final List<ReferenceContract> refs = fetchOwner(session).getReferences(LINKS, TARGET_PK);
 				assertEquals(1, refs.size());
 				assertArrayEquals(new Integer[] {FIRST_RANK, SECOND_RANK}, refs.getFirst().getAttribute(RANK));
+				return null;
+			});
+		}
+
+		/**
+		 * Distinct representative arrays define separate partitions. Removing one reference leaves the owner
+		 * findable through the surviving reference.
+		 *
+		 * @param scope the scope of the owner and target
+		 */
+		@ParameterizedTest(name = "in {0}")
+		@EnumSource(Scope.class)
+		@DisplayName("the owner stays findable after one of two indexed references with array ranks is removed")
+		void shouldFindOwnerAfterRemovingOneOfTwoArrayDuplicates(@Nonnull Scope scope) {
+			defineArrayLinks(true);
+			seedEntities(scope);
+			final Integer[] kept = {FIRST_RANK, SECOND_RANK};
+			final Integer[] removed = {FIRST_RANK, THIRD_RANK};
+			update(session -> {
+				fetchOwner(session).openForWrite()
+					.setOrUpdateReference(LINKS, TARGET_PK, ref -> false, ref -> ref.setAttribute(RANK, kept))
+					.setOrUpdateReference(LINKS, TARGET_PK, ref -> false, ref -> ref.setAttribute(RANK, removed))
+					.upsertVia(session);
+			});
+
+			update(session -> {
+				final ReferenceKey key = fetchOwner(session).getReferences(LINKS, TARGET_PK).stream()
+					.filter(ref -> Arrays.equals(removed, ref.<Integer[]>getAttribute(RANK)))
+					.findFirst()
+					.orElseThrow()
+					.getReferenceKey();
+				upsertOwner(session, new RemoveReferenceMutation(key));
+			});
+
+			final Query byTarget = query(
+				collection(OWNER_TYPE),
+				filterBy(referenceHaving(LINKS, entityPrimaryKeyInSet(TARGET_PK)), scope(scope))
+			);
+			assertTrue(read(session -> session.queryOneEntityReference(byTarget)).isPresent());
+			read(session -> {
+				final List<ReferenceContract> refs = fetchOwner(session).getReferences(LINKS, TARGET_PK);
+				assertEquals(1, refs.size());
+				assertArrayEquals(kept, refs.getFirst().getAttribute(RANK));
 				return null;
 			});
 		}
