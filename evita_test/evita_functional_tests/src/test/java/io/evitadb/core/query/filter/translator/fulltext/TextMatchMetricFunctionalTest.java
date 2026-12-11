@@ -71,6 +71,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
@@ -219,15 +220,23 @@ class TextMatchMetricFunctionalTest implements EvitaTestSupport {
 			final Query base = search(
 				textMatches("amber "), attributeContains("code", "a"), entityPrimaryKeyInSet(1, 2)
 			);
-			final Query prefetched =
-				query(base.getCollection(), base.getFilterBy(), require(debug(PREFER_PREFETCHING)));
-			final Query indexed = query(base.getCollection(), base.getFilterBy(), require(debug(PREFER_INDEX_SCAN)));
+			final Query prefetched = query(
+				head(base.getCollection(), label("execution", "prefetch")), base.getFilterBy(),
+				require(debug(PREFER_PREFETCHING))
+			);
+			final Query indexed = query(
+				head(base.getCollection(), label("execution", "index")), base.getFilterBy(),
+				require(debug(PREFER_INDEX_SCAN))
+			);
 			final List<RecordedEvent> events = record(() -> {
 				runQuery(evita, prefetched, 2);
 				runQuery(evita, indexed, 2);
 			});
 			assertEquals(
-				List.of("yes", "no"), finished(events).stream().map(it -> it.getString("prefetched")).toList()
+				Map.of("execution=prefetch", "yes", "execution=index", "no"),
+				finished(events).stream().collect(Collectors.toMap(
+					event -> event.getString("labels"), event -> event.getString("prefetched")
+				))
 			);
 			assertEquals(List.of("matched", "matched"), classes(events));
 		} finally {
