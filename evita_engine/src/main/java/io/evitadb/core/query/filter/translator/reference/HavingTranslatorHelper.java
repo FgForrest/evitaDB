@@ -269,15 +269,47 @@ public class HavingTranslatorHelper {
 	}
 
 	/**
-	 * Checks the nested filter against the target schema in the checked scopes without planning or evaluating data.
-	 * Requested scopes decide whether `inScope` is permitted; checked scopes alone produce the empty global indexes
-	 * and thereby narrow processing. A check must retain the full requested scopes, so a container outside this pass
-	 * restricts nothing instead of being refused. The visitor only checks the filter, so the reference constraints the
-	 * filter nests look into no index holding data either, however deep they are - and the formula is thrown away.
+	 * Checks the nested filter against the target schema using the same scope partition as nested data plans, so that
+	 * a query is accepted or refused the same way whether or not the target holds data in a scope. A filter with its
+	 * own `scope(...)` checks all the scopes it names in one pass. A filter inheriting its scope checks each scope in a
+	 * separate pass. Every pass retains the full requested scopes for `inScope` admission.
 	 *
-	 * The planning context of the check is thrown away and no plan of it is ever built, so the schema capabilities the
-	 * check requested are handed to the context of the enclosing filter, which counts them with the logical query it
-	 * belongs to - see {@link #planNestedQuery} for why that never counts them twice.
+	 * @param targetEntityCollection  the collection of the target entity type
+	 * @param filterBy                the nested filter
+	 * @param requestedScopes         the scopes admitting `inScope` in the nested context
+	 * @param checkedScopes           the scopes to check against empty indexes, one pass per scope when the filter
+	 *                                names no `scope(...)`
+	 * @param filterByVisitor         the visitor translating the enclosing filter
+	 * @param taskDescriptionSupplier a supplier of the description of the nested query for the telemetry
+	 */
+	private static void checkNestedFilter(
+		@Nonnull EntityCollection targetEntityCollection,
+		@Nonnull FilterBy filterBy,
+		@Nonnull Set<Scope> requestedScopes,
+		@Nonnull Set<Scope> checkedScopes,
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nonnull Supplier<String> taskDescriptionSupplier
+	) {
+		if (checkedScopes.size() > 1 &&
+			QueryUtils.findConstraint(filterBy, EntityScope.class, SeparateEntityScopeContainer.class) == null) {
+			for (final Scope scope : checkedScopes) {
+				checkNestedFilterInScopes(
+					targetEntityCollection, filterBy, requestedScopes, Set.of(scope), filterByVisitor,
+					taskDescriptionSupplier
+				);
+			}
+		} else {
+			checkNestedFilterInScopes(
+				targetEntityCollection, filterBy, requestedScopes, checkedScopes, filterByVisitor,
+				taskDescriptionSupplier
+			);
+		}
+	}
+
+	/**
+	 * Translates one check pass over empty global indexes for its targeted scopes. The visitor recursively checks
+	 * nested filters, discards the resulting formula and hands its requested schema capabilities to the enclosing
+	 * context for counting with the logical query, as described in {@link #planNestedQuery}.
 	 *
 	 * @param targetEntityCollection  the collection of the target entity type
 	 * @param filterBy                the nested filter
@@ -286,7 +318,7 @@ public class HavingTranslatorHelper {
 	 * @param filterByVisitor         the visitor translating the enclosing filter
 	 * @param taskDescriptionSupplier a supplier of the description of the nested query for the telemetry
 	 */
-	private static void checkNestedFilter(
+	private static void checkNestedFilterInScopes(
 		@Nonnull EntityCollection targetEntityCollection,
 		@Nonnull FilterBy filterBy,
 		@Nonnull Set<Scope> requestedScopes,

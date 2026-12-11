@@ -36,6 +36,7 @@ import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
 import io.evitadb.core.query.filter.FilterByVisitor;
 import io.evitadb.core.query.filter.FilterByVisitor.ProcessingScope;
+import io.evitadb.core.query.indexSelection.TargetIndexes;
 import io.evitadb.dataType.Scope;
 import io.evitadb.index.EntityIndexKey;
 import io.evitadb.api.index.EntityIndexType;
@@ -55,6 +56,7 @@ import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.util.Collection;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -75,6 +77,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -991,6 +994,46 @@ class BidirectionalReferenceRewriterTest {
 				widened.isApplicable(),
 				"A widened scope indexed with " + components + " holds rows no index announces - reading around it " +
 					"under-reports the owners reachable only through it, so the rewrite must decline"
+			);
+		}
+	}
+
+	/**
+	 * Covers the precondition specific to check-only visitors.
+	 */
+	@Nested
+	@DisplayName("Check-only translation")
+	class CheckOnlyTranslation {
+
+		/**
+		 * Verifies that a check-only visitor declines an eligible rewrite before it reads any counterpart data.
+		 */
+		@Test
+		@DisplayName("Skips counterpart lookups for an otherwise eligible rewrite")
+		void shouldDeclineEligibleRewriteWhenOnlyCheckingConstraints() {
+			final RewriteFixture fixture = RewriteFixture.baseline(EnumSet.of(Scope.LIVE));
+			when(fixture.queryContext.getScopes()).thenReturn(fixture.scopes);
+			final ReferenceHaving constraint = referenceHaving(OWNER_REFERENCE_NAME);
+			final FilterByVisitor checkVisitor = FilterByVisitor.createConstraintCheckVisitor(fixture.queryContext);
+
+			clearInvocations(fixture.queryContext);
+			assertTrue(
+				BidirectionalReferenceRewriter.tryRewrite(
+					constraint, checkVisitor, fixture.ownerEntitySchema, fixture.ownerReference,
+					checkVisitor.getProcessingScope()
+				).isEmpty()
+			);
+			verifyNoInteractions(fixture.queryContext);
+
+			final FilterByVisitor dataVisitor = new FilterByVisitor(
+				fixture.queryContext, List.of(), TargetIndexes.EMPTY
+			);
+			assertTrue(
+				BidirectionalReferenceRewriter.tryRewrite(
+					constraint, dataVisitor, fixture.ownerEntitySchema, fixture.ownerReference,
+					dataVisitor.getProcessingScope()
+				).isPresent(),
+				"The same constraint must engage the rewrite during data planning"
 			);
 		}
 	}
