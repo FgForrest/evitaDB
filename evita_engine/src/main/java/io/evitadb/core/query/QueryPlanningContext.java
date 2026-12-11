@@ -389,6 +389,11 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 */
 	private Map<InternalCacheKey, Formula> internalCache;
 	/**
+	 * Whether a constraint check is currently bypassing the planning memos of this logical query. The root holds
+	 * this state because nested planning passes can share its formula memo.
+	 */
+	private boolean planningMemoizationSuppressed;
+	/**
 	 * The schema capabilities this query has asked for so far, as the **holders** counting them rather than the keys
 	 * naming them - see {@link #registerRequestedCapability(SchemaCapabilityUsage)} for why, and
 	 * {@link #drainRequestedCapabilities()} for what eventually happens to them.
@@ -2049,6 +2054,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * sub-query of the same client query. The caller's resolved locale is part of the key, so identical predicates
 	 * evaluated in different inherited locales cannot share an answer.
 	 *
+	 * Constraint checks bypass the shared formula memo.
+	 *
 	 * @param entityIndexes       indexes the formula is going to be evaluated against; their ids form part of
 	 *                            the cache key, because the very same constraint yields a different result on
 	 *                            a different index set
@@ -2090,6 +2097,11 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nonnull long[] additionalCacheKeys
 	) {
 		if (this.parentContext == null) {
+			if (this.planningMemoizationSuppressed) {
+				final Formula formula = formulaSupplier.get();
+				formula.initialize(this.internalExecutionContext);
+				return formula;
+			}
 			if (this.internalCache == null) {
 				this.internalCache = new HashMap<>();
 			}
@@ -2148,6 +2160,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * cost before this method existed, never a wrong result. A caller that has to rebuild its key on every call
 	 * needs {@link #computeOncePerKey(Object, Supplier)} instead.
 	 *
+	 * Constraint checks derive the decision without consulting or updating this memo.
+	 *
 	 * @param constraint the constraint the decision belongs to, compared by identity
 	 * @param scopes     processing scopes the decision was taken under
 	 * @param supplier   derives the decision; may return NULL, which is memoized as such
@@ -2160,6 +2174,9 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		@Nonnull Set<Scope> scopes,
 		@Nonnull Supplier<T> supplier
 	) {
+		if (isPlanningMemoizationSuppressed()) {
+			return supplier.get();
+		}
 		if (this.constraintScopeCache == null) {
 			this.constraintScopeCache = new HashMap<>();
 		}
@@ -2189,6 +2206,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * the memo is not delegated to {@link #parentContext}: the structures are only valid against the schemas and
 	 * indexes of the context that derived them.
 	 *
+	 * Constraint checks derive the structure without consulting or updating this memo.
+	 *
 	 * @param key      value-equal key identifying everything the structure is derived from
 	 * @param supplier derives the structure on the first request
 	 * @param <T>      type of the memoized structure
@@ -2196,6 +2215,9 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 */
 	@Nonnull
 	public <T> T computeOncePerKey(@Nonnull Object key, @Nonnull Supplier<T> supplier) {
+		if (isPlanningMemoizationSuppressed()) {
+			return Objects.requireNonNull(supplier.get());
+		}
 		if (this.valueKeyedCache == null) {
 			this.valueKeyedCache = new HashMap<>();
 		}
@@ -2208,6 +2230,34 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		final T computed = Objects.requireNonNull(supplier.get());
 		this.valueKeyedCache.put(key, computed);
 		return computed;
+	}
+
+	/**
+	 * Runs a discarded translation without reading or writing the query's planning memos. Nested contexts of the
+	 * same logical query inherit the suppression, including ones created during the check.
+	 *
+	 * @param translation the discarded translation
+	 */
+	public void runWithoutPlanningMemoization(@Nonnull Runnable translation) {
+		if (this.parentContext != null) {
+			this.parentContext.runWithoutPlanningMemoization(translation);
+		} else {
+			final boolean wasSuppressed = this.planningMemoizationSuppressed;
+			this.planningMemoizationSuppressed = true;
+			try {
+				translation.run();
+			} finally {
+				this.planningMemoizationSuppressed = wasSuppressed;
+			}
+		}
+	}
+
+	/**
+	 * Returns whether the logical query is running a discarded translation with its planning memos suppressed.
+	 */
+	private boolean isPlanningMemoizationSuppressed() {
+		return this.parentContext == null ?
+			this.planningMemoizationSuppressed : this.parentContext.isPlanningMemoizationSuppressed();
 	}
 
 	/**

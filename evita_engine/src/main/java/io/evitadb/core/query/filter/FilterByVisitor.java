@@ -310,14 +310,13 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	@Nonnull
 	private final List<ResolvedHistogramHaving> resolvedHistogramHavings = new ArrayList<>(4);
 	/**
-	 * True when this visitor translates a filter only to check it against the schemas and its formula is thrown away
-	 * - see {@link #createConstraintCheckVisitor(QueryPlanningContext)}. Such a visitor looks into no index holding
-	 * data: the type index of a reference and the global index of an entity type a nested `entityHaving` or
-	 * `groupHaving` query targets are replaced by empty indexes, so the check costs one translation and never
-	 * evaluates anything. The nested filter of such a query is checked by a visitor that only checks as well, so the
-	 * reference constraints nested in it at any depth look into no index holding data either.
+	 * Whether this visitor checks constraints for its entire lifetime.
 	 */
-	@Getter private final boolean constraintCheckOnly;
+	private final boolean constraintCheckOnly;
+	/**
+	 * Nesting depth of temporary checks on this visitor's current processing scopes.
+	 */
+	private int constraintCheckDepth;
 	/**
 	 * Whether a prefetch price filter can be bypassed by a disjunction or negation.
 	 */
@@ -567,8 +566,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 
 	/**
 	 * Creates a visitor that translates filters only to check them against the schemas and throws their formulas away.
-	 * It reads no index holding data - see {@link #isConstraintCheckOnly()} - so it suits a check made while planning,
-	 * before it is known whether there is any data the filter will be evaluated over.
+	 * The check uses empty type indexes and checks nested entity and group filters over empty global indexes.
 	 *
 	 * @param queryContext planning context of the query the checked filter belongs to
 	 * @return a visitor checking filters only
@@ -645,14 +643,57 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 		this.constraintCheckOnly = constraintCheckOnly;
 	}
 
+	/**
+	 * Creates a visitor that translates the filter for the given candidate index set.
+	 */
 	public <T extends Index<?>> FilterByVisitor(
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<TargetIndexes<T>> targetIndexes,
 		@Nonnull TargetIndexes<T> indexSetToUse
 	) {
+		this(queryContext, targetIndexes, indexSetToUse, false);
+	}
+
+	/**
+	 * Creates a visitor rooted at the supplied index set, including the stand-in indexes of a discarded plan.
+	 *
+	 * @param queryContext        planning context that receives the requested schema capabilities
+	 * @param targetIndexes       all candidate index sets of the query
+	 * @param indexSetToUse       the index set to translate against
+	 * @param constraintCheckOnly whether the translation checks the constraints of a discarded plan
+	 */
+	public <T extends Index<?>> FilterByVisitor(
+		@Nonnull QueryPlanningContext queryContext,
+		@Nonnull List<TargetIndexes<T>> targetIndexes,
+		@Nonnull TargetIndexes<T> indexSetToUse,
+		boolean constraintCheckOnly
+	) {
 		this(
-			createRootProcessingScope(queryContext, indexSetToUse), queryContext, targetIndexes, indexSetToUse, false
+			createRootProcessingScope(queryContext, indexSetToUse),
+			queryContext, targetIndexes, indexSetToUse, constraintCheckOnly
 		);
+	}
+
+	/**
+	 * Returns whether the current translation checks constraints and discards its result.
+	 * Reference filters in this mode use empty type indexes and check nested filters against their target schemas.
+	 */
+	public boolean isConstraintCheckOnly() {
+		return this.constraintCheckOnly || this.constraintCheckDepth > 0;
+	}
+
+	/**
+	 * Checks constraints in the current visitor context and restores the previous mode when translation ends.
+	 *
+	 * @param translation the translation to run in check mode
+	 */
+	private void runInConstraintCheckMode(@Nonnull Runnable translation) {
+		this.constraintCheckDepth++;
+		try {
+			this.queryContext.runWithoutPlanningMemoization(translation);
+		} finally {
+			this.constraintCheckDepth--;
+		}
 	}
 
 	/**
@@ -906,14 +947,26 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	}
 
 	/**
-	 * Translates a filtering constraint and tracks explicit negations before they are rewritten as set differences
-	 * or cancel during translation.
+	 * Translates a filtering constraint with planning memoization disabled during a standalone schema check.
+	 *
+	 * @param constraint the current node of the original filter
+	 */
+	@Override
+	public void visit(@Nonnull Constraint<?> constraint) {
+		if (this.constraintCheckDepth == 0 && isConstraintCheckOnly()) {
+			runInConstraintCheckMode(() -> translate(constraint));
+		} else {
+			translate(constraint);
+		}
+	}
+
+	/**
+	 * Tracks explicit negations while translating a filtering constraint.
 	 *
 	 * @param constraint the current node of the original filter
 	 */
 	@SuppressWarnings("unchecked")
-	@Override
-	public void visit(@Nonnull Constraint<?> constraint) {
+	private void translate(@Nonnull Constraint<?> constraint) {
 		final FilterConstraint filterConstraint = (FilterConstraint) constraint;
 
 		final ProcessingScope<?> theScope = getProcessingScope();
@@ -1102,8 +1155,7 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * partition as a row of the split instead of resolving it; a route that needs the index objects of every candidate
 	 * calls {@link ReducedIndexCandidates#resolve()} instead.
 	 *
-	 * A missing referenced type index raises, and the nested query of an {@link EntityHaving} inside
-	 * `referenceHaving` is planned over the whole referenced collection.
+	 * When an indexed reference has no type index, its body is checked against the schemas.
 	 *
 	 * @param referenceHaving the constraint whose reference is being discovered
 	 * @param scope           scopes to discover in
@@ -1362,6 +1414,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	/**
 	 * Returns bitmap of primary keys ({@link EntityContract#getPrimaryKey()}) of referenced entities that satisfy
 	 * the passed filtering constraint.
+	 * In check mode it translates the filter on the reference type stand-ins and returns an empty formula
+	 * before resolving partitions.
 	 *
 	 * @param entitySchema    that identifies the examined entities
 	 * @param referenceSchema that identifies the examined entities
@@ -1381,6 +1435,9 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 			// entity primary keys, with nothing re-examining the rows afterwards
 			NegationResolution.IN_PLACE
 		);
+		if (isConstraintCheckOnly()) {
+			return EmptyFormula.INSTANCE;
+		}
 		// we need to translate entity index primary keys to referenced entity primary keys - a partition read
 		// virtually names its target in its registry row, so only the others are resolved to their index objects
 		final ReferencePartitionSplit split = splitPartitionsForRead(
@@ -1480,7 +1537,8 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 *
 	 * The filter is translated in every scope to look up, also in a scope where the reference is indexed but no
 	 * entity references anything by it, so there is no type index - an empty index stands in for it, the filter is
-	 * checked against the reference schema there, and the scope contributes nothing to the result.
+	 * checked against the reference schema there, and the scope contributes nothing to the result. Any nested
+	 * entity or group filter in this body is checked without planning a data query.
 	 *
 	 * @param entitySchema                       the schema of the entity being queried
 	 * @param referenceSchema                    the reference schema
@@ -1517,17 +1575,15 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 						);
 					}
 					final EntityIndexKey entityIndexKey = new EntityIndexKey(indexType, scope, referenceName);
-					final Optional<ReferencedTypeEntityIndex> entityIndex = getEntityIndex(
-						entitySchema.getName(),
-						entityIndexKey,
-						ReferencedTypeEntityIndex.class
-					);
+					final boolean checking = isConstraintCheckOnly();
+					final Optional<ReferencedTypeEntityIndex> entityIndex = checking ?
+						Optional.empty() :
+						getEntityIndex(entitySchema.getName(), entityIndexKey, ReferencedTypeEntityIndex.class);
 
 					ReferencedTypeEntityIndex targetReferencedTypeIndex;
 					// a visitor that only checks the filter reads no type index either - the empty one stands in for
 					// an existing index as well, and the formula over it is thrown away like the one below
-					final boolean referencesMissing = (entityIndex.isEmpty() || this.constraintCheckOnly) &&
-						referenceSchema.isIndexedInScope(scope);
+					final boolean referencesMissing = entityIndex.isEmpty() && referenceSchema.isIndexedInScope(scope);
 					if (referencesMissing) {
 						// no entity of the scope references anything by the reference, so there is no type index -
 						// an empty one in its place lets the translation check the filter against the reference
@@ -1560,7 +1616,11 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 								.stream()
 								.map(it -> it.getAttributeValue(attributeName, locale)),
 						() -> {
-							filterBy.accept(this);
+							if (referencesMissing && !checking) {
+								runInConstraintCheckMode(() -> filterBy.accept(this));
+							} else {
+								filterBy.accept(this);
+							}
 							return getFormulaAndClear();
 						},
 						FacetIncludingChildren.class,

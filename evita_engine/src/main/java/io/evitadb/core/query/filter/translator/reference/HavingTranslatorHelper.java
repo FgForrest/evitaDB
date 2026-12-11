@@ -79,6 +79,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.PrimitiveIterator.OfInt;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -281,6 +282,28 @@ public class HavingTranslatorHelper {
 		@Nonnull Set<Scope> processingScopes
 	) {
 		return nestedScope == null ? processingScopes : nestedScope.getScope();
+	}
+
+	/**
+	 * Checks a nested filter whose caller determines the searched scopes, such as a facet's hierarchy node filter.
+	 * The check translates once over the enclosing processing scopes and hands back its capability requests.
+	 *
+	 * @param targetEntityType         the collection whose schema the filter uses
+	 * @param filterBy                 the filter to check
+	 * @param filterByVisitor          the enclosing visitor supplying the searched and admitted scopes
+	 * @param taskDescriptionSupplier the description of the check for telemetry and errors
+	 */
+	public static void checkNestedFilterInProcessingScopes(
+		@Nonnull String targetEntityType,
+		@Nonnull FilterBy filterBy,
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nonnull Supplier<String> taskDescriptionSupplier
+	) {
+		checkNestedFilterInScopes(
+			filterByVisitor.getEntityCollectionOrThrowException(targetEntityType, taskDescriptionSupplier),
+			filterBy, filterByVisitor.getRequestedScopes(), filterByVisitor.getProcessingScope().getScopes(),
+			filterByVisitor, taskDescriptionSupplier
+		);
 	}
 
 	/**
@@ -660,6 +683,9 @@ public class HavingTranslatorHelper {
 	 * During reduced entity index evaluation, the nested entity filter is computed when the first eligible index
 	 * needs its result.
 	 *
+	 * In check mode the type index still validates that the reference is indexed. The discarded formula has no
+	 * need for global primary-key bitmaps from the target collection.
+	 *
 	 * @param filterConstraint          the child filter constraint from the having container
 	 * @param filterByVisitor           the visitor for traversing filter constraints
 	 * @param entitySchema              the schema of the queried entity
@@ -747,7 +773,9 @@ public class HavingTranslatorHelper {
 											referenceSchema,
 											targetEntityType,
 											isTargetManaged,
-											filterByVisitor::getGlobalEntityIndexIfExists,
+											filterByVisitor.isConstraintCheckOnly() ?
+												(type, scope) -> Optional.empty() :
+												filterByVisitor::getGlobalEntityIndexIfExists,
 											it,
 											nestedResult.filter(),
 											processingScope.getReferencedEntityExpansionFunction()

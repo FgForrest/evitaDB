@@ -323,9 +323,8 @@ public class QueryPlanner {
 	 * the schema, and a constraint that cannot be evaluated must fail the query here exactly as it fails it where the
 	 * entities exist, so that the query does not fail or pass depending on the data.
 	 *
-	 * Empty indexes stand in for the existing ones as well: the plan is never executed, so only the schema decides its
-	 * outcome, and the cost stays at one translation over indexes holding nothing. A query without an entity type is
-	 * not checked - there is no schema to check it against.
+	 * The check-only filter visitor starts with an empty global index per requested scope. Sorting and extra-result
+	 * translation use the same visitor. A query without an entity type has no schema to check.
 	 *
 	 * The plan is thrown away, but the schema capabilities its translation requested stay accumulated in the context,
 	 * and {@link QueryPlanBuilder#empty(QueryPlanningContext)} counts them: a valid query that matches nothing asks the
@@ -346,11 +345,15 @@ public class QueryPlanner {
 			final List<TargetIndexes<GlobalEntityIndex>> targetIndexes = List.of(
 				new TargetIndexes<>(CONSTRAINT_CHECK_INDEX_DESCRIPTION, GlobalEntityIndex.class, emptyIndexes)
 			);
-			final List<QueryPlanBuilder> builders = createFilterFormula(context, targetIndexes);
-			createSorter(context, targetIndexes, builders);
-			if (withExtraResults) {
-				createExtraResultProducers(context, builders);
-			}
+			context.runWithoutPlanningMemoization(() -> {
+				final List<QueryPlanBuilder> builders = createFilterFormula(
+					context, targetIndexes, context.getFilterBy(), true
+				);
+				createSorter(context, targetIndexes, builders);
+				if (withExtraResults) {
+					createExtraResultProducers(context, builders);
+				}
+			});
 		}
 	}
 
@@ -413,7 +416,7 @@ public class QueryPlanner {
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<TargetIndexes<T>> targetIndexes
 	) {
-		return createFilterFormula(queryContext, targetIndexes, queryContext.getFilterBy());
+		return createFilterFormula(queryContext, targetIndexes, queryContext.getFilterBy(), false);
 	}
 
 	/**
@@ -432,16 +435,18 @@ public class QueryPlanner {
 	 * Candidates that are not eligible for a separate query plan produce no builder at all - they are only
 	 * recorded in telemetry, so that a reader can see the index was considered and why it lost.
 	 *
-	 * @param queryContext  planning context of the query
-	 * @param targetIndexes candidate index sets to build a formula for
-	 * @param filterBy      filter to translate into a formula tree, NULL when the query has none
+	 * @param queryContext        planning context of the query
+	 * @param targetIndexes       candidate index sets to build a formula for
+	 * @param filterBy            filter to translate into a formula tree, NULL when the query has none
+	 * @param constraintCheckOnly whether to translate constraints for a discarded plan
 	 * @return plan builders ordered cheapest first - a single element unless a debug mode asked for all of them
 	 */
 	@Nonnull
 	private static <T extends Index<?>> List<QueryPlanBuilder> createFilterFormula(
 		@Nonnull QueryPlanningContext queryContext,
 		@Nonnull List<TargetIndexes<T>> targetIndexes,
-		@Nullable FilterBy filterBy
+		@Nullable FilterBy filterBy,
+		boolean constraintCheckOnly
 	) {
 		final LinkedList<QueryPlanBuilder> result = new LinkedList<>();
 		queryContext.pushStep(QueryPhase.PLANNING_FILTER);
@@ -452,7 +457,7 @@ public class QueryPlanner {
 					Formula adeptFormula = null;
 					try {
 						final FilterByVisitor filterByVisitor = new FilterByVisitor(
-							queryContext, targetIndexes, targetIndex
+							queryContext, targetIndexes, targetIndex, constraintCheckOnly
 						);
 
 						final PrefetchFormulaVisitor prefetchFormulaVisitor = new PrefetchFormulaVisitor(queryContext, targetIndex);
@@ -554,7 +559,7 @@ public class QueryPlanner {
 			}
 			//noinspection rawtypes,unchecked
 			final List<QueryPlanBuilder> builders = createFilterFormula(
-				queryContext, (List) indexSelectionResult.targetIndexes(), filterBy
+				queryContext, (List) indexSelectionResult.targetIndexes(), filterBy, false
 			);
 			if (builders.isEmpty()) {
 				return EmptyFormula.INSTANCE;
