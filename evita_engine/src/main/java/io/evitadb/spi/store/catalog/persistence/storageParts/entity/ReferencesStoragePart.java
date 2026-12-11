@@ -550,6 +550,31 @@ public class ReferencesStoragePart implements EntityStoragePart {
 	}
 
 	/**
+	 * Locates the start of the contiguous run of references to one target in the current sorted array.
+	 *
+	 * @param referenceName the reference name to look up
+	 * @param targetPrimaryKey the primary key of the referenced entity
+	 * @return the first matching index, or the insertion point if the run is absent
+	 */
+	public int findReferenceGroupStart(@Nonnull String referenceName, int targetPrimaryKey) {
+		assertReferenceNameDecoded(referenceName);
+		final Reference[] refs = getReferences();
+		int from = 0;
+		int to = refs.length;
+		while (from < to) {
+			final int middle = (from + to) >>> 1;
+			final ReferenceKey key = refs[middle].getReferenceKey();
+			final int nameComparison = key.referenceName().compareTo(referenceName);
+			if (nameComparison < 0 || (nameComparison == 0 && key.primaryKey() < targetPrimaryKey)) {
+				from = middle + 1;
+			} else {
+				to = middle;
+			}
+		}
+		return from;
+	}
+
+	/**
 	 * Returns reference array as collection so it can be easily used in {@link Entity}.
 	 */
 	@Nonnull
@@ -603,12 +628,13 @@ public class ReferencesStoragePart implements EntityStoragePart {
 			new ReferenceKey(referenceName, Integer.MIN_VALUE, Integer.MIN_VALUE),
 			refs, FULL_COMPARISON_FUNCTION
 		).position();
-		final int endPosition = ArrayUtils.computeInsertPositionOfObjInOrderedArray(
+		final InsertionPosition endPosition = ArrayUtils.computeInsertPositionOfObjInOrderedArray(
 			new ReferenceKey(referenceName, Integer.MAX_VALUE, Integer.MAX_VALUE),
 			refs, FULL_COMPARISON_FUNCTION
-		).position();
+		);
 
-		return new ReferenceRange(refs, startPosition, endPosition);
+		// If a reference equals the upper search key, include it in the range.
+		return new ReferenceRange(refs, startPosition, endPosition.position() + (endPosition.alreadyPresent() ? 1 : 0));
 	}
 
 	/**

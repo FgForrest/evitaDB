@@ -25,18 +25,25 @@ package io.evitadb.api.requestResponse.data.structure;
 
 
 import io.evitadb.annotation.Internal;
+import io.evitadb.api.exception.InvalidMutationException;
+import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
+import io.evitadb.api.requestResponse.schema.dto.RepresentativeAttributeDefinition;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.ArrayUtils;
+import io.evitadb.utils.CollectionUtils;
 import io.evitadb.utils.StringUtils;
 import lombok.NoArgsConstructor;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.Serial;
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.Set;
 
 import static io.evitadb.utils.StringUtils.serializableArrayToString;
 
@@ -51,7 +58,8 @@ import static io.evitadb.utils.StringUtils.serializableArrayToString;
  *
  * Equality and hashing are based on:
  * - the {@link ReferenceKey} compared via {@link ReferenceKey#equalsInGeneral}, and
- * - element-wise equality of the {@link #representativeAttributeValues()} array.
+ * - deep equality of the {@link #representativeAttributeValues()} array, so array-valued attributes with equal
+ *   contents are equal.
  *
  * Natural ordering implemented by {@link #compareTo(RepresentativeReferenceKey)} sorts by
  * {@link #referenceName()}, then {@link #primaryKey()}, and finally lexicographically by the
@@ -94,6 +102,37 @@ public record RepresentativeReferenceKey(
 			"ordering of the query engine"
 	)
 	public static final Comparator<RepresentativeReferenceKey> STRICT_COMPARATOR = new StrictReferenceKeyComparator();
+
+	/**
+	 * Verifies that living references to a common target have distinct representative values in the final state.
+	 *
+	 * @param references references of one owner with the same duplicate-allowing schema
+	 * @param definition definition of representative attributes for the references
+	 * @throws InvalidMutationException when two references to the same target have equal representative keys
+	 */
+	static void verifyDistinct(
+		@Nonnull Collection<? extends ReferenceContract> references,
+		@Nonnull RepresentativeAttributeDefinition definition
+	) {
+		if (references.size() < 2) {
+			return;
+		}
+		final Set<RepresentativeReferenceKey> keys = CollectionUtils.createHashSet(references.size());
+		for (final ReferenceContract reference : references) {
+			if (reference.exists()) {
+				final RepresentativeReferenceKey key = new RepresentativeReferenceKey(
+					reference.getReferenceKey(), definition.getRepresentativeValues(reference)
+				);
+				if (!keys.add(key)) {
+					throw new InvalidMutationException(
+						"Reference `" + key.referenceName() + "` to target " + key.primaryKey() +
+							" has indistinguishable duplicates with representative attributes " +
+							Arrays.deepToString(key.representativeAttributeValues()) + "."
+					);
+				}
+			}
+		}
+	}
 
 	/**
 	 * Creates a key for the provided {@link ReferenceKey} with no representative attribute values.
@@ -279,31 +318,31 @@ public record RepresentativeReferenceKey(
 	 *
 	 * Two keys are equal when their {@link ReferenceKey}s are equal according to
 	 * {@link ReferenceKey#equalsInGeneral} and their representative attribute value arrays are equal
-	 * element-by-element.
+	 * element by element, including the contents of any array-valued attributes.
 	 *
 	 * @param o the object to compare to
 	 * @return true when equal, false otherwise
 	 */
 	@Override
-	public boolean equals(Object o) {
+	public boolean equals(@Nullable Object o) {
 		if (!(o instanceof final RepresentativeReferenceKey that)) return false;
 
 		return this.referenceKey.equalsInGeneral(that.referenceKey) &&
-			Arrays.equals(this.representativeAttributeValues, that.representativeAttributeValues);
+			Arrays.deepEquals(this.representativeAttributeValues, that.representativeAttributeValues);
 	}
 
 	/**
 	 * Computes a hash code consistent with {@link #equals(Object)}.
 	 *
 	 * The hash is derived from the normalized {@link ReferenceKey} and the contents of the
-	 * representative attribute value array.
+	 * representative attribute values, including any array-valued attributes.
 	 *
 	 * @return hash code value
 	 */
 	@Override
 	public int hashCode() {
 		int result = this.referenceKey.hashCode();
-		result = 31 * result + Arrays.hashCode(this.representativeAttributeValues);
+		result = 31 * result + Arrays.deepHashCode(this.representativeAttributeValues);
 		return result;
 	}
 

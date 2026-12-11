@@ -24,6 +24,7 @@
 package io.evitadb.index.mutation.storagePart;
 
 import com.carrotsearch.hppc.IntHashSet;
+import com.carrotsearch.hppc.cursors.IntCursor;
 import io.evitadb.api.exception.AmbiguousPriceException;
 import io.evitadb.api.exception.EntityMissingException;
 import io.evitadb.api.exception.InvalidMutationException;
@@ -220,6 +221,10 @@ public final class ContainerizedLocalMutationExecutor
 	 * entity whose prices were not touched pays nothing in {@link #verifyConsistency()}.
 	 */
 	@Nullable private List<PriceKey> touchedPriceKeys;
+	/**
+	 * Targets of duplicate-allowing references written by this upsert, including its implicit local mutations.
+	 */
+	@Nullable private Map<String, IntHashSet> touchedDuplicateReferenceTargets;
 	/**
 	 * True when a mutation of this set changed the price inner record handling of the entity from the one the previous
 	 * mutation left - which changes the group every price competes in and so touches all of them. It stays set even
@@ -1854,6 +1859,78 @@ public final class ContainerizedLocalMutationExecutor
 		}
 	}
 
+	/**
+	 * Verifies as part of the entity consistency check that the duplicates of every touched target stay
+	 * distinguishable by their representative values.
+	 *
+	 * @throws InvalidMutationException when surviving duplicates have the same representative values
+	 */
+	private void verifyDistinctDuplicateReferences() {
+		if (this.touchedDuplicateReferenceTargets == null || this.entityRemovedEntirely) {
+			return;
+		}
+		final ReferencesStoragePart references = Objects.requireNonNull(this.referencesStorageContainer);
+		final EntitySchema schema = this.schemaAccessor.get();
+		for (final Entry<String, IntHashSet> touched : this.touchedDuplicateReferenceTargets.entrySet()) {
+			final String referenceName = touched.getKey();
+			final RepresentativeAttributeDefinition definition =
+				schema.getReferenceOrThrowException(referenceName).getRepresentativeAttributeDefinition();
+			for (final IntCursor target : touched.getValue()) {
+				verifyDistinctDuplicates(references, referenceName, target.value, definition);
+			}
+		}
+	}
+
+	/**
+	 * Checks one target's sorted run, creating representative keys only after finding a second living row.
+	 *
+	 * @param references the owner's reference storage part
+	 * @param referenceName the name of the touched reference
+	 * @param targetPrimaryKey the primary key of the reference target
+	 * @param definition the representative attributes of this reference name
+	 * @throws InvalidMutationException when two living rows have equal representative keys
+	 */
+	private static void verifyDistinctDuplicates(
+		@Nonnull ReferencesStoragePart references,
+		@Nonnull String referenceName,
+		int targetPrimaryKey,
+		@Nonnull RepresentativeAttributeDefinition definition
+	) {
+		final Reference[] rows = references.getReferences();
+		Reference firstLiveRow = null;
+		Set<RepresentativeReferenceKey> keys = null;
+		for (int i = references.findReferenceGroupStart(referenceName, targetPrimaryKey); i < rows.length; i++) {
+			final Reference row = rows[i];
+			final ReferenceKey referenceKey = row.getReferenceKey();
+			if (referenceKey.primaryKey() != targetPrimaryKey || !referenceKey.referenceName().equals(referenceName)) {
+				break;
+			}
+			if (!row.exists()) {
+				continue;
+			}
+			if (firstLiveRow == null) {
+				firstLiveRow = row;
+				continue;
+			}
+			if (keys == null) {
+				keys = CollectionUtils.createHashSet(4);
+				keys.add(new RepresentativeReferenceKey(
+					firstLiveRow.getReferenceKey(), definition.getRepresentativeValues(firstLiveRow)
+				));
+			}
+			final RepresentativeReferenceKey key = new RepresentativeReferenceKey(
+				referenceKey, definition.getRepresentativeValues(row)
+			);
+			if (!keys.add(key)) {
+				throw new InvalidMutationException(
+					"Reference `" + key.referenceName() + "` to target " + key.primaryKey() +
+						" has indistinguishable duplicates with representative attributes " +
+						Arrays.deepToString(key.representativeAttributeValues()) + "."
+				);
+			}
+		}
+	}
+
 	@Override
 	public void commit() {
 		if (this.entityRemovedEntirely) {
@@ -1890,6 +1967,7 @@ public final class ContainerizedLocalMutationExecutor
 	@Override
 	public void verifyConsistency() {
 		if (!this.entityRemovedEntirely) {
+			verifyDistinctDuplicateReferences();
 			if (this.entityContainer.isNew()) {
 				verifyMandatoryAssociatedData(this.entityContainer);
 				verifyReferenceCardinalities(this.referencesStorageContainer);
@@ -4683,7 +4761,7 @@ public final class ContainerizedLocalMutationExecutor
 	}
 
 	/**
-	 * Applies the reference mutation and records concrete keys needed for scope reconciliation.
+	 * Applies a reference mutation and records the duplicate and scope checks needed after the local batch.
 	 *
 	 * @param entitySchema schema of the entity holding the reference
 	 * @param localMutation reference mutation to apply
@@ -4698,6 +4776,15 @@ public final class ContainerizedLocalMutationExecutor
 		// The resolution is now eager on every branch; a reference whose name is unknown to the schema cannot be
 		// stored in the first place, so this only moves an unreachable failure earlier
 		final ReferenceSchema referenceSchema = entitySchema.getReferenceOrThrowException(referenceKey.referenceName());
+		final boolean allowsDuplicates = referenceSchema.getCardinality().allowsDuplicates();
+		if (allowsDuplicates) {
+			if (this.touchedDuplicateReferenceTargets == null) {
+				this.touchedDuplicateReferenceTargets = CollectionUtils.createHashMap(2);
+			}
+			this.touchedDuplicateReferenceTargets
+				.computeIfAbsent(referenceKey.referenceName(), name -> new IntHashSet(2))
+				.add(referenceKey.primaryKey());
+		}
 		final MissingReferenceBehavior missingReferenceBehavior =
 			referenceSchema instanceof ReflectedReferenceSchemaContract ?
 				MissingReferenceBehavior.ACCEPT_INTERNAL_KEY : MissingReferenceBehavior.GENERATE_NEW_INTERNAL_KEY;
@@ -4708,7 +4795,7 @@ public final class ContainerizedLocalMutationExecutor
 				referenceContract -> localMutation.mutateLocal(entitySchema, referenceContract),
 				() -> missingReferenceBehavior
 			);
-		} else if (referenceSchema.getCardinality().allowsDuplicates()) {
+		} else if (allowsDuplicates) {
 			throw new InvalidMutationException(
 				"Reference `" + referenceKey.referenceName() + "` in entity `" + entitySchema.getName() + "` allows duplicates. " +
 					"It's not possible to modify it without providing identification using reference key with internal id!"

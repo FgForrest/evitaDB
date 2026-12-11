@@ -49,6 +49,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 
@@ -1197,9 +1199,92 @@ class ReferencesStoragePartTest {
 	}
 
 	@Nested
+	@DisplayName("Start of the references to one target")
+	class ReferenceGroupStartTest {
+
+		/**
+		 * Finds the first index of the run for a name and target, or the insertion point when the run is absent,
+		 * in a sorted part with several internal keys per target, gaps between targets and names, and a row at the
+		 * largest possible target.
+		 *
+		 * @param referenceName the searched reference name
+		 * @param targetPrimaryKey the searched target
+		 * @param expectedStart the expected start or insertion point
+		 * @param description what the case exercises
+		 */
+		@ParameterizedTest(name = "{3}")
+		@DisplayName("finds the first row of a target or the point where it would be inserted")
+		@CsvSource({
+			"A, 1, 0, the first run of the array",
+			"A, 2, 1, the first of several internal keys of one target",
+			"A, 3, 4, the last target of a name",
+			"A, 0, 0, an absent target before the first one",
+			"A, 4, 5, an absent target after the last one of its name",
+			"B, 2, 5, the same target under another name",
+			"0, 2, 0, an absent name before all names",
+			"AA, 2, 5, an absent name between two names",
+			"C, 2, 6, an absent target before the largest one",
+			"C, 2147483647, 6, the largest possible target",
+			"D, 1, 7, an absent name after all names"
+		})
+		void shouldFindStartOfReferencesToOneTarget(
+			@Nonnull String referenceName, int targetPrimaryKey, int expectedStart, @Nonnull String description
+		) {
+			final ReferencesStoragePart part = new ReferencesStoragePart(
+				1, 7,
+				new Reference[]{
+					InternalPrimaryKeyExhaustionTest.realRef("A", 1, 1),
+					InternalPrimaryKeyExhaustionTest.realRef("A", 2, 2),
+					InternalPrimaryKeyExhaustionTest.realRef("A", 2, 3),
+					InternalPrimaryKeyExhaustionTest.realRef("A", 2, 4),
+					InternalPrimaryKeyExhaustionTest.realRef("A", 3, 5),
+					InternalPrimaryKeyExhaustionTest.realRef("B", 2, 6),
+					InternalPrimaryKeyExhaustionTest.realRef("C", Integer.MAX_VALUE, 7)
+				},
+				-1
+			);
+
+			assertEquals(expectedStart, part.findReferenceGroupStart(referenceName, targetPrimaryKey));
+		}
+
+		@Test
+		@DisplayName("an empty part starts every run at zero")
+		void shouldStartAtZeroInEmptyPart() {
+			final ReferencesStoragePart part = new ReferencesStoragePart(1, 0, new Reference[0], -1);
+
+			assertEquals(0, part.findReferenceGroupStart("A", 1));
+		}
+	}
+
+	@Nested
 	@DisplayName("Internal primary key exhaustion")
 	class InternalPrimaryKeyExhaustionTest {
 		private static final int LAST_KEY = Integer.MAX_VALUE;
+
+		/**
+		 * Includes the maximum target and internal key in the range for its reference name, whether the row is
+		 * followed by another name, ends the array, or follows a lower name.
+		 */
+		@Test
+		@DisplayName("a reference name includes the row at the largest possible key")
+		void shouldIncludeMaximumReferenceKeyInNameRange() {
+			final Reference largest = realRef("A", LAST_KEY, LAST_KEY);
+
+			assertArrayEquals(new int[]{LAST_KEY}, referencedIdsOfA(largest, realRef("B", 1, 1)));
+			assertArrayEquals(new int[]{LAST_KEY}, referencedIdsOfA(largest));
+			assertArrayEquals(new int[]{LAST_KEY}, referencedIdsOfA(realRef("0", LAST_KEY, LAST_KEY - 1), largest));
+		}
+
+		/**
+		 * Returns the targets of reference name `A` in a part holding the passed sorted references.
+		 *
+		 * @param references the references in their sorted order
+		 * @return the referenced primary keys of name `A`
+		 */
+		@Nonnull
+		private static int[] referencedIdsOfA(@Nonnull Reference... references) {
+			return new ReferencesStoragePart(1, LAST_KEY, references, -1).getReferencedIds("A");
+		}
 
 		/**
 		 * Builds a reference from real schema objects - the entity schema the engine builds for a collection that
