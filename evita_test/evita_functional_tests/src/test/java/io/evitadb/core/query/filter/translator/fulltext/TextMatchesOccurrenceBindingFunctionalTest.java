@@ -81,6 +81,8 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.annotation.Nonnull;
 import java.time.OffsetDateTime;
@@ -99,6 +101,7 @@ import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.PREPARED;
 import static io.evitadb.core.query.QueryPlanningTestSupport.*;
 import static io.evitadb.api.requestResponse.schema.ReferenceSearchMode.COMPOSITION;
+import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.EXPLAINED_ENTITIES;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.OCCURRENCE_FORMULAS;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.RANKING;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.TEXT_MATCHING;
@@ -846,6 +849,47 @@ class TextMatchesOccurrenceBindingFunctionalTest {
 				assertSame(TextMatchesOccurrences.EMPTY, QueryPlanner.planQuery(context).getTextMatchesOccurrences());
 				assertSame(TextMatchesOccurrenceDemand.NONE, context.getTextMatchesOccurrenceDemand());
 				assertNull(field(context, "textMatchesOccurrenceEnumeration"));
+			}
+		});
+	}
+
+	/**
+	 * Resolves every combination of independently requested text and explanation records.
+	 *
+	 * @param matching whether text matching is requested
+	 * @param ranking whether ranking is requested
+	 * @param explaining whether named keys are requested
+	 * @param evita engine holding the shared dataset
+	 */
+	@ParameterizedTest
+	@CsvSource({
+		"false, false, false", "true, false, false", "false, true, false", "false, false, true",
+		"true, true, false", "true, false, true", "false, true, true", "true, true, true"
+	})
+	@UseDataSet(DATA)
+	void shouldResolveEveryTelemetryDemandCombination(
+		boolean matching, boolean ranking, boolean explaining, @Nonnull Evita evita
+	) {
+		final Query query = query(collection(OWNER), require(queryTelemetry(
+			matching ? textMatching(expandedTerms(3)) : null,
+			ranking ? textRanking() : null,
+			explaining ? explainMissingPrimaryKeys(4, -2, 0, 4) : null
+		)));
+		evita.queryCatalog(CATALOG, session -> {
+			final TextMatchesOccurrenceDemand demand =
+				context(evita, CATALOG, session, query, null).getTextMatchesOccurrenceDemand();
+
+			assertEquals(matching, demand.contains(TEXT_MATCHING));
+			assertEquals(ranking, demand.contains(RANKING));
+			assertEquals(explaining, demand.contains(EXPLAINED_ENTITIES));
+			assertFalse(demand.contains(OCCURRENCE_FORMULAS));
+			assertArrayEquals(explaining ? new int[]{-2, 0, 4} : new int[0], demand.getExplainedPrimaryKeys());
+			assertEquals(
+				matching ? 3 : DEFAULT_EXPANDED_TERMS_LIMIT, demand.getExpandedTermsLimit()
+			);
+			assertEquals(matching || ranking, demand.needsPreparationEvidence());
+			if (!(matching || ranking || explaining)) {
+				assertSame(TextMatchesOccurrenceDemand.NONE, demand);
 			}
 		});
 	}

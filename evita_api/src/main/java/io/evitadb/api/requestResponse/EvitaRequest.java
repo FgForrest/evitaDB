@@ -263,11 +263,14 @@ public class EvitaRequest {
 	 * Primary constructor that creates a new evita request from
 	 * the given query, current time, expected result type, and
 	 * optional entity type derived from the expected type.
+	 * The collection comes from `collection(...)` in the query header or, in the Java APIs,
+	 * from the entity type of the requested result class.
 	 *
 	 * @param query                    the input query
 	 * @param alignedNow               the current aligned time
 	 * @param expectedType             the expected result type
 	 * @param entityTypeByExpectedType optional entity type name
+	 * @throws EvitaInvalidUsageException when the query requests explained keys and no collection is resolved
 	 */
 	public EvitaRequest(
 		@Nonnull Query query,
@@ -283,6 +286,17 @@ public class EvitaRequest {
 		this.alignedNow = alignedNow;
 		this.implicitLocale = null;
 		this.expectedType = expectedType;
+		if (this.entityType == null) {
+			final QueryTelemetry telemetry = getQueryTelemetryConstraint();
+			this.queryTelemetryRequested = telemetry != null;
+			final QueryTelemetryExplainMissingPrimaryKeys explanation =
+				telemetry == null ? null : telemetry.getExplainMissingPrimaryKeys();
+			if (explanation != null && explanation.isApplicable()) {
+				throw new EvitaInvalidUsageException(
+					"`explainMissingPrimaryKeys` requires `collection(...)` in the query header."
+				);
+			}
+		}
 	}
 
 	/**
@@ -1592,6 +1606,23 @@ public class EvitaRequest {
 		}
 		final QueryTelemetry telemetry = getQueryTelemetryConstraint();
 		return telemetry != null && telemetry.isTextRankingRequested();
+	}
+
+	/**
+	 * Returns the keys named by a direct `explainMissingPrimaryKeys` child of `queryTelemetry`.
+	 *
+	 * @return the signed keys in argument order, including duplicates; empty when the part names no key, null
+	 *         when the part is absent
+	 */
+	@Nullable
+	public int[] getQueryTelemetryExplainedPrimaryKeys() {
+		if (!isQueryTelemetryRequested()) {
+			return null;
+		}
+		final QueryTelemetry telemetry = getQueryTelemetryConstraint();
+		final QueryTelemetryExplainMissingPrimaryKeys explanation =
+			telemetry == null ? null : telemetry.getExplainMissingPrimaryKeys();
+		return explanation == null ? null : explanation.getPrimaryKeys();
 	}
 
 	/**

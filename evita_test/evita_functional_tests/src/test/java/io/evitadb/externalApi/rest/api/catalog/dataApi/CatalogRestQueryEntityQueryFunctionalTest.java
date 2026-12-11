@@ -5696,6 +5696,7 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			final JsonNode container = document.at(property.path("anyOf").get(0).path("$ref").asText().substring(1));
 			final JsonNode ranking = container.path("properties").path("textRanking");
 			assertTrue(declaresBooleanType(ranking), container::toString);
+			assertFalse(container.path("properties").has("explainMissingPrimaryKeys"), container::toString);
 		}
 	}
 
@@ -5718,6 +5719,25 @@ class CatalogRestQueryEntityQueryFunctionalTest extends CatalogRestDataEndpointF
 			.executeAndThen()
 			.statusCode(200)
 			.body(telemetryPath(QueryTelemetryDescriptor.OPERATION), equalTo(QueryPhase.OVERALL.name()));
+	}
+
+	/**
+	 * Checks that REST rejects an unknown explanation property in the require input.
+	 *
+	 * @param tester running REST endpoint
+	 */
+	@Test
+	@UseDataSet(REST_THOUSAND_PRODUCTS)
+	@Tag(FULLTEXT)
+	void shouldRejectExplainedPrimaryKeysInQueryTelemetry(@Nonnull RestTester tester) {
+		tester.test(TEST_CATALOG)
+			.urlPathSuffix("/PRODUCT/query")
+			.httpMethod(Request.METHOD_POST)
+			.requestBody("""
+				{"require": {"queryTelemetry": {"explainMissingPrimaryKeys": [1]}}}
+				""")
+			.executeAndThen()
+			.statusCode(400);
 	}
 
 	/** The served endpoint rejects a listing option placed directly under query telemetry. */

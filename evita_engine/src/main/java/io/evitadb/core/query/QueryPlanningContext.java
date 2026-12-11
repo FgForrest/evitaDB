@@ -121,6 +121,7 @@ import io.evitadb.index.usage.SchemaCapabilityKey;
 import io.evitadb.index.usage.SchemaCapabilityUsage;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
+import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 import io.evitadb.utils.CollectionUtils;
 import lombok.Getter;
@@ -1993,7 +1994,7 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	}
 
 	/**
-	 * Resolves the base demand and includes occurrence formulas for the text-match classification event when needed.
+	 * Resolves the demand from requested telemetry parts and the optional text-match classification event.
 	 * The event is created once for an opted-in root whose JFR subscriber is active during planning.
 	 *
 	 * @return combined demand, or the shared {@link TextMatchesOccurrenceDemand#NONE} when neither needs data
@@ -2006,13 +2007,26 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 		} else {
 			final Integer expandedTermsLimit = this.evitaRequest.getQueryTelemetryExpandedTermsLimit();
 			final boolean rankingRequested = this.evitaRequest.isQueryTelemetryRankingRequested();
-			if (expandedTermsLimit == null) {
-				demand = rankingRequested ?
-					TextMatchesOccurrenceDemand.of(Output.RANKING) : TextMatchesOccurrenceDemand.NONE;
+			final int[] explainedPrimaryKeys = this.evitaRequest.getQueryTelemetryExplainedPrimaryKeys();
+			final boolean explainRequested = !ArrayUtils.isEmpty(explainedPrimaryKeys);
+			if (expandedTermsLimit == null && !rankingRequested && !explainRequested) {
+				demand = TextMatchesOccurrenceDemand.NONE;
 			} else {
-				demand = (rankingRequested ?
-					TextMatchesOccurrenceDemand.of(Output.TEXT_MATCHING, Output.RANKING) :
-					TextMatchesOccurrenceDemand.of(Output.TEXT_MATCHING)).withExpandedTermsLimit(expandedTermsLimit);
+				final EnumSet<Output> outputs = EnumSet.noneOf(Output.class);
+				if (expandedTermsLimit != null) {
+					outputs.add(Output.TEXT_MATCHING);
+				}
+				if (rankingRequested) {
+					outputs.add(Output.RANKING);
+				}
+				if (explainRequested) {
+					outputs.add(Output.EXPLAINED_ENTITIES);
+				}
+				final TextMatchesOccurrenceDemand selected =
+					TextMatchesOccurrenceDemand.of(outputs.toArray(Output[]::new));
+				final TextMatchesOccurrenceDemand limited =
+					expandedTermsLimit == null ? selected : selected.withExpandedTermsLimit(expandedTermsLimit);
+				demand = explainRequested ? limited.withExplainedPrimaryKeys(explainedPrimaryKeys) : limited;
 			}
 		}
 		if (this.queryFinishedEvent != null && this.catalog.isTextMatchMetricEnabled() &&

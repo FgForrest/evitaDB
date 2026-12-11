@@ -2107,6 +2107,48 @@ class EvitaRequestTest {
 			}
 		}
 
+		/** The accessor returns the signed keys in argument order, and a derived request does not inherit them. */
+		@Test
+		@Tag(FULLTEXT)
+		void shouldReturnExplainedPrimaryKeysInArgumentOrder() {
+			final QueryTelemetry telemetry = queryTelemetry(plan(), explainMissingPrimaryKeys(4, -2, 0, 4));
+			final EvitaRequest request = createRequest(query(collection("product"), require(telemetry)));
+
+			assertArrayEquals(new int[]{4, -2, 0, 4}, request.getQueryTelemetryExplainedPrimaryKeys());
+			assertTrue(request.isQueryTelemetryPlanRequested());
+
+			final EvitaRequest derived = request.deriveCopyWith("category", null, null, null, Set.of(Scope.LIVE));
+			assertTrue(derived.isQueryTelemetryRequested());
+			assertNull(derived.getQueryTelemetryExplainedPrimaryKeys());
+		}
+
+		/** A standalone part is accepted and leaves plain telemetry unchanged. */
+		@Test
+		@Tag(FULLTEXT)
+		void shouldIgnoreExplainedPrimaryKeysWithoutDirectPlacement() {
+			for (final Query query : List.of(
+				query(collection("product")),
+				query(collection("product"), require(queryTelemetry(plan()))),
+				query(collection("product"), require(explainMissingPrimaryKeys(1), queryTelemetry()))
+			)) {
+				assertNull(createRequest(query).getQueryTelemetryExplainedPrimaryKeys());
+			}
+		}
+
+		/** Without a resolved collection only a part naming keys is refused; a part naming none is accepted. */
+		@Test
+		@Tag(FULLTEXT)
+		void shouldAcceptExplanationWithoutKeysWhenCollectionIsUnresolved() {
+			final FilterBy filter = filterBy(entityPrimaryKeyInSet(1));
+			final Query namingNone = query(filter, require(queryTelemetry(explainMissingPrimaryKeys())));
+			final Query namingOne = query(filter, require(queryTelemetry(explainMissingPrimaryKeys(1))));
+
+			final EvitaRequest request = createRequest(namingNone);
+
+			assertArrayEquals(new int[0], request.getQueryTelemetryExplainedPrimaryKeys());
+			assertThrows(EvitaInvalidUsageException.class, () -> createRequest(namingOne));
+		}
+
 		/** A rebuilt query retains the cached parent flags and evaluates its own request for either record. */
 		@Test
 		@DisplayName("Retains inherited telemetry flags and drops record parts when deriving a request")

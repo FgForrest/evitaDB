@@ -71,7 +71,7 @@ class ConstraintDescriptorProviderTest {
 		@Test
 		@DisplayName("should have processed all registered constraints")
 		void shouldHaveProcessedConstraints() {
-			assertEquals(142, ConstraintDescriptorProvider.getAllConstraints().size());
+			assertEquals(143, ConstraintDescriptorProvider.getAllConstraints().size());
 		}
 	}
 

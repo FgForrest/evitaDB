@@ -29,16 +29,26 @@ import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
 import io.evitadb.api.query.filter.FilterBy;
+import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.require.PriceType;
+import io.evitadb.api.query.require.QueryTelemetryExplainMissingPrimaryKeys;
+import io.evitadb.api.query.require.QueryTelemetryRequireConstraint;
+import io.evitadb.api.query.require.Require;
 import io.evitadb.api.requestResponse.EvitaRequest;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.annotation.Entity;
+import io.evitadb.api.requestResponse.data.annotation.EntityRef;
+import io.evitadb.api.requestResponse.data.annotation.PrimaryKeyRef;
+import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.extraResult.AttributeHistogram;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.ExcludingConstraint;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.ExplainedEntity;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
+import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
@@ -59,7 +69,10 @@ import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDem
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.indexSelection.IndexSelectionVisitor;
 import io.evitadb.core.query.indexSelection.TargetIndexes;
+import io.evitadb.core.query.sort.Sorter;
+import io.evitadb.core.query.sort.fulltext.RankingCollector;
 import io.evitadb.dataType.PaginatedList;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.Index;
 import io.evitadb.index.IndexActivity;
@@ -72,9 +85,13 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -85,10 +102,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.QueryUtils.findRequire;
+import static io.evitadb.api.query.order.OrderDirection.DESC;
 import static io.evitadb.api.query.require.DebugMode.PREFER_INDEX_SCAN;
 import static io.evitadb.api.query.require.DebugMode.PREFER_PREFETCHING;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
@@ -104,6 +123,7 @@ import static io.evitadb.dataType.Scope.LIVE;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static io.evitadb.test.TestTags.QUERY;
+import static io.evitadb.test.utils.ReflectionUtils.setFieldValue;
 import static io.evitadb.utils.ArrayUtils.EMPTY_INT_ARRAY;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -121,6 +141,8 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 	private static final String HIERARCHY_DATA = "explainedEntitiesHierarchy";
 	/** Fixture with localized and priced entities for derived filtering. */
 	private static final String DERIVED_DATA = "explainedEntitiesDerived";
+	/** Two searchable products with numeric sizes and globally unique codes. */
+	private static final String PUBLIC_QUERY_DATA = "explainedEntitiesPublicQuery";
 	/** Currency of the derived request and its selling prices. */
 	private static final Currency EUR = Currency.getInstance("EUR");
 	/** Selling price list of the derived request. */
@@ -177,6 +199,26 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 					.setPrice(key, PRICE_LIST, EUR, net, BigDecimal.valueOf(25L),
 						net.multiply(new BigDecimal("1.25")), true));
 			}
+		});
+	}
+
+	/** Creates two products that match the text filter and produce a size histogram. */
+	@DataSet(PUBLIC_QUERY_DATA)
+	void createPublicQueryDataSet(@Nonnull Evita evita) {
+		evita.updateCatalog(CATALOG, session -> {
+			session.getCatalogSchema().openForWrite()
+				.withAttribute("code", String.class, attr -> attr.uniqueGlobally())
+				.updateVia(session);
+			session.defineEntitySchema(PRODUCT).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withGlobalAttribute("code")
+				.withAttribute("name", String.class, attr -> attr.localized().searchable())
+				.withAttribute("size", Integer.class, attr -> attr.filterable())
+				.updateVia(session);
+			session.upsertEntity(session.createNewEntity(PRODUCT, 1)
+				.setAttribute("code", "p1").setAttribute("name", Locale.ENGLISH, "amber").setAttribute("size", 10));
+			session.upsertEntity(session.createNewEntity(PRODUCT, 2)
+				.setAttribute("code", "p2").setAttribute("name", Locale.ENGLISH, "amber green")
+				.setAttribute("size", 20));
 		});
 	}
 
@@ -706,6 +748,315 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 		}
 	}
 
+	/** Exercises the public request with the existing search and hierarchy fixtures. */
+	@Nested
+	@Tag(FULLTEXT)
+	@DisplayName("Explaining primary keys requested by the query")
+	class RequestedExplanations {
+
+		/** Untyped catalog-wide lookups allow plain telemetry and require a collection for named keys. */
+		@Test
+		@UseDataSet(PUBLIC_QUERY_DATA)
+		@DisplayName("Rejects named keys in an untyped catalog-wide lookup")
+		void shouldRejectExplainedKeysWhenCollectionIsUnresolved(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterBy filter = filterBy(attributeEquals("code", "p1"));
+				final Query plain = query(filter, require(queryTelemetry()));
+				final List<EntityReference> expected = List.of(new EntityReference(PRODUCT, 1));
+				assertEquals(expected, session.query(plain, EntityReference.class).getRecordData());
+
+				final Require requirement = require(queryTelemetry(explainMissingPrimaryKeys(1)));
+				final Query catalogWide = query(filter, requirement);
+				final EvitaInvalidUsageException exception = assertThrows(
+					EvitaInvalidUsageException.class, () -> session.query(catalogWide, EntityReference.class)
+				);
+				assertEquals("`explainMissingPrimaryKeys` requires `collection(...)` in the query header.",
+					exception.getMessage());
+
+				final EvitaResponse<EntityReference> scoped =
+					session.query(query(collection(PRODUCT), filter, requirement), EntityReference.class);
+				assertEquals(expected, scoped.getRecordData());
+				assertEquals(
+					List.of(new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of())), explanation(scoped).entities()
+				);
+			});
+		}
+
+		/** The embedded session can resolve the collection from either proxy annotation. */
+		@ParameterizedTest(name = "{0}")
+		@ValueSource(classes = {ProductEntity.class, ProductReference.class})
+		@UseDataSet(PUBLIC_QUERY_DATA)
+		@DisplayName("Explains keys when the result type supplies the collection")
+		void shouldExplainKeysWhenCollectionIsInferred(
+			@Nonnull Class<? extends ProductPrimaryKey> resultType, @Nonnull Evita evita
+		) {
+			final Query query = query(
+				filterBy(entityPrimaryKeyInSet(1)),
+				require(entityFetch(), queryTelemetry(explainMissingPrimaryKeys(1)))
+			);
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<? extends ProductPrimaryKey> response = session.query(query, resultType);
+				assertEquals(List.of(1), response.getRecordData().stream().map(ProductPrimaryKey::getId).toList());
+				assertEquals(
+					List.of(new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of())), explanation(response).entities()
+				);
+				assertEquals(1, session.queryOne(query, resultType).orElseThrow().getId());
+				assertEquals(List.of(1), session.queryList(query, resultType).stream()
+					.map(ProductPrimaryKey::getId).toList());
+			});
+		}
+
+		/** The public response retains its second page and every ordinary extra result. */
+		@ParameterizedTest(name = "text filter {0}, relevance ordering {1}")
+		@CsvSource({"false, false", "false, true", "true, false", "true, true"})
+		@UseDataSet(PUBLIC_QUERY_DATA)
+		@DisplayName("Keeps records, the second page and extra results when explaining keys")
+		void shouldPreserveTheResponseWhenExplainingKeys(
+			boolean textFilter, boolean relevanceOrdering, @Nonnull Evita evita
+		) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterBy filter = filterBy(entityLocaleEquals(Locale.ENGLISH),
+					textFilter ? textMatches("amber ") : null);
+				final OrderBy order = orderBy(relevanceOrdering ? relevanceText() : entityPrimaryKeyNatural(DESC));
+				final EvitaResponse<EntityReference> plain = session.query(query(
+					collection(PRODUCT), filter, order,
+					require(page(2, 1), attributeHistogram(4, "size"), queryTelemetry())
+				), EntityReference.class);
+				final EvitaResponse<EntityReference> requested = session.query(query(
+					collection(PRODUCT), filter, order,
+					require(page(2, 1), attributeHistogram(4, "size"), queryTelemetry(explainMissingPrimaryKeys(1)))
+				), EntityReference.class);
+
+				assertEquals(2, plain.getTotalRecordCount());
+				assertEquals(1, plain.getRecordData().size());
+				assertEquals(2, assertInstanceOf(PaginatedList.class, plain.getRecordPage()).getPageNumber());
+				assertNotNull(plain.getExtraResult(AttributeHistogram.class).getHistogram("size"));
+				assertEquals(plain.getRecordData(), requested.getRecordData());
+				assertEquals(plain.getTotalRecordCount(), requested.getTotalRecordCount());
+				assertEquals(plain.getRecordPage(), requested.getRecordPage());
+				// Response equality also compares all extra results other than query telemetry.
+				assertEquals(plain, requested);
+				assertNull(telemetry(plain).getExplainedEntities());
+				assertEquals(1, explanation(requested).entities().getFirst().primaryKey());
+			});
+		}
+
+		/**
+		 * One query distinguishes a filter exclusion, a returned entity and an absent key.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(HIERARCHY_DATA)
+		void shouldExplainNamedKeysWithoutATextFilter(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<EntityReference> response =
+					session.query(availabilityQuery(explainMissingPrimaryKeys(2, 1, 25)), EntityReference.class);
+
+				assertEquals(List.of(
+					new ExplainedEntity(1, ON_PAGE, LIVE, 1, List.of()),
+					new ExplainedEntity(2, EXCLUDED_BY_FILTER, LIVE, null, List.of(
+						new ExcludingConstraint("filterBy › attributeEquals", "attributeEquals('available',true)")
+					)),
+					new ExplainedEntity(25, PRIMARY_KEY_ABSENT, null, null, List.of())
+				), explanation(response).entities());
+			});
+		}
+
+		/**
+		 * Signed keys are reported once each in ascending order, including absent keys.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(HIERARCHY_DATA)
+		void shouldExplainSignedKeysAndCollapseDuplicates(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query query = availabilityQuery(explainMissingPrimaryKeys(2, 1, 25, -5, 2, 0));
+				final List<ExplainedEntity> entities =
+					explanation(session.query(query, EntityReference.class)).entities();
+
+				assertEquals(List.of(-5, 0, 1, 2, 25), entities.stream().map(ExplainedEntity::primaryKey).toList());
+				assertEquals(PRIMARY_KEY_ABSENT, entities.get(0).state());
+				assertEquals(PRIMARY_KEY_ABSENT, entities.get(1).state());
+				assertEquals(ON_PAGE, entities.get(2).state());
+				assertEquals(EXCLUDED_BY_FILTER, entities.get(3).state());
+			});
+		}
+
+		/**
+		 * Observes the executed relevance sorter capturing the named key and compares the actual page.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(SHARED_DATA)
+		void shouldCaptureTheNamedRankWithoutChangingThePage(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final Query query = relevanceQuery(explainMissingPrimaryKeys(1));
+				final QueryPlan plan = QueryPlanner.planQuery(context(evita, CATALOG, session, query, null));
+				final AtomicReference<RankingCollector> captured = new AtomicReference<>();
+				setFieldValue(plan, "sorters", plan.getSorters().stream().map(
+					sorter -> (Sorter) (sortingContext, result, skipped) -> {
+						captured.set(sortingContext.queryContext().getRankingCollector());
+						return sorter.sortAndSlice(sortingContext, result, skipped);
+					}
+				).toList());
+
+				final EvitaResponse<EntityReference> requested = plan.execute();
+				final EvitaResponse<EntityReference> plain = session.query(relevanceQuery(), EntityReference.class);
+				assertTrue(plain.getRecordData().size() > 1);
+				assertEquals(plain.getRecordData(), requested.getRecordData());
+				assertEquals(plain.getTotalRecordCount(), requested.getTotalRecordCount());
+				assertEquals(ON_PAGE, explanation(requested).entities().getFirst().state());
+				final RankingCollector collector = captured.get();
+				assertNotNull(collector);
+				assertNotNull(collector.getNamedKeyRankings(1).getFirst().localRank());
+			});
+		}
+
+		/**
+		 * Adding entity explanations keeps the ranking record equal to the one requested alone.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(SHARED_DATA)
+		void shouldKeepRankingTelemetryWhenExplainingKeys(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<EntityReference> rankingOnly =
+					session.query(relevanceQuery(textRanking()), EntityReference.class);
+				final EvitaResponse<EntityReference> combined = session.query(
+					relevanceQuery(textRanking(), explainMissingPrimaryKeys(1)), EntityReference.class
+				);
+				assertEquals(ranking(rankingOnly), ranking(combined));
+				assertEquals(1, explanation(combined).entities().getFirst().primaryKey());
+			});
+		}
+
+		/**
+		 * Adding entity explanations keeps the text-matching record equal to the one requested alone.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(SHARED_DATA)
+		void shouldKeepTextMatchingTelemetryWhenExplainingKeys(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<EntityReference> matchingOnly =
+					session.query(relevanceQuery(textMatching()), EntityReference.class);
+				final EvitaResponse<EntityReference> combined = session.query(
+					relevanceQuery(textMatching(), explainMissingPrimaryKeys(1)), EntityReference.class
+				);
+				final TextMatchingExplanation expected = telemetry(matchingOnly).getTextMatching();
+				assertNotNull(expected);
+				assertEquals(expected, telemetry(combined).getTextMatching());
+				assertEquals(1, explanation(combined).entities().getFirst().primaryKey());
+			});
+		}
+
+		/**
+		 * Plain telemetry and an explanation outside its container both leave the demand and record disabled.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(HIERARCHY_DATA)
+		void shouldSkipEntityDiagnosticsWithoutADirectPart(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				for (final Query query : List.of(
+					availabilityQuery(),
+					search(PRODUCT, filterBy(attributeEquals(AVAILABLE, true)), explainMissingPrimaryKeys(1))
+				)) {
+					final QueryPlanningContext context = context(evita, CATALOG, session, query, null);
+					assertSame(NONE, context.getTextMatchesOccurrenceDemand());
+					final QueryPlan plan = QueryPlanner.planQuery(context);
+					assertSame(TextMatchesOccurrences.EMPTY, plan.getTextMatchesOccurrences());
+					assertNull(telemetry(plan.execute()).getExplainedEntities());
+				}
+			});
+		}
+
+		/**
+		 * Rejects a query with 21 distinct named keys during construction.
+		 *
+		 * @param evita engine holding the shared dataset
+		 */
+		@Test
+		@UseDataSet(HIERARCHY_DATA)
+		void shouldRejectTooManyKeysBeforeExecution(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final int[] keys = IntStream.rangeClosed(1, 21).toArray();
+				final EvitaInvalidUsageException exception = assertThrows(
+					EvitaInvalidUsageException.class,
+					() -> session.query(availabilityQuery(explainMissingPrimaryKeys(keys)), EntityReference.class)
+				);
+				assertTrue(exception.getMessage().contains("at most 20 distinct primary keys, but received 21"));
+			});
+		}
+
+		/** Planning rejects a constraint whose argument array was changed after construction. */
+		@Test
+		@UseDataSet(HIERARCHY_DATA)
+		@DisplayName("Rejects more than 20 distinct keys in the engine after argument mutation")
+		void shouldRejectTooManyKeysWhenArgumentsAreMutated(@Nonnull Evita evita) {
+			final int[] keys = IntStream.rangeClosed(1, 21).map(key -> Math.min(key, 20)).toArray();
+			final QueryTelemetryExplainMissingPrimaryKeys part = explainMissingPrimaryKeys(keys);
+			part.getArguments()[20] = 21;
+			evita.queryCatalog(CATALOG, session -> {
+				final Query query = availabilityQuery(part);
+				final EvitaInvalidUsageException exception = assertThrows(
+					EvitaInvalidUsageException.class, () -> session.query(query, EntityReference.class)
+				);
+				assertTrue(exception.getMessage().contains("at most 20 distinct primary keys, but received 21"));
+			});
+		}
+
+		/**
+		 * Builds the availability query with optional telemetry parts and no text filter.
+		 *
+		 * @param parts telemetry parts requested by the query
+		 * @return the availability query
+		 */
+		@Nonnull
+		private Query availabilityQuery(@Nonnull QueryTelemetryRequireConstraint... parts) {
+			return query(collection(PRODUCT), filterBy(attributeEquals(AVAILABLE, true)),
+				require(queryTelemetry(parts)));
+		}
+
+		/**
+		 * Builds a relevance query that puts entity 1 on the first page.
+		 *
+		 * @param parts telemetry parts requested by the query
+		 * @return the relevance query
+		 */
+		@Nonnull
+		private Query relevanceQuery(@Nonnull QueryTelemetryRequireConstraint... parts) {
+			return query(
+				collection(TARGET),
+				filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("amber ")),
+				orderBy(relevanceText()),
+				require(queryTelemetry(parts))
+			);
+		}
+
+		/**
+		 * Obtains the ranking record on the actual sort step.
+		 *
+		 * @param response query response containing ranking telemetry
+		 * @return the ranking record
+		 */
+		@Nonnull
+		private RankingExplanation ranking(@Nonnull EvitaResponse<?> response) {
+			return telemetry(response).getSteps().stream()
+				.flatMap(step -> step.getSteps().stream())
+				.filter(step -> step.getOperation() == QueryPhase.EXECUTION_SORT_AND_SLICE)
+				.map(QueryTelemetry::getRanking)
+				.findFirst()
+				.orElseThrow();
+		}
+	}
+
 	/** Covers the demand inputs and text representation. */
 	@Nested
 	@DisplayName("Record and demand")
@@ -862,5 +1213,22 @@ class ExplainedEntitiesTelemetryFunctionalTest {
 			phases.addAll(phases(child));
 		}
 		return phases;
+	}
+
+	/** The primary key exposed by both typed product proxies. */
+	public interface ProductPrimaryKey extends Serializable {
+		/** Returns the product's primary key. */
+		@PrimaryKeyRef
+		int getId();
+	}
+
+	/** Resolves the product collection through the entity annotation. */
+	@Entity(name = PRODUCT)
+	public interface ProductEntity extends ProductPrimaryKey {
+	}
+
+	/** Resolves the product collection through the entity reference annotation. */
+	@EntityRef(PRODUCT)
+	public interface ProductReference extends ProductPrimaryKey {
 	}
 }

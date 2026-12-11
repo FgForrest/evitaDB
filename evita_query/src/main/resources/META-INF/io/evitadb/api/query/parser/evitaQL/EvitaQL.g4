@@ -247,6 +247,8 @@ requireConstraint
         # queryTelemetryExpandedTermsConstraint
     | 'textRanking'                         emptyArgs
         # queryTelemetryTextRankingConstraint
+    | 'explainMissingPrimaryKeys'           (emptyArgs | args = valueListArgs)
+        # queryTelemetryExplainMissingPrimaryKeysConstraint
     | 'inScope'                             args = inScopeRequireArgs                                       # requireInScopeConstraint
     ;
 

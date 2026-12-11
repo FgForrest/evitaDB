@@ -44,6 +44,7 @@ import io.evitadb.api.query.require.ManagedReferencesBehaviour;
 import io.evitadb.api.query.require.PriceContentMode;
 import io.evitadb.api.query.require.QueryPriceMode;
 import io.evitadb.api.query.require.QueryTelemetry;
+import io.evitadb.api.query.require.QueryTelemetryExplainMissingPrimaryKeys;
 import io.evitadb.api.query.require.QueryTelemetryExpandedTerms;
 import io.evitadb.api.query.require.QueryTelemetryTextMatching;
 import io.evitadb.api.query.require.QueryTelemetryTextRanking;
@@ -68,6 +69,7 @@ import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Currency;
 import java.util.Locale;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Tag;
 
@@ -117,6 +119,7 @@ public class QuerySerializationTest {
 		assertEquals(1469, this.kryo.getRegistration(QueryTelemetryTextMatching.class).getId());
 		assertEquals(1470, this.kryo.getRegistration(QueryTelemetryExpandedTerms.class).getId());
 		assertEquals(1471, this.kryo.getRegistration(QueryTelemetryTextRanking.class).getId());
+		assertEquals(1472, this.kryo.getRegistration(QueryTelemetryExplainMissingPrimaryKeys.class).getId());
 	}
 
 	/**
@@ -1550,6 +1553,43 @@ public class QuerySerializationTest {
 				try (final Input input = new Input(bytes.toByteArray())) {
 					assertEquals(textRanking(), QuerySerializationTest.this.kryo.readClassAndObject(input));
 					assertEquals(page(2, 10), QuerySerializationTest.this.kryo.readClassAndObject(input));
+				}
+			}
+		}
+
+		/** Checks the serialized explanation leaf and its placement in the telemetry container. */
+		@Nested
+		@DisplayName("explainMissingPrimaryKeys")
+		@Tag(FULLTEXT)
+		class ExplainMissingPrimaryKeys {
+			/** Signed keys, order and duplicates are retained in the Kryo payload, as is a part without keys. */
+			@Test
+			void shouldRoundTripExplainedKeys() {
+				final RequireConstraint part = explainMissingPrimaryKeys(7, -3, 0, 7);
+				assertSerializationRound(part);
+				assertSerializationRound(queryTelemetry(textRanking(), explainMissingPrimaryKeys(7, -3, 0, 7)));
+				assertSerializationRound(explainMissingPrimaryKeys());
+			}
+
+			/** The Kryo reader rejects a payload with too many distinct primary keys. */
+			@Test
+			@DisplayName("Rejects more than 20 distinct keys when reading a Kryo payload")
+			void shouldRejectTooManyKeysWhenReadingKryoPayload() {
+				final int[] keys = IntStream.rangeClosed(1, 21).map(key -> Math.min(key, 20)).toArray();
+				final QueryTelemetryExplainMissingPrimaryKeys part = explainMissingPrimaryKeys(keys);
+				part.getArguments()[20] = 21;
+				final ByteArrayOutputStream bytes = new ByteArrayOutputStream(128);
+				try (final Output output = new Output(bytes, 128)) {
+					QuerySerializationTest.this.kryo.writeObject(output, part);
+				}
+				try (final Input input = new Input(bytes.toByteArray())) {
+					final EvitaInvalidUsageException exception = assertThrows(
+						EvitaInvalidUsageException.class,
+						() -> QuerySerializationTest.this.kryo.readObject(
+							input, QueryTelemetryExplainMissingPrimaryKeys.class
+						)
+					);
+					assertTrue(exception.getMessage().contains("at most 20 distinct primary keys, but received 21"));
 				}
 			}
 		}

@@ -84,6 +84,9 @@ import java.io.Serializable;
  *   uses.
  * - {@link QueryTelemetryTextRanking} (`textRanking()`) adds the ranking record for the query's relevance
  *   orderings.
+ * - {@link QueryTelemetryExplainMissingPrimaryKeys} (`explainMissingPrimaryKeys(...)`) adds a record telling,
+ *   for each named primary key, whether the entity exists in a queried scope, which filter constraint excluded it,
+ *   or whether it made the returned page.
  *
  * The parts are constraints rather than values of one enumerated level, so that a part can carry parameters of its
  * own and parts combine freely. A container without children is still applicable - it asks for the timings, which
@@ -214,6 +217,21 @@ public class QueryTelemetry extends AbstractRequireConstraintContainer implement
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Finds the explanation request among the direct children.
+	 *
+	 * @return the explained-primary-keys part, or null when absent
+	 */
+	@Nullable
+	public QueryTelemetryExplainMissingPrimaryKeys getExplainMissingPrimaryKeys() {
+		for (final RequireConstraint child : getChildren()) {
+			if (child instanceof QueryTelemetryExplainMissingPrimaryKeys explanation) {
+				return explanation;
+			}
+		}
+		return null;
 	}
 
 	/**

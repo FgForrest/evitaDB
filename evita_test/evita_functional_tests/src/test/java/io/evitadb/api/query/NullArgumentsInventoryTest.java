@@ -94,10 +94,10 @@ class NullArgumentsInventoryTest {
 	private static final Set<String> VALUE_LISTS = Set.of(
 		"attributeInSet", "entityPrimaryKeyInSet", "priceInPriceLists", "attributeSetExact",
 		"entityPrimaryKeyExact", "priceDiscount", "defaultAccompanyingPriceLists", "accompanyingPriceContent",
-		"priceContent", "priceContentRespectingFilter", "dataInLocales"
+		"priceContent", "priceContentRespectingFilter", "dataInLocales", "explainMissingPrimaryKeys"
 	);
 	private static final Set<String> FILTER_VALUE_LISTS = Set.of(
-		"attributeInSet", "entityPrimaryKeyInSet", "priceInPriceLists"
+		"attributeInSet", "entityPrimaryKeyInSet", "priceInPriceLists", "explainMissingPrimaryKeys"
 	);
 
 	/**

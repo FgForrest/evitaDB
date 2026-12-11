@@ -15021,6 +15021,41 @@ public interface QueryConstraints {
 	}
 
 	/**
+	 * Requests explanations for the supplied primary keys as part of query telemetry.
+	 *
+	 * @param primaryKeys signed primary keys to explain, with null items omitted
+	 * @return the telemetry part, or null when the array is null
+	 * @see QueryTelemetryExplainMissingPrimaryKeys
+	 */
+	@Nullable
+	static QueryTelemetryExplainMissingPrimaryKeys explainMissingPrimaryKeys(@Nullable Integer... primaryKeys) {
+		return primaryKeys == null ? null : new QueryTelemetryExplainMissingPrimaryKeys(primaryKeys);
+	}
+
+	/**
+	 * Requests an explanation for a single primary key as part of query telemetry.
+	 *
+	 * @param primaryKey signed primary key to explain
+	 * @return the telemetry part, or null when the key is null
+	 */
+	@Nullable
+	static QueryTelemetryExplainMissingPrimaryKeys explainMissingPrimaryKeys(@Nullable Integer primaryKey) {
+		return primaryKey == null ? null : new QueryTelemetryExplainMissingPrimaryKeys(primaryKey);
+	}
+
+	/**
+	 * Requests explanations for an array of primitive primary keys as part of query telemetry.
+	 *
+	 * @param primaryKeys signed primary keys to explain
+	 * @return the telemetry part, or null when the array is null
+	 */
+	@Nullable
+	static QueryTelemetryExplainMissingPrimaryKeys explainMissingPrimaryKeys(@Nullable int[] primaryKeys) {
+		return primaryKeys == null ? null :
+			new QueryTelemetryExplainMissingPrimaryKeys(Arrays.stream(primaryKeys).boxed().toArray(Integer[]::new));
+	}
+
+	/**
 	 * This `debug` require is targeted for internal purposes only and is not exposed in public evitaDB API.
 	*/
 	@Nullable

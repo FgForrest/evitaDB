@@ -4957,6 +4957,36 @@ class EvitaQLRequireConstraintVisitorTest {
 	@Tag(FULLTEXT)
 	class TextRankingTelemetry {
 
+		/** Parses signed keys, duplicates, empty arguments, and scalar or list bindings. */
+		@Test
+		@Tag(FULLTEXT)
+		void shouldParseExplainedPrimaryKeys() {
+			assertEquals(explainMissingPrimaryKeys(), parseRequireConstraint("explainMissingPrimaryKeys()"));
+			assertEquals(explainMissingPrimaryKeys(-5), parseRequireConstraint("explainMissingPrimaryKeys(?)", -5));
+			final RequireConstraint expected = explainMissingPrimaryKeys(2, -5, 0, 2);
+			assertEquals(expected, parseRequireConstraint("explainMissingPrimaryKeys(?)", new int[]{2, -5, 0, 2}));
+			assertEquals(expected, parseRequireConstraintUnsafe("explainMissingPrimaryKeys(2,-5,0,2)"));
+			assertEquals(
+				queryTelemetry(plan(), explainMissingPrimaryKeys(2, -5, 0, 2)),
+				parseRequireConstraintUnsafe("queryTelemetry(plan(),explainMissingPrimaryKeys(2,-5,0,2))")
+			);
+			assertEquals(
+				queryTelemetry(), parseRequireConstraint("queryTelemetry(explainMissingPrimaryKeys(?))", (Object) null)
+			);
+		}
+
+		/** Rejects non-integer keys, overflow and repeated explanation parts. */
+		@ParameterizedTest
+		@ValueSource(strings = {
+			"explainMissingPrimaryKeys('x')",
+			"explainMissingPrimaryKeys(2147483648)",
+			"queryTelemetry(explainMissingPrimaryKeys(1),explainMissingPrimaryKeys(2))"
+		})
+		@Tag(FULLTEXT)
+		void shouldRejectInvalidExplainedPrimaryKeys(@Nonnull String constraint) {
+			assertThrows(EvitaSyntaxException.class, () -> parseRequireConstraintUnsafe(constraint));
+		}
+
 		/** The parser accepts both a standalone leaf and a direct child in a profile. */
 		@Test
 		@DisplayName("Parses ranking alone and alongside other telemetry parts")

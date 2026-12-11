@@ -238,6 +238,11 @@ public class QuerySerializationKryoConfigurer implements Consumer<Kryo> {
 		kryo.register(QueryTelemetryExpandedTerms.class, new QueryTelemetryExpandedTermsSerializer(), index++);
 		// textRanking is appended so all previous registration ids stay in place
 		kryo.register(QueryTelemetryTextRanking.class, new QueryTelemetryTextRankingSerializer(), index++);
+		// explainMissingPrimaryKeys is appended so all previous registration ids stay in place
+		kryo.register(
+			QueryTelemetryExplainMissingPrimaryKeys.class, new QueryTelemetryExplainMissingPrimaryKeysSerializer(),
+			index++
+		);
 
 		Assert.isPremiseValid(index < 2000, "Index count overflow.");
 	}

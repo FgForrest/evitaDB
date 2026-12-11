@@ -27,6 +27,7 @@ import io.evitadb.api.query.require.QueryTelemetryTextMatching;
 import io.evitadb.api.query.require.QueryTelemetryTextRanking;
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanningContext;
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.ArrayUtils;
 import io.evitadb.utils.Assert;
 
@@ -35,6 +36,8 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Set;
 
+import static io.evitadb.api.query.require.QueryTelemetryExplainMissingPrimaryKeys.MAX_DISTINCT_PRIMARY_KEYS;
+
 /**
  * Immutable request-level selection of fulltext occurrence data.
  *
@@ -42,8 +45,9 @@ import java.util.Set;
  * retention of query-specific occurrence data. A constant number of null checks, field loads and the existing
  * constructor delegation are allowed. The two shared marker stores are constant-time.
  * A root {@link QueryPlanningContext} without an explicit demand resolves `textMatching` to
- * {@link Output#TEXT_MATCHING} with its listing limit and `textRanking` to {@link Output#RANKING}. Those
- * telemetry outputs can accompany {@link Output#OCCURRENCE_FORMULAS} for a subscribed text-match metric.
+ * {@link Output#TEXT_MATCHING} with its listing limit, `textRanking` to {@link Output#RANKING}, and
+ * `explainMissingPrimaryKeys` to {@link Output#EXPLAINED_ENTITIES} with its named keys. These outputs can
+ * accompany {@link Output#OCCURRENCE_FORMULAS} for a subscribed text-match metric.
  * With {@link #NONE}, each {@link QueryPlan} stores {@link TextMatchesOccurrences#EMPTY} through either
  * construction path.
  */
@@ -144,6 +148,7 @@ public final class TextMatchesOccurrenceDemand {
 	 *
 	 * @param primaryKeys at least one key named for explanation
 	 * @return demand with the same outputs and the distinct keys in signed ascending order
+	 * @throws EvitaInvalidUsageException when the number of distinct keys exceeds the limit
 	 */
 	@Nonnull
 	public TextMatchesOccurrenceDemand withExplainedPrimaryKeys(@Nonnull int... primaryKeys) {
@@ -156,6 +161,12 @@ public final class TextMatchesOccurrenceDemand {
 			if (sorted[i] != sorted[distinct - 1]) {
 				sorted[distinct++] = sorted[i];
 			}
+		}
+		if (distinct > MAX_DISTINCT_PRIMARY_KEYS) {
+			throw new EvitaInvalidUsageException(
+				"`explainMissingPrimaryKeys` accepts at most " + MAX_DISTINCT_PRIMARY_KEYS +
+					" distinct primary keys, but received " + distinct + "."
+			);
 		}
 		return new TextMatchesOccurrenceDemand(
 			this.outputs, this.expandedTermsLimit, distinct == sorted.length ? sorted : Arrays.copyOf(sorted, distinct)

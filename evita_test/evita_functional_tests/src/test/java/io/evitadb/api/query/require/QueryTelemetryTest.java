@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.collection;
+import static io.evitadb.api.query.QueryConstraints.explainMissingPrimaryKeys;
 import static io.evitadb.api.query.QueryConstraints.expandedTerms;
 import static io.evitadb.api.query.QueryConstraints.page;
 import static io.evitadb.api.query.QueryConstraints.plan;
@@ -197,6 +198,31 @@ class QueryTelemetryTest {
 			assertTrue(queryTelemetry(textRanking(), textMatching(expandedTerms(5))).isTextRankingRequested());
 			assertTrue(queryTelemetry(plan(), textMatching(expandedTerms(5)), textRanking()).isTextRankingRequested());
 			assertTrue(queryTelemetry(textRanking(), textMatching(expandedTerms(5)), plan()).isTextRankingRequested());
+		}
+
+		/** A direct explanation part survives normalization and other telemetry children. */
+		@Test
+		@Tag(FULLTEXT)
+		void shouldKeepExplainedPrimaryKeysWhenTelemetryIsNormalized() {
+			final QueryTelemetryExplainMissingPrimaryKeys part = explainMissingPrimaryKeys(1);
+			final Query telemetryOnly = query(collection("product"), require(queryTelemetry(part)));
+			assertEquals(telemetryOnly, telemetryOnly.normalizeQuery());
+			assertSame(part, queryTelemetry(plan(), part, textRanking()).getExplainMissingPrimaryKeys());
+			assertNull(queryTelemetry(plan()).getExplainMissingPrimaryKeys());
+
+			final Query emptyPart = query(collection("product"), require(queryTelemetry(explainMissingPrimaryKeys())));
+			assertEquals(query(collection("product"), require(queryTelemetry())), emptyPart.normalizeQuery());
+		}
+
+		/** The container refuses two explanation parts even when they name different keys. */
+		@Test
+		@Tag(FULLTEXT)
+		void shouldRejectDuplicateExplanationParts() {
+			final EvitaInvalidUsageException exception = assertThrows(
+				EvitaInvalidUsageException.class,
+				() -> queryTelemetry(explainMissingPrimaryKeys(1), explainMissingPrimaryKeys(2))
+			);
+			assertTrue(exception.getMessage().contains("explainMissingPrimaryKeys"));
 		}
 
 		/** The telemetry container accepts one ranking part and text matching accepts only its own options. */

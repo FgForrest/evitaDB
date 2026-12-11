@@ -23,12 +23,16 @@
 
 package io.evitadb.core.query.filter.translator.fulltext;
 
+import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.utils.ArrayUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.stream.IntStream;
 
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.NONE;
 import static io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand.Output.EXPLAINED_ENTITIES;
@@ -178,6 +182,23 @@ class TextMatchesOccurrenceDemandTest {
 			assertThrows(GenericEvitaInternalError.class, () -> of(EXPLAINED_ENTITIES).withExplainedPrimaryKeys());
 		}
 
+		/** The engine re-checks the request limit on distinct keys, so repeats do not count against it. */
+		@Test
+		@DisplayName("Accepts twenty distinct keys with repeats and rejects twenty-one distinct keys")
+		void shouldAcceptTwentyDistinctKeysAndRejectTwentyOne() {
+			final int[] twentyWithRepeats = IntStream.rangeClosed(1, 22).map(key -> Math.min(key, 20)).toArray();
+			final int[] twentyOne = IntStream.rangeClosed(1, 21).toArray();
+
+			final TextMatchesOccurrenceDemand accepted =
+				of(EXPLAINED_ENTITIES).withExplainedPrimaryKeys(twentyWithRepeats);
+			final EvitaInvalidUsageException exception = assertThrows(
+				EvitaInvalidUsageException.class, () -> of(EXPLAINED_ENTITIES).withExplainedPrimaryKeys(twentyOne)
+			);
+
+			assertArrayEquals(IntStream.rangeClosed(1, 20).toArray(), accepted.getExplainedPrimaryKeys());
+			assertTrue(exception.getMessage().contains("at most 20 distinct primary keys, but received 21"));
+		}
+
 		/** Either output enables ranking capture and occurrence formulas alone do not enable it. */
 		@Test
 		@DisplayName("Enables ranking capture for ranking or explained entities")
@@ -200,16 +221,32 @@ class TextMatchesOccurrenceDemandTest {
 			assertSame(ArrayUtils.EMPTY_INT_ARRAY, of(OCCURRENCE_FORMULAS).getExplainedPrimaryKeys());
 		}
 
-		/** Each copy preserves the input belonging to the other output. */
+		/** The listing limit and named keys survive both orders of composition. */
 		@Test
-		@DisplayName("Retains the listing limit and named keys when copying either input")
-		void shouldPreserveTheOtherOutputWhenCopyingAnInput() {
-			final TextMatchesOccurrenceDemand demand = of(TEXT_MATCHING, EXPLAINED_ENTITIES)
-				.withExpandedTermsLimit(2)
-				.withExplainedPrimaryKeys(5);
+		void shouldPreserveKeysAndLimitInEitherOrder() {
+			final TextMatchesOccurrenceDemand combined = of(TEXT_MATCHING, EXPLAINED_ENTITIES);
+			for (final TextMatchesOccurrenceDemand demand : List.of(
+				combined.withExpandedTermsLimit(5).withExplainedPrimaryKeys(7, 0, -3, 7),
+				combined.withExplainedPrimaryKeys(7, 0, -3, 7).withExpandedTermsLimit(5)
+			)) {
+				assertEquals(5, demand.getExpandedTermsLimit());
+				assertArrayEquals(new int[]{-3, 0, 7}, demand.getExplainedPrimaryKeys());
+			}
+		}
 
-			assertEquals(2, demand.getExpandedTermsLimit());
-			assertArrayEquals(new int[]{5}, demand.withExpandedTermsLimit(3).getExplainedPrimaryKeys());
+		/** Classification keeps both the telemetry options and the named keys. */
+		@Test
+		void shouldPreserveKeysWhenAddingClassification() {
+			final TextMatchesOccurrenceDemand demand = of(TEXT_MATCHING, EXPLAINED_ENTITIES)
+				.withExpandedTermsLimit(4)
+				.withExplainedPrimaryKeys(2, -3, 0)
+				.withOccurrenceFormulas();
+
+			assertTrue(demand.contains(OCCURRENCE_FORMULAS));
+			assertTrue(demand.contains(TEXT_MATCHING));
+			assertTrue(demand.contains(EXPLAINED_ENTITIES));
+			assertEquals(4, demand.getExpandedTermsLimit());
+			assertArrayEquals(new int[]{-3, 0, 2}, demand.getExplainedPrimaryKeys());
 		}
 	}
 }

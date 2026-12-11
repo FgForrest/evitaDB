@@ -155,13 +155,13 @@ class TextMatchMetricFunctionalTest implements EvitaTestSupport {
 
 	/** The root demand enables classification alongside both user-facing text records. */
 	@Test
-	@DisplayName("Publishes text-matching and ranking telemetry alongside the classification")
+	@DisplayName("Publishes requested text and entity telemetry alongside the classification")
 	void shouldCollectClassificationAndRequestedTelemetryTogether() throws IOException {
 		final TestPaths paths = createTestPaths("text-match-telemetry");
 		try (final Evita evita = createEvita(newTestEvitaConfigurationBuilder(paths), true)) {
 			final Query base = search(textMatches("amber "));
 			final Query withTelemetry = query(base.getCollection(), base.getFilterBy(), orderBy(relevanceText()),
-				require(queryTelemetry(textMatching(expandedTerms(1)), textRanking())));
+				require(queryTelemetry(textMatching(expandedTerms(1)), textRanking(), explainMissingPrimaryKeys(1))));
 			final List<RecordedEvent> events = record(() -> evita.queryCatalog(CATALOG, session -> {
 				final QueryTelemetry telemetry = session.query(withTelemetry, EntityReference.class)
 					.getExtraResult(QueryTelemetry.class);
@@ -169,6 +169,8 @@ class TextMatchMetricFunctionalTest implements EvitaTestSupport {
 				assertNotNull(telemetry.getTextMatching());
 				assertTrue(telemetry.getSteps().stream().flatMap(step -> step.getSteps().stream())
 					.anyMatch(step -> step.getRanking() != null));
+				assertNotNull(telemetry.getExplainedEntities());
+				assertEquals(1, telemetry.getExplainedEntities().entities().getFirst().primaryKey());
 			}));
 			assertEquals(List.of("matched"), classes(events));
 		} finally {

@@ -33,6 +33,7 @@ import io.evitadb.api.query.filter.FilterGroupBy;
 import io.evitadb.api.query.order.OrderBy;
 import io.evitadb.api.query.order.OrderGroupBy;
 import io.evitadb.api.query.parser.EnumWrapper;
+import io.evitadb.api.query.parser.Value;
 import io.evitadb.api.query.parser.exception.EvitaSyntaxException;
 import io.evitadb.api.query.parser.grammar.EvitaQLParser.*;
 import io.evitadb.api.query.parser.grammar.EvitaQLVisitor;
@@ -2295,6 +2296,32 @@ public class EvitaQLRequireConstraintVisitor extends EvitaQLBaseConstraintVisito
 		@Nonnull QueryTelemetryTextRankingConstraintContext ctx
 	) {
 		return parse(ctx, QueryConstraints::textRanking);
+	}
+
+	/**
+	 * Parses the signed keys named for explanation, preserving argument order and duplicates.
+	 *
+	 * @param ctx parsed explanation clause
+	 * @return the explanation telemetry part, or null for a single undefined binding
+	 */
+	@Nullable
+	@Override
+	public RequireConstraint visitQueryTelemetryExplainMissingPrimaryKeysConstraint(
+		@Nonnull QueryTelemetryExplainMissingPrimaryKeysConstraintContext ctx
+	) {
+		return parse(
+			ctx,
+			() -> {
+				if (ctx.args == null) {
+					return QueryConstraints.explainMissingPrimaryKeys();
+				}
+				final Value values = ctx.args.values.accept(this.intValueTokenVisitor);
+				final Integer[] arguments = values.asIntegerArray();
+				return values.isSingleVariadicArgument() ?
+					QueryConstraints.explainMissingPrimaryKeys(arguments[0]) :
+					QueryConstraints.explainMissingPrimaryKeys(arguments);
+			}
+		);
 	}
 
 	/**

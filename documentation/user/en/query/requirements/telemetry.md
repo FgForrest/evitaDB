@@ -30,6 +30,7 @@ queryTelemetry(
 		are constraints of their own so that later parts can carry parameters and parts can be combined.
 		<LS to="e,j,r">The `textMatching` part adds the [text-matching record](#text-matching).</LS>
 		<LS to="e,j">`textRanking()` adds the [ranking record](#text-ranking).</LS>
+		<LS to="e,j">`explainMissingPrimaryKeys(...)` adds the [explained-entities record](#explaining-a-missing-entity).</LS>
 		<LS to="r">`"textRanking": true` adds the [ranking record](#text-ranking).</LS>
 	</dd>
 </dl>
@@ -587,6 +588,38 @@ arrive as strings. An attribute position's `value` uses `Any` and follows the sc
 `Long` values sent as strings and dates in ISO format.
 
 </LS>
+
+</LS>
+
+<LS to="e,j">
+
+## Explaining a missing entity
+
+```evitaql-syntax
+explainMissingPrimaryKeys(primaryKey:int+)
+```
+
+The <SourceClass>evita_query/src/main/java/io/evitadb/api/query/require/QueryTelemetryExplainMissingPrimaryKeys.java</SourceClass>
+requirement adds an `explainedEntities` record to the root of query telemetry. Use it as a direct child of
+`queryTelemetry`, for example `queryTelemetry(explainMissingPrimaryKeys(5, -2, 0))`. The collection can come from
+`collection(...)` in the query header or, in the Java APIs, from the entity type of the requested result class.
+evitaDB rejects the request if neither source resolves a collection.
+
+The requirement accepts up to **20 distinct primary keys**. You can name any primary key, including a negative key,
+zero, or a key that does not exist. The record lists each requested key once in ascending order.
+For a successful query, collecting the explanation leaves the ordinary query result unchanged.
+
+The record assigns one state to each key.
+
+- `PRIMARY_KEY_ABSENT` means the collection has no entity with that key.
+- `NOT_IN_SCOPE` means the entity exists outside the requested scopes.
+- `NO_VALUES_IN_LOCALE` means the entity exists in a queried scope, the filter excluded it, and it has no values
+  in the query locale.
+- `EXCLUDED_BY_FILTER` means the entity failed the filter. The record lists the excluding constraints and their
+  paths in the filter when they can be identified.
+- `ON_PAGE` means the entity appears on the returned page. The record gives its one-based position in the full result.
+- `IN_RESULT_OFF_PAGE` means the entity matched and is outside the returned page. Its rank is not assessed.
+- `FILTER_RESULT_MISMATCH` means the diagnostic filter and the executed filter disagree on whether the entity matched.
 
 </LS>
 

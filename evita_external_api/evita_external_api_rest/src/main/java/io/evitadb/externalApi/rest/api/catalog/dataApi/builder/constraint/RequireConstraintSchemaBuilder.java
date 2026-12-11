@@ -103,7 +103,12 @@ public class RequireConstraintSchemaBuilder extends OpenApiConstraintSchemaBuild
 		Page.class
 	);
 
-	private static final Set<Class<? extends Constraint<?>>> REQUIRED_FORBIDDEN = Set.of(Require.class);
+	/** Constraints excluded from REST require input. */
+	private static final Set<Class<? extends Constraint<?>>> REQUIRED_FORBIDDEN = Set.of(
+		Require.class,
+		// the REST telemetry output has no field for the explained-entities record
+		QueryTelemetryExplainMissingPrimaryKeys.class
+	);
 
 	public RequireConstraintSchemaBuilder(@Nonnull OpenApiConstraintSchemaBuildingContext constraintSchemaBuildingCtx,
 	                                      @Nonnull AtomicReference<FilterConstraintSchemaBuilder> filterConstraintSchemaBuilder,

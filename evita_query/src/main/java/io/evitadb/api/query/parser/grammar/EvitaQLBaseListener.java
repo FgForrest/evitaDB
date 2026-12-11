@@ -2490,6 +2490,18 @@ public class EvitaQLBaseListener implements EvitaQLListener {
 	 *
 	 * <p>The default implementation does nothing.</p>
 	 */
+	@Override public void enterQueryTelemetryExplainMissingPrimaryKeysConstraint(EvitaQLParser.QueryTelemetryExplainMissingPrimaryKeysConstraintContext ctx) { }
+	/**
+	 * {@inheritDoc}
+	 *
+	 * <p>The default implementation does nothing.</p>
+	 */
+	@Override public void exitQueryTelemetryExplainMissingPrimaryKeysConstraint(EvitaQLParser.QueryTelemetryExplainMissingPrimaryKeysConstraintContext ctx) { }
+	/**
+	 * {@inheritDoc}
+	 *
+	 * <p>The default implementation does nothing.</p>
+	 */
 	@Override public void enterRequireInScopeConstraint(EvitaQLParser.RequireInScopeConstraintContext ctx) { }
 	/**
 	 * {@inheritDoc}

@@ -25,6 +25,9 @@ package io.evitadb.externalApi.grpc;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.requestResponse.EvitaResponse;
+import io.evitadb.api.requestResponse.data.annotation.Entity;
+import io.evitadb.api.requestResponse.data.annotation.PrimaryKeyRef;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
@@ -39,11 +42,13 @@ import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
+import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Locale;
@@ -158,5 +163,32 @@ class GrpcRankingTelemetryFunctionalTest {
 		assertNull(last.firstPosition());
 		assertNull(last.entitiesTaken());
 		assertNull(last.complete());
+	}
+
+	/** Each Java client query method accepts explained keys when the result type supplies the collection. */
+	@Test
+	@UseDataSet(DATA_SET)
+	@DisplayName("Accepts explained keys when the Java client's result type supplies the collection")
+	void shouldAcceptExplainedKeysWhenCollectionIsInferred(@Nonnull EvitaClient client) {
+		final Query query = query(
+			filterBy(entityPrimaryKeyInSet(1)),
+			require(entityFetch(), queryTelemetry(explainMissingPrimaryKeys(1)))
+		);
+		client.queryCatalog(CATALOG, session -> {
+			final EvitaResponse<RankedPage> response = session.query(query, RankedPage.class);
+			assertEquals(List.of(1), response.getRecordData().stream().map(RankedPage::getId).toList());
+			assertNotNull(response.getExtraResult(QueryTelemetry.class));
+			assertEquals(1, session.queryOne(query, RankedPage.class).orElseThrow().getId());
+			assertEquals(List.of(1), session.queryList(query, RankedPage.class).stream()
+				.map(RankedPage::getId).toList());
+		});
+	}
+
+	/** A typed proxy that supplies the collection for headerless Java client queries. */
+	@Entity(name = ENTITY)
+	public interface RankedPage extends Serializable {
+		/** Returns the page's primary key. */
+		@PrimaryKeyRef
+		int getId();
 	}
 }

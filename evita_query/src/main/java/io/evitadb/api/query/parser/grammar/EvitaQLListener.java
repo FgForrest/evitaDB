@@ -2465,6 +2465,18 @@ public interface EvitaQLListener extends ParseTreeListener {
 	 */
 	void exitQueryTelemetryTextRankingConstraint(EvitaQLParser.QueryTelemetryTextRankingConstraintContext ctx);
 	/**
+	 * Enter a parse tree produced by the {@code queryTelemetryExplainMissingPrimaryKeysConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 */
+	void enterQueryTelemetryExplainMissingPrimaryKeysConstraint(EvitaQLParser.QueryTelemetryExplainMissingPrimaryKeysConstraintContext ctx);
+	/**
+	 * Exit a parse tree produced by the {@code queryTelemetryExplainMissingPrimaryKeysConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 */
+	void exitQueryTelemetryExplainMissingPrimaryKeysConstraint(EvitaQLParser.QueryTelemetryExplainMissingPrimaryKeysConstraintContext ctx);
+	/**
 	 * Enter a parse tree produced by the {@code requireInScopeConstraint}
 	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
 	 * @param ctx the parse tree

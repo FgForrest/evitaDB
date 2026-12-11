@@ -1456,6 +1456,13 @@ public interface EvitaQLVisitor<T> extends ParseTreeVisitor<T> {
 	 */
 	T visitQueryTelemetryTextRankingConstraint(EvitaQLParser.QueryTelemetryTextRankingConstraintContext ctx);
 	/**
+	 * Visit a parse tree produced by the {@code queryTelemetryExplainMissingPrimaryKeysConstraint}
+	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
+	 * @param ctx the parse tree
+	 * @return the visitor result
+	 */
+	T visitQueryTelemetryExplainMissingPrimaryKeysConstraint(EvitaQLParser.QueryTelemetryExplainMissingPrimaryKeysConstraintContext ctx);
+	/**
 	 * Visit a parse tree produced by the {@code requireInScopeConstraint}
 	 * labeled alternative in {@link EvitaQLParser#requireConstraint}.
 	 * @param ctx the parse tree

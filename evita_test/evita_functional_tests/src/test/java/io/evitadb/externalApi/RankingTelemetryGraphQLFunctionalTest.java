@@ -300,6 +300,21 @@ class RankingTelemetryGraphQLFunctionalTest {
 			}
 		}
 
+		/**
+		 * Checks that GraphQL validation rejects the explanation field in the telemetry requirements input.
+		 *
+		 * @param tester running GraphQL endpoint
+		 */
+		@Test
+		@UseDataSet(CATALOG)
+		void shouldRejectExplainedPrimaryKeysInTelemetryRequirements(@Nonnull GraphQLTester tester) {
+			tester.test(CATALOG).document(rankingQuery(
+				"queryRankedPage", "queryTelemetry(requirements: {explainMissingPrimaryKeys: [1]}) { operation }"
+			)).executeAndExpectErrorsAndThen()
+				.body("errors[0].message", containsString("Validation error"))
+				.body("errors[0].message", containsString("explainMissingPrimaryKeys"));
+		}
+
 		/** Checks that aliases may select the same profile when their resolved requirements agree. */
 		@Test
 		@UseDataSet(CATALOG)
@@ -356,6 +371,7 @@ class RankingTelemetryGraphQLFunctionalTest {
 			final GraphQLInputObjectType requirements = assertInstanceOf(GraphQLInputObjectType.class,
 				extra.getFieldDefinition("queryTelemetry").getArgument("requirements").getType());
 			assertSame(GraphQLBoolean, requirements.getFieldDefinition("textRanking").getType());
+			assertNull(requirements.getFieldDefinition("explainMissingPrimaryKeys"));
 			assertInstanceOf(GraphQLInputObjectType.class, requirements.getFieldDefinition("textMatching").getType());
 		}
 
