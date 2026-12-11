@@ -226,6 +226,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 */
 	private final AtomicReference<CompletableFuture<CompletionStage<CommitVersions>>> closingSequenceFuture = new AtomicReference<>();
 	/**
+	 * Claims termination once per session across go-live and commit progress completion. The first attempt owns
+	 * all cleanup even if a step throws. A later caller finds termination running or finished elsewhere.
+	 */
+	private final AtomicBoolean terminationStarted = new AtomicBoolean(false);
+	/**
 	 * Flag is set to true, when the session is being closed and only termination callback is executing. The session
 	 * should still be operative until the termination callback is finished.
 	 */
@@ -484,11 +489,19 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 			// session it would have recorded), which `Evita#wasSessionForcefullyClosedForCatalog` reports to a
 			// client whose session vanished. The operator lifts this suspension on success and on failure alike.
 			if (isActive()) {
+				final boolean terminated;
 				try {
-					executeTerminationSteps(null, theCatalog);
+					terminated = executeTerminationSteps(null, theCatalog);
 				} catch (Throwable ex) {
 					closeAfterFailedGoLiveTermination(theCatalog, ex);
 					throw ex;
+				}
+				// A lost claim means another closer, such as a registry drain, may still be running this termination:
+				// refuse before `closedFuture`, the suspension or the mutation, so the catalog stays `WARMING_UP`.
+				if (!terminated) {
+					throw new TransactionException(
+						"The session is already being closed by another caller and cannot go live."
+					);
 				}
 				this.closedFuture = CompletableFuture.completedFuture(
 					new CommitVersions(this.catalog.getVersion() + 1, this.catalog.getSchema().version())
@@ -2202,19 +2215,25 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Executes termination steps for the current transaction session. This involves running termination
-	 * callbacks, closing traffic recording sessions, and handling any exceptions that may have occurred
-	 * during the process. If certain exception types are encountered, they are rethrown for further handling.
+	 * Claims termination once per session. The first attempt runs the callback and owns all cleanup even if a step
+	 * throws. The first failure propagates and every later one is only logged. A failure passed in by the caller counts
+	 * as the first and stays the caller's to report: it may be an instance shared by all callers, so it is never thrown
+	 * or modified here.
 	 *
-	 * @param throwable an optional throwable that may have occurred during the execution of the transaction;
-	 *                  it will be processed, and relevant exceptions will be rethrown if applicable
-	 * @param theCatalog a non-null catalog instance used to manage state and close traffic recording sessions
+	 * @param throwable the transaction failure already owed to the caller, if any
+	 * @param theCatalog the catalog whose traffic recording and schema notification belong to this session
+	 * @return true if this call ran termination, false if termination is running or finished elsewhere
 	 */
-	private void executeTerminationSteps(
+	private boolean executeTerminationSteps(
 		@Nullable Throwable throwable,
 		@Nonnull Catalog theCatalog
 	) {
+		if (!this.terminationStarted.compareAndSet(false, true)) {
+			return false;
+		}
+
 		// then apply termination callbacks
+		Throwable failure = throwable;
 		String finishedWithError = null;
 		try {
 			isPremiseValid(
@@ -2225,31 +2244,56 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 				.ifPresent(it -> it.onTermination(this));
 		} catch (Throwable tcException) {
 			finishedWithError = tcException.getClass().getName() + ": " + (tcException.getMessage() == null ? "no message" : tcException.getMessage());
-			log.error("Error occurred while executing termination callback!", tcException);
-			if (throwable == null) {
-				throw new TransactionException("Error occurred while executing termination callback!", tcException);
-			} else {
-				throwable.addSuppressed(tcException);
+			log.error(
+				"Error occurred while executing termination callback of session `{}` of catalog `{}`!",
+				this.id, theCatalog.getName(), tcException
+			);
+			if (failure == null) {
+				final TransactionException callbackFailure =
+					new TransactionException("Error occurred while executing termination callback!", tcException);
+				failure = callbackFailure;
+				throw callbackFailure;
 			}
 		} finally {
-			theCatalog.getTrafficRecordingEngine().closeSession(this.id, finishedWithError);
-			isPremiseValid(
-				this.beingClosed.compareAndSet(true, false),
-				"Expectation failed!"
-			);
-			// emit inside `finally` so a throwing termination callback does not
-			// swallow the schema-update signal — the schema mutation is already persistent at
-			// this point, so downstream observers must be notified regardless of callback
-			// success. ALIVE sessions are owned by the transaction-commit path
-			// (`Evita#replaceCatalogReference`) so we skip them here to avoid double-emit;
-			// read-only and pure data sessions trivially fall through
-			// (newSchemaVersion == startCatalogSchemaVersion).
-			final int newSchemaVersion = theCatalog.getSchema().version();
-			if (theCatalog.getCatalogState() != CatalogState.ALIVE
-					&& newSchemaVersion > this.startCatalogSchemaVersion) {
-				this.evita.notifyCatalogSchemaUpdated(theCatalog.getName(), newSchemaVersion);
+			try {
+				theCatalog.getTrafficRecordingEngine().closeSession(this.id, finishedWithError);
+			} catch (Throwable recorderFailure) {
+				if (failure == null) {
+					failure = recorderFailure;
+					throw recorderFailure;
+				}
+				logLaterTerminationFailure("close its traffic recording", theCatalog, recorderFailure);
+			} finally {
+				// Only the termination claimant writes this flag.
+				this.beingClosed.set(false);
+				try {
+					// Emitted in cleanup, so a throwing callback or recorder does not swallow the signal for a schema
+					// already visible on this host. ALIVE sessions notify through the transaction commit
+					// (`Evita#replaceCatalogReference`); sessions that changed no schema fall through.
+					final int newSchemaVersion = theCatalog.getSchema().version();
+					if (theCatalog.getCatalogState() != CatalogState.ALIVE
+						&& newSchemaVersion > this.startCatalogSchemaVersion) {
+						this.evita.notifyCatalogSchemaUpdated(theCatalog.getName(), newSchemaVersion);
+					}
+				} catch (Throwable notificationFailure) {
+					if (failure == null) {
+						throw notificationFailure;
+					}
+					logLaterTerminationFailure("notify its schema update", theCatalog, notificationFailure);
+				}
 			}
 		}
+		return true;
+	}
+
+	/**
+	 * Logs a termination step failure that follows an earlier failure of the transaction or of another step.
+	 */
+	private void logLaterTerminationFailure(@Nonnull String step, @Nonnull Catalog theCatalog, @Nonnull Throwable ex) {
+		log.error(
+			"Terminating session `{}` of catalog `{}` failed to {} after an earlier failure.",
+			this.id, theCatalog.getName(), step, ex
+		);
 	}
 
 	/**
