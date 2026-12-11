@@ -496,6 +496,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 					closeAfterFailedGoLiveTermination(theCatalog, ex);
 					throw ex;
 				}
+				// A lost claim means another closer, such as a registry drain, may still be running this termination:
+				// refuse before `closedFuture`, the suspension or the mutation, so the catalog stays `WARMING_UP`.
 				if (!terminated) {
 					throw new TransactionException(
 						"The session is already being closed by another caller and cannot go live."
@@ -2204,8 +2206,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 
 	/**
 	 * Claims termination once per session. The first attempt runs the callback and owns all cleanup even if a step
-	 * throws. The first failure propagates and every later one is only logged: a failure passed in by the caller may
-	 * be an instance shared by all callers, so it is never modified here.
+	 * throws. The first failure propagates and every later one is only logged. A failure passed in by the caller counts
+	 * as the first and stays the caller's to report: it may be an instance shared by all callers, so it is never thrown
+	 * or modified here.
 	 *
 	 * @param throwable the transaction failure already owed to the caller, if any
 	 * @param theCatalog the catalog whose traffic recording and schema notification belong to this session
@@ -2274,11 +2277,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Logs a termination step failure that follows the failure the caller already receives.
+	 * Logs a termination step failure that follows an earlier failure of the transaction or of another step.
 	 */
 	private void logLaterTerminationFailure(@Nonnull String step, @Nonnull Catalog theCatalog, @Nonnull Throwable ex) {
 		log.error(
-			"Terminating session `{}` of catalog `{}` failed to {} after an earlier failure the caller receives.",
+			"Terminating session `{}` of catalog `{}` failed to {} after an earlier failure.",
 			this.id, theCatalog.getName(), step, ex
 		);
 	}
