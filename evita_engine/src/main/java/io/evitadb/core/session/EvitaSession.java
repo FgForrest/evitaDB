@@ -1935,6 +1935,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	 * termination callbacks. Ensures that the closing operation is executed only once
 	 * and performs cleanup, validation, and transaction operations if applicable.
 	 *
+	 * Returned streams the session can still reach are closed first, before any flush or commit. A stream whose close
+	 * fails is logged and skipped, so it neither leaves the other streams open nor stops the session from closing.
+	 *
 	 * A repeated call - the owner closing twice, or the session drain forcing a close on a session whose own close is
 	 * still running - returns the progress of the close already under way and never completes it ahead of that close.
 	 *

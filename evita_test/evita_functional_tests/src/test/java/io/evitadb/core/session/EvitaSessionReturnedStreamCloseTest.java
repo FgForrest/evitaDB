@@ -45,10 +45,13 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.slf4j.LoggerFactory;
 
+import javax.annotation.Nonnull;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static io.evitadb.test.TestTags.ENGINE;
@@ -124,7 +127,7 @@ class EvitaSessionReturnedStreamCloseTest implements EvitaTestSupport {
 			session.close();
 			assertEquals(2, closeAttempts.get(), "Both stream close handlers must run");
 			assertFalse(session.isActive());
-			session.closeNow(session.getCommitBehavior()).toCompletableFuture().get(CLOSE_TIMEOUT_SECONDS, SECONDS);
+			closeAndAwait(session);
 			session.close();
 		}
 	}
@@ -148,7 +151,7 @@ class EvitaSessionReturnedStreamCloseTest implements EvitaTestSupport {
 			final Stream<ChangeCatalogCapture> forward =
 				session.getMutationsHistoryForward(HISTORY).onClose(otherStreamCloses::incrementAndGet)
 		) {
-			session.closeNow(session.getCommitBehavior()).toCompletableFuture().get(CLOSE_TIMEOUT_SECONDS, SECONDS);
+			closeAndAwait(session);
 			session.close();
 			assertEquals(1, otherStreamCloses.get());
 			try (final EvitaSessionContract reader = this.evita.createReadOnlySession(TEST_CATALOG)) {
@@ -180,7 +183,7 @@ class EvitaSessionReturnedStreamCloseTest implements EvitaTestSupport {
 					throw new IllegalStateException("Warm-up stream close failed");
 				})
 		) {
-			session.closeNow(session.getCommitBehavior()).toCompletableFuture().get(CLOSE_TIMEOUT_SECONDS, SECONDS);
+			closeAndAwait(session);
 			assertTrue(
 				catalog.getCollectionForEntityOrThrowException(Entities.PRODUCT).getVersion() > collectionVersion,
 				"Closing the warm-up session must flush the collection"
@@ -201,30 +204,57 @@ class EvitaSessionReturnedStreamCloseTest implements EvitaTestSupport {
 		final EvitaSessionContract session = this.evita.createReadOnlySession(TEST_CATALOG);
 		final UUID sessionId = session.getId();
 		final CompletionException failure = new CompletionException(new IllegalStateException("Stream close failed"));
-		final Logger logger = (Logger) LoggerFactory.getLogger(EvitaSession.class);
-		final ListAppender<ILoggingEvent> appender = new ListAppender<>();
-		appender.start();
-		logger.addAppender(appender);
+		final List<ILoggingEvent> events;
 		try (
 			final Stream<ChangeCatalogCapture> reversed =
 				session.getMutationsHistoryReversed(HISTORY).onClose(() -> {
 					throw failure;
 				})
 		) {
-			session.close();
-		} finally {
-			logger.detachAppender(appender);
-			appender.stop();
+			events = captureSessionErrors(sessionId, session::close);
 		}
 
-		final List<ILoggingEvent> events = appender.list.stream()
-			.filter(event -> event.getFormattedMessage().contains(sessionId.toString()))
-			.toList();
 		assertEquals(1, events.size());
 		final ILoggingEvent event = events.getFirst();
-		assertEquals(Level.ERROR, event.getLevel());
 		assertTrue(event.getFormattedMessage().contains(TEST_CATALOG));
 		assertSame(failure, assertInstanceOf(ThrowableProxy.class, event.getThrowableProxy()).getThrowable());
+	}
+
+	/**
+	 * Every stream close fails, each failure is logged and the session still closes.
+	 */
+	@Test
+	@DisplayName("should log every failure and still close the session when every stream close fails")
+	void shouldLogEachFailureAndStillCloseWhenEveryStreamCloseFails() throws Exception {
+		startLiveCatalog();
+		final EvitaSessionContract session = this.evita.createReadOnlySession(TEST_CATALOG);
+		final IllegalStateException forwardFailure = new IllegalStateException("Forward stream close failed");
+		final IllegalStateException reversedFailure = new IllegalStateException("Reversed stream close failed");
+		final List<ILoggingEvent> events;
+
+		try (
+			final Stream<ChangeCatalogCapture> forward =
+				session.getMutationsHistoryForward(HISTORY).onClose(() -> {
+					throw forwardFailure;
+				});
+			final Stream<ChangeCatalogCapture> reversed =
+				session.getMutationsHistoryReversed(HISTORY).onClose(() -> {
+					throw reversedFailure;
+				})
+		) {
+			events = captureSessionErrors(session.getId(), session::close);
+			assertFalse(session.isActive());
+			closeAndAwait(session);
+		}
+
+		// The registry has no iteration order, so the logged failures are compared as a set.
+		assertEquals(2, events.size());
+		assertEquals(
+			Set.of(forwardFailure, reversedFailure),
+			events.stream()
+				.map(event -> assertInstanceOf(ThrowableProxy.class, event.getThrowableProxy()).getThrowable())
+				.collect(Collectors.toSet())
+		);
 	}
 
 	/**
@@ -246,7 +276,7 @@ class EvitaSessionReturnedStreamCloseTest implements EvitaTestSupport {
 			session.close();
 			assertEquals(2, closeAttempts.get());
 			assertFalse(session.isActive());
-			session.closeNow(session.getCommitBehavior()).toCompletableFuture().get(CLOSE_TIMEOUT_SECONDS, SECONDS);
+			closeAndAwait(session);
 			session.close();
 			assertEquals(2, closeAttempts.get());
 		}
@@ -261,5 +291,35 @@ class EvitaSessionReturnedStreamCloseTest implements EvitaTestSupport {
 			session.defineEntitySchema(Entities.PRODUCT).withoutGeneratedPrimaryKey().updateVia(session);
 			session.createNewEntity(Entities.PRODUCT, 1).upsertVia(session);
 		});
+	}
+
+	/**
+	 * Closes the session with its own commit behavior and waits for the close to finish, bounded by the close
+	 * timeout. On a session that is already closed or closing it waits for that close.
+	 */
+	private static void closeAndAwait(@Nonnull EvitaSessionContract session) throws Exception {
+		session.closeNow(session.getCommitBehavior()).toCompletableFuture().get(CLOSE_TIMEOUT_SECONDS, SECONDS);
+	}
+
+	/**
+	 * Runs the action and returns the ERROR events the session logger emitted for the given session. Other test
+	 * classes log through the same logger concurrently, so events of other sessions and other levels are dropped.
+	 */
+	@Nonnull
+	private static List<ILoggingEvent> captureSessionErrors(@Nonnull UUID sessionId, @Nonnull Runnable action) {
+		final Logger logger = (Logger) LoggerFactory.getLogger(EvitaSession.class);
+		final ListAppender<ILoggingEvent> appender = new ListAppender<>();
+		appender.start();
+		logger.addAppender(appender);
+		try {
+			action.run();
+		} finally {
+			logger.detachAppender(appender);
+			appender.stop();
+		}
+		return appender.list.stream()
+			.filter(event -> event.getLevel() == Level.ERROR)
+			.filter(event -> event.getFormattedMessage().contains(sessionId.toString()))
+			.toList();
 	}
 }
