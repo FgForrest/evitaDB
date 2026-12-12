@@ -996,9 +996,10 @@ public class HavingTranslatorHelper {
 		@Nonnull GlobalIndexAndFormula nestedResult
 	) {
 		final Set<Scope> scopes = processingScope.getScopes();
-		final List<Formula> contributions = new ArrayList<>();
+		final List<EntityIndex> indexes = processingScope.getIndexes();
+		List<Formula> contributions = null;
 		Bitmap matchingTargets = null;
-		for (EntityIndex index : processingScope.getIndexes()) {
+		for (EntityIndex index : indexes) {
 			if (!scopes.contains(index.getIndexKey().scope()) ||
 				!(index instanceof ReducedEntityIndex reducedIndex)) {
 				continue;
@@ -1008,6 +1009,12 @@ public class HavingTranslatorHelper {
 				if (matchingTargets.isEmpty()) {
 					return EmptyFormula.INSTANCE;
 				}
+				// each contributing index holds one matching target in one processed scope, so this bounds the
+				// contributions; an index family can be as large as the target collection, and a list growing from
+				// its default capacity would copy itself repeatedly on the way there
+				contributions = new ArrayList<>(
+					(int) Math.min(indexes.size(), (long) matchingTargets.size() * scopes.size())
+				);
 			}
 			// a non-matching index contributes nothing and is not tagged at all: the transposer reads an absent tag
 			// exactly as an empty one - dropped under `or`, emptying the row under `and`, and the row's whole owner
@@ -1019,7 +1026,8 @@ public class HavingTranslatorHelper {
 				}
 			}
 		}
-		return FormulaFactory.or(contributions.toArray(Formula[]::new));
+		return contributions == null ?
+			EmptyFormula.INSTANCE : FormulaFactory.or(contributions.toArray(Formula[]::new));
 	}
 
 	/**
