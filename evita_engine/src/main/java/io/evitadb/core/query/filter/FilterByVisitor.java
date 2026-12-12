@@ -1563,8 +1563,9 @@ public class FilterByVisitor implements ConstraintVisitor, PrefetchStrategyResol
 	 * The filter is translated in every scope to look up, also in a scope where the reference is indexed but no
 	 * entity references anything by it, so there is no type index - an empty index stands in for it, the filter is
 	 * checked against the reference schema there, and the scope contributes nothing to the result. Any nested
-	 * entity or group filter in this body is checked without planning a data query. A schema-only check
-	 * resolves the collection and uses the same stand-in regardless of the indexes it holds.
+	 * entity or group filter in this body is checked without planning a data query. A schema refusal in this check
+	 * fails the query even when another disjunct returns data. A schema-only check resolves the collection and uses
+	 * the same stand-in regardless of the indexes it holds.
 	 *
 	 * @param entitySchema                       the schema of the entity being queried
 	 * @param referenceSchema                    the reference schema

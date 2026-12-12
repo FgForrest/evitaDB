@@ -328,9 +328,10 @@ public class HavingTranslatorHelper {
 
 	/**
 	 * Checks the nested filter against the target schema using the same scope partition as nested data plans, so that
-	 * a query is accepted or refused the same way whether or not the target holds data in a scope. A filter with its
-	 * own `scope(...)` checks all the scopes it names in one pass. A filter inheriting its scope checks each scope in a
-	 * separate pass. Every pass retains the full requested scopes for `inScope` admission.
+	 * a query is accepted or refused the same way whether or not the target holds data in a scope. A schema refusal
+	 * fails the query even when another disjunct returns data. A filter with its own `scope(...)` checks all the
+	 * scopes it names in one pass. A filter inheriting its scope checks each scope in a separate pass. Every pass
+	 * retains the full requested scopes for `inScope` admission.
 	 *
 	 * An enclosing constraint check validates nested index candidates in selection order before translating the filter.
 	 * A data visitor checking a scope with no global index retains the hierarchy reference prerequisite without

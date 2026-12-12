@@ -27,9 +27,11 @@ import io.evitadb.api.exception.AttributeNotFoundException;
 import io.evitadb.api.exception.ReferenceNotFoundException;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
+import io.evitadb.core.exception.ReferenceNotIndexedException;
 import io.evitadb.dataType.Scope;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
@@ -41,6 +43,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import java.util.List;
@@ -54,6 +57,7 @@ import static io.evitadb.test.TestConstants.TEST_CATALOG;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.HIERARCHY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies the order of refusals from nested index candidates and checks of scopes without a target index.
@@ -67,17 +71,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class EmptyQueryNestedHierarchyFunctionalTest {
 	private static final String EMPTY = "emptyOwnersWithHierarchyTargets";
 	private static final String POPULATED = "populatedOwnersWithHierarchyTargets";
+	private static final String WITH_ARCHIVED_ROWS = "ownersWithArchivedHierarchyTargets";
 
 	/** Defines hierarchy and reference schemas without owner rows. */
 	@DataSet(value = EMPTY, destroyAfterClass = true)
 	void setUpEmpty(@Nonnull Evita evita) {
-		setUp(evita, false);
+		setUp(evita, false, false);
 	}
 
-	/** Adds a live owner to the hierarchy and reference fixture. */
+	/** Adds a linked live owner and an unlinked live product to the hierarchy and reference fixture. */
 	@DataSet(value = POPULATED, destroyAfterClass = true)
 	void setUpPopulated(@Nonnull Evita evita) {
-		setUp(evita, true);
+		setUp(evita, true, false);
+	}
+
+	/** Adds archived rows and links the live owner and product to the archived target. */
+	@DataSet(value = WITH_ARCHIVED_ROWS, destroyAfterClass = true)
+	void setUpWithArchivedRows(@Nonnull Evita evita) {
+		setUp(evita, true, true);
 	}
 
 	/**
@@ -123,11 +134,11 @@ class EmptyQueryNestedHierarchyFunctionalTest {
 		@Nonnull @UseDataSet(EMPTY) Evita empty,
 		@Nonnull @UseDataSet(POPULATED) Evita populated
 	) {
-		final Query control = nestedQuery(entityHaving(hierarchyWithinRoot("goodTree")));
+		final Query control = nestedQuery("Owner", entityHaving(hierarchyWithinRoot("goodTree")));
 		assertEquals(0, execute(empty, control).getTotalRecordCount());
 		assertEquals(1, execute(populated, control).getTotalRecordCount());
 
-		final Query query = nestedQuery(entityHaving(and(earlier, hierarchyWithinRoot("badTree"))));
+		final Query query = nestedQuery("Owner", entityHaving(and(earlier, hierarchyWithinRoot("badTree"))));
 		assertEquals(message, assertSameRefusal(empty, populated, query, type, message));
 	}
 
@@ -139,7 +150,7 @@ class EmptyQueryNestedHierarchyFunctionalTest {
 	@Test
 	@DisplayName("Returns the live owner when a nested disjunct checks an empty archived scope")
 	void shouldReturnOwnerWhenNestedDisjunctChecksAnEmptyScope(@Nonnull @UseDataSet(POPULATED) Evita populated) {
-		final Query query = nestedQuery(entityHaving(
+		final Query query = nestedQuery("Owner", entityHaving(
 			scope(Scope.ARCHIVED), inScope(Scope.ARCHIVED, hierarchyWithinRoot("goodTree"))
 		));
 		assertEquals(
@@ -148,14 +159,49 @@ class EmptyQueryNestedHierarchyFunctionalTest {
 	}
 
 	/**
-	 * Builds an owner query whose left disjunct plans the target filter.
+	 * Rejects the hierarchy filter even when the primary-key disjunct can return a live entity. The product has
+	 * no target references in the empty fixture, and the owner has a target reference but no archived target rows.
 	 *
+	 * @param ownerType collection containing the entity selected by the primary-key disjunct
+	 * @param withoutArchivedRows database containing only live rows
+	 * @param withArchivedRows database with archived targets and references
+	 */
+	@ParameterizedTest(name = "{0}")
+	@ValueSource(strings = {"Product", "Owner"})
+	@DisplayName("Refuses an unindexed hierarchy in a nested scope with and without rows")
+	void shouldRefuseUnindexedHierarchyInScopeWithAndWithoutData(
+		@Nonnull String ownerType,
+		@Nonnull @UseDataSet(POPULATED) Evita withoutArchivedRows,
+		@Nonnull @UseDataSet(WITH_ARCHIVED_ROWS) Evita withArchivedRows
+	) {
+		final Query control = nestedQuery(ownerType, entityHaving(
+			scope(Scope.ARCHIVED), inScope(Scope.ARCHIVED, hierarchyWithinRoot("goodTree"))
+		));
+		assertEquals(
+			List.of(1),
+			execute(withoutArchivedRows, control).getRecordData().stream().map(SealedEntity::getPrimaryKey).toList()
+		);
+
+		final Query query = nestedQuery(ownerType, entityHaving(
+			scope(Scope.ARCHIVED), inScope(Scope.ARCHIVED, hierarchyWithinRoot("badTree"))
+		));
+		final String message = "Reference with name `badTree` in entity `Target` is not indexed in scope `ARCHIVED` " +
+			"and cannot be filtered by. Filtering by without index would be slow.";
+		assertEquals(message, assertSameRefusal(
+			withoutArchivedRows, withArchivedRows, query, ReferenceNotIndexedException.class, message
+		));
+	}
+
+	/**
+	 * Builds a query whose left disjunct plans the target filter and whose right disjunct selects primary key 1.
+	 *
+	 * @param ownerType collection containing the referencing entities
 	 * @param nested filter of the referenced target
-	 * @return the owner query
+	 * @return the query over the referencing collection
 	 */
 	@Nonnull
-	private static Query nestedQuery(@Nonnull FilterConstraint nested) {
-		return query(collection("Owner"), filterBy(
+	private static Query nestedQuery(@Nonnull String ownerType, @Nonnull FilterConstraint nested) {
+		return query(collection(ownerType), filterBy(
 			or(referenceHaving("target", nested), entityPrimaryKeyInSet(1))
 		), require(entityFetch()));
 	}
@@ -164,9 +210,10 @@ class EmptyQueryNestedHierarchyFunctionalTest {
 	 * Defines the reference chain to the tree and inserts the shared target rows.
 	 *
 	 * @param evita database to populate
-	 * @param withOwners whether to insert the live owner
+	 * @param withOwners whether to insert the live owner and product
+	 * @param withArchivedRows whether to populate the archived scope
 	 */
-	private static void setUp(@Nonnull Evita evita, boolean withOwners) {
+	private static void setUp(@Nonnull Evita evita, boolean withOwners, boolean withArchivedRows) {
 		evita.updateCatalog(TEST_CATALOG, session -> {
 			session.defineEntitySchema("Tree").withoutGeneratedPrimaryKey()
 				.withHierarchyIndexedInScope(Scope.values()).updateVia(session);
@@ -182,8 +229,28 @@ class EmptyQueryNestedHierarchyFunctionalTest {
 				.withReferenceToEntity("target", "Target", Cardinality.ZERO_OR_ONE,
 					ref -> ref.indexedForFilteringAndPartitioning())
 				.updateVia(session);
+			session.defineEntitySchema("Product").withoutGeneratedPrimaryKey()
+				.withReferenceToEntity("target", "Target", Cardinality.ZERO_OR_ONE, ref -> ref.indexedForFiltering())
+				.updateVia(session);
+			if (withArchivedRows) {
+				session.upsertEntity(session.createNewEntity("Tree", 2));
+				session.upsertEntity(session.createNewEntity("Target", 2)
+					.setReference("goodTree", 2).setReference("badTree", 2));
+				assertTrue(session.archiveEntity("Target", 2));
+				assertTrue(session.archiveEntity("Tree", 2));
+				session.upsertEntity(session.createNewEntity("Owner", 2).setReference("target", 2));
+				session.upsertEntity(session.createNewEntity("Product", 2).setReference("target", 2));
+				assertTrue(session.archiveEntity("Owner", 2));
+				assertTrue(session.archiveEntity("Product", 2));
+			}
 			if (withOwners) {
-				session.upsertEntity(session.createNewEntity("Owner", 1).setReference("target", 1));
+				final int targetKey = withArchivedRows ? 2 : 1;
+				session.upsertEntity(session.createNewEntity("Owner", 1).setReference("target", targetKey));
+				final EntityBuilder product = session.createNewEntity("Product", 1);
+				if (withArchivedRows) {
+					product.setReference("target", targetKey);
+				}
+				session.upsertEntity(product);
 			}
 		});
 	}

@@ -320,8 +320,9 @@ public class QueryPlanner {
 	 * It is called when the index selection proves that the query matches nothing - the entity type holds no entity of
 	 * the requested scopes, or a constraint the selection resolves matches no entity - and the query is about to be
 	 * answered by an empty plan without translating its constraints. The translation checks the constraints against
-	 * the schema, and a constraint that cannot be evaluated must fail the query here exactly as it fails it where the
-	 * entities exist, so that the query does not fail or pass depending on the data.
+	 * the schema. A schema-invalid query fails with or without matching rows. When several constraints violate the
+	 * schema, which refusal is reported first can vary. Over data, it depends on index selection and the counterpart
+	 * rewrite's cost gate, both of which depend on the data.
 	 *
 	 * The check-only filter visitor starts with an empty global index per requested scope. Sorting and extra-result
 	 * translation use the same visitor. A query without an entity type has no schema to check. The check reads no index
