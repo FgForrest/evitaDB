@@ -1005,7 +1005,7 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	}
 
 	/**
-	 * Return the {@link ReferenceSchemaContract} valid for current context or null.
+	 * Returns the requirements that pushed the active scopes, from the outermost inward, followed by `current`.
 	 */
 	@Nonnull
 	public Stream<RequireConstraint> getEntityContentRequireChain(@Nonnull EntityContentRequire current) {
@@ -1025,35 +1025,92 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 * Derives the request of the body containing the requirement, from the outermost fetch inward. Each body resolves
 	 * its own locale before inheriting its enclosing body's locale; a fetch without its own `dataInLocales` inherits
 	 * the requirement of the enclosing fetch (see {@link #deriveBodyRequest}). Reference attributes remain at their
-	 * owner's body level. A body no level resolves a locale for gets a request without one.
+	 * owner's body level. A body no level resolves a locale for gets a request without one. Every level is derived
+	 * afresh: unlike {@link #isBodyLocaleAvailable()}, this method neither reads nor stores the request a fetch frame
+	 * caches.
 	 *
-	 * @param current the content requirement being validated
+	 * @param current the content requirement being validated; it opens a body level of its own only when it is also
+	 *                an {@link EntityFetchRequire}, otherwise the request of the innermost active fetch is returned,
+	 *                or the query's own request when no fetch is active
 	 * @return the request that will fetch its data
 	 * @throws io.evitadb.exception.EvitaInvalidUsageException when a reference filter names conflicting locales on one
 	 *                                                         level
 	 */
 	@Nonnull
 	public EvitaRequest getEntityFetchRequest(@Nonnull EntityContentRequire current) {
+		return getEntityFetchRequest(current instanceof EntityFetchRequire fetch ? fetch : null, false);
+	}
+
+	/**
+	 * Tests locale availability for attribute and associated data validation. The first read in a fetch frame
+	 * derives its request at the original validation point. Later reads in the same activation share this request.
+	 * A fresh frame under another reference resolves that reference's own locale.
+	 *
+	 * @return whether the enclosing body has required locales or an implicit locale
+	 */
+	public boolean isBodyLocaleAvailable() {
+		final EvitaRequest request = getEntityFetchRequest(null, true);
+		return request.getRequiredLocales() != null || request.getImplicitLocale() != null;
+	}
+
+	/**
+	 * Walks the active frames from the root to the current body, optionally reusing their derived requests. When
+	 * reusing, a fetch frame without a cached request stores the one derived for it. A derivation that throws stores
+	 * nothing, so the next locale reader repeats it and fails at the same point as the first one.
+	 *
+	 * @param currentFetch a fetch requirement that has yet to enter a frame, or null; its request is never cached
+	 * @param reuseDerivedRequests whether to reuse the requests cached in the fetch frames and cache the missing ones
+	 * @return the request for the final body
+	 */
+	@Nonnull
+	private EvitaRequest getEntityFetchRequest(
+		@Nullable EntityFetchRequire currentFetch, boolean reuseDerivedRequests
+	) {
 		EvitaRequest request = getEvitaRequest();
 		ReferenceContent enclosing = null;
-		final Iterator<RequireConstraint> chain = getEntityContentRequireChain(current).iterator();
+		final Iterator<ProcessingScope> chain = this.scope.descendingIterator();
 		while (chain.hasNext()) {
-			final RequireConstraint requirement = chain.next();
+			final ProcessingScope frame = chain.next();
+			final RequireConstraint requirement = frame.requirement();
 			if (requirement instanceof ReferenceContent referenceContent) {
 				enclosing = referenceContent;
 			} else if (requirement instanceof EntityFetchRequire fetch) {
-				final Locale locale = enclosing == null ? request.getRequiredOrImplicitLocale() :
-					QueryUtils.resolveReferenceBodyLocale(
-						enclosing.getFilterBy().orElse(null), fetch instanceof EntityGroupFetch,
-						request.getRequiredOrImplicitLocale()
-					);
-				request = deriveBodyRequest(
-					request, request.getEntityType(), new FilterBy(QueryConstraints.entityLocaleEquals(locale)), fetch
-				);
+				if (reuseDerivedRequests && frame.bodyRequest != null) {
+					request = frame.bodyRequest;
+				} else {
+					request = deriveEnclosedBodyRequest(request, enclosing, fetch);
+					if (reuseDerivedRequests) {
+						frame.bodyRequest = request;
+					}
+				}
 				enclosing = null;
 			}
 		}
-		return request;
+		return currentFetch == null ? request : deriveEnclosedBodyRequest(request, enclosing, currentFetch);
+	}
+
+	/**
+	 * Resolves the locale of the incoming reference edge before deriving its entity or group body.
+	 *
+	 * @param parent the enclosing body's request
+	 * @param enclosing the reference supplying the filter for this fetch, if present
+	 * @param fetch the content of this body
+	 * @return the freshly derived request
+	 */
+	@Nonnull
+	private static EvitaRequest deriveEnclosedBodyRequest(
+		@Nonnull EvitaRequest parent,
+		@Nullable ReferenceContent enclosing,
+		@Nonnull EntityFetchRequire fetch
+	) {
+		final Locale locale = enclosing == null ? parent.getRequiredOrImplicitLocale() :
+			QueryUtils.resolveReferenceBodyLocale(
+				enclosing.getFilterBy().orElse(null), fetch instanceof EntityGroupFetch,
+				parent.getRequiredOrImplicitLocale()
+			);
+		return deriveBodyRequest(
+			parent, parent.getEntityType(), new FilterBy(QueryConstraints.entityLocaleEquals(locale)), fetch
+		);
 	}
 
 	/**
@@ -1121,30 +1178,70 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 * and popped on exit. The root scope (pushed in the visitor's constructor) has a null requirement and provides
 	 * the query's own entity/reference schemas.
 	 *
-	 * @param requirement             the require constraint being processed in this scope; `null` in the root scope
-	 *                                (no enclosing constraint). Surfaced via
-	 *                                {@link ExtraResultPlanningVisitor#getEntityContentRequireChain(EntityContentRequire)}
-	 *                                so translators can reconstruct the chain of enclosing requirements.
-	 * @param requiredScopes          stack of active {@link Scope} sets. The top element (peeked by
-	 *                                {@link #getScopes()}) is the effective scope set for the current context; the
-	 *                                stack grows when a translator calls {@link #doWithScope(Scope, Supplier)} to
-	 *                                temporarily narrow the active scope and shrinks automatically on return.
-	 * @param referenceSchemaAccessor supplier returning the {@link ReferenceSchemaContract} that is in effect for
-	 *                                the current scope, or `null` at top level where no reference is being processed.
-	 *                                Invoked lazily so translators can capture whichever reference they push without
-	 *                                eagerly resolving it at construction time.
-	 * @param entitySchemaAccessor    supplier returning the {@link EntitySchemaContract} that is in effect for the
-	 *                                current scope. Translators use this to resolve attribute and reference schemas
-	 *                                relative to whichever entity collection the nested require is being evaluated
-	 *                                against (which may differ from the query's target collection when resolving
-	 *                                referenced entities).
+	 * Like the visitor, a scope is not thread-safe: {@link #doWithScope(Scope, Supplier)} pushes onto its scope stack
+	 * in place, and the visitor caches a derived body request in it.
+	 *
+	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
 	 */
-	public record ProcessingScope(
-		@Nullable RequireConstraint requirement,
-		@Nonnull Deque<Set<Scope>> requiredScopes,
-		@Nonnull Supplier<ReferenceSchemaContract> referenceSchemaAccessor,
-		@Nonnull Supplier<EntitySchemaContract> entitySchemaAccessor
-	) {
+	public static final class ProcessingScope {
+		/**
+		 * The require constraint that pushed this scope, null in the root scope. Read in stack order, these
+		 * reconstruct the chain of enclosing requirements.
+		 */
+		@Nullable private final RequireConstraint requirement;
+		/**
+		 * Stack of active scope sets whose top element is in effect; {@link #doWithScope(Scope, Supplier)} pushes
+		 * a single-scope set for the duration of its callback.
+		 */
+		@Nonnull private final Deque<Set<Scope>> requiredScopes;
+		/**
+		 * Supplies the reference schema in effect, null outside a reference. It is invoked lazily, so a translator
+		 * can push a scope for whichever reference it processes without resolving its schema up front.
+		 */
+		@Nonnull private final Supplier<ReferenceSchemaContract> referenceSchemaAccessor;
+		/**
+		 * Supplies the entity schema the nested requirements are resolved against, which inside a referenced body is
+		 * the schema of the referenced collection rather than the queried one; null in the root scope.
+		 */
+		@Nonnull private final Supplier<EntitySchemaContract> entitySchemaAccessor;
+		/**
+		 * The request derived for this fetch frame by the first locale check that walks through it
+		 * ({@link ExtraResultPlanningVisitor#isBodyLocaleAvailable()}), whether that check runs in this frame or in
+		 * one nested inside it; the later checks of the same activation reuse it. It stays null in a frame that is
+		 * not a fetch and after a derivation that threw, which the next check repeats. Every push creates a fresh
+		 * frame, so the request never outlives the activation it was derived for.
+		 */
+		@Nullable private EvitaRequest bodyRequest;
+
+		/**
+		 * Creates a frame with lazy accessors for the schemas used by the nested translators.
+		 *
+		 * @param requirement the require constraint that pushed this scope, or null at the root
+		 * @param requiredScopes the stack of active scope sets, narrowed temporarily by {@link #doWithScope}
+		 * @param referenceSchemaAccessor the current reference schema supplier
+		 * @param entitySchemaAccessor the current entity schema supplier
+		 */
+		public ProcessingScope(
+			@Nullable RequireConstraint requirement,
+			@Nonnull Deque<Set<Scope>> requiredScopes,
+			@Nonnull Supplier<ReferenceSchemaContract> referenceSchemaAccessor,
+			@Nonnull Supplier<EntitySchemaContract> entitySchemaAccessor
+		) {
+			this.requirement = requirement;
+			this.requiredScopes = requiredScopes;
+			this.referenceSchemaAccessor = referenceSchemaAccessor;
+			this.entitySchemaAccessor = entitySchemaAccessor;
+		}
+
+		/**
+		 * Returns the requirement that pushed this scope.
+		 *
+		 * @return the requirement, null in the root scope
+		 */
+		@Nullable
+		public RequireConstraint requirement() {
+			return this.requirement;
+		}
 
 		/**
 		 * Returns reference schema if any.

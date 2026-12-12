@@ -35,6 +35,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Tag;
 
 import javax.annotation.Nonnull;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Objects;
 
 import static io.evitadb.api.query.QueryConstraints.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -437,6 +440,33 @@ class ReferenceContentTest {
 	@Nested
 	@DisplayName("Combining")
 	class CombiningTest {
+
+		@Test
+		@DisplayName("aliases and reference name sets define the same key across name counts")
+		void shouldCompareAliasAndNameSetAcrossNameCounts() {
+			final String[][] names = {{}, {"a"}, {"b"}, {"a", "a"}, {"a", "b"}, {"b", "a"}, {"a", "b", "b"}};
+			final String[] aliases = {null, "first", "second"};
+			for (final String leftAlias : aliases) {
+				for (final String[] leftNames : names) {
+					final ReferenceContent left = new ReferenceContent(
+						leftAlias, ManagedReferencesBehaviour.ANY, leftNames,
+						new RequireConstraint[0], new Constraint<?>[0]
+					);
+					for (final String rightAlias : aliases) {
+						for (final String[] rightNames : names) {
+							final ReferenceContent right = new ReferenceContent(
+								rightAlias, ManagedReferencesBehaviour.ANY, rightNames,
+								new RequireConstraint[0], new Constraint<?>[0]
+							);
+							final boolean sameNames = new HashSet<>(Arrays.asList(leftNames))
+								.equals(new HashSet<>(Arrays.asList(rightNames)));
+							assertEquals(Objects.equals(leftAlias, rightAlias) && sameNames,
+								left.isCombinableWith(right), () -> left + " vs " + right);
+						}
+					}
+				}
+			}
+		}
 
 		@Test
 		@DisplayName("two requirements for all references share the DEFAULT key")

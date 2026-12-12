@@ -115,6 +115,7 @@ public interface EntityContentRequire extends RequireConstraint {
 	 * names)* key and {@link AccompanyingPriceContent#isCombinableWith(EntityContentRequire)} for the accompanying
 	 * price name. A requirement that merely *covers* another one is not combinable with it; that wider relation is
 	 * {@link #isFullyContainedWithin(EntityContentRequire)}.
+	 * Implementations must compare without side effects and must never modify the requirement arrays they read.
 	 *
 	 * @param anotherRequirement another requirement to be combined with
 	 * @param <T> type of the requirement to be combined with
