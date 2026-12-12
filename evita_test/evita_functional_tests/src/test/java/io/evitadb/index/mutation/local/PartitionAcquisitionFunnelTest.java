@@ -783,7 +783,7 @@ class PartitionAcquisitionFunnelTest extends AbstractMutatorTestBase {
 			final int indexCount = outer.indexMaintainer.indexCount();
 			final EntityIndexLocalMutationExecutor executor = outer.createExecutor();
 			final VirtualReferencePartition row = ReferencePartitions.findRegisteredForWrite(
-				outer.typeIndexOf(PARTITIONING_REFERENCE), key
+				outer.typeIndexOf(PARTITIONING_REFERENCE), key, OWNER_PK
 			);
 			assertNotNull(row);
 			assertFalse(executor.isReleasedRowOfFormerIndexing(row), "nothing is released before the acquisition");
@@ -865,7 +865,7 @@ class PartitionAcquisitionFunnelTest extends AbstractMutatorTestBase {
 			final RepresentativeReferenceKey key = keyOf(PARTITIONING_REFERENCE);
 			outer.seedRow(key);
 			final VirtualReferencePartition leaked = ReferencePartitions.findRegisteredForWrite(
-				outer.typeIndexOf(PARTITIONING_REFERENCE), key
+				outer.typeIndexOf(PARTITIONING_REFERENCE), key, OWNER_PK
 			);
 			assertNotNull(leaked);
 			final EntityIndexLocalMutationExecutor executor = outer.createExecutor();
@@ -1024,7 +1024,7 @@ class PartitionAcquisitionFunnelTest extends AbstractMutatorTestBase {
 			final RepresentativeReferenceKey key = keyOf(PARTITIONING_REFERENCE);
 			outer.seedRow(key);
 			final VirtualReferencePartition row = ReferencePartitions.findRegisteredForWrite(
-				outer.typeIndexOf(PARTITIONING_REFERENCE), key
+				outer.typeIndexOf(PARTITIONING_REFERENCE), key, OWNER_PK
 			);
 			assertNotNull(row);
 			final EntityIndexLocalMutationExecutor executor = outer.createExecutor();

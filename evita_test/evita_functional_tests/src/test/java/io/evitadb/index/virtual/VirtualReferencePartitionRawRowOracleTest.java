@@ -198,8 +198,8 @@ class VirtualReferencePartitionRawRowOracleTest implements EvitaTestSupport {
 			assertEquals(PRODUCTS, holdersOf(registry, ORDER_KEY));
 			assertEquals(2, holdersOf(registry, LABEL_KEY));
 			assertEquals(2, holdersOf(registry, COMPOUND_KEY));
-			assertEquals(-1, registry.getChainPredecessor(CHAIN_KEY, rowOf(7)).orElseThrow());
-			assertEquals(7, registry.getChainPredecessor(CHAIN_KEY, rowOf(8)).orElseThrow());
+			assertEquals(-1, registry.getChainPredecessor(CHAIN_KEY, rowOf(7, 7)).orElseThrow());
+			assertEquals(7, registry.getChainPredecessor(CHAIN_KEY, rowOf(8, 8)).orElseThrow());
 			// ... and the shared category is an index object whose values the oracle compares owner by owner
 			final EntityIndex shared = objectOf(SHARED_CATEGORY);
 			assertNotNull(shared, "the shared category must be an index object");
@@ -219,7 +219,7 @@ class VirtualReferencePartitionRawRowOracleTest implements EvitaTestSupport {
 		void shouldAcceptThePrimaryKeysThroughAPromotionAndADemotion() {
 			final PartitionIdentityLedger ledger = new PartitionIdentityLedger();
 			assertEquals(List.of(), inspect(ledger));
-			final int row = rowOf(4);
+			final int row = rowOf(4, 4);
 
 			joinOrLeave(3, 4, true);
 			assertEquals(List.of(), inspect(ledger));
@@ -231,7 +231,7 @@ class VirtualReferencePartitionRawRowOracleTest implements EvitaTestSupport {
 			joinOrLeave(3, 4, false);
 			assertEquals(List.of(), inspect(ledger));
 			assertNull(objectOf(4), "product 3 leaving category 4 must have demoted its partition");
-			assertEquals(row, rowOf(4), "the demotion keeps the primary key of the index object");
+			assertEquals(row, rowOf(4, 4), "the demotion keeps the primary key of the index object");
 			assertTrue(
 				ledger.getComparedObservations() > 2 * PRODUCTS,
 				"the ledger must have compared the partitions at every checkpoint: " +
@@ -273,41 +273,43 @@ class VirtualReferencePartitionRawRowOracleTest implements EvitaTestSupport {
 		@Test
 		@DisplayName("a sort value missing from the registry is reported")
 		void shouldReportAMissingSortValue() {
-			registry().removeSortValue(ORDER_KEY, rowOf(4));
+			registry().removeSortValue(ORDER_KEY, rowOf(4, 4));
 
-			assertFindings("sort key " + ORDER_KEY + " of partition " + rowOf(4) + ": the registry holds absent");
+			assertFindings("sort key " + ORDER_KEY + " of partition " + rowOf(4, 4) + ": the registry holds absent");
 		}
 
 		@Test
 		@DisplayName("a sort value other than the body's is reported")
 		void shouldReportAnotherSortValue() {
-			registry().putSortValue(ORDER_KEY, rowOf(4), 44);
+			registry().putSortValue(ORDER_KEY, rowOf(4, 4), 44);
 
-			assertFindings("sort key " + ORDER_KEY + " of partition " + rowOf(4) + ": the registry holds Integer(44)");
+			assertFindings(
+				"sort key " + ORDER_KEY + " of partition " + rowOf(4, 4) + ": the registry holds Integer(44)"
+			);
 		}
 
 		@Test
 		@DisplayName("a localized compound value missing from the registry is reported")
 		void shouldReportAMissingCompoundValue() {
-			registry().removeSortValue(COMPOUND_KEY, rowOf(8));
+			registry().removeSortValue(COMPOUND_KEY, rowOf(8, 8));
 
-			assertFindings("sort key " + COMPOUND_KEY + " of partition " + rowOf(8) + ": the registry holds absent");
+			assertFindings("sort key " + COMPOUND_KEY + " of partition " + rowOf(8, 8) + ": the registry holds absent");
 		}
 
 		@Test
 		@DisplayName("a chain predecessor missing from the registry is reported")
 		void shouldReportAMissingChainPredecessor() {
-			registry().removeChainPredecessor(CHAIN_KEY, rowOf(8));
+			registry().removeChainPredecessor(CHAIN_KEY, rowOf(8, 8));
 
 			assertFindings(
-				"chain key " + CHAIN_KEY + " of partition " + rowOf(8) + ": the registry holds OptionalInt.empty"
+				"chain key " + CHAIN_KEY + " of partition " + rowOf(8, 8) + ": the registry holds OptionalInt.empty"
 			);
 		}
 
 		@Test
 		@DisplayName("a single owner without its row is reported, and so are the values left under its primary key")
 		void shouldReportAMissingRow() {
-			final int row = rowOf(4);
+			final int row = rowOf(4, 4);
 			registry().removePartitionOwner(row);
 
 			assertFindings(
@@ -376,7 +378,7 @@ class VirtualReferencePartitionRawRowOracleTest implements EvitaTestSupport {
 		void shouldReportAReallocatedPrimaryKey() {
 			final PartitionIdentityLedger ledger = new PartitionIdentityLedger();
 			assertEquals(List.of(), inspect(ledger));
-			final int row = rowOf(4);
+			final int row = rowOf(4, 4);
 
 			// the row of category 4 moves to another primary key with everything it holds
 			final VirtualReferencePartitionIndex registry = registry();
@@ -402,10 +404,10 @@ class VirtualReferencePartitionRawRowOracleTest implements EvitaTestSupport {
 		void shouldReportAPartitionEnteredAgainUnderAnotherPrimaryKeyUnlessDeclared() {
 			final PartitionIdentityLedger ledger = new PartitionIdentityLedger();
 			assertEquals(List.of(), inspect(ledger));
-			final int row = rowOf(4);
+			final int row = rowOf(4, 4);
 
 			moveCategoryFour(4, 5);
-			final int entered = rowOf(4);
+			final int entered = rowOf(4, 5);
 			assertNotEquals(row, entered, "the owner entering the emptied partition later must have minted a new row");
 			assertFindings(
 				inspect(ledger),
@@ -417,7 +419,7 @@ class VirtualReferencePartitionRawRowOracleTest implements EvitaTestSupport {
 			moveCategoryFour(5, 4);
 			ledger.declareEmptied(ENTITY_PRODUCT, Scope.LIVE, category(4));
 			assertEquals(List.of(), inspect(ledger));
-			assertNotEquals(entered, rowOf(4), "the history must have minted another row again");
+			assertNotEquals(entered, rowOf(4, 4), "the history must have minted another row again");
 		}
 
 		/**
@@ -458,12 +460,12 @@ class VirtualReferencePartitionRawRowOracleTest implements EvitaTestSupport {
 		@Test
 		@DisplayName("is reported")
 		void shouldReportADisagreementInABodyBeyondTheFirstPage() {
-			registry().removeChainPredecessor(CHAIN_KEY, rowOf(8));
+			registry().removeChainPredecessor(CHAIN_KEY, rowOf(8, 8));
 
 			// product 8 is on the third page of three products each
 			assertFindings(
 				inspect(null, 3),
-				"chain key " + CHAIN_KEY + " of partition " + rowOf(8) + ": the registry holds OptionalInt.empty"
+				"chain key " + CHAIN_KEY + " of partition " + rowOf(8, 8) + ": the registry holds OptionalInt.empty"
 			);
 		}
 	}
@@ -563,14 +565,15 @@ class VirtualReferencePartitionRawRowOracleTest implements EvitaTestSupport {
 	 * Resolves the row of the live partition of the category reference to one category.
 	 *
 	 * @param category the category
+	 * @param owner    the primary key of the product that owns the row
 	 * @return the primary key of the partition
 	 */
-	private int rowOf(int category) {
+	private int rowOf(int category, int owner) {
 		final EntityIndex typeIndex = products().getIndexByKeyIfExists(
 			new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, Scope.LIVE, REFERENCE_CATEGORIES)
 		);
 		final VirtualReferencePartition partition = ReferencePartitions.findRegisteredForWrite(
-			assertInstanceOf(ReferencedTypeEntityIndex.class, typeIndex), category(category)
+			assertInstanceOf(ReferencedTypeEntityIndex.class, typeIndex), category(category), owner
 		);
 		assertNotNull(partition, "No row for category " + category);
 		return partition.getPrimaryKey();

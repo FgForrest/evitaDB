@@ -39,6 +39,7 @@ import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.PriceHistogram;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
+import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.core.Evita;
 import io.evitadb.dataType.DateTimeRange;
 import io.evitadb.test.EvitaTestSupport;
@@ -125,6 +126,12 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	private static final String DECIMAL_PRODUCT = "DecimalPriceProduct";
 	/** Products of which a globally unique lookup can prefetch just one body. */
 	private static final String LOOKUP_PRODUCT = "LookupProduct";
+	/** Groups referenced by lookup products. */
+	private static final String LOOKUP_GROUP = "LookupGroup";
+	/** Reference from lookup products to groups. */
+	private static final String GROUP_REFERENCE = "group";
+	/** Group reference attribute used to sort lookup products. */
+	private static final String GROUP_ORDER = "groupOrder";
 	/** Reference list that contains an entity price absent from the price index. */
 	private static final String OFF_INDEX = "offIndex";
 	/** Reference list used when the first reference list has no eligible entry. */
@@ -406,6 +413,40 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	}
 
 	/**
+	 * Compares indexed pick-first reference order with the same order after a required lookup fetches one body.
+	 *
+	 * @param pageNumber requested page, starting at 1
+	 * @param pageSize number of keys on a page
+	 */
+	@ParameterizedTest(name = "page {0} of size {1}")
+	@CsvSource({"1, 100", "2, 20"})
+	@DisplayName("Orders by the first reference when a required prefetch loads one body")
+	void shouldOrderByFirstReferenceWhenOneBodyIsRequired(int pageNumber, int pageSize) {
+		final FilterConstraint lowerRanks = ordinaryPriceRanks(1, 100);
+		final FilterConstraint upperRanks = ordinaryPriceRanks(101, 200);
+		final OrderBy order = orderBy(referenceProperty(GROUP_REFERENCE, attributeNatural(GROUP_ORDER, ASC)));
+		final EvitaResponse<EntityReference> oracle = queryLookupProducts(
+			filterBy(or(lowerRanks, upperRanks)), order, page(1, 100)
+		);
+		assertFalse(PlanPreference.prefetched(oracle), "Oracle must use the indexes without prefetching");
+		final int[] allKeys = oracle.getPrimaryKeys();
+		assertArrayEquals(LOOKUP_PRODUCT_KEYS_DESCENDING, allKeys, "Pick-first order of the indexed oracle");
+
+		final EvitaResponse<EntityReference> response = queryLookupProducts(
+			filterBy(or(lowerRanks, upperRanks, attributeEquals("lookup", "one-product"))),
+			order,
+			page(pageNumber, pageSize)
+		);
+		assertPartialPrefetch(response);
+		assertEquals(allKeys.length, response.getTotalRecordCount(), "All matching keys must be counted");
+		final int from = (pageNumber - 1) * pageSize;
+		assertArrayEquals(
+			Arrays.copyOfRange(allKeys, from, Math.min(from + pageSize, allKeys.length)), response.getPrimaryKeys(),
+			"Pick-first order after partial prefetch"
+		);
+	}
+
+	/**
 	 * Checks that identifying a conjunctive key set leaves a required lookup on the index route when no filter
 	 * can benefit from prefetching the whole set.
 	 */
@@ -431,9 +472,16 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 	private static void populateLookupProducts(@Nonnull EvitaSessionContract session) {
 		session.getCatalogSchema().openForWrite()
 			.withAttribute("lookup", String.class, attr -> attr.uniqueGlobally().nullable()).updateVia(session);
+		session.defineEntitySchema(LOOKUP_GROUP).withoutGeneratedPrimaryKey().updateVia(session);
+		for (int groupKey = 1; groupKey <= 3; groupKey++) {
+			session.createNewEntity(LOOKUP_GROUP, groupKey).upsertVia(session);
+		}
 		session.defineEntitySchema(LOOKUP_PRODUCT).withoutGeneratedPrimaryKey().withPrice()
 			.withAttribute("rank", Long.class, attr -> attr.filterable().sortable())
-			.withGlobalAttribute("lookup").updateVia(session);
+			.withGlobalAttribute("lookup")
+			.withReferenceToEntity(GROUP_REFERENCE, LOOKUP_GROUP, Cardinality.ZERO_OR_MORE, ref -> ref
+				.indexedForFiltering().withAttribute(GROUP_ORDER, Integer.class, attr -> attr.sortable()))
+			.updateVia(session);
 		final PriceInnerRecordHandling[] handlings = {NONE, LOWEST_PRICE, SUM};
 		final DateTimeRange validity = DateTimeRange.between(VALID_AT.minusDays(2), VALID_AT.plusDays(2));
 		final List<String> priceLists = List.of(BASIC, VIP, REFERENCE);
@@ -443,6 +491,12 @@ class PriceSortingRecordSelectionFunctionalTest implements EvitaTestSupport {
 				.setAttribute("rank", (long) key).setPriceInnerRecordHandling(handling);
 			if (key == 3) {
 				product.setAttribute("lookup", "one-product");
+			}
+			if (handling == NONE) {
+				// The first targets alternate so pick-first order interleaves their owners across traversal blocks.
+				final int groupOrder = 201 - key;
+				product.setReference(GROUP_REFERENCE, key % 2 + 1, ref -> ref.setAttribute(GROUP_ORDER, groupOrder));
+				product.setReference(GROUP_REFERENCE, 3, ref -> ref.setAttribute(GROUP_ORDER, -groupOrder));
 			}
 			int priceId = 0;
 			for (final String list : priceLists) {

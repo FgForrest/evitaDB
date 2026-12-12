@@ -377,6 +377,7 @@ class VirtualPartitionReloadInvariantTest implements EvitaTestSupport {
 	 * @param entityType  the entity type owning the reference
 	 * @param scope       the scope
 	 * @param key         the key of the partition
+	 * @param owner       the primary key of the owner
 	 * @return the partition primary key, or `-1` when the registry holds no row of the key
 	 */
 	private static int registeredPartitionOf(
@@ -384,14 +385,15 @@ class VirtualPartitionReloadInvariantTest implements EvitaTestSupport {
 		@Nonnull String catalogName,
 		@Nonnull String entityType,
 		@Nonnull Scope scope,
-		@Nonnull RepresentativeReferenceKey key
+		@Nonnull RepresentativeReferenceKey key,
+		int owner
 	) {
 		final EntityIndex typeIndex = collectionOf(evita, catalogName, entityType).getIndexByKeyIfExists(
 			new EntityIndexKey(EntityIndexType.REFERENCED_ENTITY_TYPE, scope, key.referenceName())
 		);
 		final VirtualReferencePartition partition =
 			typeIndex instanceof final ReferencedTypeEntityIndex referencedTypeIndex ?
-			ReferencePartitions.findRegisteredForWrite(referencedTypeIndex, key) : null;
+			ReferencePartitions.findRegisteredForWrite(referencedTypeIndex, key, owner) : null;
 		return partition == null ? -1 : partition.getPrimaryKey();
 	}
 
@@ -1071,7 +1073,9 @@ class VirtualPartitionReloadInvariantTest implements EvitaTestSupport {
 		// on them, not on whatever the reuse broke
 		engine().updateCatalog(catalogName, mintingStep(entityType));
 
-		final int minted = registeredPartitionOf(engine(), catalogName, entityType, Scope.LIVE, mintedKey);
+		final int minted = registeredPartitionOf(
+			engine(), catalogName, entityType, Scope.LIVE, mintedKey, MINTING_ENTITY
+		);
 		assertTrue(minted > 0, label + ": the new entity must have entered its partition as a row");
 		assertTrue(
 			minted > usedBefore.last(),
@@ -1090,7 +1094,7 @@ class VirtualPartitionReloadInvariantTest implements EvitaTestSupport {
 
 		reload.run();
 		assertEquals(
-			minted, registeredPartitionOf(engine(), catalogName, entityType, Scope.LIVE, mintedKey),
+			minted, registeredPartitionOf(engine(), catalogName, entityType, Scope.LIVE, mintedKey, MINTING_ENTITY),
 			label + ": the reload must keep the new row under its primary key"
 		);
 		final EntityCollection reloaded = collectionOf(engine(), catalogName, entityType);
@@ -1171,7 +1175,7 @@ class VirtualPartitionReloadInvariantTest implements EvitaTestSupport {
 
 			step(CATALOG, "a new product enters a free category alone", mintingStep(ENTITY_PRODUCT));
 			final int entered = registeredPartitionOf(
-				engine(), CATALOG, ENTITY_PRODUCT, Scope.LIVE, categoryKey(MINTED_CATEGORY)
+				engine(), CATALOG, ENTITY_PRODUCT, Scope.LIVE, categoryKey(MINTED_CATEGORY), MINTING_ENTITY
 			);
 			assertTrue(entered > sequenceBefore, "the partition must have taken a new primary key: " + entered);
 
@@ -1180,7 +1184,9 @@ class VirtualPartitionReloadInvariantTest implements EvitaTestSupport {
 			final EntityCollection products = collectionOf(engine(), CATALOG, ENTITY_PRODUCT);
 			assertEquals(
 				entered,
-				registeredPartitionOf(engine(), CATALOG, ENTITY_PRODUCT, Scope.LIVE, categoryKey(MINTED_CATEGORY)),
+				registeredPartitionOf(
+					engine(), CATALOG, ENTITY_PRODUCT, Scope.LIVE, categoryKey(MINTED_CATEGORY), MINTING_ENTITY
+				),
 				"the reload must keep the row under the primary key it was entered with"
 			);
 			assertTrue(

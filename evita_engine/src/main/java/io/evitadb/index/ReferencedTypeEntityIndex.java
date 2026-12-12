@@ -84,6 +84,7 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.PrimitiveIterator.OfInt;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -510,6 +511,19 @@ public class ReferencedTypeEntityIndex extends EntityIndex implements
 	@Nonnull
 	public int[] getAllReferenceIndexes(int referencedEntityPrimaryKey) {
 		return this.indexPrimaryKeyCardinality.getAllReferenceIndexes(referencedEntityPrimaryKey);
+	}
+
+	/**
+	 * Iterates the advertised partition primary keys of one referenced entity without the `int[]` copy
+	 * {@link #getAllReferenceIndexes(int)} makes. See
+	 * {@link ReferenceTypeCardinalityIndex#getReferenceIndexPrimaryKeyIterator(int)} for the contract of the iterator.
+	 *
+	 * @param referencedEntityPrimaryKey the primary key of the referenced entity
+	 * @return the partition primary key iterator, empty when the target has no advertisements
+	 */
+	@Nonnull
+	public OfInt getReferenceIndexPrimaryKeyIterator(int referencedEntityPrimaryKey) {
+		return this.indexPrimaryKeyCardinality.getReferenceIndexPrimaryKeyIterator(referencedEntityPrimaryKey);
 	}
 
 	/**
