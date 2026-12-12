@@ -33,7 +33,7 @@ filename date that disagrees with `date:`.
 
 | Date | Record | Kind | Status | Refs |
 |------|--------|------|--------|------|
-| 2026-12-12 | [A query proven empty is still checked, but over empty stand-ins only, and its remaining cost against 2026.2 is accepted](2026-12-12-empty-query-check-reads-no-data.md) | optimization | accepted | #2275, PR #2285, PR #2286 |
+| 2026-12-12 | [A query proven empty is still checked, but over empty stand-ins only, and its remaining cost against 2026.2 is accepted](2026-12-12-empty-query-check-reads-no-data.md) | optimization | accepted | #2275, PR #2285, PR #2286, PR #2287 |
 | 2026-12-10 | [Pin Netty and tcnative with the Netty BOM until Armeria catches up](2026-12-10-netty-pinned-by-bom-ahead-of-armeria.md) | infrastructure | accepted | PR #2256 |
 | 2026-12-10 | [Bind reflected references through one catalog step](2026-12-10-reflected-references-bound-by-one-binder.md) | fix | accepted | #2253, #2109, #2112 |
 | 2026-12-09 | [Share source-controlled contributor instructions and checks across coding agents](2026-12-09-share-agent-harness.md) | infrastructure | accepted | PR #2250 |

@@ -1,11 +1,11 @@
 ---
 title: A query proven empty is still checked, but over empty stand-ins only, and its remaining cost against 2026.2 is accepted
 date: 2026-12-12
-updated: 2026-12-12 14:20
+updated: 2026-12-12 14:35
 status: accepted
 kind: optimization
 issues: [2275]
-prs: [2285, 2286]
+prs: [2285, 2286, 2287]
 areas: [evita_engine/core/query, evita_engine/core/query/indexSelection, evita_engine/core/query/filter, evita_engine/core/query/filter/translator/reference, evita_engine/core/query/filter/translator/hierarchy, evita_engine/core/query/filter/translator/facet, evita_engine/core/query/filter/translator/histogram, evita_engine/core/query/filter/translator/entity, evita_engine/core/query/extraResult, evita_engine/core/query/extraResult/translator/reference, evita_engine/core/query/extraResult/translator/hierarchyStatistics, evita_engine/core/query/sort, evita_engine/core/query/algebra/reference, evita_engine/index, evita_engine/index/bitmap, evita_engine/index/hierarchy/predicate, evita_query/api/query/require]
 supersedes: []
 superseded-by: []
