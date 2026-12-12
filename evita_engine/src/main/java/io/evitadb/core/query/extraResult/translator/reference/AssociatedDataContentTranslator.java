@@ -70,7 +70,7 @@ public class AssociatedDataContentTranslator implements RequireConstraintTransla
 		@Nonnull ExtraResultPlanningVisitor extraResultPlanningVisitor
 	) {
 		verifyAssociatedData(
-			associatedDataContent, entitySchema, extraResultPlanningVisitor.getEntityFetchRequest(associatedDataContent)
+			associatedDataContent, entitySchema, extraResultPlanningVisitor.isBodyLocaleAvailable()
 		);
 	}
 

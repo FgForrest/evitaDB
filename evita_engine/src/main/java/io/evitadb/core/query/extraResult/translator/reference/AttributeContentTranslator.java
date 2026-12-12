@@ -130,8 +130,10 @@ public class AttributeContentTranslator implements RequireConstraintTranslator<A
 		@Nonnull AttributeContent attributeContent,
 		@Nonnull ExtraResultPlanningVisitor extraResultPlanningVisitor
 	) {
-		verifyAttributes(entitySchema, referenceSchema, schema, attributeContent, extraResultPlanningVisitor,
-			extraResultPlanningVisitor.getEntityFetchRequest(attributeContent));
+		verifyAttributes(
+			entitySchema, referenceSchema, schema, attributeContent, extraResultPlanningVisitor.isBodyLocaleAvailable(),
+			extraResultPlanningVisitor.getProcessingScope().getScopes()
+		);
 	}
 
 	/**
