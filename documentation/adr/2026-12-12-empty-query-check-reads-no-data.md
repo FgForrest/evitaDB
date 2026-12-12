@@ -1,7 +1,7 @@
 ---
 title: A query proven empty is still checked, but over empty stand-ins only, and its remaining cost against 2026.2 is accepted
 date: 2026-12-12
-updated: 2026-12-12 14:35
+updated: 2026-12-12 14:55
 status: accepted
 kind: optimization
 issues: [2275]
@@ -196,26 +196,27 @@ eviction by the check's 370 KiB of allocation), not JIT state.
 `EmptyQueryPlanningBenchmark` runs the same three-level nested filter over a synthetic catalog: 1,000 or 100,000
 referenced entities with two values each, an empty owner collection, and 200 populated owners whose filter matches
 either nothing or four owners. JMH, average time, one fork, 3 × 2 s warm-up, 5 × 2 s measurement, `-prof gc`,
-3 interleaved rounds, CPU at most 15 % busy before every fork. The table gives the median over rounds, without entity
-fetch. Both arms include #2286.
+3 interleaved rounds, CPU at most 6 % busy before every fork. The table gives the median over rounds, without entity
+fetch. Both arms include #2286. The times come from that run, which preceded the list sizing described below. The
+allocations come from a later run of the final code. Allocation per query does not depend on machine load, and it was
+identical in every round. Another test run shared the machine during the later run, so its times are not quoted.
 
 | Owner collection | referenced entities | before (time, allocation per query) | after (time, allocation per query) |
 |---|---|---|---|
-| empty | 1,000 | 1,128 µs, 3.6 MB | 33 µs, 0.14 MB |
-| empty | 100,000 | 395 ms, 252 MB | 36 µs, 0.14 MB |
-| populated, nothing matches | 1,000 | 1,097 µs, 3.63 MB | 1,093 µs, 3.73 MB |
-| populated, nothing matches | 100,000 | 382 ms, 252.2 MB | 376 ms, 252.0 MB |
-| populated, four owners match | 1,000 | 1,087 µs, 3.66 MB | 1,065 µs, 3.65 MB |
-| populated, four owners match | 100,000 | 397 ms, 252.2 MB | 381 ms, 251.9 MB |
+| empty | 1,000 | 1,029 µs, 3.6 MB | 30 µs, 0.14 MB |
+| empty | 100,000 | 348 ms, 252 MB | 34 µs, 0.14 MB |
+| populated, nothing matches | 1,000 | 1,044 µs, 3.63 MB | 1,025 µs, 3.73 MB |
+| populated, nothing matches | 100,000 | 347 ms, 252.2 MB | 336 ms, 252.0 MB |
+| populated, four owners match | 1,000 | 1,047 µs, 3.66 MB | 1,010 µs, 3.65 MB |
+| populated, four owners match | 100,000 | 343 ms, 252.2 MB | 334 ms, 251.9 MB |
 
-With a filtered `referenceContent` fetch, the picture is the same: an empty owner collection takes 51–60 µs instead of
-1.16 ms and 389 ms. For the empty collection, the check is the whole query, and its cost no longer depends on the
+With a filtered `referenceContent` fetch, the picture is the same: an empty owner collection takes 51–55 µs instead of
+1.06 ms and 345 ms. For the empty collection, the check is the whole query, and its cost no longer depends on the
 size of the referenced collection. When a populated collection matches nothing, the check adds about 0.1 MB per
-query regardless of data size. When owners match, the check does not run. In the first run of the benchmark, the
-data path allocated 1.5 MB more per query at 100,000 referenced entities, at the same speed: deferring the nested
-result had left the owner-contribution list in `HavingTranslatorHelper#matchingTargetOwnersFormula` to grow from
-its default capacity. Sized once the nested result is known, this path now allocates 0.25 MB per query less than
-before.
+query regardless of data size. When owners match, the check does not run. In the first run, the data path allocated
+1.5 MB more per query at 100,000 referenced entities, at the same speed: deferring the nested result had left the
+owner-contribution list in `HavingTranslatorHelper#matchingTargetOwnersFormula` to grow from its default capacity.
+Sized once the nested result is known, this path now allocates 0.25 MB per query less than before.
 
 ## Consequences & open follow-ups
 
