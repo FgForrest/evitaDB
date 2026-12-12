@@ -111,8 +111,8 @@ public class AttributeContentTranslator implements RequireConstraintTranslator<A
 	}
 
 	/**
-	 * Validates named attributes in the request of their body level, which
-	 * {@link ExtraResultPlanningVisitor#getEntityFetchRequest} derives. Localized names require that level
+	 * Validates named attributes in the request of their body level, whose locale
+	 * {@link ExtraResultPlanningVisitor#isBodyLocaleAvailable()} checks. Localized names require that level
 	 * to resolve a locale, provide an implicit locale, or request localized data explicitly.
 	 *
 	 * @param entitySchema                The entity schema for attribute validation.

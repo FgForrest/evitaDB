@@ -26,6 +26,7 @@ package io.evitadb.core.query;
 import io.evitadb.api.exception.AttributeNotFoundException;
 import io.evitadb.api.exception.EntityLocaleMissingException;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.require.EntityFetch;
 import io.evitadb.api.query.require.EntityGroupFetch;
 import io.evitadb.api.query.require.ReferenceContent;
@@ -42,13 +43,18 @@ import io.evitadb.index.usage.SchemaCapabilityKey;
 import io.evitadb.index.usage.SchemaCapabilityUsageRegistry;
 import io.evitadb.index.usage.SchemaCapabilityUsageRegistry.UsageEntry;
 import io.evitadb.test.EvitaTestSupport;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.TestInstance.Lifecycle;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import javax.annotation.Nonnull;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -73,6 +79,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag(ENGINE)
 @Tag(REFERENCE)
 @Tag(REQUIRE)
+@TestInstance(Lifecycle.PER_CLASS)
 class BodyRequestPlanningFunctionalTest implements EvitaTestSupport {
 	private static final String OWNER = "owner";
 	private static final String TARGET = "target";
@@ -83,6 +90,42 @@ class BodyRequestPlanningFunctionalTest implements EvitaTestSupport {
 		SchemaCapabilityKey.entityAttribute("enabled", Capability.FILTERABLE, Scope.LIVE);
 	private static final SchemaCapabilityKey ACTIVE_FILTER =
 		SchemaCapabilityKey.entityAttribute("active", Capability.FILTERABLE, Scope.LIVE);
+
+	/**
+	 * The directories of the instance of each selection, registered before the instance boots so that a failed boot
+	 * is still cleaned up.
+	 */
+	private final Map<Selection, TestPaths> paths = new EnumMap<>(Selection.class);
+	/**
+	 * One instance per selection, shared by all tests. The tests only query it and compare request-count deltas, so
+	 * the counts a previous test left behind do not affect them.
+	 */
+	private final Map<Selection, Evita> evitas = new EnumMap<>(Selection.class);
+
+	@BeforeAll
+	void setUp() {
+		for (final Selection selection : Selection.values()) {
+			final TestPaths selectionPaths = createTestPaths("BodyRequestPlanningFunctionalTest_" + selection);
+			this.paths.put(selection, selectionPaths);
+			final Evita evita = new Evita(newTestEvitaConfigurationBuilder(selectionPaths).build());
+			this.evitas.put(selection, evita);
+			createCatalog(evita, selection);
+		}
+	}
+
+	@AfterAll
+	void tearDown() {
+		for (final Map.Entry<Selection, TestPaths> entry : this.paths.entrySet()) {
+			final Evita evita = this.evitas.get(entry.getKey());
+			try {
+				if (evita != null) {
+					evita.close();
+				}
+			} finally {
+				cleanupTestPaths(entry.getValue());
+			}
+		}
+	}
 
 	@ParameterizedTest
 	@EnumSource(Selection.class)
@@ -125,6 +168,37 @@ class BodyRequestPlanningFunctionalTest implements EvitaTestSupport {
 
 	@ParameterizedTest
 	@EnumSource(Selection.class)
+	@DisplayName("the entity body and the group body of one reference resolve their locales separately")
+	void shouldResolveEntityAndGroupBodyLocaleOfOneReferenceSeparately(@Nonnull Selection selection) {
+		withFixture(selection, evita -> {
+			final EntityFetch entityBody = entityFetch(attributeContent("title"), associatedDataContent("details"));
+			final EntityGroupFetch groupBody =
+				entityGroupFetch(attributeContent("title"), associatedDataContent("details"));
+			// whichever body is planned first, one of the two directions catches its locale leaking into the other
+			assertRefusal(
+				evita, query(selection, referenceContent(
+					"left", filterBy(entityHaving(entityLocaleEquals(Locale.ENGLISH))), entityBody, groupBody
+				)),
+				EntityLocaleMissingException.class, LOCALE_REFUSAL
+			);
+			assertRefusal(
+				evita, query(selection, referenceContent(
+					"left", filterBy(groupHaving(entityLocaleEquals(Locale.ENGLISH))), entityBody, groupBody
+				)),
+				EntityLocaleMissingException.class, LOCALE_REFUSAL
+			);
+			final FilterBy bothLocales = filterBy(
+				entityHaving(entityLocaleEquals(Locale.ENGLISH)), groupHaving(entityLocaleEquals(Locale.ENGLISH))
+			);
+			assertAccepted(evita, selection, query(selection,
+				referenceContent("left", bothLocales, entityBody, groupBody),
+				referenceContent("right", bothLocales, entityBody, groupBody)
+			), Map.of(OWNER, Map.of(ENABLED_FILTER, 1L)), ReferenceContract::getGroupEntity);
+		});
+	}
+
+	@ParameterizedTest
+	@EnumSource(Selection.class)
 	@DisplayName("a failing reference row filter precedes the shared body's locale refusal")
 	void shouldReportRowFilterFirstWhenBodyAlsoHasNoLocale(@Nonnull Selection selection) {
 		withFixture(selection, evita -> {
@@ -140,57 +214,72 @@ class BodyRequestPlanningFunctionalTest implements EvitaTestSupport {
 		});
 	}
 
-	/** Runs the case with identical schemas in all selection modes and a fresh set of request counters. */
+	/**
+	 * Runs the case against the shared instance of the selection.
+	 *
+	 * @param selection the owner data and indexed partition the case plans against
+	 * @param test      the case, receiving the instance of the selection
+	 */
 	private void withFixture(
 		@Nonnull Selection selection, @Nonnull Consumer<Evita> test
 	) {
-		final TestPaths paths = createTestPaths("BodyRequestPlanningFunctionalTest");
-		try (Evita evita = new Evita(newTestEvitaConfigurationBuilder(paths).build())) {
-			evita.defineCatalog(TEST_CATALOG);
-			evita.updateCatalog(TEST_CATALOG, session -> {
-				for (final String type : List.of(TARGET, GROUP)) {
-					session.defineEntitySchema(type)
-						.withoutGeneratedPrimaryKey()
-						.withLocale(Locale.ENGLISH)
-						.withAttribute("title", String.class, whichIs -> whichIs.localized().nullable())
-						.withAttribute("active", Boolean.class, whichIs -> whichIs.filterable().nullable())
-						.withAssociatedData("details", String.class, whichIs -> whichIs.localized().nullable())
-						.updateVia(session);
-					session.createNewEntity(type, 1)
-						.setAttribute("title", Locale.ENGLISH, "Title")
-						.setAttribute("active", true)
-						.setAssociatedData("details", Locale.ENGLISH, "Details")
-						.upsertVia(session);
-				}
-				session.defineEntitySchema(OWNER)
-					.withoutGeneratedPrimaryKey()
-					.withLocale(Locale.ENGLISH)
-					.withAttribute("enabled", Boolean.class, whichIs -> whichIs.filterable().nullable())
-					.withAttribute("caption", String.class, whichIs -> whichIs.localized().nullable())
-					.withReferenceToEntity("gate", TARGET, Cardinality.ZERO_OR_ONE,
-						whichIs -> whichIs.indexedForFilteringAndPartitioning())
-					.withReferenceToEntity("left", TARGET, Cardinality.ZERO_OR_ONE,
-						whichIs -> whichIs.withGroupTypeRelatedToEntity(GROUP))
-					.withReferenceToEntity("right", TARGET, Cardinality.ZERO_OR_ONE,
-						whichIs -> whichIs.withGroupTypeRelatedToEntity(GROUP))
-					.updateVia(session);
-				if (selection != Selection.EMPTY_OWNER) {
-					session.createNewEntity(OWNER, 1)
-						.setAttribute("enabled", true)
-						.setAttribute("caption", Locale.ENGLISH, "Owner")
-						.setReference("gate", 1)
-						.setReference("left", 1, whichIs -> whichIs.setGroup(1))
-						.setReference("right", 1, whichIs -> whichIs.setGroup(1))
-						.upsertVia(session);
-				}
-			});
-			test.accept(evita);
-		} finally {
-			cleanupTestPaths(paths);
-		}
+		test.accept(this.evitas.get(selection));
 	}
 
-	/** Builds the same require tree around the indexed filter for the chosen selection. */
+	/**
+	 * Creates the catalog with identical schemas in all selection modes and the owner data of the selection.
+	 *
+	 * @param evita     the instance of the selection
+	 * @param selection decides whether the owner exists; the empty-owner selection creates none
+	 */
+	private static void createCatalog(@Nonnull Evita evita, @Nonnull Selection selection) {
+		evita.defineCatalog(TEST_CATALOG);
+		evita.updateCatalog(TEST_CATALOG, session -> {
+			for (final String type : List.of(TARGET, GROUP)) {
+				session.defineEntitySchema(type)
+					.withoutGeneratedPrimaryKey()
+					.withLocale(Locale.ENGLISH)
+					.withAttribute("title", String.class, whichIs -> whichIs.localized().nullable())
+					.withAttribute("active", Boolean.class, whichIs -> whichIs.filterable().nullable())
+					.withAssociatedData("details", String.class, whichIs -> whichIs.localized().nullable())
+					.updateVia(session);
+				session.createNewEntity(type, 1)
+					.setAttribute("title", Locale.ENGLISH, "Title")
+					.setAttribute("active", true)
+					.setAssociatedData("details", Locale.ENGLISH, "Details")
+					.upsertVia(session);
+			}
+			session.defineEntitySchema(OWNER)
+				.withoutGeneratedPrimaryKey()
+				.withLocale(Locale.ENGLISH)
+				.withAttribute("enabled", Boolean.class, whichIs -> whichIs.filterable().nullable())
+				.withAttribute("caption", String.class, whichIs -> whichIs.localized().nullable())
+				.withReferenceToEntity("gate", TARGET, Cardinality.ZERO_OR_ONE,
+					whichIs -> whichIs.indexedForFilteringAndPartitioning())
+				.withReferenceToEntity("left", TARGET, Cardinality.ZERO_OR_ONE,
+					whichIs -> whichIs.withGroupTypeRelatedToEntity(GROUP))
+				.withReferenceToEntity("right", TARGET, Cardinality.ZERO_OR_ONE,
+					whichIs -> whichIs.withGroupTypeRelatedToEntity(GROUP))
+				.updateVia(session);
+			if (selection != Selection.EMPTY_OWNER) {
+				session.createNewEntity(OWNER, 1)
+					.setAttribute("enabled", true)
+					.setAttribute("caption", Locale.ENGLISH, "Owner")
+					.setReference("gate", 1)
+					.setReference("left", 1, whichIs -> whichIs.setGroup(1))
+					.setReference("right", 1, whichIs -> whichIs.setGroup(1))
+					.upsertVia(session);
+			}
+		});
+	}
+
+	/**
+	 * Builds the same require tree around the indexed filter for the chosen selection.
+	 *
+	 * @param selection the selection; the missing-partition one filters by a gate target no owner references
+	 * @param refs      the reference contents of the owner's entity fetch
+	 * @return the owner query with telemetry
+	 */
 	@Nonnull
 	private static Query query(@Nonnull Selection selection, @Nonnull ReferenceContent... refs) {
 		return Query.query(
@@ -203,7 +292,14 @@ class BodyRequestPlanningFunctionalTest implements EvitaTestSupport {
 		);
 	}
 
-	/** Pins the exact exception and all request-count deltas on a refusal. */
+	/**
+	 * Pins the exact exception and all request-count deltas on a refusal.
+	 *
+	 * @param evita           the instance to query
+	 * @param query           the query expected to be refused
+	 * @param expectedType    the exact type of the refusal
+	 * @param expectedMessage the exact message of the refusal
+	 */
 	private static void assertRefusal(
 		@Nonnull Evita evita, @Nonnull Query query, @Nonnull Class<? extends RuntimeException> expectedType,
 		@Nonnull String expectedMessage
@@ -214,7 +310,16 @@ class BodyRequestPlanningFunctionalTest implements EvitaTestSupport {
 		assertEquals(Map.of(), requestedCountsSince(evita, before));
 	}
 
-	/** Confirms the planner route, fetched content and full capability delta on the successful sibling. */
+	/**
+	 * Confirms the planner route, fetched content and full capability delta on the successful sibling.
+	 *
+	 * @param evita     the instance to query
+	 * @param selection decides the expected record count and whether the stand-in indexes are used
+	 * @param query     the query expected to be accepted
+	 * @param expected  the expected request-count delta per registry name, capabilities with no delta left out
+	 * @param getBody   selects the body of the `left` and of the `right` reference whose English title and details
+	 *                  are checked when the owner matches
+	 */
 	private static void assertAccepted(
 		@Nonnull Evita evita, @Nonnull Selection selection, @Nonnull Query query,
 		@Nonnull Map<String, Map<SchemaCapabilityKey, Long>> expected,
@@ -237,14 +342,25 @@ class BodyRequestPlanningFunctionalTest implements EvitaTestSupport {
 		}
 	}
 
-	/** Checks whether any planning step selected the empty stand-in indexes. */
+	/**
+	 * Checks whether any planning step selected the empty stand-in indexes.
+	 *
+	 * @param telemetry the telemetry step to search together with its nested steps
+	 * @return true when the step or any nested step names the stand-in indexes
+	 */
 	private static boolean usedStandInIndexes(@Nonnull QueryTelemetry telemetry) {
 		return Arrays.stream(telemetry.getArguments())
 			.anyMatch(arg -> arg.contains(QueryPlanner.CONSTRAINT_CHECK_INDEX_DESCRIPTION))
 			|| telemetry.getSteps().stream().anyMatch(BodyRequestPlanningFunctionalTest::usedStandInIndexes);
 	}
 
-	/** Executes the query using the embedded session. */
+	/**
+	 * Executes the query using the embedded session.
+	 *
+	 * @param evita the instance to query
+	 * @param query the query to execute
+	 * @return the response with sealed entities
+	 */
 	@Nonnull
 	private static EvitaResponse<SealedEntity> execute(@Nonnull Evita evita, @Nonnull Query query) {
 		return evita.queryCatalog(TEST_CATALOG, session -> {
@@ -252,7 +368,12 @@ class BodyRequestPlanningFunctionalTest implements EvitaTestSupport {
 		});
 	}
 
-	/** Snapshots the catalog registry and every collection registry. */
+	/**
+	 * Snapshots the catalog registry and every collection registry.
+	 *
+	 * @param evita the instance whose registries are read
+	 * @return the non-zero request counts keyed by the catalog or entity type name of the registry
+	 */
 	@Nonnull
 	private static Map<String, Map<SchemaCapabilityKey, Long>> requestedCounts(@Nonnull Evita evita) {
 		final Catalog catalog = (Catalog) evita.getCatalogInstanceOrThrowException(TEST_CATALOG);
@@ -264,7 +385,12 @@ class BodyRequestPlanningFunctionalTest implements EvitaTestSupport {
 		);
 	}
 
-	/** Reads every request counter in the given registry. */
+	/**
+	 * Reads every request counter in the given registry.
+	 *
+	 * @param registry the usage registry of the catalog or of one collection
+	 * @return the request count of each capability requested at least once
+	 */
 	@Nonnull
 	private static Map<SchemaCapabilityKey, Long> requestedCounts(@Nonnull SchemaCapabilityUsageRegistry registry) {
 		final Map<SchemaCapabilityKey, Long> counts = new HashMap<>();
@@ -276,7 +402,13 @@ class BodyRequestPlanningFunctionalTest implements EvitaTestSupport {
 		return counts;
 	}
 
-	/** Measures every registry delta, treating absent capabilities as zero. */
+	/**
+	 * Measures every registry delta, treating absent capabilities as zero.
+	 *
+	 * @param evita  the instance whose registries are read
+	 * @param before the snapshot taken by {@link #requestedCounts(Evita)} before the query
+	 * @return the non-zero deltas per registry name, registries without any delta left out
+	 */
 	@Nonnull
 	private static Map<String, Map<SchemaCapabilityKey, Long>> requestedCountsSince(
 		@Nonnull Evita evita, @Nonnull Map<String, Map<SchemaCapabilityKey, Long>> before

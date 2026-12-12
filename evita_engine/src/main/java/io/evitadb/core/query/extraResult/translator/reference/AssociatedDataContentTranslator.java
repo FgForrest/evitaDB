@@ -54,8 +54,8 @@ import java.util.Optional;
 public class AssociatedDataContentTranslator implements RequireConstraintTranslator<AssociatedDataContent> {
 
 	/**
-	 * Validates named associated data in the request of their body level, which
-	 * {@link ExtraResultPlanningVisitor#getEntityFetchRequest} derives. Localized names require that level to resolve
+	 * Validates named associated data in the request of their body level, whose locale
+	 * {@link ExtraResultPlanningVisitor#isBodyLocaleAvailable()} checks. Localized names require that level to resolve
 	 * a locale, provide an implicit locale, or request localized data explicitly.
 	 *
 	 * @param associatedDataContent      The AssociatedDataContent containing the associated data names.

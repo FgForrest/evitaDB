@@ -1005,7 +1005,7 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	}
 
 	/**
-	 * Return the {@link ReferenceSchemaContract} valid for current context or null.
+	 * Returns the requirements that pushed the active scopes, from the outermost inward, followed by `current`.
 	 */
 	@Nonnull
 	public Stream<RequireConstraint> getEntityContentRequireChain(@Nonnull EntityContentRequire current) {
@@ -1025,9 +1025,13 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 * Derives the request of the body containing the requirement, from the outermost fetch inward. Each body resolves
 	 * its own locale before inheriting its enclosing body's locale; a fetch without its own `dataInLocales` inherits
 	 * the requirement of the enclosing fetch (see {@link #deriveBodyRequest}). Reference attributes remain at their
-	 * owner's body level. A body no level resolves a locale for gets a request without one.
+	 * owner's body level. A body no level resolves a locale for gets a request without one. Every level is derived
+	 * afresh: unlike {@link #isBodyLocaleAvailable()}, this method neither reads nor stores the request a fetch frame
+	 * caches.
 	 *
-	 * @param current the content requirement being validated
+	 * @param current the content requirement being validated; it opens a body level of its own only when it is also
+	 *                an {@link EntityFetchRequire}, otherwise the request of the innermost active fetch is returned,
+	 *                or the query's own request when no fetch is active
 	 * @return the request that will fetch its data
 	 * @throws io.evitadb.exception.EvitaInvalidUsageException when a reference filter names conflicting locales on one
 	 *                                                         level
@@ -1050,10 +1054,12 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	}
 
 	/**
-	 * Walks the active frames from the root to the current body, optionally reusing their derived requests.
+	 * Walks the active frames from the root to the current body, optionally reusing their derived requests. When
+	 * reusing, a fetch frame without a cached request stores the one derived for it. A derivation that throws stores
+	 * nothing, so the next locale reader repeats it and fails at the same point as the first one.
 	 *
-	 * @param currentFetch a fetch requirement that has yet to enter a frame, or null
-	 * @param reuseDerivedRequests whether to reuse the requests held by the locale readers
+	 * @param currentFetch a fetch requirement that has yet to enter a frame, or null; its request is never cached
+	 * @param reuseDerivedRequests whether to reuse the requests cached in the fetch frames and cache the missing ones
 	 * @return the request for the final body
 	 */
 	@Nonnull
@@ -1172,14 +1178,39 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 	 * and popped on exit. The root scope (pushed in the visitor's constructor) has a null requirement and provides
 	 * the query's own entity/reference schemas.
 	 *
+	 * Like the visitor, a scope is not thread-safe: {@link #doWithScope(Scope, Supplier)} pushes onto its scope stack
+	 * in place, and the visitor caches a derived body request in it.
+	 *
 	 * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
 	 */
 	public static final class ProcessingScope {
+		/**
+		 * The require constraint that pushed this scope, null in the root scope. Read in stack order, these
+		 * reconstruct the chain of enclosing requirements.
+		 */
 		@Nullable private final RequireConstraint requirement;
+		/**
+		 * Stack of active scope sets whose top element is in effect; {@link #doWithScope(Scope, Supplier)} pushes
+		 * a single-scope set for the duration of its callback.
+		 */
 		@Nonnull private final Deque<Set<Scope>> requiredScopes;
+		/**
+		 * Supplies the reference schema in effect, null outside a reference. It is invoked lazily, so a translator
+		 * can push a scope for whichever reference it processes without resolving its schema up front.
+		 */
 		@Nonnull private final Supplier<ReferenceSchemaContract> referenceSchemaAccessor;
+		/**
+		 * Supplies the entity schema the nested requirements are resolved against, which inside a referenced body is
+		 * the schema of the referenced collection rather than the queried one; null in the root scope.
+		 */
 		@Nonnull private final Supplier<EntitySchemaContract> entitySchemaAccessor;
-		/** A successful derivation shared by the locale readers of this fetch activation. */
+		/**
+		 * The request derived for this fetch frame by the first locale check that walks through it
+		 * ({@link ExtraResultPlanningVisitor#isBodyLocaleAvailable()}), whether that check runs in this frame or in
+		 * one nested inside it; the later checks of the same activation reuse it. It stays null in a frame that is
+		 * not a fetch and after a derivation that threw, which the next check repeats. Every push creates a fresh
+		 * frame, so the request never outlives the activation it was derived for.
+		 */
 		@Nullable private EvitaRequest bodyRequest;
 
 		/**
@@ -1202,7 +1233,11 @@ public class ExtraResultPlanningVisitor implements ConstraintVisitor {
 			this.entitySchemaAccessor = entitySchemaAccessor;
 		}
 
-		/** Returns the requirement that pushed this scope, or null at the root. */
+		/**
+		 * Returns the requirement that pushed this scope.
+		 *
+		 * @return the requirement, null in the root scope
+		 */
 		@Nullable
 		public RequireConstraint requirement() {
 			return this.requirement;

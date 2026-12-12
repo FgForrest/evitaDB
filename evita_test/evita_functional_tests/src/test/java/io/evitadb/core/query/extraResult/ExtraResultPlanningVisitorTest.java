@@ -60,6 +60,7 @@ import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.QUERY;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -101,7 +102,12 @@ class ExtraResultPlanningVisitorTest {
 		return buildVisitor(queryContext);
 	}
 
-	/** Builds a visitor with the supplied planning context and mocks for the remaining dependencies. */
+	/**
+	 * Builds a visitor with the supplied planning context and mocks for the remaining dependencies.
+	 *
+	 * @param queryContext the planning context, whose `getScopes` answer becomes the scope set of the root scope
+	 * @return the visitor with only its root scope pushed
+	 */
 	@Nonnull
 	private static ExtraResultPlanningVisitor buildVisitor(@Nonnull QueryPlanningContext queryContext) {
 		final TargetIndexes<?> indexes = mock(TargetIndexes.class);
@@ -228,10 +234,9 @@ class ExtraResultPlanningVisitorTest {
 					assertEquals(Set.of(Scope.ARCHIVED), visitor.getProcessingScope().getScopes());
 					final EvitaRequest freshBody = visitor.getEntityFetchRequest(content);
 					// Processing scopes govern uniqueness. Body locale comes from the request and the fetch.
-					assertEquals(
-						freshBody.getRequiredLocales() != null || freshBody.getImplicitLocale() != null,
-						visitor.isBodyLocaleAvailable()
-					);
+					assertNull(freshBody.getRequiredLocales());
+					assertNull(freshBody.getImplicitLocale());
+					assertFalse(visitor.isBodyLocaleAvailable());
 					assertThrows(EntityLocaleMissingException.class, () ->
 						AttributeContentTranslator.verifyAttributes(schema, null, schema, content, visitor)
 					);
