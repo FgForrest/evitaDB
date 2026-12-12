@@ -1009,9 +1009,9 @@ public class HavingTranslatorHelper {
 				if (matchingTargets.isEmpty()) {
 					return EmptyFormula.INSTANCE;
 				}
-				// each contributing index holds one matching target in one processed scope, so this bounds the
-				// contributions; an index family can be as large as the target collection, and a list growing from
-				// its default capacity would copy itself repeatedly on the way there
+				// one contributing index per matching target and processed scope (a reference allowing duplicates may
+				// have more), so this estimates the contributions; an index family can be as large as the target
+				// collection, and a list growing from its default capacity would copy itself repeatedly
 				contributions = new ArrayList<>(
 					(int) Math.min(indexes.size(), (long) matchingTargets.size() * scopes.size())
 				);
