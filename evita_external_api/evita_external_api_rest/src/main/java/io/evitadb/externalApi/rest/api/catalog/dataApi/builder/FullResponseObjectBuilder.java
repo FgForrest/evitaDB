@@ -35,6 +35,8 @@ import io.evitadb.externalApi.api.catalog.dataApi.model.RecordPageDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.RecordStripDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.ResponseDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.AttributeHistogramDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.EntityExplanationDescriptor;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.EntityExplanationDescriptor.*;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ExtraResultsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FacetSummaryDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FacetSummaryDescriptor.FacetGroupStatisticsDescriptor;
@@ -175,6 +177,24 @@ public class FullResponseObjectBuilder {
 			TextRankDescriptor.THIS,
 			RankingEntityDescriptor.THIS,
 			RankingExplanationDescriptor.THIS
+		)) {
+			this.buildingContext.registerType(descriptor.to(this.objectBuilderTransformer).build());
+		}
+		// Register entity evidence before the objects that reference it.
+		for (final ObjectDescriptor descriptor : List.of(
+			TextPlaceDescriptor.THIS,
+			PlaceTextDescriptor.THIS,
+			OmittedTargetsDescriptor.THIS,
+			CutTermDescriptor.THIS,
+			SourceWordDescriptor.THIS,
+			TextSourceDescriptor.THIS,
+			NotTakenByDescriptor.THIS,
+			TextScoreDescriptor.THIS,
+			LastOnPageDescriptor.THIS,
+			OrderingRankDescriptor.THIS,
+			ExcludingConstraintDescriptor.THIS,
+			ExplainedEntityDescriptor.THIS,
+			EntityExplanationDescriptor.THIS
 		)) {
 			this.buildingContext.registerType(descriptor.to(this.objectBuilderTransformer).build());
 		}

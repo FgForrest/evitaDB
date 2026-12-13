@@ -23,6 +23,9 @@
 
 package io.evitadb.externalApi.api.catalog.dataApi.model.extraResult;
 
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.EntityState;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenReason;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextSourceStatus;
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation.OrderingStatus;
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation.StepKind;
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation.WeightOrigin;
@@ -49,7 +52,10 @@ public final class PublishedEnumNames {
 		Map.entry(BudgetStop.class, "TextMatchingBudgetStop"),
 		Map.entry(OrderingStatus.class, "TextRankingOrderingStatus"),
 		Map.entry(StepKind.class, "TextRankingStepKind"),
-		Map.entry(WeightOrigin.class, "TextRankingWeightOrigin")
+		Map.entry(WeightOrigin.class, "TextRankingWeightOrigin"),
+		Map.entry(NotTakenReason.class, "EntityExplanationNotTakenReason"),
+		Map.entry(EntityState.class, "EntityExplanationEntityState"),
+		Map.entry(TextSourceStatus.class, "EntityExplanationTextSourceStatus")
 	);
 
 	/** Prevents instantiation of the enum naming utility. */

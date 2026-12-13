@@ -32,6 +32,8 @@ queryTelemetry(
 		<LS to="e,j">`textRanking()` adds the [ranking record](#text-ranking).</LS>
 		<LS to="e,j">`explainMissingPrimaryKeys(...)` adds the [explained-entities record](#explaining-a-missing-entity).</LS>
 		<LS to="r">`"textRanking": true` adds the [ranking record](#text-ranking).</LS>
+		<LS to="r">`"explainMissingPrimaryKeys": [5, -2, 0]` adds the
+		[explained-entities record](#explaining-a-missing-entity).</LS>
 	</dd>
 </dl>
 
@@ -168,6 +170,13 @@ the following data:
 		<code>EXECUTION_SORT_AND_SLICE</code> step when it carries the requested record.
 		<LS to="g">A selected field returns <code>null</code> on every step that has no record.</LS>
 		<LS to="r">REST omits the property on every step that has no record.</LS>
+	</dd>
+	</LS>
+	<LS to="r">
+	<dt>explainedEntities</dt>
+	<dd>
+		The [explained-entities record](#explaining-a-missing-entity) appears on the root step when the request names
+		primary keys. REST omits it on every other step and on the root when the request names no keys.
 	</dd>
 	</LS>
 </dl>
@@ -591,9 +600,11 @@ arrive as strings. An attribute position's `value` uses `Any` and follows the sc
 
 </LS>
 
-<LS to="e,j">
+<LS to="e,j,r">
 
 ## Explaining a missing entity
+
+<LS to="e,j">
 
 ```evitaql-syntax
 explainMissingPrimaryKeys(primaryKey:int+)
@@ -604,6 +615,46 @@ requirement adds an `explainedEntities` record to the root of query telemetry. U
 `queryTelemetry`, for example `queryTelemetry(explainMissingPrimaryKeys(5, -2, 0))`. The collection can come from
 `collection(...)` in the query header or, in the Java APIs, from the entity type of the requested result class.
 evitaDB rejects the request if neither source resolves a collection.
+
+</LS>
+
+<LS to="r">
+
+Put the array of primary keys in `require.queryTelemetry.explainMissingPrimaryKeys` in the collection's REST
+query body. For example, to check whether primary key `2000000` appears in the collection, send this request body.
+
+```json
+{
+	"require": {
+		"queryTelemetry": {"explainMissingPrimaryKeys": [2000000]}
+	}
+}
+```
+
+This response excerpt shows the record for an absent key at `extraResults.queryTelemetry.explainedEntities`.
+
+```json
+{
+	"extraResults": {
+		"queryTelemetry": {
+			"explainedEntities": {
+				"entities": [
+					{
+						"primaryKey": 2000000,
+						"state": "PRIMARY_KEY_ABSENT",
+						"excludedBy": [],
+						"notTakenBy": [],
+						"orderings": [],
+						"textSources": []
+					}
+				]
+			}
+		}
+	}
+}
+```
+
+</LS>
 
 The requirement accepts up to **20 distinct primary keys**. You can name any primary key, including a negative key,
 zero, or a key that does not exist. The record lists each requested key once in ascending order.
@@ -626,12 +677,15 @@ The record assigns one state to each key.
 
 The record shows how each relevance ordering handled the key. A ranked key has a local rank, match quality
 (matched words, typo distance and inexact words), and strength. When that rank falls beyond the ordering's window
-and the ordering placed an entity on the returned page, the record compares the key with the last entity it placed
-and names the deciding score component or primary-key tie-breaker.
+and the ordering placed an entity on the returned page, the record compares the key with the last entity it placed.
+<LS to="e,j">The text rendering names the deciding score component or primary-key tie-breaker.</LS>
+<LS to="r">The `lastOnPage` object shows that entity's rank, position and score. Score strength is a decimal string.</LS>
 
 `takenBy` identifies the numbered segment that took the key, including a key skipped before the page.
 `notTakenBy` explains why earlier segments left it behind, or why each segment did when none took it. A segment
 may have rejected the key with its filter, filled its limit, been unable to sort it, or never received it.
+
+<LS to="e,j">
 
 ```plain
 #3 IN_RESULT_OFF_PAGE · scope LIVE
@@ -652,21 +706,26 @@ may have rejected the key with its filter, filled its limit, been unable to sort
     word 1 "quartz": EXACT
 ```
 
+</LS>
+
 The record leaves segments the page never reached unassessed, gives no position to a rank past the ordering's
 window, and leaves sortability unknown when an attribute ordering fills a segment's limit.
 
 ### Text searches
 
 Keys in `EXCLUDED_BY_FILTER`, `ON_PAGE`, `IN_RESULT_OFF_PAGE`, and `FILTER_RESULT_MISMATCH` can carry text
-details. Each positive text search in the main filter gets a line (two negations cancel, and searches inside facet
-or hierarchy predicates are excluded), using the same source number as in the `textMatching()` record and showing
-`MATCHED`, `WORDS_MISSING`, `MATCHES_NOTHING` with its reason, or `NOT_EVALUATED`.
+details. Each positive text search in the main filter is listed separately (two negations cancel, and searches
+inside facet or hierarchy predicates are excluded). It uses the same source number as in the `textMatching`
+record and shows `MATCHED`, `WORDS_MISSING`, `MATCHES_NOTHING` with its reason, or `NOT_EVALUATED`.
+<LS to="r">Look for this evidence in `textSources` for each explained key.</LS>
 
 Each retained word shows its best match class (`EXACT`, `PREFIX`, or `FUZZY`) or is marked missing. For missing
 words, the record lists terms removed during preparation, such as by the postings budget or the completion gate,
 that would have held the entity. When a search misses the key, the record names any `OUTDATED` fields on the entity
 that hold indexed text from an outdated generation. Searches skip those fields until they are rebuilt. Text reached
 through a reference is unevaluated, and a search that matches nothing gives its reason in place of word details.
+
+<LS to="e,j">
 
 ```plain
 #600000 IN_RESULT_OFF_PAGE · scope LIVE
@@ -678,13 +737,18 @@ through a reference is unevaluated, and a search that matches nothing gives its 
 #2000000 PRIMARY_KEY_ABSENT
 ```
 
+</LS>
+
 For each missing word of a search that misses the key, the record lists the indexed terms for every searched field
 that holds the entity's text. The terms closest to the word's analyzed forms come first, with up to 20 terms per
 field and a count of the rest. For each explained key and composing reference, the record selects by primary key
 the first 10 targets that hold current indexed text in at least one field its missing-word sources compare through
 that reference; all those sources share the selection. Each source lists composed text per selected target and
 counts the omitted targets that hold indexed text in its own compared fields. A field in an outdated generation
-keeps its `OUTDATED` line and gets no terms. A key with no values in the query locale gets no stored text.
+appears as <LS to="e,j">`OUTDATED`</LS><LS to="r">an entry in `outdatedPlaces`</LS> and gets no terms.
+A key with no values in the query locale gets no stored text.
+
+<LS to="e,j">
 
 ```plain
 #1 EXCLUDED_BY_FILTER · scope LIVE · filterBy › textMatches: textMatches('amber zircon ')
@@ -697,6 +761,8 @@ keeps its `OUTDATED` line and gets no terms. A key with no values in the query l
       category #1 › name: zinnia, canopy
     OUTDATED place category › alias: holds text, not searched
 ```
+
+</LS>
 
 </LS>
 

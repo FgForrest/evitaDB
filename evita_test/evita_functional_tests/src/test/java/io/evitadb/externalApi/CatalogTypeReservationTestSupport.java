@@ -71,17 +71,17 @@ public class CatalogTypeReservationTestSupport {
 
 	/**
 	 * Catalog API templates that can append a suffix to one collection name, including REST's localized variants.
-	 * Page and Strip also cover the short wildcard spellings used for named references.
+	 * Named-reference fields use the short Page and Strip suffixes. Their types use ReferencePage and ReferenceStrip.
 	 */
 	private static final Set<String> COLLECTION_SUFFIXES = Set.of(
 		"AssociatedData", "AssociatedDataSchemas", "AttributeHistogram", "AttributeSchemas", "Attributes",
 		"CompleteParentPointer", "CompleteParentUnion", "DataChunk", "DeleteRequestBody", "ExtraResults",
 		"ExtraResultsInScope", "FacetSummary", "GlobalAssociatedData", "GlobalAttributes", "Hierarchy", "Histogram",
 		"ListRequestBody", "LocalMutationInputAggregate", "Localized", "LocalizedAssociatedData",
-		"LocalizedAssociatedDataForLocale", "LocalizedAttributes", "LocalizedAttributesForLocale", "Page",
+		"LocalizedAssociatedDataForLocale", "LocalizedAttributes", "LocalizedAttributesForLocale",
 		"ParentPointer", "ParentUnion", "QueryRequestBody", "RecordPage", "RecordStrip", "Reference",
 		"ReferencePage", "ReferenceSchemas", "ReferenceStrip", "ReferenceSummary", "Response", "Schema",
-		"SectionedAssociatedData", "SectionedAttributes", "SortableAttributeCompoundSchemas", "Strip", "UpsertRequest",
+		"SectionedAssociatedData", "SectionedAttributes", "SortableAttributeCompoundSchemas", "UpsertRequest",
 		"LocalizedCompleteParentPointer", "LocalizedCompleteParentUnion", "LocalizedDataChunk",
 		"LocalizedExtraResults", "LocalizedFacetSummary", "LocalizedHierarchy", "LocalizedHistogram",
 		"LocalizedListRequestBody", "LocalizedParentPointer", "LocalizedParentUnion", "LocalizedQueryRequestBody",

@@ -200,6 +200,16 @@ public interface QueryTelemetryDescriptor {
 		.type(nullableRef(RankingExplanationDescriptor.THIS))
 		.build();
 
+	/** The entity explanation for the named keys, carried on the root step. */
+	PropertyDescriptor EXPLAINED_ENTITIES = PropertyDescriptor.builder()
+		.name("explainedEntities")
+		.description("""
+			What happened to the entities whose primary keys the query named. Present on the root step when the
+			request names keys, null on every other step and on the root when the request names no keys.
+			""")
+		.type(nullableRef(EntityExplanationDescriptor.THIS))
+		.build();
+
 	/**
 	 * The one value in the object that is an absolute point in time rather than a duration or an offset, which is
 	 * why it is a string in ISO-8601 form and not a number. Nullable because only the root step carries it - every
@@ -234,7 +244,7 @@ public interface QueryTelemetryDescriptor {
 			List.of(
 				OPERATION, START, STEPS, ARGUMENTS,
 				SPENT_TIME, FORMATTED_SPENT_TIME, SELF_TIME, FORMATTED_SELF_TIME,
-				METRICS, PLAN, TEXT_MATCHING, TEXT_RANKING, STARTED_AT
+				METRICS, PLAN, TEXT_MATCHING, TEXT_RANKING, EXPLAINED_ENTITIES, STARTED_AT
 			)
 		)
 		.build();
