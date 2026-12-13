@@ -36,6 +36,8 @@ import io.evitadb.api.configuration.ThreadPoolOptions;
 import io.evitadb.api.exception.ConflictingCatalogMutationException;
 import io.evitadb.api.exception.InvalidSchemaMutationException;
 import io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.SettledStateLatch;
+import io.evitadb.api.requestResponse.cdc.ChangeCatalogCapture;
+import io.evitadb.api.requestResponse.cdc.ChangeCatalogCaptureRequest;
 import io.evitadb.api.requestResponse.data.SealedEntity;
 import io.evitadb.api.requestResponse.mutation.infrastructure.TransactionMutation;
 import io.evitadb.api.requestResponse.schema.Cardinality;
@@ -51,6 +53,7 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceS
 import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.session.EvitaSession;
 import io.evitadb.core.session.SessionRegistry;
 import io.evitadb.dataType.Scope;
 import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
@@ -67,6 +70,7 @@ import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +84,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.activateIfDeactivated;
 import static io.evitadb.api.functional.schema.CatalogUnpublishableBarrierAssertions.activateWithConflictRetry;
@@ -95,6 +100,7 @@ import static io.evitadb.store.catalog.OfflineCatalogImages.withOfflineCatalog;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.REFERENCE;
 import static io.evitadb.test.TestTags.SCHEMA;
+import static io.evitadb.test.utils.ReflectionUtils.getNonnullFieldValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -296,7 +302,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 				// The immediate scheduler has already submitted any deactivation requested by this thread.
 				// Removal has cleared the active-session map by this lookup, so the drain can finish.
 				this.evita.getEngineTransactionManager().getEngineMutationProgress(TEST_CATALOG).ifPresent(progress ->
-					progress.onCompletion().toCompletableFuture()
+					progress.onCompletion().toCompletableFuture().copy()
 						.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join()
 				);
 				return this.evita.getCatalogForSessionRegistry(TEST_CATALOG);
@@ -310,6 +316,54 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 				session.goLiveAndClose();
 			}), "alpha.outer", "beta.middle", "alpha.plain");
 			settled.await();
+		}
+	}
+
+	/** A go-live refused by a stream close must still trigger deactivation. */
+	@Test
+	@DisplayName("Deactivates the catalog when a stream close triggers a refused go-live")
+	void shouldDeactivateWhenStreamCloseTriggersRefusedGoLive() {
+		addMiddleReflection();
+		this.evita.close();
+		final EvitaConfiguration configuration = newTestEvitaConfigurationBuilder(this.paths)
+			.server(ServerOptions.builder()
+				.serviceThreadPool(ThreadPoolOptions.serviceThreadPoolBuilder()
+					.minThreadCount(1)
+					.maxThreadCount(1)
+					.build())
+				.build())
+			.build();
+		this.evita = new Evita(configuration, true, null, null, false);
+		this.evita.waitUntilFullyInitialized();
+
+		final SessionRegistry registry = this.evita.obtainCatalogSessionRegistry(TEST_CATALOG).orElseThrow();
+		final EvitaSessionContract writer = this.evita.createReadWriteSession(TEST_CATALOG);
+		final EvitaSession plainWriter = getNonnullFieldValue(Proxy.getInvocationHandler(writer), "evitaSession");
+		addOuterReflection(writer);
+		try (
+			final SettledStateLatch deactivation = subscribeToSettledState(
+				this.evita, TEST_CATALOG, CatalogState.INACTIVE
+			);
+			final Stream<ChangeCatalogCapture> history = writer.getMutationsHistoryForward(
+				ChangeCatalogCaptureRequest.builder().sinceVersion(1L).build()
+			).onClose(writer::goLiveAndClose)
+		) {
+			final CompletableFuture<Void> schedulerHeld = new CompletableFuture<>();
+			final CompletableFuture<Void> releaseScheduler = new CompletableFuture<>();
+			this.evita.getServiceExecutor().execute(() -> {
+				schedulerHeld.complete(null);
+				releaseScheduler.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
+			});
+			try {
+				schedulerHeld.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
+				assertRefusesChain(writer::closeNowWithProgress, "alpha.outer", "beta.middle", "alpha.plain");
+				// The throwing stream strands the writer. Remove it before releasing the scheduler so that any
+				// requested deactivation can drain the registry.
+				registry.removeSession(plainWriter);
+			} finally {
+				releaseScheduler.complete(null);
+			}
+			deactivation.await();
 		}
 	}
 

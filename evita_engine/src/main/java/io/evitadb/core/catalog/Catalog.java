@@ -3861,8 +3861,10 @@ public final class Catalog
 	 * argued back into a state worth publishing.
 	 *
 	 * The warm-up session close and go-live compare reflection chains against the warm-up baseline beside
-	 * `validate()`. A refused go-live with a session still closing passes its termination stage to
+	 * `validate()`. A refused go-live that owns the session close passes its termination stage to
 	 * {@link #markUnpublishableDueToInvalidSchema(Throwable, CompletionStage)} to defer the deactivation request.
+	 * If another close owns the sequence, the request is submitted immediately because a stream-close exception can
+	 * prevent that close from settling.
 	 *
 	 * The build of the expression triggers at the end of every schema change is the second caller
 	 * ({@link #drainTriggerRebuildFrame(Set)}). Some definitions are refused only there, from inside the schema change,
@@ -3890,8 +3892,9 @@ public final class Catalog
 	}
 
 	/**
-	 * Raises the invalid-schema publication barrier immediately. The first cause schedules deactivation after
-	 * `deactivateAfter` completes, including when termination fails, so session cleanup can still resolve the catalog.
+	 * Raises the invalid-schema publication barrier immediately. The first call that raises it submits deactivation
+	 * when the supplied termination stage completes, even on failure. Without a stage, it submits deactivation
+	 * immediately.
 	 *
 	 * @param cause the failure that prevented schema validation
 	 * @param deactivateAfter the stage that finishes after session termination, or null to submit deactivation now

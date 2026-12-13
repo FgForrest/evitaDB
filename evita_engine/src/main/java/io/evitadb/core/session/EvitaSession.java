@@ -488,7 +488,9 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	/**
 	 * Validates this session's final schema against its starting declarations before terminating and going live.
 	 * A refusal raises the warm-up publication barrier before session termination can release the writer slot.
-	 * It submits deactivation after termination so the registry can still resolve the warming-up catalog.
+	 * When this go-live owns the close, it submits deactivation after termination so the registry can still resolve
+	 * the warming-up catalog. When another close owns the sequence, deactivation is submitted immediately because
+	 * a stream-close exception can prevent that close from settling.
 	 *
 	 * @param progressObserver optional observer of the engine go-live operation
 	 * @return progress of the catalog's transition and its committed versions
@@ -2245,9 +2247,11 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Claims the close sequence and raises the barrier before releasing the warm-up slot. Defers deactivation until
-	 * the close owner has run termination so the registry can still resolve the catalog during removal. Publishes
-	 * the final failure after teardown, before the original progress notifies its listeners.
+	 * Claims the close sequence and raises the barrier before releasing the warm-up slot. When this go-live owns
+	 * the close, deactivation waits for termination so the registry can still resolve the catalog during removal.
+	 * When another close owns the sequence, deactivation is submitted immediately because a stream-close exception
+	 * can strand that close before settlement. The owning go-live publishes the final failure after teardown, before
+	 * the original progress notifies its listeners.
 	 *
 	 * @param theCatalog the warming-up catalog whose final schema was refused
 	 * @param refusal the failure that prevented schema validation
@@ -2255,12 +2259,12 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	private void closeAfterGoLiveRefusal(@Nonnull Catalog theCatalog, @Nonnull Throwable refusal) {
 		final CompletableFuture<CompletionStage<CommitVersions>> sequence = new CompletableFuture<>();
 		final boolean ownsClose = this.closingSequenceFuture.compareAndSet(null, sequence);
-		final CompletableFuture<Void> terminated = new CompletableFuture<>();
-		markInvalidGoLiveSchema(theCatalog, refusal, ownsClose ? terminated : this.commitProgress.onChangesVisible());
 		if (!ownsClose) {
-			// A close already in progress owns termination and settlement.
+			markInvalidGoLiveSchema(theCatalog, refusal, null);
 			return;
 		}
+		final CompletableFuture<Void> terminated = new CompletableFuture<>();
+		markInvalidGoLiveSchema(theCatalog, refusal, terminated);
 		this.goLiveCloseOwner = Thread.currentThread();
 		try {
 			closeReturnedStreams();
@@ -2344,8 +2348,8 @@ public final class EvitaSession implements EvitaInternalSessionContract {
 	}
 
 	/**
-	 * Raises the publication barrier, arranges deactivation after the supplied stage, and retains any scheduling
-	 * failure alongside the schema refusal.
+	 * Raises the publication barrier and retains any deactivation scheduling failure alongside the schema refusal.
+	 * Only the go-live that owns the close supplies its termination stage to defer the request.
 	 *
 	 * @param theCatalog the warming-up catalog whose final schema was refused
 	 * @param refusal the failure that prevented schema validation

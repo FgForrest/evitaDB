@@ -293,7 +293,8 @@ class WarmUpFlushPublicationTest implements EvitaTestSupport {
 
 						final CompletableFuture<Void> schedulerHeld = new CompletableFuture<>();
 						final CompletableFuture<Void> releaseScheduler = new CompletableFuture<>();
-						// Deactivation is submitted to this scheduler before the termination callback runs.
+						// Hold the scheduler through the go-live call. The deactivation request submitted after
+						// termination stays queued until the call and its exception assertions finish.
 						evita.getServiceExecutor().execute(() -> {
 							schedulerHeld.complete(null);
 							joinWithinTimeout(releaseScheduler);
