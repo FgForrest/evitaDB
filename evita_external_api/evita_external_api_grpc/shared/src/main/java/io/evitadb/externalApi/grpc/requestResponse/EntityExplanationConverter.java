@@ -26,6 +26,7 @@ package io.evitadb.externalApi.grpc.requestResponse;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.*;
 import io.evitadb.exception.EvitaInvalidUsageException;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation;
 import io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.*;
 import lombok.AccessLevel;
@@ -60,6 +61,8 @@ public class EntityExplanationConverter {
 	 * @param message message received from the server
 	 * @return the reconstructed record
 	 * @throws EvitaInvalidUsageException when the message carries an unknown or unrecognized enum value
+	 * @throws GenericEvitaInternalError when the message breaks an invariant the record constructors check, for example
+	 *                                   a rank without a score
 	 */
 	@Nonnull
 	public static EntityExplanation toEntityExplanation(@Nonnull GrpcEntityExplanation message) {

@@ -207,6 +207,7 @@ public record QueryTelemetryDto(@Nonnull String operation,
 			// null unless the query requested the text-matching record, and then only on the root step
 			TextMatchingExplanationDto.from(queryTelemetry.getTextMatching()),
 			RankingExplanationDto.from(queryTelemetry.getRanking()),
+			// null unless the query names primary keys in `explainMissingPrimaryKeys`, and then only on the root step
 			EntityExplanationDto.from(queryTelemetry.getExplainedEntities()),
 			// only the root step carries the wall-clock stamp that anchors the whole tree in time
 			queryTelemetry.getStartedAt() == null ?

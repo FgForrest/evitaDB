@@ -244,12 +244,14 @@ public interface EntityExplanationDescriptor {
 			.build();
 
 		/**
-		 * Fields whose indexed text was skipped because it was built with an outdated analyzer configuration.
+		 * Fields whose indexed text no longer matches the field's current index configuration (analysis chain or
+		 * field-length pivot) and is therefore skipped until it is rebuilt.
 		 */
 		PropertyDescriptor OUTDATED_PLACES = PropertyDescriptor.builder()
 			.name("outdatedPlaces")
 			.description("""
-				Fields whose indexed text was skipped because it was built with an outdated analyzer configuration.
+				Fields whose indexed text no longer matches the field's current index configuration (analysis chain
+				or field-length pivot). The search skips them until their text is rebuilt.
 				""")
 			.type(nonNullListRef(TextPlaceDescriptor.THIS))
 			.build();

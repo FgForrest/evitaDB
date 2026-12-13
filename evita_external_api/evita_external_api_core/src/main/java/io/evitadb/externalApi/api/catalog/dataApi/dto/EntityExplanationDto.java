@@ -119,8 +119,8 @@ public record EntityExplanationDto(
 	 * @param status Outcome of the text search for this key.
 	 * @param emptyReason Reason the search matches nothing. Null when no such reason is available.
 	 * @param words Retained query words in their original order. Empty when word details are unavailable.
-	 * @param outdatedPlaces Fields whose indexed text was skipped because it was built with an outdated analyzer
-	 *        configuration.
+	 * @param outdatedPlaces Fields whose indexed text no longer matches the field's current index configuration
+	 *        (analysis chain or field-length pivot) and is therefore skipped until it is rebuilt.
 	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	public record TextSourceDto(

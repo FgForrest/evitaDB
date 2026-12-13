@@ -650,6 +650,7 @@ public class ResponseConverter {
 		if (grpcQueryTelemetry.hasRanking()) {
 			result.recordRanking(RankingExplanationConverter.toRankingExplanation(grpcQueryTelemetry.getRanking()));
 		}
+		// present only when the query names primary keys to explain, and then only on the root step
 		if (grpcQueryTelemetry.hasExplainedEntities()) {
 			result.recordExplainedEntities(
 				EntityExplanationConverter.toEntityExplanation(grpcQueryTelemetry.getExplainedEntities())
