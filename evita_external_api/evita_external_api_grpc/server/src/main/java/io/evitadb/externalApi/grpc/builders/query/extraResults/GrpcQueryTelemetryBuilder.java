@@ -23,6 +23,7 @@
 
 package io.evitadb.externalApi.grpc.builders.query.extraResults;
 
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.StepMetric;
@@ -32,6 +33,7 @@ import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.generated.GrpcFormulaPlan;
 import io.evitadb.externalApi.grpc.generated.GrpcQueryTelemetry;
 import io.evitadb.externalApi.grpc.generated.GrpcQueryTelemetryMetrics;
+import io.evitadb.externalApi.grpc.requestResponse.EntityExplanationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 import io.evitadb.externalApi.grpc.requestResponse.RankingExplanationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.TextMatchingExplanationConverter;
@@ -139,6 +141,11 @@ public class GrpcQueryTelemetryBuilder {
 		final RankingExplanation ranking = queryTelemetry.getRanking();
 		if (ranking != null) {
 			builder.setRanking(RankingExplanationConverter.toGrpcRankingExplanation(ranking));
+		}
+		// The root carries the diagnostics when the query names primary keys.
+		final EntityExplanation explainedEntities = queryTelemetry.getExplainedEntities();
+		if (explainedEntities != null) {
+			builder.setExplainedEntities(EntityExplanationConverter.toGrpcEntityExplanation(explainedEntities));
 		}
 		return builder.build();
 	}

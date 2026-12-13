@@ -336,4 +336,34 @@ public interface GrpcQueryTelemetryOrBuilder extends
    * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation ranking = 11;</code>
    */
   io.evitadb.externalApi.grpc.generated.GrpcRankingExplanationOrBuilder getRankingOrBuilder();
+
+  /**
+   * <pre>
+   * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+   * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+   * @return Whether the explainedEntities field is set.
+   */
+  boolean hasExplainedEntities();
+  /**
+   * <pre>
+   * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+   * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+   * @return The explainedEntities.
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation getExplainedEntities();
+  /**
+   * <pre>
+   * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+   * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+   */
+  io.evitadb.externalApi.grpc.generated.GrpcEntityExplanationOrBuilder getExplainedEntitiesOrBuilder();
 }

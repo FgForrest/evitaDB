@@ -25,10 +25,12 @@ package io.evitadb.externalApi.grpc;
 
 import io.evitadb.api.EvitaSessionContract;
 import io.evitadb.api.query.Query;
+import io.evitadb.api.query.visitor.PrettyPrintingVisitor.StringWithParameters;
 import io.evitadb.api.requestResponse.EvitaResponse;
 import io.evitadb.api.requestResponse.data.annotation.Entity;
 import io.evitadb.api.requestResponse.data.annotation.PrimaryKeyRef;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation;
 import io.evitadb.api.requestResponse.extraResult.RankingExplanation.AttributePosition;
@@ -169,15 +171,27 @@ class GrpcRankingTelemetryFunctionalTest {
 	@Test
 	@UseDataSet(DATA_SET)
 	@DisplayName("Accepts explained keys when the Java client's result type supplies the collection")
-	void shouldAcceptExplainedKeysWhenCollectionIsInferred(@Nonnull EvitaClient client) {
+	void shouldAcceptExplainedKeysWhenCollectionIsInferred(@Nonnull Evita evita, @Nonnull EvitaClient client) {
 		final Query query = query(
 			filterBy(entityPrimaryKeyInSet(1)),
-			require(entityFetch(), queryTelemetry(explainMissingPrimaryKeys(1)))
+			require(entityFetch(), queryTelemetry(explainMissingPrimaryKeys(5, 1, 99)))
 		);
+		final StringWithParameters request = query.toStringWithParameterExtraction();
+		assertTrue(request.query().contains("queryTelemetry(explainMissingPrimaryKeys(?, ?, ?))"));
+		assertEquals(List.of(1, 5, 1, 99), request.parameters());
+		final EntityExplanation embedded = evita.queryCatalog(CATALOG, session -> {
+			return session.query(query, RankedPage.class).getExtraResult(QueryTelemetry.class).getExplainedEntities();
+		});
+		assertNotNull(embedded);
 		client.queryCatalog(CATALOG, session -> {
 			final EvitaResponse<RankedPage> response = session.query(query, RankedPage.class);
 			assertEquals(List.of(1), response.getRecordData().stream().map(RankedPage::getId).toList());
-			assertNotNull(response.getExtraResult(QueryTelemetry.class));
+			final QueryTelemetry telemetry = response.getExtraResult(QueryTelemetry.class);
+			assertNotNull(telemetry);
+			final EntityExplanation remote = telemetry.getExplainedEntities();
+			assertEquals(embedded, remote);
+			assertEquals(List.of(1, 5, 99), remote.entities().stream()
+				.map(EntityExplanation.ExplainedEntity::primaryKey).toList());
 			assertEquals(1, session.queryOne(query, RankedPage.class).orElseThrow().getId());
 			assertEquals(List.of(1), session.queryList(query, RankedPage.class).stream()
 				.map(RankedPage::getId).toList());

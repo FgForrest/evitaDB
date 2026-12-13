@@ -41,6 +41,7 @@ import io.evitadb.api.requestResponse.cdc.ChangeCaptureContent;
 import io.evitadb.api.requestResponse.cdc.Operation;
 import io.evitadb.api.requestResponse.data.PriceInnerRecordHandling;
 import io.evitadb.api.requestResponse.data.mutation.EntityMutation.EntityExistence;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.*;
 import io.evitadb.api.requestResponse.extraResult.FulltextTermExactness;
 import io.evitadb.api.requestResponse.extraResult.FulltextVariantOrigin;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
@@ -88,6 +89,7 @@ import io.evitadb.dataType.Scope;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.externalApi.grpc.generated.*;
+import io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.*;
 import io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.GrpcRankingOrderingStatus;
 import io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.GrpcRankingStepKind;
 import io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.GrpcRankingWeightOrigin;
@@ -2720,6 +2722,134 @@ public class EvitaEnumConverter {
 			case RANKING_WEIGHT_ORIGIN_SCHEMA -> WeightOrigin.SCHEMA;
 			case RANKING_WEIGHT_ORIGIN_UNKNOWN, UNRECOGNIZED ->
 				throw new EvitaInvalidUsageException("Unrecognized remote ranking weight origin: " + value);
+		};
+	}
+
+	/**
+	 * Converts the entity text source status to its protobuf representation.
+	 *
+	 * @param value entity text source status reported by the engine
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcEntityExplanationTextSourceStatus toGrpcEntityExplanationTextSourceStatus(
+		@Nonnull TextSourceStatus value
+	) {
+		return switch (value) {
+			case MATCHED -> GrpcEntityExplanationTextSourceStatus.GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_MATCHED;
+			case WORDS_MISSING ->
+				GrpcEntityExplanationTextSourceStatus.GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_WORDS_MISSING;
+			case MATCHES_NOTHING ->
+				GrpcEntityExplanationTextSourceStatus.GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_MATCHES_NOTHING;
+			case NOT_EVALUATED ->
+				GrpcEntityExplanationTextSourceStatus.GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_NOT_EVALUATED;
+		};
+	}
+
+	/**
+	 * Restores the entity text source status received from a peer.
+	 *
+	 * @param value entity text source status received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown entity text source status
+	 */
+	@Nonnull
+	public static TextSourceStatus toTextSourceStatus(@Nonnull GrpcEntityExplanationTextSourceStatus value) {
+		return switch (value) {
+			case GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_MATCHED -> TextSourceStatus.MATCHED;
+			case GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_WORDS_MISSING -> TextSourceStatus.WORDS_MISSING;
+			case GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_MATCHES_NOTHING -> TextSourceStatus.MATCHES_NOTHING;
+			case GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_NOT_EVALUATED -> TextSourceStatus.NOT_EVALUATED;
+			case GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_UNKNOWN, UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote entity text source status: " + value);
+		};
+	}
+
+	/**
+	 * Converts the segment reason to its protobuf representation.
+	 *
+	 * @param value segment reason reported by the engine
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcEntityExplanationNotTakenReason toGrpcEntityExplanationNotTakenReason(
+		@Nonnull NotTakenReason value
+	) {
+		return switch (value) {
+			case FILTER -> GrpcEntityExplanationNotTakenReason.GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_FILTER;
+			case LIMIT -> GrpcEntityExplanationNotTakenReason.GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_LIMIT;
+			case NOT_SORTABLE ->
+				GrpcEntityExplanationNotTakenReason.GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_NOT_SORTABLE;
+			case NOT_RECEIVED ->
+				GrpcEntityExplanationNotTakenReason.GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_NOT_RECEIVED;
+			case NOT_ASSESSED ->
+				GrpcEntityExplanationNotTakenReason.GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_NOT_ASSESSED;
+		};
+	}
+
+	/**
+	 * Restores the segment reason received from a peer.
+	 *
+	 * @param value segment reason received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown segment reason
+	 */
+	@Nonnull
+	public static NotTakenReason toNotTakenReason(@Nonnull GrpcEntityExplanationNotTakenReason value) {
+		return switch (value) {
+			case GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_FILTER -> NotTakenReason.FILTER;
+			case GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_LIMIT -> NotTakenReason.LIMIT;
+			case GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_NOT_SORTABLE -> NotTakenReason.NOT_SORTABLE;
+			case GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_NOT_RECEIVED -> NotTakenReason.NOT_RECEIVED;
+			case GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_NOT_ASSESSED -> NotTakenReason.NOT_ASSESSED;
+			case GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_UNKNOWN, UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote segment reason: " + value);
+		};
+	}
+
+	/**
+	 * Converts the explained entity state to its protobuf representation.
+	 *
+	 * @param value explained entity state reported by the engine
+	 * @return the corresponding protobuf constant
+	 */
+	@Nonnull
+	public static GrpcEntityExplanationEntityState toGrpcEntityExplanationEntityState(@Nonnull EntityState value) {
+		return switch (value) {
+			case PRIMARY_KEY_ABSENT ->
+				GrpcEntityExplanationEntityState.GRPC_ENTITY_EXPLANATION_ENTITY_STATE_PRIMARY_KEY_ABSENT;
+			case NOT_IN_SCOPE -> GrpcEntityExplanationEntityState.GRPC_ENTITY_EXPLANATION_ENTITY_STATE_NOT_IN_SCOPE;
+			case NO_VALUES_IN_LOCALE ->
+				GrpcEntityExplanationEntityState.GRPC_ENTITY_EXPLANATION_ENTITY_STATE_NO_VALUES_IN_LOCALE;
+			case EXCLUDED_BY_FILTER ->
+				GrpcEntityExplanationEntityState.GRPC_ENTITY_EXPLANATION_ENTITY_STATE_EXCLUDED_BY_FILTER;
+			case ON_PAGE -> GrpcEntityExplanationEntityState.GRPC_ENTITY_EXPLANATION_ENTITY_STATE_ON_PAGE;
+			case IN_RESULT_OFF_PAGE ->
+				GrpcEntityExplanationEntityState.GRPC_ENTITY_EXPLANATION_ENTITY_STATE_IN_RESULT_OFF_PAGE;
+			case FILTER_RESULT_MISMATCH ->
+				GrpcEntityExplanationEntityState.GRPC_ENTITY_EXPLANATION_ENTITY_STATE_FILTER_RESULT_MISMATCH;
+		};
+	}
+
+	/**
+	 * Restores the explained entity state received from a peer.
+	 *
+	 * @param value explained entity state received in the response
+	 * @return the corresponding Java constant
+	 * @throws EvitaInvalidUsageException when the peer sends an unknown explained entity state
+	 */
+	@Nonnull
+	public static EntityState toEntityState(@Nonnull GrpcEntityExplanationEntityState value) {
+		return switch (value) {
+			case GRPC_ENTITY_EXPLANATION_ENTITY_STATE_PRIMARY_KEY_ABSENT -> EntityState.PRIMARY_KEY_ABSENT;
+			case GRPC_ENTITY_EXPLANATION_ENTITY_STATE_NOT_IN_SCOPE -> EntityState.NOT_IN_SCOPE;
+			case GRPC_ENTITY_EXPLANATION_ENTITY_STATE_NO_VALUES_IN_LOCALE -> EntityState.NO_VALUES_IN_LOCALE;
+			case GRPC_ENTITY_EXPLANATION_ENTITY_STATE_EXCLUDED_BY_FILTER -> EntityState.EXCLUDED_BY_FILTER;
+			case GRPC_ENTITY_EXPLANATION_ENTITY_STATE_ON_PAGE -> EntityState.ON_PAGE;
+			case GRPC_ENTITY_EXPLANATION_ENTITY_STATE_IN_RESULT_OFF_PAGE -> EntityState.IN_RESULT_OFF_PAGE;
+			case GRPC_ENTITY_EXPLANATION_ENTITY_STATE_FILTER_RESULT_MISMATCH -> EntityState.FILTER_RESULT_MISMATCH;
+			case GRPC_ENTITY_EXPLANATION_ENTITY_STATE_UNKNOWN, UNRECOGNIZED ->
+				throw new EvitaInvalidUsageException("Unrecognized remote explained entity state: " + value);
 		};
 	}
 }

@@ -199,6 +199,9 @@ message GrpcQueryTelemetry {
   // `queryTelemetry(textRanking())`, including an empty report when the empty-index plan short-circuits the sort.
   // Absent from all other steps, from queries that did not request ranking and from older server responses.
   optional GrpcRankingExplanation ranking = 11;
+  // Diagnostic outcomes for named primary keys. Present on the root when the query requests
+  // `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+  optional GrpcEntityExplanation explainedEntities = 12;
 }
 
 // One node of the formula plan a query phase was carried out with - the structural counterpart of the timings.
@@ -899,5 +902,231 @@ message GrpcRankingExplanation {
     RANKING_WEIGHT_ORIGIN_QUERY = 1;
     // The place uses its schema defaults.
     RANKING_WEIGHT_ORIGIN_SCHEMA = 2;
+  }
+}
+
+// Diagnostic record for the primary keys named in a query.
+message GrpcEntityExplanation {
+  // One explanation per named key, in ascending primary-key order.
+  repeated GrpcEntityExplanationExplainedEntity entities = 1;
+
+  // One key's outcome and the evidence available at the step that determined it.
+  message GrpcEntityExplanationExplainedEntity {
+    // Primary key requested by the query.
+    int32 primaryKey = 1;
+    // Outcome of the existence, locale, filter and page checks.
+    GrpcEntityExplanationEntityState state = 2;
+    // Scope where the key exists. Absent when the key does not exist.
+    optional GrpcEntityScope scope = 3;
+    // One-based position in the full result. Absent when the key is outside the returned page.
+    optional int32 position = 4;
+    // Constraints that excluded the key, in filter order. Empty when none are identified.
+    repeated GrpcEntityExplanationExcludingConstraint excludedBy = 5;
+    // Ordinal of the numbered segment that took an off-page key. Absent when no numbered segment took it.
+    optional int32 takenBy = 6;
+    // Reasons preceding segments left an off-page key behind, in segment order.
+    repeated GrpcEntityExplanationNotTakenBy notTakenBy = 7;
+    // Evidence from each planned relevance ordering for an off-page key, in ordering id order.
+    repeated GrpcEntityExplanationOrderingRank orderings = 8;
+    // Evidence from text searches, in source id order.
+    repeated GrpcEntityExplanationTextSource textSources = 9;
+  }
+
+  // Index evidence for one text search and entity.
+  message GrpcEntityExplanationTextSource {
+    // Zero-based text search occurrence id.
+    int32 source = 1;
+    // Position of the text search in the query filter.
+    string path = 2;
+    // Query text supplied to this search.
+    string text = 3;
+    // Outcome of this search for the key.
+    GrpcEntityExplanationTextSourceStatus status = 4;
+    // Reason the search prepared no matching formula. Absent if the reason is unavailable or the search prepared one.
+    optional GrpcTextMatchingExplanation.GrpcEmptyReason emptyReason = 5;
+    // Retained words in their original order. Empty when details are unavailable or no words were retained.
+    repeated GrpcEntityExplanationSourceWord words = 6;
+    // Places holding outdated indexed text for the entity or its composing targets, skipped until rebuilt.
+    repeated GrpcEntityExplanationTextPlace outdatedPlaces = 7;
+  }
+
+  // Best retained match and missing-word evidence for one query word.
+  message GrpcEntityExplanationSourceWord {
+    // Zero-based id in the original word split.
+    int32 word = 1;
+    // Word from the original split.
+    string text = 2;
+    // Best retained match class. Absent when the word misses the key.
+    optional GrpcFulltextTermExactness matchedAs = 3;
+    // Cut terms whose postings hold the key. Empty for a matched word.
+    repeated GrpcEntityExplanationCutTerm wouldHaveMatched = 4;
+    // Stored terms compared for a missing word, with the entity's own places first.
+    repeated GrpcEntityExplanationPlaceText storedText = 5;
+    // Counts per composing reference of targets excluded by the missing-word comparison cap.
+    repeated GrpcEntityExplanationOmittedTargets omittedTargets = 6;
+  }
+
+  // Indexed terms of one searched place, ordered by proximity to a missing query word.
+  message GrpcEntityExplanationPlaceText {
+    // Field whose text was analyzed.
+    GrpcEntityExplanationTextPlace place = 1;
+    // Primary key contributing text through a composing reference. Absent for the entity's own text.
+    optional int32 target = 2;
+    // Displayed terms in comparison order, up to 20 distinct terms.
+    repeated string terms = 3;
+    // Number of additional distinct terms beyond the display cap, zero when all terms are shown.
+    int32 omittedTerms = 4;
+  }
+
+  // Targets outside the shared per-key cap that hold text in this source's compared fields.
+  message GrpcEntityExplanationOmittedTargets {
+    // Composing reference under which the targets were capped.
+    string reference = 1;
+    // Positive count of omitted targets with text in the compared fields.
+    int32 count = 2;
+  }
+
+  // Expansion cut from the search whose postings would have held the key.
+  message GrpcEntityExplanationCutTerm {
+    // Zero for an expansion of the original word, or the one-based index of its split part.
+    int32 part = 1;
+    // Dictionary term removed from the search.
+    string term = 2;
+    // Matching class of the removed expansion.
+    GrpcFulltextTermExactness kind = 3;
+    // Edit distance of the expansion from the searched word or part (edits).
+    int32 distance = 4;
+    // Reason the expansion was removed.
+    GrpcTextMatchingExplanation.GrpcTermFate fate = 5;
+  }
+
+  // Identity of an indexed field on the entity itself or on a target that contributes text.
+  message GrpcEntityExplanationTextPlace {
+    // Kind of entity data the field indexes.
+    GrpcFulltextFieldKind kind = 1;
+    // Owning reference for a reference attribute. Absent for attributes and associated data.
+    optional string reference = 2;
+    // Schema name of the indexed field.
+    string name = 3;
+    // Reference through which the target contributes indexed text. Absent for the entity's own text.
+    optional string composedThrough = 4;
+  }
+
+  // Evidence of why a numbered segment did not take an off-page key.
+  message GrpcEntityExplanationNotTakenBy {
+    // Ordinal of the segment.
+    int32 segment = 1;
+    // First applicable reason the segment left the key behind.
+    GrpcEntityExplanationNotTakenReason reason = 2;
+    // Whether the segment could sort the key. Absent when execution did not establish sortability.
+    optional bool sortable = 3;
+  }
+
+  // Evidence one planned relevance ordering recorded for an off-page key.
+  message GrpcEntityExplanationOrderingRank {
+    // Query id of this relevance ordering.
+    int32 ordering = 1;
+    // Ordinal of the enclosing numbered segment. Absent for a top-level relevance ordering.
+    optional int32 segment = 2;
+    // Outcome of this ordering in the executed query.
+    GrpcRankingExplanation.GrpcRankingOrderingStatus status = 3;
+    // Whether the key belonged to this ordering's input.
+    bool received = 4;
+    // Whether the key was in scope for scoring.
+    bool candidate = 5;
+    // Whether the ordering left the key in its remainder for subsequent sorters.
+    bool handedOn = 6;
+    // One-based rank among the ordering's nonzero candidates. Absent when the key did not rank.
+    optional int32 rank = 7;
+    // One-based position in the full result when this ordering placed the key before the page. Otherwise absent.
+    optional int32 position = 8;
+    // Composite score of the ranked key. Absent when the key did not rank.
+    optional GrpcEntityExplanationTextScore score = 9;
+    // Ordinal of an earlier taking segment known to this ordering. Absent when none is known.
+    optional int32 takenBy = 10;
+    // Last entity this ordering wrote to the page. Absent when there is no such comparison to a key beyond its window.
+    optional GrpcEntityExplanationLastOnPage lastOnPage = 11;
+  }
+
+  // Quality and strength from the relevance ordering's composite score.
+  message GrpcEntityExplanationTextScore {
+    // Saturated count of matchable units that matched.
+    int32 wordsMatched = 1;
+    // Saturated sum of typo distances across matched words (edits).
+    int32 typoDistance = 2;
+    // Number of inexact word matches.
+    int32 inexactWords = 3;
+    // Exact combined strength, including its decimal scale (points).
+    GrpcBigDecimal strength = 4;
+  }
+
+  // Last entity that the enclosing ordering wrote to the returned page.
+  message GrpcEntityExplanationLastOnPage {
+    // Primary key of the on-page entity.
+    int32 primaryKey = 1;
+    // One-based rank within that relevance ordering.
+    int32 rank = 2;
+    // One-based position in the full result before slicing the page.
+    int32 position = 3;
+    // Composite score that this ordering assigned to the entity.
+    GrpcEntityExplanationTextScore score = 4;
+  }
+
+  // Filter leaf responsible for excluding the key, or the matching argument of a failing negation.
+  message GrpcEntityExplanationExcludingConstraint {
+    // Position from the filter root, with ordinals for siblings of the same name.
+    string path = 1;
+    // EvitaQL text of the constraint at that position.
+    string constraint = 2;
+  }
+
+  // Outcome of one text search for the explained entity.
+  enum GrpcEntityExplanationTextSourceStatus {
+    // Unspecified status. Servers do not emit this value.
+    GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_UNKNOWN = 0;
+    // Every retained word has a term that holds the key.
+    GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_MATCHED = 1;
+    // At least one retained word has no term that holds the key.
+    GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_WORDS_MISSING = 2;
+    // The search prepared no matching formula in the entity's scope.
+    GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_MATCHES_NOTHING = 3;
+    // No owner-key evaluation is available for this search in the entity's scope.
+    GRPC_ENTITY_EXPLANATION_TEXT_SOURCE_STATUS_NOT_EVALUATED = 4;
+  }
+
+  // Reason a numbered segment left an off-page key behind.
+  enum GrpcEntityExplanationNotTakenReason {
+    // Unspecified reason. Servers do not emit this value.
+    GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_UNKNOWN = 0;
+    // The key failed the segment's filter.
+    GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_FILTER = 1;
+    // The segment filled its limit and did not establish that the key was unsortable.
+    GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_LIMIT = 2;
+    // The segment established that its ordering could not sort the key.
+    GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_NOT_SORTABLE = 3;
+    // An earlier sorter consumed the key before this segment received it.
+    GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_NOT_RECEIVED = 4;
+    // The page ended inside this segment or before it ran, leaving the reason unestablished.
+    GRPC_ENTITY_EXPLANATION_NOT_TAKEN_REASON_NOT_ASSESSED = 5;
+  }
+
+  // Outcome of the existence, locale, filter and page checks for one key.
+  enum GrpcEntityExplanationEntityState {
+    // Unspecified state. Servers do not emit this value.
+    GRPC_ENTITY_EXPLANATION_ENTITY_STATE_UNKNOWN = 0;
+    // No global index of the collection contains the key.
+    GRPC_ENTITY_EXPLANATION_ENTITY_STATE_PRIMARY_KEY_ABSENT = 1;
+    // The key exists in a scope outside those requested.
+    GRPC_ENTITY_EXPLANATION_ENTITY_STATE_NOT_IN_SCOPE = 2;
+    // The key exists in a queried scope, the filter missed it, and it has no values in the query locale.
+    GRPC_ENTITY_EXPLANATION_ENTITY_STATE_NO_VALUES_IN_LOCALE = 3;
+    // The filter excluded the key.
+    GRPC_ENTITY_EXPLANATION_ENTITY_STATE_EXCLUDED_BY_FILTER = 4;
+    // The key appears on the returned page.
+    GRPC_ENTITY_EXPLANATION_ENTITY_STATE_ON_PAGE = 5;
+    // The key matched and is outside the returned page, with ordering and segment evidence when available.
+    GRPC_ENTITY_EXPLANATION_ENTITY_STATE_IN_RESULT_OFF_PAGE = 6;
+    // The diagnostic filter and executed filter disagree on whether the key matched.
+    GRPC_ENTITY_EXPLANATION_ENTITY_STATE_FILTER_RESULT_MISMATCH = 7;
   }
 }

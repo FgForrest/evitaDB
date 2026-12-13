@@ -483,6 +483,47 @@ private static final long serialVersionUID = 0L;
     return ranking_ == null ? io.evitadb.externalApi.grpc.generated.GrpcRankingExplanation.getDefaultInstance() : ranking_;
   }
 
+  public static final int EXPLAINEDENTITIES_FIELD_NUMBER = 12;
+  private io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities_;
+  /**
+   * <pre>
+   * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+   * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+   * @return Whether the explainedEntities field is set.
+   */
+  @java.lang.Override
+  public boolean hasExplainedEntities() {
+    return ((bitField0_ & 0x00000020) != 0);
+  }
+  /**
+   * <pre>
+   * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+   * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+   * @return The explainedEntities.
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation getExplainedEntities() {
+    return explainedEntities_ == null ? io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.getDefaultInstance() : explainedEntities_;
+  }
+  /**
+   * <pre>
+   * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+   * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+   * </pre>
+   *
+   * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+   */
+  @java.lang.Override
+  public io.evitadb.externalApi.grpc.generated.GrpcEntityExplanationOrBuilder getExplainedEntitiesOrBuilder() {
+    return explainedEntities_ == null ? io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.getDefaultInstance() : explainedEntities_;
+  }
+
   private byte memoizedIsInitialized = -1;
   @java.lang.Override
   public final boolean isInitialized() {
@@ -529,6 +570,9 @@ private static final long serialVersionUID = 0L;
     }
     if (((bitField0_ & 0x00000010) != 0)) {
       output.writeMessage(11, getRanking());
+    }
+    if (((bitField0_ & 0x00000020) != 0)) {
+      output.writeMessage(12, getExplainedEntities());
     }
     getUnknownFields().writeTo(output);
   }
@@ -587,6 +631,10 @@ private static final long serialVersionUID = 0L;
       size += com.google.protobuf.CodedOutputStream
         .computeMessageSize(11, getRanking());
     }
+    if (((bitField0_ & 0x00000020) != 0)) {
+      size += com.google.protobuf.CodedOutputStream
+        .computeMessageSize(12, getExplainedEntities());
+    }
     size += getUnknownFields().getSerializedSize();
     memoizedSize = size;
     return size;
@@ -638,6 +686,11 @@ private static final long serialVersionUID = 0L;
       if (!getRanking()
           .equals(other.getRanking())) return false;
     }
+    if (hasExplainedEntities() != other.hasExplainedEntities()) return false;
+    if (hasExplainedEntities()) {
+      if (!getExplainedEntities()
+          .equals(other.getExplainedEntities())) return false;
+    }
     if (!getUnknownFields().equals(other.getUnknownFields())) return false;
     return true;
   }
@@ -687,6 +740,10 @@ private static final long serialVersionUID = 0L;
     if (hasRanking()) {
       hash = (37 * hash) + RANKING_FIELD_NUMBER;
       hash = (53 * hash) + getRanking().hashCode();
+    }
+    if (hasExplainedEntities()) {
+      hash = (37 * hash) + EXPLAINEDENTITIES_FIELD_NUMBER;
+      hash = (53 * hash) + getExplainedEntities().hashCode();
     }
     hash = (29 * hash) + getUnknownFields().hashCode();
     memoizedHashCode = hash;
@@ -828,6 +885,7 @@ private static final long serialVersionUID = 0L;
         getPlanFieldBuilder();
         getTextMatchingFieldBuilder();
         getRankingFieldBuilder();
+        getExplainedEntitiesFieldBuilder();
       }
     }
     @java.lang.Override
@@ -871,6 +929,11 @@ private static final long serialVersionUID = 0L;
       if (rankingBuilder_ != null) {
         rankingBuilder_.dispose();
         rankingBuilder_ = null;
+      }
+      explainedEntities_ = null;
+      if (explainedEntitiesBuilder_ != null) {
+        explainedEntitiesBuilder_.dispose();
+        explainedEntitiesBuilder_ = null;
       }
       return this;
     }
@@ -964,6 +1027,12 @@ private static final long serialVersionUID = 0L;
             ? ranking_
             : rankingBuilder_.build();
         to_bitField0_ |= 0x00000010;
+      }
+      if (((from_bitField0_ & 0x00000800) != 0)) {
+        result.explainedEntities_ = explainedEntitiesBuilder_ == null
+            ? explainedEntities_
+            : explainedEntitiesBuilder_.build();
+        to_bitField0_ |= 0x00000020;
       }
       result.bitField0_ |= to_bitField0_;
     }
@@ -1075,6 +1144,9 @@ private static final long serialVersionUID = 0L;
       if (other.hasRanking()) {
         mergeRanking(other.getRanking());
       }
+      if (other.hasExplainedEntities()) {
+        mergeExplainedEntities(other.getExplainedEntities());
+      }
       this.mergeUnknownFields(other.getUnknownFields());
       onChanged();
       return this;
@@ -1175,6 +1247,13 @@ private static final long serialVersionUID = 0L;
               bitField0_ |= 0x00000400;
               break;
             } // case 90
+            case 98: {
+              input.readMessage(
+                  getExplainedEntitiesFieldBuilder().getBuilder(),
+                  extensionRegistry);
+              bitField0_ |= 0x00000800;
+              break;
+            } // case 98
             default: {
               if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                 done = true; // was an endgroup tag
@@ -2750,6 +2829,172 @@ private static final long serialVersionUID = 0L;
         ranking_ = null;
       }
       return rankingBuilder_;
+    }
+
+    private io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities_;
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation, io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcEntityExplanationOrBuilder> explainedEntitiesBuilder_;
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     * @return Whether the explainedEntities field is set.
+     */
+    public boolean hasExplainedEntities() {
+      return ((bitField0_ & 0x00000800) != 0);
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     * @return The explainedEntities.
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation getExplainedEntities() {
+      if (explainedEntitiesBuilder_ == null) {
+        return explainedEntities_ == null ? io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.getDefaultInstance() : explainedEntities_;
+      } else {
+        return explainedEntitiesBuilder_.getMessage();
+      }
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    public Builder setExplainedEntities(io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation value) {
+      if (explainedEntitiesBuilder_ == null) {
+        if (value == null) {
+          throw new NullPointerException();
+        }
+        explainedEntities_ = value;
+      } else {
+        explainedEntitiesBuilder_.setMessage(value);
+      }
+      bitField0_ |= 0x00000800;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    public Builder setExplainedEntities(
+        io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.Builder builderForValue) {
+      if (explainedEntitiesBuilder_ == null) {
+        explainedEntities_ = builderForValue.build();
+      } else {
+        explainedEntitiesBuilder_.setMessage(builderForValue.build());
+      }
+      bitField0_ |= 0x00000800;
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    public Builder mergeExplainedEntities(io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation value) {
+      if (explainedEntitiesBuilder_ == null) {
+        if (((bitField0_ & 0x00000800) != 0) &&
+          explainedEntities_ != null &&
+          explainedEntities_ != io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.getDefaultInstance()) {
+          getExplainedEntitiesBuilder().mergeFrom(value);
+        } else {
+          explainedEntities_ = value;
+        }
+      } else {
+        explainedEntitiesBuilder_.mergeFrom(value);
+      }
+      if (explainedEntities_ != null) {
+        bitField0_ |= 0x00000800;
+        onChanged();
+      }
+      return this;
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    public Builder clearExplainedEntities() {
+      bitField0_ = (bitField0_ & ~0x00000800);
+      explainedEntities_ = null;
+      if (explainedEntitiesBuilder_ != null) {
+        explainedEntitiesBuilder_.dispose();
+        explainedEntitiesBuilder_ = null;
+      }
+      onChanged();
+      return this;
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.Builder getExplainedEntitiesBuilder() {
+      bitField0_ |= 0x00000800;
+      onChanged();
+      return getExplainedEntitiesFieldBuilder().getBuilder();
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    public io.evitadb.externalApi.grpc.generated.GrpcEntityExplanationOrBuilder getExplainedEntitiesOrBuilder() {
+      if (explainedEntitiesBuilder_ != null) {
+        return explainedEntitiesBuilder_.getMessageOrBuilder();
+      } else {
+        return explainedEntities_ == null ?
+            io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.getDefaultInstance() : explainedEntities_;
+      }
+    }
+    /**
+     * <pre>
+     * Diagnostic outcomes for named primary keys. Present on the root when the query requests
+     * `queryTelemetry(explainMissingPrimaryKeys(...))`. Absent when unrequested or served by an older server.
+     * </pre>
+     *
+     * <code>optional .io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation explainedEntities = 12;</code>
+     */
+    private com.google.protobuf.SingleFieldBuilderV3<
+        io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation, io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcEntityExplanationOrBuilder> 
+        getExplainedEntitiesFieldBuilder() {
+      if (explainedEntitiesBuilder_ == null) {
+        explainedEntitiesBuilder_ = new com.google.protobuf.SingleFieldBuilderV3<
+            io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation, io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.Builder, io.evitadb.externalApi.grpc.generated.GrpcEntityExplanationOrBuilder>(
+                getExplainedEntities(),
+                getParentForChildren(),
+                isClean());
+        explainedEntities_ = null;
+      }
+      return explainedEntitiesBuilder_;
     }
     @java.lang.Override
     public final Builder setUnknownFields(

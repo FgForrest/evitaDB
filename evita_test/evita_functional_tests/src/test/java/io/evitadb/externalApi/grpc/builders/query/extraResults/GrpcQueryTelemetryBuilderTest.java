@@ -23,6 +23,9 @@
 
 package io.evitadb.externalApi.grpc.builders.query.extraResults;
 
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.EntityState;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.ExplainedEntity;
 import io.evitadb.api.requestResponse.extraResult.FormulaPlan;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry;
 import io.evitadb.api.requestResponse.extraResult.QueryTelemetry.QueryPhase;
@@ -33,6 +36,7 @@ import io.evitadb.api.requestResponse.extraResult.RankingExplanation.RankingSegm
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation;
 import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanationSamples;
 import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
+import io.evitadb.externalApi.grpc.generated.GrpcEntityExplanation.GrpcEntityExplanationEntityState;
 import io.evitadb.externalApi.grpc.generated.GrpcFormulaPlan;
 import io.evitadb.externalApi.grpc.generated.GrpcQueryTelemetry;
 import io.evitadb.externalApi.grpc.testUtils.GrpcAssertions;
@@ -64,6 +68,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Tag(GRPC)
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
+@Tag(FULLTEXT)
 class GrpcQueryTelemetryBuilderTest {
 	private static final Random random = new Random();
 	private static final int queryPhaseCount = QueryPhase.values().length;
@@ -118,6 +123,25 @@ class GrpcQueryTelemetryBuilderTest {
 	@Test
 	void shouldTolerateMissingStartedAt() {
 		assertFalse(GrpcQueryTelemetryBuilder.buildQueryTelemetry(createDeepQueryTelemetry()).hasStartedAt());
+	}
+
+	/** The server attaches the requested entity record to the root and leaves the remaining tree untouched. */
+	@Test
+	@DisplayName("Adds the entity record only to the telemetry root")
+	void shouldCarryExplainedEntitiesOnTheRoot() {
+		final QueryTelemetry telemetry = createDeepQueryTelemetry();
+		final GrpcQueryTelemetry withoutExplanation = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
+		assertFalse(withoutExplanation.hasExplainedEntities());
+		telemetry.recordExplainedEntities(new EntityExplanation(List.of(
+			new ExplainedEntity(23, EntityState.PRIMARY_KEY_ABSENT, null, null, List.of(), null, List.of(), List.of(),
+				List.of())
+		)));
+		final GrpcQueryTelemetry withExplanation = GrpcQueryTelemetryBuilder.buildQueryTelemetry(telemetry);
+		assertTrue(withExplanation.hasExplainedEntities());
+		assertEquals(23, withExplanation.getExplainedEntities().getEntities(0).getPrimaryKey());
+		assertEquals(GrpcEntityExplanationEntityState.GRPC_ENTITY_EXPLANATION_ENTITY_STATE_PRIMARY_KEY_ABSENT,
+			withExplanation.getExplainedEntities().getEntities(0).getState());
+		assertEquals(withoutExplanation, withExplanation.toBuilder().clearExplainedEntities().build());
 	}
 
 	/**

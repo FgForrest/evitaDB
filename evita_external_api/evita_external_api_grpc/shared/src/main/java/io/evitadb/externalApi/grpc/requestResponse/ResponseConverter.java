@@ -650,6 +650,11 @@ public class ResponseConverter {
 		if (grpcQueryTelemetry.hasRanking()) {
 			result.recordRanking(RankingExplanationConverter.toRankingExplanation(grpcQueryTelemetry.getRanking()));
 		}
+		if (grpcQueryTelemetry.hasExplainedEntities()) {
+			result.recordExplainedEntities(
+				EntityExplanationConverter.toEntityExplanation(grpcQueryTelemetry.getExplainedEntities())
+			);
+		}
 		return result;
 	}
 
