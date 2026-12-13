@@ -220,6 +220,7 @@ import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.util.*;
 import java.util.Map.Entry;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.RejectedExecutionException;
@@ -3860,7 +3861,8 @@ public final class Catalog
 	 * argued back into a state worth publishing.
 	 *
 	 * The warm-up session close and go-live compare reflection chains against the warm-up baseline beside
-	 * `validate()`. They hand a refusal of either check to this method.
+	 * `validate()`. A refused go-live with a session still closing passes its termination stage to
+	 * {@link #markUnpublishableDueToInvalidSchema(Throwable, CompletionStage)} to defer the deactivation request.
 	 *
 	 * The build of the expression triggers at the end of every schema change is the second caller
 	 * ({@link #drainTriggerRebuildFrame(Set)}). Some definitions are refused only there, from inside the schema change,
@@ -3884,7 +3886,20 @@ public final class Catalog
 	 *              refusal of a reflection chain, or the refusal of the trigger build
 	 */
 	public void markUnpublishableDueToInvalidSchema(@Nonnull Throwable cause) {
-		if (recordUnpublishableCause(cause)) {
+		markUnpublishableDueToInvalidSchema(cause, null);
+	}
+
+	/**
+	 * Raises the invalid-schema publication barrier immediately. The first cause schedules deactivation after
+	 * `deactivateAfter` completes, including when termination fails, so session cleanup can still resolve the catalog.
+	 *
+	 * @param cause the failure that prevented schema validation
+	 * @param deactivateAfter the stage that finishes after session termination, or null to submit deactivation now
+	 */
+	public void markUnpublishableDueToInvalidSchema(
+		@Nonnull Throwable cause, @Nullable CompletionStage<?> deactivateAfter
+	) {
+		if (recordUnpublishableCause(cause, deactivateAfter)) {
 			log.error(
 				"Catalog `{}` holds a schema that did not pass validation and cannot be un-applied in the warm-up " +
 					"phase, so it will be deactivated. Its stored data is intact at the last version it published; " +
@@ -3958,8 +3973,32 @@ public final class Catalog
 	 * @return true when this call was the one that recorded the cause, false when a cause was already recorded
 	 */
 	private boolean recordUnpublishableCause(@Nonnull Throwable cause) {
+		return recordUnpublishableCause(cause, null);
+	}
+
+	/**
+	 * Records the first publication refusal before submitting or deferring deactivation. A deferred dispatch failure
+	 * is retained on that refusal.
+	 *
+	 * @param cause the failure that made this catalog's in-memory state impossible to publish
+	 * @param deactivateAfter the stage to await before submitting deactivation, or null to submit immediately
+	 * @return true when this call recorded the cause and arranged deactivation
+	 */
+	private boolean recordUnpublishableCause(@Nonnull Throwable cause, @Nullable CompletionStage<?> deactivateAfter) {
 		if (this.unpublishableCause.compareAndSet(null, cause)) {
-			scheduleDeactivation();
+			if (deactivateAfter == null) {
+				scheduleDeactivation();
+			} else {
+				deactivateAfter.whenComplete((__, ___) -> {
+					try {
+						scheduleDeactivation();
+					} catch (Throwable schedulingFailure) {
+						if (schedulingFailure != cause) {
+							cause.addSuppressed(schedulingFailure);
+						}
+					}
+				});
+			}
 			return true;
 		}
 		return false;

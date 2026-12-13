@@ -51,6 +51,7 @@ import io.evitadb.api.requestResponse.schema.mutation.reference.ModifyReferenceS
 import io.evitadb.api.requestResponse.schema.mutation.reference.RemoveReferenceSchemaMutation;
 import io.evitadb.core.Evita;
 import io.evitadb.core.catalog.Catalog;
+import io.evitadb.core.session.SessionRegistry;
 import io.evitadb.dataType.Scope;
 import io.evitadb.spi.store.catalog.wal.IsolatedWalPersistenceService;
 import io.evitadb.test.EvitaTestSupport;
@@ -124,7 +125,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 	@BeforeEach
 	void setUp() {
 		this.paths = createTestPaths("ReflectedReferenceChainRefusal");
-		this.evita = new Evita(newTestEvitaConfigurationBuilder(this.paths).build());
+		this.evita = new Evita(newTestEvitaConfigurationBuilder(this.paths).build(), true, null, null, true);
 		this.evita.defineCatalog(TEST_CATALOG);
 		this.evita.updateCatalog(TEST_CATALOG, session -> {
 			session.defineEntitySchema("beta").updateVia(session);
@@ -283,6 +284,33 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 
 		reopenCatalog();
 		assertSchemasUnchanged(before);
+	}
+
+	/** Forces any deactivation submitted before the last-reader lookup to finish ahead of that lookup. */
+	@Test
+	@DisplayName("Keeps the schema refusal when go-live triggers deactivation")
+	void shouldKeepGoLiveRefusalWhenDeactivationRuns() {
+		addMiddleReflection();
+		final SessionRegistry registry = this.evita.obtainCatalogSessionRegistry(TEST_CATALOG).orElseThrow()
+			.withDifferentCatalogSupplier(() -> {
+				// The immediate scheduler has already submitted any deactivation requested by this thread.
+				// Removal has cleared the active-session map by this lookup, so the drain can finish.
+				this.evita.getEngineTransactionManager().getEngineMutationProgress(TEST_CATALOG).ifPresent(progress ->
+					progress.onCompletion().toCompletableFuture()
+						.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join()
+				);
+				return this.evita.getCatalogForSessionRegistry(TEST_CATALOG);
+			});
+		this.evita.registerWithReplaceCatalogSessionRegistry(TEST_CATALOG, registry);
+		try (final SettledStateLatch settled = subscribeToSettledState(
+			this.evita, TEST_CATALOG, CatalogState.INACTIVE
+		)) {
+			assertRefusesChain(() -> this.evita.updateCatalog(TEST_CATALOG, session -> {
+				addOuterReflection(session);
+				session.goLiveAndClose();
+			}), "alpha.outer", "beta.middle", "alpha.plain");
+			settled.await();
+		}
 	}
 
 	/** The source can be declared after the dependent within the same schema update session. */
