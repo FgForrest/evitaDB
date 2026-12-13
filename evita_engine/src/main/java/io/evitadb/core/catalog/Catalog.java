@@ -3896,8 +3896,14 @@ public final class Catalog
 	 * when the supplied termination stage completes, even on failure. Without a stage, it submits deactivation
 	 * immediately.
 	 *
+	 * A deferred request is submitted from a callback of the stage, where a thrown failure would be lost, so a
+	 * failure to submit it is attached to `cause` as suppressed; without a stage, that failure propagates to the
+	 * caller. A dispatch the scheduler rejects is only logged, on either path.
+	 *
 	 * @param cause the failure that prevented schema validation
-	 * @param deactivateAfter the stage that finishes after session termination, or null to submit deactivation now
+	 * @param deactivateAfter the stage that finishes after session termination, or null to submit deactivation now;
+	 *                        the caller must complete it on every path, failure included, or the catalog stays
+	 *                        barred with no deactivation ever requested
 	 */
 	public void markUnpublishableDueToInvalidSchema(
 		@Nonnull Throwable cause, @Nullable CompletionStage<?> deactivateAfter
@@ -3967,10 +3973,12 @@ public final class Catalog
 	 * A caller that has already reported its own situation accurately takes this method instead.
 	 *
 	 * The first cause wins, exactly as it does through the public entry point, and the deactivation is therefore
-	 * scheduled once. Note the deactivation is **submitted before the caller writes its own message**, so an
-	 * operator can meet the deactivation's log lines ahead of the explanation for them; that ordering is by
-	 * construction rather than a defect, and the alternatives - moving the scheduling out to every caller, or
-	 * threading a reporter through - trade a correctness risk or machinery for a cosmetic gain.
+	 * scheduled once. This overload submits it at once, so the deactivation is **submitted before the caller writes
+	 * its own message**, and an operator can meet the deactivation's log lines ahead of the explanation for them;
+	 * that ordering is by construction rather than a defect, and the alternatives - moving the scheduling out to
+	 * every caller, or threading a reporter through - trade a correctness risk or machinery for a cosmetic gain. A
+	 * caller that must defer the request until a termination stage completes uses
+	 * {@link #recordUnpublishableCause(Throwable, CompletionStage)} instead.
 	 *
 	 * @param cause the failure that made this catalog's in-memory state impossible to publish
 	 * @return true when this call was the one that recorded the cause, false when a cause was already recorded
