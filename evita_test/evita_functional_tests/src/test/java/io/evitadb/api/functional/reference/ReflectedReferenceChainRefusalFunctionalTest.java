@@ -292,19 +292,30 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 		assertSchemasUnchanged(before);
 	}
 
-	/** Forces any deactivation submitted before the last-reader lookup to finish ahead of that lookup. */
+	/**
+	 * A refused go-live that owns its session's close requests deactivation only after its own termination, so the
+	 * last-reader lookup in that termination still resolves the warming-up catalog and the schema refusal is not
+	 * replaced by the inactive placeholder's `CatalogInactiveException`.
+	 */
 	@Test
 	@DisplayName("Keeps the schema refusal when go-live triggers deactivation")
 	void shouldKeepGoLiveRefusalWhenDeactivationRuns() {
 		addMiddleReflection();
+		final Thread testThread = Thread.currentThread();
 		final SessionRegistry registry = this.evita.obtainCatalogSessionRegistry(TEST_CATALOG).orElseThrow()
 			.withDifferentCatalogSupplier(() -> {
-				// The immediate scheduler has already submitted any deactivation requested by this thread.
-				// Removal has cleared the active-session map by this lookup, so the drain can finish.
-				this.evita.getEngineTransactionManager().getEngineMutationProgress(TEST_CATALOG).ifPresent(progress ->
-					progress.onCompletion().toCompletableFuture().copy()
-						.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join()
-				);
+				// The lookup runs inside the go-live's termination callback, before the go-live submits its deferred
+				// deactivation. The wait guards against a request submitted before termination: the immediate
+				// scheduler would already have run it inline, and waiting out the engine mutation it started lets
+				// the deactivation operator's registry drain finish (removal has already cleared this session), so
+				// the lookup would meet the inactive placeholder. Only the test thread waits: a lookup made by the
+				// thread running that mutation would otherwise wait on itself.
+				if (Thread.currentThread() == testThread) {
+					this.evita.getEngineTransactionManager().getEngineMutationProgress(TEST_CATALOG).ifPresent(
+						progress -> progress.onCompletion().toCompletableFuture().copy()
+							.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join()
+					);
+				}
 				return this.evita.getCatalogForSessionRegistry(TEST_CATALOG);
 			});
 		this.evita.registerWithReplaceCatalogSessionRegistry(TEST_CATALOG, registry);
@@ -316,6 +327,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 				session.goLiveAndClose();
 			}), "alpha.outer", "beta.middle", "alpha.plain");
 			settled.await();
+			assertEquals(CatalogState.INACTIVE, this.evita.getCatalogState(TEST_CATALOG).orElseThrow());
 		}
 	}
 
@@ -352,7 +364,7 @@ class ReflectedReferenceChainRefusalFunctionalTest implements EvitaTestSupport {
 			final CompletableFuture<Void> releaseScheduler = new CompletableFuture<>();
 			this.evita.getServiceExecutor().execute(() -> {
 				schedulerHeld.complete(null);
-				releaseScheduler.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
+				releaseScheduler.join();
 			});
 			try {
 				schedulerHeld.orTimeout(CONCURRENT_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS).join();
