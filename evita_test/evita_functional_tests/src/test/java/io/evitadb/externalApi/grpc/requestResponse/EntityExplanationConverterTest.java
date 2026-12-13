@@ -260,6 +260,28 @@ class EntityExplanationConverterTest {
 			)));
 		}
 
+		/** A writer or reader that maps one cut fate to another disagrees here; a kept term is never listed as cut. */
+		@ParameterizedTest
+		@EnumSource(value = TermFate.class, mode = EnumSource.Mode.EXCLUDE, names = "KEPT")
+		@DisplayName("Preserves each cut term fate")
+		void shouldPreserveCutTermFate(@Nonnull TermFate fate) throws Exception {
+			final EntityExplanation record = new EntityExplanation(List.of(new ExplainedEntity(
+				5, EntityState.ON_PAGE, Scope.LIVE, 1, List.of(), null, List.of(), List.of(),
+				List.of(new TextSource(0, "filterBy › textMatches", "pasto", TextSourceStatus.WORDS_MISSING, null,
+					List.of(new SourceWord(0, "pasto", null,
+						List.of(new CutTerm(1, "pasta", FulltextTermExactness.FUZZY, 2, fate)), List.of(), List.of())),
+					List.of()))
+			)));
+
+			final GrpcEntityExplanation wire =
+				GrpcEntityExplanation.parseFrom(toGrpcEntityExplanation(record).toByteArray());
+
+			final GrpcEntityExplanationCutTerm cut =
+				wire.getEntities(0).getTextSources(0).getWords(0).getWouldHaveMatched(0);
+			assertEquals("TERM_FATE_" + fate.name(), cut.getFate().name());
+			assertEquals(record, toEntityExplanation(wire));
+		}
+
 		/** The canonical record constructor rejects rank evidence without a positive rank. */
 		@Test
 		@DisplayName("Validates ranking evidence received from the server")
