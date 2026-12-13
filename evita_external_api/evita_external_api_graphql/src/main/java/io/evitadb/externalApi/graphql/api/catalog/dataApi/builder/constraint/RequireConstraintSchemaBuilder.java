@@ -37,7 +37,6 @@ import io.evitadb.api.query.require.FacetGroupsDisjunction;
 import io.evitadb.api.query.require.FacetGroupsExclusivity;
 import io.evitadb.api.query.require.FacetGroupsNegation;
 import io.evitadb.api.query.require.PriceType;
-import io.evitadb.api.query.require.QueryTelemetryExplainMissingPrimaryKeys;
 import io.evitadb.api.query.require.Require;
 import io.evitadb.api.requestResponse.schema.AttributeSchemaContract;
 import io.evitadb.externalApi.api.catalog.dataApi.builder.constraint.ConstraintSchemaBuilder;
@@ -90,11 +89,7 @@ public class RequireConstraintSchemaBuilder extends GraphQLConstraintSchemaBuild
 	protected RequireConstraintSchemaBuilder(@Nonnull GraphQLConstraintSchemaBuildingContext sharedContext,
 	                                         @Nonnull Map<ConstraintType, AtomicReference<? extends ConstraintSchemaBuilder<GraphQLConstraintSchemaBuildingContext, GraphQLInputType, GraphQLInputObjectType, GraphQLInputObjectField>>> additionalBuilders,
 	                                         @Nonnull Set<Class<? extends Constraint<?>>> allowedConstraints) {
-		super(
-			sharedContext, additionalBuilders, allowedConstraints,
-			// the GraphQL telemetry output has no field for the explained-entities record
-			Set.of(QueryTelemetryExplainMissingPrimaryKeys.class)
-		);
+		super(sharedContext, additionalBuilders, allowedConstraints, Set.of());
 	}
 
 	/**

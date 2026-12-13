@@ -124,6 +124,7 @@ public interface QueryTelemetryNodeDescriptor {
 				PLAN,
 				QueryTelemetryDescriptor.TEXT_MATCHING,
 				QueryTelemetryDescriptor.TEXT_RANKING,
+				QueryTelemetryDescriptor.EXPLAINED_ENTITIES,
 				QueryTelemetryDescriptor.STARTED_AT
 			)
 		)

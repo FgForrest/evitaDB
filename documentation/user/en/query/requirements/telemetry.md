@@ -52,7 +52,8 @@ an optional argument:
 		plan below. `requirements: { textMatching: {} }` asks for the text-matching record with the default listing
 		limit. `requirements: { textMatching: { expandedTerms: 5 } }` lists up to five expanded terms per word and
 		execution group. See Text matching below. `requirements: { textRanking: true }` asks for the ranking
-		record described in Text ranking below.
+		record described in Text ranking below. `requirements: { explainMissingPrimaryKeys: [5, -2, 0] }`
+		asks what happened to those keys. See Explaining a missing entity below.
 	</dd>
 </dl>
 
@@ -172,11 +173,14 @@ the following data:
 		<LS to="r">REST omits the property on every step that has no record.</LS>
 	</dd>
 	</LS>
-	<LS to="r">
+	<LS to="r,g">
 	<dt>explainedEntities</dt>
 	<dd>
-		The [explained-entities record](#explaining-a-missing-entity) appears on the root step when the request names
-		primary keys. REST omits it on every other step and on the root when the request names no keys.
+		The <LS to="r">[explained-entities record](#explaining-a-missing-entity)</LS><LS to="g">explained-entities record</LS>
+		appears on the root step when the request names primary keys.
+		<LS to="g">The root step has `level` 1. A selected field returns `null` on all other steps and when the
+		request names no keys.</LS>
+		<LS to="r">REST omits the property on all other steps and when the request names no keys.</LS>
 	</dd>
 	</LS>
 </dl>
@@ -600,7 +604,7 @@ arrive as strings. An attribute position's `value` uses `Any` and follows the sc
 
 </LS>
 
-<LS to="e,j,r">
+<LS to="e,j,r,g">
 
 ## Explaining a missing entity
 
@@ -656,6 +660,54 @@ This response excerpt shows the record for an absent key at `extraResults.queryT
 
 </LS>
 
+<LS to="g">
+
+Pass the primary keys as a list of integers in the `requirements` argument of `queryTelemetry`. Select the fields
+you need inside `explainedEntities` and select `recordPage` or `recordStrip` when you want the explanation to
+reflect the returned page. If you select two aliases of `queryTelemetry` in the same query, both must resolve to
+equal requirements, including the key list.
+
+```graphql
+{
+  queryProduct {
+    recordPage { data { primaryKey } }
+    extraResults {
+      queryTelemetry(requirements: { explainMissingPrimaryKeys: [2000000] }) {
+        level
+        explainedEntities {
+          entities { primaryKey state }
+        }
+      }
+    }
+  }
+}
+```
+
+This response excerpt shows the nested record on the root of the flattened `queryTelemetry` list and a later
+step without a record.
+
+```json
+{
+  "data": {
+    "queryProduct": {
+      "extraResults": {
+        "queryTelemetry": [
+          {
+            "level": 1,
+            "explainedEntities": {
+              "entities": [{"primaryKey": 2000000, "state": "PRIMARY_KEY_ABSENT"}]
+            }
+          },
+          {"level": 2, "explainedEntities": null}
+        ]
+      }
+    }
+  }
+}
+```
+
+</LS>
+
 The requirement accepts up to **20 distinct primary keys**. You can name any primary key, including a negative key,
 zero, or a key that does not exist. The record lists each requested key once in ascending order.
 For a successful query, collecting the explanation leaves the ordinary query result unchanged.
@@ -679,7 +731,9 @@ The record shows how each relevance ordering handled the key. A ranked key has a
 (matched words, typo distance and inexact words), and strength. When that rank falls beyond the ordering's window
 and the ordering placed an entity on the returned page, the record compares the key with the last entity it placed.
 <LS to="e,j">The text rendering names the deciding score component or primary-key tie-breaker.</LS>
-<LS to="r">The `lastOnPage` object shows that entity's rank, position and score. Score strength is a decimal string.</LS>
+<LS to="r,g">The `lastOnPage` object shows that entity's rank, position and score.</LS>
+<LS to="r">Score strength is a decimal string.</LS>
+<LS to="g">Score strength uses the `BigDecimal` scalar and arrives as a string that preserves its scale.</LS>
 
 `takenBy` identifies the numbered segment that took the key, including a key skipped before the page.
 `notTakenBy` explains why earlier segments left it behind, or why each segment did when none took it. A segment
@@ -717,7 +771,7 @@ Keys in `EXCLUDED_BY_FILTER`, `ON_PAGE`, `IN_RESULT_OFF_PAGE`, and `FILTER_RESUL
 details. Each positive text search in the main filter is listed separately (two negations cancel, and searches
 inside facet or hierarchy predicates are excluded). It uses the same source number as in the `textMatching`
 record and shows `MATCHED`, `WORDS_MISSING`, `MATCHES_NOTHING` with its reason, or `NOT_EVALUATED`.
-<LS to="r">Look for this evidence in `textSources` for each explained key.</LS>
+<LS to="r,g">Look for this evidence in `textSources` for each explained key.</LS>
 
 Each retained word shows its best match class (`EXACT`, `PREFIX`, or `FUZZY`) or is marked missing. For missing
 words, the record lists terms removed during preparation, such as by the postings budget or the completion gate,
@@ -745,7 +799,7 @@ field and a count of the rest. For each explained key and composing reference, t
 the first 10 targets that hold current indexed text in at least one field its missing-word sources compare through
 that reference; all those sources share the selection. Each source lists composed text per selected target and
 counts the omitted targets that hold indexed text in its own compared fields. A field in an outdated generation
-appears as <LS to="e,j">`OUTDATED`</LS><LS to="r">an entry in `outdatedPlaces`</LS> and gets no terms.
+appears as <LS to="e,j">`OUTDATED`</LS><LS to="r,g">an entry in `outdatedPlaces`</LS> and gets no terms.
 A key with no values in the query locale gets no stored text.
 
 <LS to="e,j">

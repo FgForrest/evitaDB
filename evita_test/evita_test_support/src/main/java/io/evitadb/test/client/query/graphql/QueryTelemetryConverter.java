@@ -28,6 +28,7 @@ import io.evitadb.api.query.require.QueryTelemetry;
 import io.evitadb.api.requestResponse.schema.CatalogSchemaContract;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.GenericDataLocator;
 import io.evitadb.externalApi.api.catalog.dataApi.constraint.ManagedEntityTypePointer;
+import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.EntityExplanationDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.ExtraResultsDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.FormulaPlanDescriptor;
 import io.evitadb.externalApi.api.catalog.dataApi.model.extraResult.QueryTelemetryDescriptor;
@@ -143,6 +144,12 @@ public class QueryTelemetryConverter extends RequireConverter {
 					telemetryBuilder.addObjectField(
 						QueryTelemetryDescriptor.TEXT_RANKING,
 						recordBuilder -> selectRecordFields(recordBuilder, RankingExplanationDescriptor.THIS)
+					);
+				}
+				if (queryTelemetry.getExplainMissingPrimaryKeys() != null) {
+					telemetryBuilder.addObjectField(
+						QueryTelemetryDescriptor.EXPLAINED_ENTITIES,
+						recordBuilder -> selectRecordFields(recordBuilder, EntityExplanationDescriptor.THIS)
 					);
 				}
 			},

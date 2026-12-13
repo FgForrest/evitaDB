@@ -301,18 +301,24 @@ class RankingTelemetryGraphQLFunctionalTest {
 		}
 
 		/**
-		 * Checks that GraphQL validation rejects the explanation field in the telemetry requirements input.
+		 * Checks that the served telemetry input accepts a list of primary keys.
 		 *
 		 * @param tester running GraphQL endpoint
 		 */
 		@Test
 		@UseDataSet(CATALOG)
-		void shouldRejectExplainedPrimaryKeysInTelemetryRequirements(@Nonnull GraphQLTester tester) {
-			tester.test(CATALOG).document(rankingQuery(
-				"queryRankedPage", "queryTelemetry(requirements: {explainMissingPrimaryKeys: [1]}) { operation }"
-			)).executeAndExpectErrorsAndThen()
-				.body("errors[0].message", containsString("Validation error"))
-				.body("errors[0].message", containsString("explainMissingPrimaryKeys"));
+		@DisplayName("Accepts a named key in telemetry requirements")
+		void shouldAcceptExplainedPrimaryKeysInTelemetryRequirements(@Nonnull GraphQLTester tester)
+			throws IOException {
+			final JsonNode steps = execute(tester, CATALOG, rankingQuery("queryRankedPage", """
+				queryTelemetry(requirements: {explainMissingPrimaryKeys: [1]}) {
+					level
+					explainedEntities { entities { primaryKey state } }
+				}
+				""")).at(TELEMETRY_PATH);
+			assertEquals(1, steps.at("/0/level").intValue());
+			assertEquals(1, steps.at("/0/explainedEntities/entities/0/primaryKey").intValue());
+			assertEquals("ON_PAGE", steps.at("/0/explainedEntities/entities/0/state").textValue());
 		}
 
 		/** Checks that aliases may select the same profile when their resolved requirements agree. */
@@ -371,7 +377,10 @@ class RankingTelemetryGraphQLFunctionalTest {
 			final GraphQLInputObjectType requirements = assertInstanceOf(GraphQLInputObjectType.class,
 				extra.getFieldDefinition("queryTelemetry").getArgument("requirements").getType());
 			assertSame(GraphQLBoolean, requirements.getFieldDefinition("textRanking").getType());
-			assertNull(requirements.getFieldDefinition("explainMissingPrimaryKeys"));
+			final GraphQLList keys = assertInstanceOf(
+				GraphQLList.class, requirements.getFieldDefinition("explainMissingPrimaryKeys").getType()
+			);
+			assertSame(GraphQLInt, assertInstanceOf(GraphQLNonNull.class, keys.getWrappedType()).getWrappedType());
 			assertInstanceOf(GraphQLInputObjectType.class, requirements.getFieldDefinition("textMatching").getType());
 		}
 
