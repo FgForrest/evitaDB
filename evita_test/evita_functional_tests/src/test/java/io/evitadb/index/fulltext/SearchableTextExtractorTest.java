@@ -32,6 +32,7 @@ import io.evitadb.dataType.data.DataItemValue;
 import io.evitadb.dataType.expression.Expression;
 import io.evitadb.dataType.expression.ExpressionEvaluationContext;
 import io.evitadb.exception.ExpressionEvaluationException;
+import io.evitadb.exception.GenericEvitaInternalError;
 import io.evitadb.index.fulltext.SearchableTextExtractor.ExtractionMode;
 import io.evitadb.utils.CollectionUtils;
 import org.junit.jupiter.api.DisplayName;
@@ -49,6 +50,7 @@ import java.util.Set;
 import static io.evitadb.test.TestTags.ENGINE;
 import static io.evitadb.test.TestTags.FULLTEXT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -203,6 +205,71 @@ class SearchableTextExtractorTest {
 		@DisplayName("the runtime type decides, so a String stays a String whatever expression is passed")
 		void shouldDispatchOnRuntimeType() {
 			assertEquals(Set.of("black shoes"), extract("black shoes", "$value.title"));
+		}
+
+	}
+
+	/**
+	 * Helpers the indexer shares with query telemetry: the distinct texts of a searchable attribute value, and the
+	 * canonical text a field records its text expression in. Unlike the extraction of an associated data value, an
+	 * attribute value that holds no text is refused.
+	 */
+	@Nested
+	@DisplayName("Searchable attribute values")
+	class SearchableValues {
+
+		@Test
+		@DisplayName("a String is a single distinct value")
+		void shouldCollectSingleValueWhenValueIsString() {
+			assertEquals(List.of("black shoes"), List.copyOf(SearchableTextExtractor.distinctValues("black shoes")));
+		}
+
+		@Test
+		@DisplayName("a String[] contributes each non-null element once, in encounter order")
+		void shouldSkipNullsAndDuplicatesWhenValueIsStringArray() {
+			final Set<String> values = SearchableTextExtractor.distinctValues(new String[]{"a", null, "a", "b"});
+
+			assertEquals(List.of("a", "b"), List.copyOf(values));
+		}
+
+		@Test
+		@DisplayName("collected values join the passed set, which is returned with its earlier entries")
+		void shouldAddIntoPassedSetWhenCollecting() {
+			final Set<String> target = CollectionUtils.createLinkedHashSet(4);
+			target.add("earlier");
+
+			final Set<String> collected =
+				SearchableTextExtractor.collectValues(new String[]{"later", "earlier"}, target);
+
+			assertSame(target, collected);
+			assertEquals(List.of("earlier", "later"), List.copyOf(collected));
+		}
+
+		@Test
+		@DisplayName("a value of any other type is refused, naming its class")
+		void shouldThrowWhenValueIsNotText() {
+			final Set<String> target = CollectionUtils.createLinkedHashSet(4);
+
+			final GenericEvitaInternalError exception = assertThrows(
+				GenericEvitaInternalError.class, () -> SearchableTextExtractor.collectValues(42, target)
+			);
+
+			assertTrue(exception.getMessage().contains("java.lang.Integer"), exception.getMessage());
+			assertTrue(target.isEmpty());
+		}
+
+		@Test
+		@DisplayName("an absent expression has no text")
+		void shouldReturnNullWhenExpressionIsAbsent() {
+			assertNull(SearchableTextExtractor.toExpressionString(null));
+		}
+
+		@Test
+		@DisplayName("an expression is rendered as its canonical text")
+		void shouldReturnCanonicalTextWhenExpressionIsPresent() {
+			final Expression expression = ExpressionFactory.parse("$value.title");
+
+			assertEquals("$value.title", SearchableTextExtractor.toExpressionString(expression));
 		}
 
 	}

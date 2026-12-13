@@ -362,7 +362,10 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 					assertEquals(TextSourceStatus.MATCHED, source.status());
 					assertEquals(membership.contains(entity.primaryKey()), source.status() == TextSourceStatus.MATCHED);
 					final TermExpansion expected = entity.primaryKey() == 500_000 ? lump : lamp;
-					assertEquals(List.of(new SourceWord(0, "lamp123", expected.kind(), List.of())), source.words());
+					assertEquals(
+						List.of(new SourceWord(0, "lamp123", expected.kind(), List.of(), List.of(), List.of())),
+						source.words()
+					);
 				}
 			});
 		}
@@ -574,6 +577,10 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 		void shouldReportCutComposedTermForLiftedOwnerWhenBudgetRunsOut() throws ReflectiveOperationException {
 			final Evita evita = FulltextPostingsBudgetIntegrationTest.this.evita;
 			defineCategoryComposition();
+			evita.updateCatalog(TEST_CATALOG, session -> {
+				session.upsertEntity(session.createNewEntity("product", 2)
+					.setAttribute("subtitle", Locale.ENGLISH, "qqqqqqqq"));
+			});
 			final int documents = 500_000;
 			final long limit = FulltextPostingsBudget.limit(3, documents);
 			final long reservation = limit - 3;
@@ -633,8 +640,13 @@ class FulltextPostingsBudgetIntegrationTest implements EvitaTestSupport {
 					return source.words().getFirst();
 				}).toList();
 				final CutTerm expected = new CutTerm(cut.part(), cut.term(), cut.kind(), cut.distance(), cut.fate());
-				assertEquals(new SourceWord(1, "lamp", null, List.of(expected)), missingLamp.getFirst(), "Owner #1");
-				assertEquals(new SourceWord(1, "lamp", null, List.of()), missingLamp.getLast(), "Owner #2");
+				for (final SourceWord word : missingLamp) {
+					assertEquals(1, word.word());
+					assertEquals("lamp", word.text());
+					assertNull(word.matchedAs());
+				}
+				assertEquals(List.of(expected), missingLamp.getFirst().wouldHaveMatched(), "Owner #1");
+				assertEquals(List.of(), missingLamp.getLast().wouldHaveMatched(), "Owner #2");
 			});
 		}
 

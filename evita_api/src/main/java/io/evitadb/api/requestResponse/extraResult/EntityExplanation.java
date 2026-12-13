@@ -30,12 +30,14 @@ import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.Scope;
 import io.evitadb.utils.Assert;
+import io.evitadb.utils.CollectionUtils;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Diagnostic record for the primary keys named in a query.
@@ -43,6 +45,15 @@ import java.util.List;
  * @param entities explanations in ascending primary-key order
  */
 public record EntityExplanation(@Nonnull List<ExplainedEntity> entities) implements Serializable {
+
+	/** Maximum number of analyzed terms displayed for one place and missing word. */
+	public static final int MAX_TERMS_PER_PLACE = 20;
+	/**
+	 * Maximum number of targets selected in primary-key order per explained key and composing reference. Only targets
+	 * holding current indexed text in at least one field that the key's missing-word sources compare through that
+	 * reference take a slot, and all those sources share the selection.
+	 */
+	public static final int MAX_TARGETS_PER_REFERENCE = 10;
 
 	/**
 	 * Freezes the list of explanations.
@@ -90,7 +101,7 @@ public record EntityExplanation(@Nonnull List<ExplainedEntity> entities) impleme
 	}
 
 	/**
-	 * Prints a text source and its recorded words, cut terms and skipped places.
+	 * Prints a text source and its recorded words, cut terms, stored text and skipped places.
 	 *
 	 * @param result destination for the text search lines
 	 * @param source search details for the key
@@ -122,26 +133,42 @@ public record EntityExplanation(@Nonnull List<ExplainedEntity> entities) impleme
 				first = false;
 			}
 			result.append('\n');
+			for (final PlaceText stored : word.storedText()) {
+				result.append("      ").append(entityTextPlaceLabel(stored.place(), stored.target()))
+					.append(": ").append(String.join(", ", stored.terms()));
+				if (stored.omittedTerms() > 0) {
+					result.append(" · ").append(stored.omittedTerms()).append(" more terms");
+				}
+				result.append('\n');
+			}
+			for (final OmittedTargets omitted : word.omittedTargets()) {
+				result.append("      ").append(omitted.reference()).append(": ")
+					.append(omitted.count()).append(" more targets not compared\n");
+			}
 		}
 		for (final TextPlace place : source.outdatedPlaces()) {
-			result.append("    OUTDATED place ").append(entityTextPlaceLabel(place))
+			result.append("    OUTDATED place ").append(entityTextPlaceLabel(place, null))
 				.append(": holds text, not searched\n");
 		}
 	}
 
 	/**
-	 * Qualifies the name of a place by the kind of entity data it indexes.
+	 * Qualifies the name of a place by the kind of entity data it indexes. A composed place is prefixed with its
+	 * composing reference and, when the target is known, the target's primary key (`category #1 › name`).
 	 *
 	 * @param place place whose label will be rendered
+	 * @param target referenced primary key when displaying a composed entity's terms
 	 * @return the place's display label
 	 */
 	@Nonnull
-	private static String entityTextPlaceLabel(@Nonnull TextPlace place) {
-		return switch (place.kind()) {
+	private static String entityTextPlaceLabel(@Nonnull TextPlace place, @Nullable Integer target) {
+		final String field = switch (place.kind()) {
 			case ATTRIBUTE -> place.name();
 			case ASSOCIATED_DATA -> place.name() + " (associated data)";
 			case REFERENCE_ATTRIBUTE -> place.reference() + "." + place.name();
 		};
+		return place.composedThrough() == null ? field :
+			place.composedThrough() + (target == null ? "" : " #" + target) + " › " + field;
 	}
 
 	/**
@@ -352,8 +379,8 @@ public record EntityExplanation(@Nonnull List<ExplainedEntity> entities) impleme
 	 * @param status outcome of the search for the key
 	 * @param emptyReason cause of an empty search when available
 	 * @param words retained words in their original order, empty when details are unavailable
-	 * @param outdatedPlaces places holding indexed text for the entity from an outdated generation,
-	 *                       skipped until rebuilt
+	 * @param outdatedPlaces places holding indexed text from an outdated generation for the entity or, through a
+	 *                       composing reference, its targets, skipped until rebuilt
 	 */
 	public record TextSource(
 		int source, @Nonnull String path, @Nonnull String text, @Nonnull TextSourceStatus status,
@@ -369,8 +396,8 @@ public record EntityExplanation(@Nonnull List<ExplainedEntity> entities) impleme
 		 * @param status outcome of the search for the key
 		 * @param emptyReason cause of an empty search when available
 		 * @param words retained words in their original order, empty when details are unavailable
-		 * @param outdatedPlaces places holding indexed text for the entity from an outdated generation,
-		 *                       skipped until rebuilt
+		 * @param outdatedPlaces places holding indexed text from an outdated generation for the entity or, through a
+		 *                       composing reference, its targets, skipped until rebuilt
 		 */
 		public TextSource {
 			final List<SourceWord> recordedWords = List.copyOf(words);
@@ -443,28 +470,104 @@ public record EntityExplanation(@Nonnull List<ExplainedEntity> entities) impleme
 	}
 
 	/**
-	 * Best retained match and cut alternatives for a single query word.
+	 * Best retained match, cut alternatives and stored terms for a single query word.
 	 *
 	 * @param word zero-based original id of the word
 	 * @param text word from the original split
 	 * @param matchedAs best matching class, null when the word misses the key
 	 * @param wouldHaveMatched cut terms whose postings hold the key
+	 * @param storedText analyzed text in the entity's searched places, with own places first
+	 * @param omittedTargets counts of referenced entities excluded by the comparison cap
 	 */
 	public record SourceWord(
 		int word, @Nonnull String text, @Nullable FulltextTermExactness matchedAs,
-		@Nonnull List<CutTerm> wouldHaveMatched
+		@Nonnull List<CutTerm> wouldHaveMatched, @Nonnull List<PlaceText> storedText,
+		@Nonnull List<OmittedTargets> omittedTargets
 	) implements Serializable {
 
 		/**
-		 * Freezes the list of cut terms.
+		 * Freezes the evidence and checks that stored text and target counts belong to a missing word, and that each
+		 * reference lists its omitted targets at most once.
 		 *
 		 * @param word zero-based original id of the word
 		 * @param text word from the original split
 		 * @param matchedAs best matching class, null when the word misses the key
 		 * @param wouldHaveMatched cut terms whose postings hold the key
+		 * @param storedText analyzed text in the entity's searched places, with own places first
+		 * @param omittedTargets counts of referenced entities excluded by the comparison cap
 		 */
 		public SourceWord {
+			Assert.isPremiseValid(
+				matchedAs == null || (storedText.isEmpty() && omittedTargets.isEmpty()),
+				() -> "Matched word " + word + " cannot carry stored text or omitted targets."
+			);
+			final Set<String> references = CollectionUtils.createHashSet(omittedTargets.size());
+			for (final OmittedTargets omitted : omittedTargets) {
+				Assert.isPremiseValid(
+					references.add(omitted.reference()),
+					() -> "Word " + word + " lists omitted targets twice for reference " + omitted.reference() + "."
+				);
+			}
 			wouldHaveMatched = List.copyOf(wouldHaveMatched);
+			storedText = List.copyOf(storedText);
+			omittedTargets = List.copyOf(omittedTargets);
+		}
+	}
+
+	/**
+	 * Indexed terms of one searched place, ordered by proximity to a missing query word.
+	 *
+	 * @param place field whose text was analyzed
+	 * @param target primary key of the referenced entity contributing the text, null for the owner's own text
+	 * @param terms displayed terms, in comparison order
+	 * @param omittedTerms number of additional distinct terms
+	 */
+	public record PlaceText(
+		@Nonnull TextPlace place, @Nullable Integer target, @Nonnull List<String> terms, int omittedTerms
+	) implements Serializable {
+
+		/**
+		 * Checks the place identity and term cap, then freezes the displayed terms.
+		 *
+		 * @param place field whose text was analyzed
+		 * @param target primary key of the referenced entity contributing the text, null for the owner's own text
+		 * @param terms displayed terms, in comparison order
+		 * @param omittedTerms number of additional distinct terms
+		 */
+		public PlaceText {
+			Assert.isPremiseValid(
+				!terms.isEmpty() && terms.size() <= MAX_TERMS_PER_PLACE,
+				() -> "Place " + place + " must display between 1 and " + MAX_TERMS_PER_PLACE + " terms."
+			);
+			Assert.isPremiseValid(
+				omittedTerms >= 0 && (omittedTerms == 0 || terms.size() == MAX_TERMS_PER_PLACE),
+				() -> "Place " + place + " can omit terms only with a full display list."
+			);
+			Assert.isPremiseValid(
+				(target != null) == (place.composedThrough() != null),
+				() -> "Place " + place + " requires a target primary key exactly when composed."
+			);
+			terms = List.copyOf(terms);
+		}
+	}
+
+	/**
+	 * Count of targets outside the shared cap that hold indexed text in this source's compared fields.
+	 * The cap selects targets per explained key and composing reference across all its missing-word sources.
+	 *
+	 * @param reference composing reference whose targets were capped
+	 * @param count number of omitted targets holding indexed text in this source's compared fields
+	 */
+	public record OmittedTargets(@Nonnull String reference, int count) implements Serializable {
+
+		/**
+		 * Requires a positive count for the reference.
+		 *
+		 * @param reference composing reference whose targets were capped
+		 * @param count number of omitted targets holding indexed text in this source's compared fields
+		 */
+		public OmittedTargets {
+			Assert.isPremiseValid(count > 0, () -> "Reference " + reference + " must omit at least one target.");
 		}
 	}
 
@@ -483,14 +586,20 @@ public record EntityExplanation(@Nonnull List<ExplainedEntity> entities) impleme
 	}
 
 	/**
-	 * A field holding indexed text for the entity.
+	 * A field holding indexed text: one of the entity's own fields or, when `composedThrough` is set, a field of a
+	 * target whose text is composed into the entity through that reference.
 	 *
 	 * @param kind kind of entity data indexed
-	 * @param reference reference owning the field, null for attributes and associated data of the entity
+	 * @param reference reference whose attribute the field is, for a reference attribute; null for attributes and
+	 *                  associated data
 	 * @param name name of the indexed field
+	 * @param composedThrough reference through which a target's field contributes text to the entity, null for the
+	 *                        entity's own text
 	 */
-	public record TextPlace(@Nonnull FulltextFieldKind kind, @Nullable String reference, @Nonnull String name)
-		implements Serializable {
+	public record TextPlace(
+		@Nonnull FulltextFieldKind kind, @Nullable String reference, @Nonnull String name,
+		@Nullable String composedThrough
+	) implements Serializable {
 	}
 
 	/**

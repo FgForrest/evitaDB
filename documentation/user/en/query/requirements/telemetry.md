@@ -678,6 +678,26 @@ through a reference is unevaluated, and a search that matches nothing gives its 
 #2000000 PRIMARY_KEY_ABSENT
 ```
 
+For each missing word of a search that misses the key, the record lists the indexed terms for every searched field
+that holds the entity's text. The terms closest to the word's analyzed forms come first, with up to 20 terms per
+field and a count of the rest. For each explained key and composing reference, the record selects by primary key
+the first 10 targets that hold current indexed text in at least one field its missing-word sources compare through
+that reference; all those sources share the selection. Each source lists composed text per selected target and
+counts the omitted targets that hold indexed text in its own compared fields. A field in an outdated generation
+keeps its `OUTDATED` line and gets no terms. A key with no values in the query locale gets no stored text.
+
+```plain
+#1 EXCLUDED_BY_FILTER · scope LIVE · filterBy › textMatches: textMatches('amber zircon ')
+  textMatches('amber zircon ') · source 0 · filterBy › textMatches · WORDS_MISSING
+    word 1 "amber": EXACT
+    word 2 "zircon": missing
+      title: quartzite, zebra, amber
+      body: amber, lamp
+      content (associated data): ancient, vellum, ledger
+      category #1 › name: zinnia, canopy
+    OUTDATED place category › alias: holds text, not searched
+```
+
 </LS>
 
 <Note type="warning">

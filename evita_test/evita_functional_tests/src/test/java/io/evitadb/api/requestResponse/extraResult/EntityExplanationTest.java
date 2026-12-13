@@ -33,8 +33,11 @@ import org.junit.jupiter.api.Test;
 import javax.annotation.Nonnull;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.stream.IntStream;
 
+import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.MAX_TERMS_PER_PLACE;
 import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.EntityState.*;
 import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.NotTakenReason.*;
 import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextSourceStatus.*;
@@ -276,21 +279,21 @@ class EntityExplanationTest {
 		final String path = "filterBy › textMatches";
 		final List<TextSource> sources = List.of(
 			new TextSource(0, path, "lamp\r\nshade", MATCHED, null, List.of(
-				new SourceWord(0, "lamp", EXACT, List.of()),
-				new SourceWord(1, "shade", PREFIX, List.of()),
-				new SourceWord(3, "holder", FUZZY, List.of())
+				new SourceWord(0, "lamp", EXACT, List.of(), List.of(), List.of()),
+				new SourceWord(1, "shade", PREFIX, List.of(), List.of(), List.of()),
+				new SourceWord(3, "holder", FUZZY, List.of(), List.of(), List.of())
 			), List.of()),
 			new TextSource(1, path, "lamp shade", WORDS_MISSING, null, List.of(
 				new SourceWord(0, "lamp", null, List.of(
 					new CutTerm(0, "lump", FUZZY, 1, CUT_BY_BUDGET),
 					new CutTerm(1, "lamps", PREFIX, 0, COMPLETION_WITHDRAWN),
 					new CutTerm(0, "limp", FUZZY, 1, EXACT_PART_DROP)
-				)),
-				new SourceWord(1, "shade", null, List.of())
+				), List.of(), List.of()),
+				new SourceWord(1, "shade", null, List.of(), List.of(), List.of())
 			), List.of(
-				new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title"),
-				new TextPlace(FulltextFieldKind.ASSOCIATED_DATA, null, "notes"),
-				new TextPlace(FulltextFieldKind.REFERENCE_ATTRIBUTE, "label", "caption")
+				new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title", null),
+				new TextPlace(FulltextFieldKind.ASSOCIATED_DATA, null, "notes", null),
+				new TextPlace(FulltextFieldKind.REFERENCE_ATTRIBUTE, "label", "caption", null)
 			)),
 			new TextSource(2, path, "", MATCHES_NOTHING, NO_CURRENT_PLACE, List.of(), List.of()),
 			new TextSource(3, "filterBy › referenceHaving › textMatches", "lamp",
@@ -341,8 +344,8 @@ class EntityExplanationTest {
 	@DisplayName("Rejects inconsistent statuses, word ids and cut terms")
 	void shouldRejectSourceEvidenceWhenItIsInconsistent() {
 		final String path = "filterBy › textMatches";
-		final SourceWord hit = new SourceWord(0, "lamp", EXACT, List.of());
-		final SourceWord miss = new SourceWord(1, "shade", null, List.of());
+		final SourceWord hit = new SourceWord(0, "lamp", EXACT, List.of(), List.of(), List.of());
+		final SourceWord miss = new SourceWord(1, "shade", null, List.of(), List.of(), List.of());
 		final CutTerm cut = new CutTerm(0, "lump", FUZZY, 1, CUT_BY_BUDGET);
 		assertAll(
 			() -> assertThrows(GenericEvitaInternalError.class, () ->
@@ -353,10 +356,10 @@ class EntityExplanationTest {
 				new TextSource(0, path, "lamp", NOT_EVALUATED, null, List.of(hit), List.of())),
 			() -> assertThrows(GenericEvitaInternalError.class, () ->
 				new TextSource(0, path, "lamp", MATCHED, null, List.of(hit),
-					List.of(new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title")))),
+					List.of(new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title", null)))),
 			() -> assertThrows(GenericEvitaInternalError.class, () ->
 				new TextSource(0, path, "lamp", MATCHED, null,
-					List.of(new SourceWord(-1, "lamp", EXACT, List.of())), List.of())),
+					List.of(new SourceWord(-1, "lamp", EXACT, List.of(), List.of(), List.of())), List.of())),
 			() -> assertThrows(GenericEvitaInternalError.class, () ->
 				new TextSource(0, path, "lamp lamp", MATCHED, null, List.of(hit, hit), List.of())),
 			() -> assertThrows(GenericEvitaInternalError.class, () ->
@@ -365,18 +368,18 @@ class EntityExplanationTest {
 				new TextSource(0, path, "lamp", WORDS_MISSING, null, List.of(hit), List.of())),
 			() -> assertThrows(GenericEvitaInternalError.class, () ->
 				new TextSource(0, path, "lamp", MATCHED, null,
-					List.of(new SourceWord(0, "lamp", EXACT, List.of(cut))), List.of())),
+					List.of(new SourceWord(0, "lamp", EXACT, List.of(cut), List.of(), List.of())), List.of())),
 			() -> assertThrows(GenericEvitaInternalError.class, () ->
 				new TextSource(0, path, "lamp", WORDS_MISSING, null, List.of(new SourceWord(
-					0, "lamp", null, List.of(new CutTerm(-1, "lump", FUZZY, 1, CUT_BY_BUDGET))
+					0, "lamp", null, List.of(new CutTerm(-1, "lump", FUZZY, 1, CUT_BY_BUDGET)), List.of(), List.of()
 				)), List.of())),
 			() -> assertThrows(GenericEvitaInternalError.class, () ->
 				new TextSource(0, path, "lamp", WORDS_MISSING, null, List.of(new SourceWord(
-					0, "lamp", null, List.of(new CutTerm(0, "lump", FUZZY, -1, CUT_BY_BUDGET))
+					0, "lamp", null, List.of(new CutTerm(0, "lump", FUZZY, -1, CUT_BY_BUDGET)), List.of(), List.of()
 				)), List.of())),
 			() -> assertThrows(GenericEvitaInternalError.class, () ->
 				new TextSource(0, path, "lamp", WORDS_MISSING, null, List.of(new SourceWord(
-					0, "lamp", null, List.of(new CutTerm(0, "lump", FUZZY, 1, KEPT))
+					0, "lamp", null, List.of(new CutTerm(0, "lump", FUZZY, 1, KEPT)), List.of(), List.of()
 				)), List.of()))
 		);
 	}
@@ -387,9 +390,9 @@ class EntityExplanationTest {
 	void shouldCopyListsWhenTextEvidenceIsConstructed() {
 		final CutTerm cut = new CutTerm(0, "lump", FUZZY, 1, CUT_BY_BUDGET);
 		final List<CutTerm> cuts = new ArrayList<>(List.of(cut));
-		final SourceWord word = new SourceWord(0, "lamp", null, cuts);
+		final SourceWord word = new SourceWord(0, "lamp", null, cuts, List.of(), List.of());
 		final List<SourceWord> words = new ArrayList<>(List.of(word));
-		final TextPlace place = new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title");
+		final TextPlace place = new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title", null);
 		final List<TextPlace> places = new ArrayList<>(List.of(place));
 		final TextSource source = new TextSource(
 			0, "filterBy › textMatches", "lamp", WORDS_MISSING, null, words, places
@@ -410,6 +413,102 @@ class EntityExplanationTest {
 		assertThrows(UnsupportedOperationException.class, () -> source.words().clear());
 		assertThrows(UnsupportedOperationException.class, () -> source.outdatedPlaces().clear());
 		assertThrows(UnsupportedOperationException.class, () -> key.textSources().clear());
+	}
+
+	/** Checks each term-count and target boundary independently. */
+	@Test
+	@DisplayName("Rejects empty or oversized lists, invalid omission counts and mismatched target identities")
+	void shouldRejectInconsistentTermEvidenceWhenConstructingPlaceText() {
+		final TextPlace own = new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title", null);
+		final TextPlace composed = new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "name", "category");
+		final List<String> full = IntStream.range(0, MAX_TERMS_PER_PLACE).mapToObj(Integer::toString).toList();
+		assertAll(
+			() -> assertEquals(1, new PlaceText(own, null, full, 1).omittedTerms()),
+			() -> assertEquals(full, new PlaceText(own, null, full, 0).terms()),
+			() -> assertEquals(-1, new PlaceText(composed, -1, List.of("canopy"), 0).target()),
+			() -> assertThrows(GenericEvitaInternalError.class, () -> new PlaceText(own, null, List.of(), 0)),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new PlaceText(own, null, Collections.nCopies(MAX_TERMS_PER_PLACE + 1, "lamp"), 0)),
+			() -> assertThrows(GenericEvitaInternalError.class, () -> new PlaceText(own, null, full, -1)),
+			() -> assertThrows(GenericEvitaInternalError.class, () -> new PlaceText(own, null, List.of("lamp"), 1)),
+			() -> assertThrows(GenericEvitaInternalError.class, () -> new PlaceText(own, 0, List.of("lamp"), 0)),
+			() -> assertThrows(GenericEvitaInternalError.class, () -> new PlaceText(composed, null, List.of("lamp"), 0))
+		);
+	}
+
+	/** Checks that stored comparisons belong only to missing words and name each omitted reference once. */
+	@Test
+	@DisplayName("Rejects comparisons for matched words and invalid omitted target counts")
+	void shouldRejectInconsistentTargetEvidenceWhenConstructingSourceWord() {
+		final PlaceText text = new PlaceText(
+			new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title", null), null, List.of("lamp"), 0
+		);
+		final OmittedTargets omitted = new OmittedTargets("category", 1);
+		assertEquals(List.of(omitted),
+			new SourceWord(0, "lamp", null, List.of(), List.of(text), List.of(omitted)).omittedTargets());
+		assertAll(
+			() -> assertThrows(GenericEvitaInternalError.class, () -> new OmittedTargets("category", 0)),
+			() -> assertThrows(GenericEvitaInternalError.class, () -> new OmittedTargets("category", -1)),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new SourceWord(0, "lamp", null, List.of(), List.of(), List.of(omitted, omitted))),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new SourceWord(0, "lamp", EXACT, List.of(), List.of(text), List.of())),
+			() -> assertThrows(GenericEvitaInternalError.class, () ->
+				new SourceWord(0, "lamp", EXACT, List.of(), List.of(), List.of(omitted)))
+		);
+	}
+
+	/** The place terms and both comparison lists are immutable copies of the input. */
+	@Test
+	@DisplayName("Copies the stored terms, stored places and omitted target lists")
+	void shouldFreezeStoredTextWhenComparisonListsAreChanged() {
+		final List<String> terms = new ArrayList<>(List.of("lamp"));
+		final PlaceText text = new PlaceText(
+			new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title", null), null, terms, 0
+		);
+		final OmittedTargets omitted = new OmittedTargets("category", 1);
+		final List<PlaceText> places = new ArrayList<>(List.of(text));
+		final List<OmittedTargets> omissions = new ArrayList<>(List.of(omitted));
+		final SourceWord word = new SourceWord(0, "lamp", null, List.of(), places, omissions);
+		terms.clear();
+		places.clear();
+		omissions.clear();
+		assertEquals(List.of("lamp"), text.terms());
+		assertEquals(List.of(text), word.storedText());
+		assertEquals(List.of(omitted), word.omittedTargets());
+		assertThrows(UnsupportedOperationException.class, () -> text.terms().clear());
+		assertThrows(UnsupportedOperationException.class, () -> word.storedText().clear());
+		assertThrows(UnsupportedOperationException.class, () -> word.omittedTargets().clear());
+	}
+
+	/** Renders own, composed, cut and outdated places and an omitted-target count. */
+	@Test
+	@DisplayName("Prints stored terms and omission counts beneath a missing word")
+	void shouldPrintStoredPlacesWhenWordsAreMissing() {
+		final TextPlace title = new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "title", null);
+		final TextPlace category = new TextPlace(FulltextFieldKind.REFERENCE_ATTRIBUTE, "label", "caption", "category");
+		final TextPlace body = new TextPlace(FulltextFieldKind.ASSOCIATED_DATA, null, "body", null);
+		final TextPlace outdated = new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "alias", "category");
+		final List<String> terms = IntStream.range(0, MAX_TERMS_PER_PLACE).mapToObj(Integer::toString).toList();
+		final SourceWord word = new SourceWord(0, "lamp", null, List.of(), List.of(
+			new PlaceText(title, null, List.of("lantern", "light"), 0), new PlaceText(body, null, terms, 1),
+			new PlaceText(category, 0, List.of("shade"), 0)
+		), List.of(new OmittedTargets("category", 2)));
+		final EntityExplanation record = new EntityExplanation(List.of(new ExplainedEntity(
+			7, EXCLUDED_BY_FILTER, LIVE, null, List.of(), null, List.of(), List.of(), List.of(new TextSource(
+				0, "filterBy › textMatches", "lamp ", WORDS_MISSING, null, List.of(word), List.of(outdated)
+			))
+		)));
+		assertEquals("""
+			#7 EXCLUDED_BY_FILTER · scope LIVE
+			  textMatches('lamp ') · source 0 · filterBy › textMatches · WORDS_MISSING
+			    word 1 "lamp": missing
+			      title: lantern, light
+			      body (associated data): %s · 1 more terms
+			      category #0 › label.caption: shade
+			      category: 2 more targets not compared
+			    OUTDATED place category › alias: holds text, not searched
+			""".formatted(String.join(", ", terms)), record.toString());
 	}
 
 	/**

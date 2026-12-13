@@ -1983,6 +1983,7 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 							"""
 							  textMatches('plain ') · source 0 · filterBy › or › textMatches · WORDS_MISSING
 							    word 1 "plain": missing
+							      text: quartz
 							"""
 					), record::toString);
 				}
@@ -2186,7 +2187,8 @@ class RelevanceRankingCaptureFunctionalTest implements EvitaTestSupport {
 				), EntityReference.class));
 				final List<TextSource> sources = List.of(new TextSource(
 					0, "filterBy › textMatches", "quartz ", TextSourceStatus.MATCHED, null,
-					List.of(new SourceWord(0, "quartz", FulltextTermExactness.EXACT, List.of())), List.of()
+					List.of(new SourceWord(0, "quartz", FulltextTermExactness.EXACT, List.of(), List.of(), List.of())),
+					List.of()
 				));
 				assertEquals(new ExplainedEntity(
 					1, IN_RESULT_OFF_PAGE, LIVE, null, List.of(), null, List.of(), List.of(), sources

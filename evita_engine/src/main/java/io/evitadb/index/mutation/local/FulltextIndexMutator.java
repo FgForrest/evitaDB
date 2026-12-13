@@ -24,7 +24,6 @@
 
 package io.evitadb.index.mutation.local;
 
-import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataKey;
 import io.evitadb.api.requestResponse.data.AssociatedDataContract.AssociatedDataValue;
 import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
@@ -75,6 +74,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+
+import static io.evitadb.index.fulltext.SearchableTextExtractor.collectUnion;
+import static io.evitadb.index.fulltext.SearchableTextExtractor.collectValues;
+import static io.evitadb.index.fulltext.SearchableTextExtractor.distinctValues;
+import static io.evitadb.index.fulltext.SearchableTextExtractor.resolveTextExpression;
+import static io.evitadb.index.fulltext.SearchableTextExtractor.toExpressionString;
 
 /**
  * Keeps the per-locale {@link FulltextIndex fulltext indexes} of {@link GlobalEntityIndex} in step with the searchable
@@ -747,59 +752,6 @@ public interface FulltextIndexMutator {
 	}
 
 	/**
-	 * Collects the union of a reference attribute over the existing references of a name. When `replacedReference` is
-	 * passed, the reference of that key contributes `replacement` instead of its own value - nothing at all when
-	 * `replacement` is `null` - which is how the union after a mutation is computed from the state before it.
-	 *
-	 * @param references        all references of the entity, before the mutation
-	 * @param referenceName     the name of the references to unite
-	 * @param attributeKey      the attribute and locale to unite
-	 * @param replacedReference the reference whose value is replaced, or `null` for the union as it is
-	 * @param replacement       the value replacing the one of `replacedReference`, or `null` for none
-	 * @return the distinct values of the union
-	 */
-	@Nonnull
-	private static Set<String> collectUnion(
-		@Nonnull Collection<ReferenceContract> references,
-		@Nonnull String referenceName,
-		@Nonnull AttributeKey attributeKey,
-		@Nullable ReferenceKey replacedReference,
-		@Nullable Serializable replacement
-	) {
-		final Set<String> union = CollectionUtils.createLinkedHashSet(8);
-		boolean replaced = false;
-		for (final ReferenceContract reference : references) {
-			if (!reference.exists() || !referenceName.equals(reference.getReferenceName())) {
-				continue;
-			}
-			// the full comparison tells apart duplicates of one target - `equals` takes a not yet persisted
-			// (negative) internal primary key for a match of every duplicate
-			if (
-				replacedReference != null &&
-					ReferenceKey.FULL_COMPARATOR.compare(reference.getReferenceKey(), replacedReference) == 0
-			) {
-				replaced = true;
-				if (replacement != null) {
-					collectValues(replacement, union);
-				}
-			} else {
-				for (final AttributeValue attributeValue : reference.getAttributeValues()) {
-					if (attributeValue.exists() && attributeValue.value() != null &&
-						attributeKey.equals(attributeValue.key())) {
-						collectValues(attributeValue.value(), union);
-					}
-				}
-			}
-		}
-		// defensive: a reference inserted earlier in the same entity mutation is already in the storage part, so this
-		// is reached only for a reference the storage part does not hold - whose mutation the storage executor rejects
-		if (!replaced && replacement != null) {
-			collectValues(replacement, union);
-		}
-		return union;
-	}
-
-	/**
 	 * Replaces the indexed union of a reference attribute: does nothing when the union did not change as a set,
 	 * otherwise removes the old union and indexes the new one.
 	 *
@@ -931,50 +883,6 @@ public interface FulltextIndexMutator {
 	}
 
 	/**
-	 * Resolves the text expression the values of an associated data field are extracted with: the one the field in
-	 * the locale's index was registered with, or the schema's for a field not registered yet.
-	 *
-	 * @param globalIndex          the global index of the scope being written
-	 * @param locale               the locale of the values
-	 * @param fieldKey             the field of the associated data
-	 * @param associatedDataSchema the schema of the associated data
-	 * @return the expression to extract with, `null` when there is none
-	 */
-	@Nullable
-	private static Expression resolveTextExpression(
-		@Nonnull GlobalEntityIndex globalIndex,
-		@Nonnull Locale locale,
-		@Nonnull FulltextFieldKey fieldKey,
-		@Nonnull AssociatedDataSchemaContract associatedDataSchema
-	) {
-		final Expression schemaExpression = associatedDataSchema.getTextExpression();
-		final FulltextIndex fulltextIndex = globalIndex.getFulltextIndex(locale);
-		final int fieldId = fulltextIndex == null ? FulltextIndex.UNKNOWN_FIELD_ID : fulltextIndex.getFieldId(fieldKey);
-		if (fieldId == FulltextIndex.UNKNOWN_FIELD_ID) {
-			return schemaExpression;
-		}
-		final String recordedExpression = fulltextIndex.getTextExpression(fieldId);
-		if (Objects.equals(recordedExpression, toExpressionString(schemaExpression))) {
-			return schemaExpression;
-		}
-		// TOBEDONE JNO #409 - rebuild a field whose text expression differs from the one the schema declares now;
-		// until then the field keeps extracting with the expression it was built with, so a removal finds exactly what
-		// the add indexed
-		return recordedExpression == null ? null : ExpressionFactory.parse(recordedExpression);
-	}
-
-	/**
-	 * Returns the canonical text of an expression - the form a fulltext field records it in.
-	 *
-	 * @param expression the expression, or `null`
-	 * @return its text, or `null`
-	 */
-	@Nullable
-	private static String toExpressionString(@Nullable Expression expression) {
-		return expression == null ? null : expression.toExpressionString();
-	}
-
-	/**
 	 * Removes the values of an entity's field from the fulltext index of the locale. Without an index for the locale
 	 * there is nothing to remove, and none is created for it. A field built with an index chain or a pivot the schema
 	 * no longer declares is retired instead - see {@link FulltextIndex#removeValue}.
@@ -1025,45 +933,6 @@ public interface FulltextIndexMutator {
 		if (fulltextIndex != null) {
 			fulltextIndex.retireField(fieldKey);
 		}
-	}
-
-	/**
-	 * Returns the distinct elements of a searchable value.
-	 *
-	 * @param value a `String` or a `String[]`
-	 * @return a new set of the elements
-	 */
-	@Nonnull
-	private static Set<String> distinctValues(@Nonnull Serializable value) {
-		return collectValues(value, CollectionUtils.createLinkedHashSet(4));
-	}
-
-	/**
-	 * Adds the elements of a searchable value to `target`.
-	 *
-	 * @param value  a `String` or a `String[]`
-	 * @param target the set collecting the values
-	 * @return `target`
-	 * @throws GenericEvitaInternalError when the value is of any other type, which the schema never lets a searchable
-	 *                                   attribute hold
-	 */
-	@Nonnull
-	private static Set<String> collectValues(@Nonnull Serializable value, @Nonnull Set<String> target) {
-		if (value instanceof String text) {
-			target.add(text);
-		} else if (value instanceof String[] texts) {
-			for (final String text : texts) {
-				if (text != null) {
-					target.add(text);
-				}
-			}
-		} else {
-			throw new GenericEvitaInternalError(
-				"A searchable attribute must hold a `String` or a `String[]`, `" + value.getClass().getName() +
-					"` was found!"
-			);
-		}
-		return target;
 	}
 
 	/**

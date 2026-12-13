@@ -85,6 +85,7 @@ final class EntityExplanationFactory {
 	 * Evaluates the diagnostic root and its captured nodes once, then checks each named key against their bitmaps.
 	 *
 	 * @param queryContext context of the executed query
+	 * @param rootExecutionContext root execution reading stored text after the IO snapshot
 	 * @param textMatchesOccurrences text searches and bindings from the executed plan
 	 * @param executedResult membership reported by the executed filter
 	 * @param page primary keys in the sorted page that was returned
@@ -98,6 +99,7 @@ final class EntityExplanationFactory {
 	@Nonnull
 	static EntityExplanation create(
 		@Nonnull QueryPlanningContext queryContext,
+		@Nonnull QueryExecutionContext rootExecutionContext,
 		@Nonnull TextMatchesOccurrences textMatchesOccurrences,
 		@Nonnull Bitmap executedResult,
 		@Nonnull int[] page,
@@ -182,7 +184,8 @@ final class EntityExplanationFactory {
 				continue;
 			}
 			final List<TextSource> textSources = EntityTextFactory.explain(
-				textMatchesOccurrences, queryContext, key, scope
+				textMatchesOccurrences, queryContext, rootExecutionContext, key, scope,
+				locale == null || localeKeysByScope.get(scope).contains(key)
 			);
 			if (diagnosticResult.contains(key) != executedResult.contains(key)) {
 				entities.add(withoutFilterOrSortDetails(key, EntityState.FILTER_RESULT_MISMATCH, scope, textSources));

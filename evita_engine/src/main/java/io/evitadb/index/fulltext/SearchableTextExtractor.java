@@ -23,8 +23,13 @@
 
 package io.evitadb.index.fulltext;
 
+import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.query.expression.evaluate.SingleVariableEvaluationContext;
 import io.evitadb.api.query.expression.object.accessor.common.DataItemSupport;
+import io.evitadb.api.requestResponse.data.AttributesContract.AttributeKey;
+import io.evitadb.api.requestResponse.data.AttributesContract.AttributeValue;
+import io.evitadb.api.requestResponse.data.ReferenceContract;
+import io.evitadb.api.requestResponse.data.mutation.reference.ReferenceKey;
 import io.evitadb.api.requestResponse.schema.AssociatedDataSchemaContract;
 import io.evitadb.dataType.ComplexDataObject;
 import io.evitadb.dataType.data.DataItem;
@@ -32,6 +37,8 @@ import io.evitadb.dataType.data.DataItemArray;
 import io.evitadb.dataType.expression.Expression;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.exception.ExpressionEvaluationException;
+import io.evitadb.exception.GenericEvitaInternalError;
+import io.evitadb.index.GlobalEntityIndex;
 import io.evitadb.utils.CollectionUtils;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
@@ -42,7 +49,9 @@ import javax.annotation.Nullable;
 import java.io.Serializable;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -50,6 +59,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * Turns a stored associated data value into the text a searchable fulltext field indexes: a set of distinct
  * strings, each analyzed on its own and summed into the field's one entry for the entity (see {@link FulltextIndex},
  * "Multi-valued fields").
+ *
+ * Query telemetry also uses this extractor to read back the values indexed for a stored entity.
  *
  * The extraction **dispatches on the runtime type of the value**, not on the schema type, so that a value stored before
  * a type change extracts identically when it is added and when it is removed:
@@ -115,6 +126,142 @@ public final class SearchableTextExtractor {
 		 */
 		LENIENT
 
+	}
+
+	/**
+	 * Collects the union of a reference attribute over the existing references of a name. When `replacedReference` is
+	 * passed, the reference of that key contributes `replacement` instead of its own value - nothing at all when
+	 * `replacement` is `null` - which is how the union after a mutation is computed from the state before it.
+	 *
+	 * @param references        all references of the entity, before the mutation
+	 * @param referenceName     the name of the references to unite
+	 * @param attributeKey      the attribute and locale to unite
+	 * @param replacedReference the reference whose value is replaced, or `null` for the union as it is
+	 * @param replacement       the value replacing the one of `replacedReference`, or `null` for none
+	 * @return the distinct values of the union
+	 */
+	@Nonnull
+	public static Set<String> collectUnion(
+		@Nonnull Collection<ReferenceContract> references,
+		@Nonnull String referenceName,
+		@Nonnull AttributeKey attributeKey,
+		@Nullable ReferenceKey replacedReference,
+		@Nullable Serializable replacement
+	) {
+		final Set<String> union = CollectionUtils.createLinkedHashSet(8);
+		boolean replaced = false;
+		for (final ReferenceContract reference : references) {
+			if (!reference.exists() || !referenceName.equals(reference.getReferenceName())) {
+				continue;
+			}
+			// the full comparison tells apart duplicates of one target - `equals` takes a not yet persisted
+			// (negative) internal primary key for a match of every duplicate
+			if (
+				replacedReference != null &&
+					ReferenceKey.FULL_COMPARATOR.compare(reference.getReferenceKey(), replacedReference) == 0
+			) {
+				replaced = true;
+				if (replacement != null) {
+					collectValues(replacement, union);
+				}
+			} else {
+				for (final AttributeValue attributeValue : reference.getAttributeValues()) {
+					if (attributeValue.exists() && attributeValue.value() != null &&
+						attributeKey.equals(attributeValue.key())) {
+						collectValues(attributeValue.value(), union);
+					}
+				}
+			}
+		}
+		// defensive: a reference inserted earlier in the same entity mutation is already in the storage part, so this
+		// is reached only for a reference the storage part does not hold - whose mutation the storage executor rejects
+		if (!replaced && replacement != null) {
+			collectValues(replacement, union);
+		}
+		return union;
+	}
+
+	/**
+	 * Resolves the text expression the values of an associated data field are extracted with: the one the field in
+	 * the locale's index was registered with, or the schema's for a field not registered yet.
+	 *
+	 * @param globalIndex          the global index of the scope
+	 * @param locale               the locale of the values
+	 * @param fieldKey             the field of the associated data
+	 * @param associatedDataSchema the schema of the associated data
+	 * @return the expression to extract with, `null` when there is none
+	 */
+	@Nullable
+	public static Expression resolveTextExpression(
+		@Nonnull GlobalEntityIndex globalIndex,
+		@Nonnull Locale locale,
+		@Nonnull FulltextFieldKey fieldKey,
+		@Nonnull AssociatedDataSchemaContract associatedDataSchema
+	) {
+		final Expression schemaExpression = associatedDataSchema.getTextExpression();
+		final FulltextIndex fulltextIndex = globalIndex.getFulltextIndex(locale);
+		final int fieldId = fulltextIndex == null ? FulltextIndex.UNKNOWN_FIELD_ID : fulltextIndex.getFieldId(fieldKey);
+		if (fieldId == FulltextIndex.UNKNOWN_FIELD_ID) {
+			return schemaExpression;
+		}
+		final String recordedExpression = fulltextIndex.getTextExpression(fieldId);
+		if (Objects.equals(recordedExpression, toExpressionString(schemaExpression))) {
+			return schemaExpression;
+		}
+		// TOBEDONE JNO #409 - rebuild a field whose text expression differs from the one the schema declares now;
+		// until then the field keeps extracting with the expression it was built with, so a removal finds exactly what
+		// the add indexed
+		return recordedExpression == null ? null : ExpressionFactory.parse(recordedExpression);
+	}
+
+	/**
+	 * Returns the canonical text of an expression - the form a fulltext field records it in.
+	 *
+	 * @param expression the expression, or `null`
+	 * @return its text, or `null`
+	 */
+	@Nullable
+	public static String toExpressionString(@Nullable Expression expression) {
+		return expression == null ? null : expression.toExpressionString();
+	}
+
+	/**
+	 * Returns the distinct elements of a searchable value.
+	 *
+	 * @param value a `String` or a `String[]`
+	 * @return a new set of the elements
+	 */
+	@Nonnull
+	public static Set<String> distinctValues(@Nonnull Serializable value) {
+		return collectValues(value, CollectionUtils.createLinkedHashSet(4));
+	}
+
+	/**
+	 * Adds the elements of a searchable value to `target`.
+	 *
+	 * @param value  a `String` or a `String[]`
+	 * @param target the set collecting the values
+	 * @return `target`
+	 * @throws GenericEvitaInternalError when the value is of any other type, which the schema never lets a searchable
+	 *                                   attribute hold
+	 */
+	@Nonnull
+	public static Set<String> collectValues(@Nonnull Serializable value, @Nonnull Set<String> target) {
+		if (value instanceof String text) {
+			target.add(text);
+		} else if (value instanceof String[] texts) {
+			for (final String text : texts) {
+				if (text != null) {
+					target.add(text);
+				}
+			}
+		} else {
+			throw new GenericEvitaInternalError(
+				"A searchable attribute must hold a `String` or a `String[]`, `" + value.getClass().getName() +
+					"` was found!"
+			);
+		}
+		return target;
 	}
 
 	/**

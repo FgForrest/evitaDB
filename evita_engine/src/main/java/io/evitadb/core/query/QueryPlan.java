@@ -660,8 +660,8 @@ public class QueryPlan {
 		if (executionContext.isTelemetryOutputCollected(Output.EXPLAINED_ENTITIES)) {
 			this.queryContext.getTelemetryRoot().recordExplainedEntities(
 				EntityExplanationFactory.create(
-					this.queryContext, this.textMatchesOccurrences, this.filter.compute(), this.primaryKeys,
-					offsetAndLimit.offset(),
+					this.queryContext, executionContext, this.textMatchesOccurrences, this.filter.compute(),
+					this.primaryKeys, offsetAndLimit.offset(),
 					this.queryContext.getTextMatchesOccurrenceDemand().getExplainedPrimaryKeys(),
 					executionContext.getRankingCollector(), getOrderingOccurrences().size(),
 					getSegmentOccurrences().size()

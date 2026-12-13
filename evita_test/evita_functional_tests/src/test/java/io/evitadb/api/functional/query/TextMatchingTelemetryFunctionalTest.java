@@ -28,12 +28,18 @@ import io.evitadb.api.functional.query.VariantOriginFaultStep.Fault;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.Query;
 import io.evitadb.api.query.RequireConstraint;
+import io.evitadb.api.query.expression.ExpressionFactory;
 import io.evitadb.api.query.filter.FilterBy;
 import io.evitadb.api.query.require.Require;
 import io.evitadb.api.requestResponse.EvitaResponse;
+import io.evitadb.api.requestResponse.data.ReferenceContract;
 import io.evitadb.api.requestResponse.data.SealedEntity;
+import io.evitadb.api.requestResponse.data.EntityEditor.EntityBuilder;
 import io.evitadb.api.requestResponse.data.structure.EntityReference;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.ExplainedEntity;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.OmittedTargets;
+import io.evitadb.api.requestResponse.extraResult.EntityExplanation.PlaceText;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.SourceWord;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextPlace;
 import io.evitadb.api.requestResponse.extraResult.EntityExplanation.TextSource;
@@ -66,8 +72,12 @@ import io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.WordVa
 import io.evitadb.api.requestResponse.schema.Cardinality;
 import io.evitadb.api.requestResponse.schema.FulltextFieldKind;
 import io.evitadb.api.requestResponse.schema.analysis.AnalysisStep;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.SideRows;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.StepToken;
+import io.evitadb.api.requestResponse.schema.analysis.AnalyzerWalkthrough.TokenRow;
 import io.evitadb.api.requestResponse.schema.mutation.catalog.CreateFulltextLanguageSchemaMutation;
 import io.evitadb.core.Evita;
+import io.evitadb.core.buffer.StorageAccessScope;
 import io.evitadb.core.query.QueryPlan;
 import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
@@ -77,12 +87,19 @@ import io.evitadb.core.query.algebra.utils.visitor.FormulaPlanVisitor;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrenceDemand;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences;
 import io.evitadb.core.query.filter.translator.fulltext.TextMatchesOccurrences.ScopeBinding;
+import io.evitadb.dataType.ComplexDataObject;
+import io.evitadb.dataType.Scope;
+import io.evitadb.dataType.data.DataItem;
+import io.evitadb.dataType.data.DataItemArray;
+import io.evitadb.dataType.data.DataItemMap;
+import io.evitadb.dataType.data.DataItemValue;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.index.analysis.AnalysisStepRegistry;
 import io.evitadb.index.fulltext.analysis.FulltextAnalyzerRegistry;
 import io.evitadb.test.annotation.DataSet;
 import io.evitadb.test.annotation.UseDataSet;
 import io.evitadb.test.extension.EvitaParameterResolver;
+import io.evitadb.utils.CollectionUtils;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
@@ -97,17 +114,23 @@ import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import java.util.stream.Stream;
+
 import static io.evitadb.api.query.Query.query;
 import static io.evitadb.api.query.QueryConstraints.*;
 import static io.evitadb.api.query.require.DebugMode.PREFER_INDEX_SCAN;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_ALTERNATIVE_INDEX_RESULTS;
 import static io.evitadb.api.query.require.DebugMode.VERIFY_POSSIBLE_CACHING_TREES;
+import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.MAX_TARGETS_PER_REFERENCE;
+import static io.evitadb.api.requestResponse.extraResult.EntityExplanation.MAX_TERMS_PER_PLACE;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.EmptyReason.*;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SearchOutcome.*;
 import static io.evitadb.api.requestResponse.extraResult.TextMatchingExplanation.SkipReason.*;
@@ -147,6 +170,14 @@ class TextMatchingTelemetryFunctionalTest {
 	private static final String SPLITTING_EXTENSION_DATA = "textMatchingSplittingExtension";
 	/** Shared stems in both target scopes with overlapping and unreferenced targets. */
 	private static final String COMPOSED_RECORD_DATA = "textMatchingComposition";
+	/** Stored article values and composed category text for missing-word comparisons. */
+	private static final String STORED_TEXT_DATA = "textMatchingStoredText";
+	/** Self-references and targets with distinct comparison fields for stored-text queries. */
+	private static final String STORED_NODE_DATA = "textMatchingStoredNodes";
+	/** Collection whose composing reference can point to its own owner. */
+	private static final String STORED_NODE = "Node";
+	/** Index analyzer shared by the node fixture's searchable fields. */
+	private static final String STORED_NODE_ANALYZER = "storedNode";
 	private static final String ARTICLE = "Article";
 	private static final String CATEGORY = "Category";
 	private static final String CATEGORY_REF = "category";
@@ -234,6 +265,177 @@ class TextMatchingTelemetryFunctionalTest {
 				.withFulltextAnalyzer("plain", a -> a.words(lowercase(), asciiFolding(), englishPossessive()))
 				.updateVia(session);
 		});
+	}
+
+	/**
+	 * Stores own and composed text before changing one extraction expression and one field's analyzer.
+	 *
+	 * @param evita engine in which the test catalog is prepared
+	 */
+	@DataSet(STORED_TEXT_DATA)
+	void createStoredTextDataSet(@Nonnull Evita evita) {
+		evita.updateCatalog(CATALOG, session -> {
+			session.getCatalogSchema().openForWrite()
+				.withFulltextResource("storedSynonyms", synonymList(synonymGroup("zircon", "quartz")))
+				.withFulltextAnalyzer("storedPlain", analyzer -> analyzer.words(lowercase(), asciiFolding()))
+				.withFulltextAnalyzer("storedGems", analyzer ->
+					analyzer.words(lowercase(), asciiFolding(), synonyms(resource("storedSynonyms"))))
+				.withFulltextAnalyzer("storedAlias", analyzer -> analyzer.words(lowercase(), asciiFolding()))
+				.updateVia(session);
+			session.defineEntitySchema(CATEGORY).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH)
+				.withAttribute("name", String.class,
+					attr -> attr.localized().nullable().searchable().analyzer("storedPlain"))
+				.withAttribute("alias", String.class,
+					attr -> attr.localized().nullable().searchable().analyzer("storedAlias"))
+				.updateVia(session);
+			session.defineEntitySchema(ARTICLE).withoutGeneratedPrimaryKey().withLocale(Locale.ENGLISH, Locale.GERMAN)
+				.withAttribute("title", String.class, attr -> attr.localized().searchable().analyzer("storedGems"))
+				.withAttribute("body", String.class,
+					attr -> attr.localized().nullable().searchable().analyzer("storedPlain"))
+				.withAssociatedData("content", ComplexDataObject.class, data -> data.localized().nullable()
+					.searchable(ExpressionFactory.parse("$value.blocks.*[$.text]")).analyzer("storedPlain"))
+				.withReferenceToEntity(CATEGORY_REF, CATEGORY, Cardinality.ZERO_OR_MORE,
+					ref -> ref.indexedForFiltering().searchableThrough(COMPOSITION))
+				.updateVia(session);
+
+			session.upsertEntity(session.createNewEntity(CATEGORY, 1)
+				.setAttribute("name", Locale.ENGLISH, "zinnia canopy")
+				.setAttribute("alias", Locale.ENGLISH, "zircon"));
+			session.upsertEntity(session.createNewEntity(CATEGORY, 100));
+			for (int key = 101; key <= 100 + MAX_TARGETS_PER_REFERENCE + 2; key++) {
+				session.upsertEntity(session.createNewEntity(CATEGORY, key)
+					.setAttribute("name", Locale.ENGLISH, "canopy"));
+			}
+			session.upsertEntity(session.createNewEntity(ARTICLE, 1)
+				.setAttribute("title", Locale.ENGLISH, "quartzite amber zebra")
+				.setAttribute("body", Locale.ENGLISH, "amber lamp")
+				.setAssociatedData("content", Locale.ENGLISH,
+					storedArticleContent("headline", "ancient vellum", "ledger"))
+				.setReference(CATEGORY_REF, 1));
+			session.upsertEntity(session.createNewEntity(ARTICLE, 2)
+				.setAttribute("title", Locale.ENGLISH, "amber zircon"));
+			final EntityBuilder fanOut = session.createNewEntity(ARTICLE, 3)
+				.setAttribute("title", Locale.ENGLISH, "amber");
+			for (int key = 100; key <= 100 + MAX_TARGETS_PER_REFERENCE + 2; key++) {
+				fanOut.setReference(CATEGORY_REF, key);
+			}
+			session.upsertEntity(fanOut);
+			session.upsertEntity(session.createNewEntity(ARTICLE, 4)
+				.setAttribute("title", Locale.ENGLISH, "amber")
+				.setAttribute("body", Locale.ENGLISH, String.join(" ", storedTextBodyWords()) + " zirconite"));
+			session.upsertEntity(session.createNewEntity(ARTICLE, 5)
+				.setAttribute("title", Locale.GERMAN, "bernstein").setReference(CATEGORY_REF, 1));
+		});
+		evita.updateCatalog(CATALOG, session -> {
+			session.getEntitySchemaOrThrow(ARTICLE).openForWrite()
+				.withAssociatedData("content", ComplexDataObject.class,
+					data -> data.searchable(ExpressionFactory.parse("$value.title")))
+				.updateVia(session);
+			session.getCatalogSchema().openForWrite()
+				.withFulltextAnalyzer("storedAlias", analyzer ->
+					analyzer.words(lowercase(), asciiFolding(), englishPossessive()))
+				.updateVia(session);
+		});
+	}
+
+	/**
+	 * Stores a self-link, a link retained after its target is deleted, and targets with disjoint fields.
+	 *
+	 * @param evita engine in which the test catalog is prepared
+	 */
+	@DataSet(value = STORED_NODE_DATA, readOnly = false, destroyAfterClass = true)
+	void createStoredNodeDataSet(@Nonnull Evita evita) {
+		evita.updateCatalog(CATALOG, session -> {
+			final Locale en = Locale.ENGLISH;
+			session.getCatalogSchema().openForWrite()
+				.withFulltextAnalyzer(STORED_NODE_ANALYZER, analyzer -> analyzer.words(lowercase(), asciiFolding()))
+				.updateVia(session);
+			session.defineEntitySchema(STORED_NODE).withoutGeneratedPrimaryKey().withLocale(en)
+				.withAttribute("name", String.class,
+					attr -> attr.localized().searchable().analyzer(STORED_NODE_ANALYZER))
+				.withAttribute("hidden", String.class,
+					attr -> attr.localized().nullable().searchable().analyzer(STORED_NODE_ANALYZER))
+				.withAttribute("facetA", String.class,
+					attr -> attr.localized().nullable().searchable().analyzer(STORED_NODE_ANALYZER))
+				.withAttribute("facetB", String.class,
+					attr -> attr.localized().nullable().searchable().analyzer(STORED_NODE_ANALYZER))
+				.withAssociatedData("payload", String.class,
+					data -> data.localized().nullable().searchable().analyzer(STORED_NODE_ANALYZER))
+				.withReferenceToEntity("links", STORED_NODE, Cardinality.ZERO_OR_MORE,
+					ref -> ref.indexedForFiltering().searchableThrough(COMPOSITION)
+						.withAttribute("label", String.class,
+							attr -> attr.localized().nullable().searchable().analyzer(STORED_NODE_ANALYZER)))
+				.updateVia(session);
+
+			session.upsertEntity(session.createNewEntity(STORED_NODE, 1)
+				.setAttribute("name", en, "amber").setAttribute("hidden", en, "canopy")
+				.setReference("links", 1, ref -> ref.setAttribute("label", en, "velvet zinnia")));
+			session.upsertEntity(session.createNewEntity(STORED_NODE, 2).setAttribute("name", en, "amber zircon"));
+			session.upsertEntity(session.createNewEntity(STORED_NODE, 4)
+				.setAttribute("name", en, "flint").setAttribute("facetA", en, "saxony zigzag canopy")
+				.setAssociatedData("payload", en, "jasmine opulent copper"));
+			session.upsertEntity(session.createNewEntity(STORED_NODE, 5)
+				.setAttribute("name", en, "amber").setReference("links", 4));
+			session.upsertEntity(session.createNewEntity(STORED_NODE, 7)
+				.setAttribute("name", en, "flint").setAttribute("facetA", en, "canopy"));
+			session.upsertEntity(session.createNewEntity(STORED_NODE, 6)
+				.setAttribute("name", en, "amber").setReference("links", 7));
+
+			final EntityBuilder self = session.createNewEntity(STORED_NODE, 200).setAttribute("name", en, "amber")
+				.setAssociatedData("payload", en, "walnut").setReference("links", 200);
+			final EntityBuilder sharedCap = session.createNewEntity(STORED_NODE, 201)
+				.setAttribute("name", en, "amber");
+			for (int i = 0; i < MAX_TARGETS_PER_REFERENCE + 2; i++) {
+				final int key = 101 + i;
+				final EntityBuilder target = session.createNewEntity(STORED_NODE, key)
+					.setAttribute("name", en, "flint");
+				if (i < MAX_TARGETS_PER_REFERENCE) {
+					target.setAttribute("facetA", en, "canopy").setAssociatedData("payload", en, "canopy");
+					self.setReference("links", key);
+				} else {
+					target.setAttribute("facetB", en, "copper");
+				}
+				session.upsertEntity(target);
+				sharedCap.setReference("links", key);
+			}
+			session.upsertEntity(self);
+			session.upsertEntity(sharedCap);
+		});
+	}
+
+	/**
+	 * Builds an article whose headline and blocks can be selected independently by the schema expression.
+	 *
+	 * @param title headline of the article
+	 * @param blocks texts of the article's blocks
+	 * @return the stored article body
+	 */
+	@Nonnull
+	private static ComplexDataObject storedArticleContent(@Nonnull String title, @Nonnull String... blocks) {
+		final DataItem[] blockItems = new DataItem[blocks.length];
+		for (int i = 0; i < blocks.length; i++) {
+			final Map<String, DataItem> block = CollectionUtils.createLinkedHashMap(1);
+			block.put("text", new DataItemValue(blocks[i]));
+			blockItems[i] = new DataItemMap(block);
+		}
+		final Map<String, DataItem> root = CollectionUtils.createLinkedHashMap(2);
+		root.put("title", new DataItemValue(title));
+		root.put("blocks", new DataItemArray(blockItems));
+		return new ComplexDataObject(new DataItemMap(root));
+	}
+
+	/**
+	 * Generates the three-letter words before the closest term in the article used to test the term cap.
+	 *
+	 * @return generated words in the order they are stored
+	 */
+	@Nonnull
+	private static List<String> storedTextBodyWords() {
+		final List<String> words = new ArrayList<>(MAX_TERMS_PER_PLACE + 2);
+		for (int i = 0; i < MAX_TERMS_PER_PLACE + 2; i++) {
+			words.add(new String(new char[] {'a', (char) ('a' + i / 26), (char) ('a' + i % 26)}));
+		}
+		return words;
 	}
 
 	/** Indexes shared and field-specific neighbours, plus exact synonyms and a split word. */
@@ -474,15 +676,27 @@ class TextMatchingTelemetryFunctionalTest {
 			evita.queryCatalog(CATALOG, session -> {
 				final Query missing = articleSearch(textMatches("antique "));
 				final EntityExplanation record = queryWithExplainedText(session, missing, 1, 2);
+				final TextSearch oracle = explanation(recorded(evita, session, missing)).searches().getFirst();
+				final List<PlaceText> stored = record.entities().getFirst().textSources().getFirst()
+					.words().getFirst().storedText();
+				assertEquals(expectedPreparationStoredText(evita, session, oracle, 1, 0), stored);
+				assertTrue(stored.stream().noneMatch(place -> place.place().name().equals("legacy")));
 				assertEquals("""
 					#1 EXCLUDED_BY_FILTER · scope LIVE · filterBy › textMatches: textMatches('antique ')
 					  textMatches('antique ') · source 0 · filterBy › textMatches · WORDS_MISSING
 					    word 1 "antique": missing
+					      body: sapphir, zircon
+					      notes (associated data): parchment, zircon
+					      title: abc123, abc, amber, 123, kdyžkoli, zircon, pasta, \
+					zircona, zirconb, zirconc, zircond, zircone, zirconf, zircong, zirconh, zirconi, zirconj, \
+					zirconk, zirconl
+					      category #1 › name: canopi
 					    OUTDATED place legacy: holds text, not searched
 					#2 NOT_IN_SCOPE · scope ARCHIVED
 					""", record.toString());
-				final List<TextPlace> outdated = List.of(new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "legacy"));
-				final TextSearch oracle = explanation(recorded(evita, session, missing)).searches().getFirst();
+				final List<TextPlace> outdated = List.of(
+					new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "legacy", null)
+				);
 				assertEquals(PREPARED, oracle.outcome());
 				assertTrue(oracle.preparation().places().stream()
 					.anyMatch(place -> place.name().equals("legacy") && place.skipped() == OUTDATED));
@@ -506,7 +720,7 @@ class TextMatchingTelemetryFunctionalTest {
 				assertEquals(FulltextTermExactness.EXACT, sapphire.kind());
 				assertEquals(List.of(new TextSource(
 					0, "filterBy › textMatches", "sapphire ", TextSourceStatus.MATCHED, null,
-					List.of(new SourceWord(0, "sapphire", sapphire.kind(), List.of())), List.of()
+					List.of(new SourceWord(0, "sapphire", sapphire.kind(), List.of(), List.of(), List.of())), List.of()
 				)), matchedRecord.entities().getFirst().textSources());
 			});
 		}
@@ -537,8 +751,8 @@ class TextMatchingTelemetryFunctionalTest {
 				assertEquals(FulltextTermExactness.EXACT, quartz.kind());
 				assertEquals(List.of(new TextSource(
 					0, "filterBy › textMatches", "quartz zircona", TextSourceStatus.MATCHED, null, List.of(
-						new SourceWord(0, "quartz", quartz.kind(), List.of()),
-						new SourceWord(1, "zircona", completion.kind(), List.of())
+						new SourceWord(0, "quartz", quartz.kind(), List.of(), List.of(), List.of()),
+						new SourceWord(1, "zircona", completion.kind(), List.of(), List.of(), List.of())
 					), List.of()
 				)), record.entities().getFirst().textSources());
 			});
@@ -692,7 +906,12 @@ class TextMatchingTelemetryFunctionalTest {
 				final TextSource source = entity.textSources().stream().filter(text -> text.source() == oracle.source())
 					.findFirst().orElseThrow();
 				assertEquals(TextSourceStatus.WORDS_MISSING, source.status());
-				assertEquals(new SourceWord(missing.word(), missing.text(), null, List.of()), source.words().get(1));
+				final SourceWord actual = source.words().get(1);
+				assertEquals(missing.word(), actual.word());
+				assertEquals(missing.text(), actual.text());
+				assertNull(actual.matchedAs());
+				assertEquals(List.of(), actual.wouldHaveMatched());
+				assertFalse(actual.storedText().isEmpty());
 			});
 		}
 
@@ -711,12 +930,18 @@ class TextMatchingTelemetryFunctionalTest {
 				final List<TextSearch> oracle = explanation(recorded(evita, session, shape)).searches();
 				assertEquals(List.of(LIVE, ARCHIVED), oracle.stream().map(TextSearch::scope).toList());
 				assertEquals(List.of(PREPARED, PREPARED), oracle.stream().map(TextSearch::outcome).toList());
-				final List<TextPlace> outdated = List.of(new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "legacy"));
+				final List<TextPlace> outdated = List.of(
+					new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "legacy", null)
+				);
 
 				final List<EntityExplanation.ExplainedEntity> entities =
 					queryWithExplainedText(session, shape, 1, 2).entities();
-				assertEquals(List.of(sourceHolding(oracle.get(0), 1, outdated)), entities.get(0).textSources());
-				assertEquals(List.of(sourceHolding(oracle.get(1), 0, outdated)), entities.get(1).textSources());
+				final List<PlaceText> live = expectedPreparationStoredText(evita, session, oracle.get(0), 1, 0);
+				final List<PlaceText> archived = expectedPreparationStoredText(evita, session, oracle.get(1), 2, 1);
+				assertEquals(List.of(sourceHolding(oracle.get(0), 1, outdated, live)), entities.get(0).textSources());
+				assertEquals(
+					List.of(sourceHolding(oracle.get(1), 0, outdated, archived)), entities.get(1).textSources()
+				);
 			});
 		}
 
@@ -726,19 +951,76 @@ class TextMatchingTelemetryFunctionalTest {
 		 * @param search published search of the key's scope
 		 * @param heldWord original id of the word the key holds
 		 * @param outdated outdated places holding text for the key
+		 * @param stored indexed terms for the missing word
 		 * @return the expected source
 		 */
 		@Nonnull
-		private TextSource sourceHolding(@Nonnull TextSearch search, int heldWord, @Nonnull List<TextPlace> outdated) {
+		private TextSource sourceHolding(
+			@Nonnull TextSearch search, int heldWord, @Nonnull List<TextPlace> outdated, @Nonnull List<PlaceText> stored
+		) {
 			final List<QueryWord> words = search.preparation().words();
 			final List<SourceWord> expected = new ArrayList<>(words.size());
 			for (final QueryWord word : words) {
 				final FulltextTermExactness kind = word.word() == heldWord ? FulltextTermExactness.EXACT : null;
-				expected.add(new SourceWord(word.word(), word.text(), kind, List.of()));
+				expected.add(new SourceWord(
+					word.word(), word.text(), kind, List.of(), kind == null ? stored : List.of(), List.of()
+				));
 			}
 			return new TextSource(
 				search.source(), search.path(), search.text(), TextSourceStatus.WORDS_MISSING, null, expected, outdated
 			);
+		}
+
+		/**
+		 * Reads the preparation fixture's real article and category, then checks each current place by walkthrough.
+		 *
+		 * @param evita engine serving the analyzer walkthrough
+		 * @param session session holding the fixture entities
+		 * @param search public text search evidence of the article's scope
+		 * @param key primary key of the article
+		 * @param word original id of the missing word
+		 * @return the expected current places with terms in comparison order
+		 */
+		@Nonnull
+		private List<PlaceText> expectedPreparationStoredText(
+			@Nonnull Evita evita, @Nonnull EvitaSessionContract session, @Nonnull TextSearch search, int key, int word
+		) {
+			final SealedEntity article = session.getEntity(ARTICLE, key, new Scope[]{search.scope()},
+				attributeContentAll(), associatedDataContentAll(), referenceContent(CATEGORY_REF),
+				dataInLocales(Locale.ENGLISH)).orElseThrow();
+			final List<PlaceText> expected = new ArrayList<>();
+			for (final SearchPlace place : search.preparation().places()) {
+				if (place.skipped() != null) {
+					continue;
+				}
+				final SearchGroup group = search.preparation().groups().get(place.group());
+				final String value;
+				final Integer target;
+				if (group.through() != null) {
+					final Collection<ReferenceContract> references = article.getReferences(group.through());
+					if (references.isEmpty()) {
+						continue;
+					}
+					target = references.iterator().next().getReferencedPrimaryKey();
+					final SealedEntity category = session.getEntity(CATEGORY, target, new Scope[]{group.targetScope()},
+						attributeContentAll(), dataInLocales(Locale.ENGLISH)).orElseThrow();
+					value = category.getAttribute(place.name(), Locale.ENGLISH);
+				} else {
+					target = null;
+					value = place.kind() == FulltextFieldKind.ASSOCIATED_DATA ?
+						article.getAssociatedData(place.name(), Locale.ENGLISH) :
+						article.getAttribute(place.name(), Locale.ENGLISH);
+				}
+				if (value != null) {
+					final List<String> terms = walkthroughRankedTerms(
+						evita, search, word, place.name(), group.analyzers().getFirst(), value
+					);
+					expected.add(new PlaceText(
+						new TextPlace(place.kind(), place.reference(), place.name(), group.through()), target, terms, 0
+					));
+				}
+			}
+			return expected;
 		}
 
 		/**
@@ -760,7 +1042,7 @@ class TextMatchingTelemetryFunctionalTest {
 				assertFalse(onyx.negated());
 				final QueryWord word = onyx.preparation().words().getFirst();
 				final SourceWord matched = new SourceWord(
-					word.word(), word.text(), FulltextTermExactness.EXACT, List.of()
+					word.word(), word.text(), FulltextTermExactness.EXACT, List.of(), List.of(), List.of()
 				);
 
 				final EntityExplanation.ExplainedEntity entity = queryWithExplainedText(session, shape, 1)
@@ -786,7 +1068,7 @@ class TextMatchingTelemetryFunctionalTest {
 				final TextSearch oracle = explanation(recorded(evita, session, shape)).searches().getFirst();
 				final QueryWord word = oracle.preparation().words().getFirst();
 				final SourceWord matched = new SourceWord(
-					word.word(), word.text(), FulltextTermExactness.EXACT, List.of()
+					word.word(), word.text(), FulltextTermExactness.EXACT, List.of(), List.of(), List.of()
 				);
 
 				final EvitaResponse<EntityReference> response = session.query(query(
@@ -825,6 +1107,619 @@ class TextMatchingTelemetryFunctionalTest {
 			assertNotNull(record);
 			return record;
 		}
+	}
+
+	/** Compares stored values and index-side walkthroughs for missing words in real queries. */
+	@Nested
+	@DisplayName("Stored text for missing words")
+	@Tag(ENGINE)
+	@Tag(QUERY)
+	@Tag(FULLTEXT)
+	class StoredText {
+
+		/**
+		 * Checks term sources, comparisons and skipped fields in the rendered record.
+		 *
+		 * @param evita engine holding the stored-text fixture
+		 */
+		@Test
+		@UseDataSet(STORED_TEXT_DATA)
+		@DisplayName("Lists stored text from each current place for a missing word")
+		void shouldListStoredTextOfEachPlaceWhenAWordIsMissing(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterBy filter = filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("amber zircon "));
+				final EvitaResponse<EntityReference> response = session.query(query(collection(ARTICLE), filter,
+					require(queryTelemetry(explainMissingPrimaryKeys(1), textMatching()))), EntityReference.class);
+				final EntityExplanation record = response.getExtraResult(QueryTelemetry.class).getExplainedEntities();
+				final TextSource source = record.entities().getFirst().textSources().getFirst();
+				final TextSearch matching = explanation(response).searches().getFirst();
+				assertEquals(TextSourceStatus.WORDS_MISSING, source.status(),
+					() -> record + "Preparation places " + matching.preparation().places());
+				assertEquals(FulltextTermExactness.EXACT, source.words().getFirst().matchedAs());
+				final SourceWord missing = source.words().get(1);
+				assertEquals("zircon", missing.text());
+				assertNull(missing.matchedAs());
+				assertEquals(4, missing.storedText().size(), "searched places holding stored text");
+
+				assertEquals(matching.source(), source.source());
+				assertStoredTextOrder(evita, matching, missing, 0, "title", "storedGems",
+					Set.of("zircon", "quartz"), "quartzite amber zebra");
+				assertStoredTextOrder(evita, matching, missing, 1, "body", "storedPlain",
+					Set.of("zircon"), "amber lamp");
+				assertStoredTextOrder(evita, matching, missing, 2, "content", "storedPlain",
+					Set.of("zircon"), "ancient vellum", "ledger");
+				assertStoredTextOrder(evita, matching, missing, 3, "name", "storedPlain",
+					Set.of("zircon"), "zinnia canopy");
+
+				assertEquals("$value.title", session.getEntitySchemaOrThrow(ARTICLE)
+					.getAssociatedDataOrThrowException("content").getTextExpression().toExpressionString());
+				assertTrue(matching.preparation().places().stream()
+					.anyMatch(place -> place.name().equals("alias") && place.skipped() == OUTDATED));
+				assertTrue(missing.storedText().stream().noneMatch(place -> place.place().name().equals("alias")));
+				assertTrue(missing.storedText().stream().noneMatch(place -> place.terms().contains("headline")));
+				assertEquals("""
+					#1 EXCLUDED_BY_FILTER · scope LIVE · filterBy › textMatches: textMatches('amber zircon ')
+					  textMatches('amber zircon ') · source 0 · filterBy › textMatches · WORDS_MISSING
+					    word 1 "amber": EXACT
+					    word 2 "zircon": missing
+					      title: quartzite, zebra, amber
+					      body: amber, lamp
+					      content (associated data): ancient, vellum, ledger
+					      category #1 › name: zinnia, canopy
+					    OUTDATED place category › alias: holds text, not searched
+					""", record.toString());
+			});
+		}
+
+		/**
+		 * Verifies that a target without indexed text does not take a place in the cap.
+		 *
+		 * @param evita engine holding the stored-text fixture
+		 */
+		@Test
+		@UseDataSet(STORED_TEXT_DATA)
+		@DisplayName("Compares the first targets with indexed text and counts the rest")
+		void shouldCompareOnlyTheFirstTargetsWhenAReferenceHasMore(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<EntityReference> response = session.query(query(collection(ARTICLE),
+					filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("amber zircon ")),
+					require(queryTelemetry(explainMissingPrimaryKeys(3)))), EntityReference.class);
+				final EntityExplanation record = response.getExtraResult(QueryTelemetry.class).getExplainedEntities();
+				final TextSource source = record.entities().getFirst().textSources().getFirst();
+				assertEquals(TextSourceStatus.WORDS_MISSING, source.status());
+				final SourceWord missing = source.words().get(1);
+				assertEquals("zircon", missing.text());
+				assertNull(missing.matchedAs());
+
+				final List<String> terms = walkthroughIndexTerms(evita, "storedPlain", Locale.ENGLISH, "canopy");
+				final TextPlace name = new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "name", CATEGORY_REF);
+				final List<PlaceText> expected = new ArrayList<>(MAX_TARGETS_PER_REFERENCE);
+				for (int target = 101; target <= 100 + MAX_TARGETS_PER_REFERENCE; target++) {
+					expected.add(new PlaceText(name, target, terms, 0));
+				}
+				assertEquals(expected, missing.storedText().stream().filter(place -> place.target() != null).toList());
+				assertEquals(List.of(new OmittedTargets(CATEGORY_REF, 2)), missing.omittedTargets());
+				final String composedLines = expected.stream()
+					.map(place -> "      category #" + place.target() + " › name: " + String.join(", ", terms))
+					.collect(Collectors.joining("\n"));
+				assertEquals("""
+					#3 EXCLUDED_BY_FILTER · scope LIVE · filterBy › textMatches: textMatches('amber zircon ')
+					  textMatches('amber zircon ') · source 0 · filterBy › textMatches · WORDS_MISSING
+					    word 1 "amber": EXACT
+					    word 2 "zircon": missing
+					      title: amber
+					%s
+					      category: 2 more targets not compared
+					""".formatted(composedLines), record.toString());
+			});
+		}
+
+		/**
+		 * Verifies that the late best term displaces an earlier term before the result is capped.
+		 *
+		 * @param evita engine holding the stored-text fixture
+		 */
+		@Test
+		@UseDataSet(STORED_TEXT_DATA)
+		@DisplayName("Keeps the closest terms and preserves text order for ties at the cap")
+		void shouldKeepTheTermsClosestToTheWordWhenAPlaceHasMore(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<EntityReference> response = session.query(query(collection(ARTICLE),
+					filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("amber zircon ")),
+					require(queryTelemetry(explainMissingPrimaryKeys(4), textMatching()))), EntityReference.class);
+				final EntityExplanation record = response.getExtraResult(QueryTelemetry.class).getExplainedEntities();
+				final TextSource source = record.entities().getFirst().textSources().getFirst();
+				assertEquals(TextSourceStatus.WORDS_MISSING, source.status());
+				final SourceWord missing = source.words().get(1);
+				assertEquals("zircon", missing.text());
+				assertNull(missing.matchedAs());
+				final PlaceText body = missing.storedText().stream()
+					.filter(place -> place.place().name().equals("body")).findFirst().orElseThrow();
+				final List<String> generated = storedTextBodyWords();
+				final List<String> expected = new ArrayList<>(MAX_TERMS_PER_PLACE);
+				expected.add("zirconite");
+				expected.addAll(generated.subList(0, MAX_TERMS_PER_PLACE - 1));
+				assertEquals(expected, body.terms());
+				assertEquals(3, body.omittedTerms());
+				final List<String> ranked = walkthroughRankedTerms(evita, explanation(response).searches().getFirst(),
+					missing.word(), "body", "storedPlain", String.join(" ", generated) + " zirconite");
+				assertEquals(expected, ranked.subList(0, MAX_TERMS_PER_PLACE));
+				assertEquals(ranked.size() - body.terms().size(), body.omittedTerms());
+			});
+		}
+
+		/**
+		 * Checks the diagnostic reads are real while the response reports the original page's IO.
+		 *
+		 * @param evita engine holding the stored-text fixture
+		 */
+		@Test
+		@UseDataSet(STORED_TEXT_DATA)
+		@DisplayName("Keeps the page's IO statistics when reading an excluded owner and its target")
+		void shouldKeepIoStatisticsWhenStoredTextIsFetched(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterBy filter = filterBy(entityLocaleEquals(Locale.ENGLISH), textMatches("amber zircon "));
+				final RequireConstraint fetch = entityFetch(attributeContentAll());
+				final EvitaResponse<SealedEntity> baseline = session.query(query(collection(ARTICLE), filter,
+					require(page(1, 1), fetch, queryTelemetry())), SealedEntity.class);
+				final EvitaResponse<SealedEntity> explained = session.query(query(collection(ARTICLE), filter,
+					require(page(1, 1), fetch, queryTelemetry(explainMissingPrimaryKeys(1)))), SealedEntity.class);
+				assertArrayEquals(new int[]{2}, baseline.getPrimaryKeys());
+				assertArrayEquals(baseline.getPrimaryKeys(), explained.getPrimaryKeys());
+				assertTrue(baseline.getIoFetchCount() > 0);
+				assertEquals(baseline.getIoFetchCount(), explained.getIoFetchCount());
+				assertEquals(baseline.getIoFetchedSizeBytes(), explained.getIoFetchedSizeBytes());
+
+				final List<PlaceText> stored = explained.getExtraResult(QueryTelemetry.class).getExplainedEntities()
+					.entities().getFirst().textSources().getFirst().words().get(1).storedText();
+				assertTrue(stored.stream().anyMatch(place -> place.target() == null));
+				assertTrue(stored.stream().anyMatch(place -> place.target() != null && place.target() == 1));
+				for (final String type : List.of(ARTICLE, CATEGORY)) {
+					final EvitaResponse<SealedEntity> separately = session.query(query(collection(type),
+						filterBy(entityLocaleEquals(Locale.ENGLISH), entityPrimaryKeyInSet(1)),
+						require(fetch, queryTelemetry())), SealedEntity.class);
+					assertArrayEquals(new int[]{1}, separately.getPrimaryKeys());
+					assertTrue(separately.getIoFetchCount() > 0, type);
+				}
+			});
+		}
+
+		/**
+		 * Checks that a live owner's composed text is read from a target that is searched in the archived target scope.
+		 *
+		 * @param evita engine holding the composition fixture
+		 */
+		@Test
+		@UseDataSet(COMPOSED_RECORD_DATA)
+		@DisplayName("Lists the stored text of a composing target in the archived target scope")
+		void shouldListArchivedTargetTextWhenBothTargetScopesAreSearched(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				// `unreferenced` is indexed only for a category no article links to, so it holds no article at all
+				final FilterBy filter = filterBy(
+					entityLocaleEquals(Locale.ENGLISH), scope(LIVE, ARCHIVED), textMatches("canopy unreferenced ")
+				);
+				final EvitaResponse<EntityReference> response = session.query(query(collection(ARTICLE), filter,
+					require(queryTelemetry(explainMissingPrimaryKeys(2), textMatching()))), EntityReference.class);
+				final EntityExplanation record = response.getExtraResult(QueryTelemetry.class).getExplainedEntities();
+				final ExplainedEntity article = record.entities().getFirst();
+				assertEquals(LIVE, article.scope());
+				final TextSource source = article.textSources().getFirst();
+				assertEquals(TextSourceStatus.WORDS_MISSING, source.status(), record::toString);
+				assertEquals(FulltextTermExactness.EXACT, source.words().getFirst().matchedAs());
+				final SourceWord missing = source.words().get(1);
+				assertEquals("unreferenced", missing.text());
+				assertNull(missing.matchedAs());
+
+				final List<String> terms =
+					walkthroughIndexTerms(evita, "completionStop", Locale.ENGLISH, "canopy pasta");
+				assertEquals(List.of(new PlaceText(
+					new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "name", CATEGORY_REF), 3, terms, 0
+				)), missing.storedText(), record::toString);
+				assertTrue(missing.omittedTargets().isEmpty());
+			});
+		}
+
+		/**
+		 * A key accepted by the other branch has no English values for the explanation to read.
+		 *
+		 * @param evita engine holding the stored-text fixture
+		 */
+		@Test
+		@UseDataSet(STORED_TEXT_DATA)
+		@DisplayName("Leaves stored text empty when the named key has no values in the query locale")
+		void shouldListNoStoredTextWhenTheKeyHasNoValuesInTheLocale(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final FilterBy filter = filterBy(or(
+					and(entityLocaleEquals(Locale.ENGLISH), textMatches("amber zircon ")), entityPrimaryKeyInSet(5)
+				));
+				final EvitaResponse<EntityReference> response = session.query(query(collection(ARTICLE), filter,
+					require(queryTelemetry(explainMissingPrimaryKeys(5)))), EntityReference.class);
+				final EntityExplanation record = response.getExtraResult(QueryTelemetry.class).getExplainedEntities();
+				final TextSource source = record.entities().getFirst().textSources().getFirst();
+				assertEquals(TextSourceStatus.WORDS_MISSING, source.status());
+				assertEquals(List.of("amber", "zircon"), source.words().stream().map(SourceWord::text).toList());
+				for (final SourceWord word : source.words()) {
+					assertNull(word.matchedAs());
+					assertTrue(word.storedText().isEmpty());
+				}
+				final EvitaResponse<EntityReference> english = session.query(query(collection(ARTICLE),
+					filterBy(entityLocaleEquals(Locale.ENGLISH))), EntityReference.class);
+				assertFalse(keys(english).contains(5));
+			});
+		}
+
+		/**
+		 * Verifies that an admitted self target can contribute a field selected only through composition.
+		 *
+		 * @param evita engine holding the node fixture
+		 */
+		@Test
+		@UseDataSet(STORED_NODE_DATA)
+		@DisplayName("Lists a field selected only through composition when the owner references itself")
+		void shouldListComposedOnlyTermsWhenTheOwnerReferencesItself(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<EntityReference> response = compareStoredNode(session, 1, textMatches(
+					"amber zircon ", inAttribute("name"), inReference("links", inEntity(inAttribute("hidden")))
+				));
+				final TextSource source = storedNodeExplanation(response).textSources().getFirst();
+				final SourceWord missing = missingStoredNodeWord(source, 1, "zircon");
+				final List<String> hidden = walkthroughIndexTerms(
+					evita, STORED_NODE_ANALYZER, Locale.ENGLISH, "canopy"
+				);
+				final List<String> name = walkthroughIndexTerms(evita, STORED_NODE_ANALYZER, Locale.ENGLISH, "amber");
+				assertEquals(List.of(
+					new PlaceText(new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "name", null), null, name, 0),
+					new PlaceText(new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "hidden", "links"), 1, hidden, 0)
+				), missing.storedText());
+				assertTrue(missing.omittedTargets().isEmpty());
+			});
+		}
+
+		/**
+		 * Checks that an indexed self target beyond the first admitted keys is counted and contributes no terms.
+		 *
+		 * @param evita engine holding the node fixture
+		 */
+		@Test
+		@UseDataSet(STORED_NODE_DATA)
+		@DisplayName("Counts the owner as an omitted target when its self-link falls beyond the cap")
+		void shouldCountTheOwnerWhenItsSelfTargetFallsBeyondTheCap(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<EntityReference> response = compareStoredNode(session, 200, textMatches(
+					"amber zircon ", inAttribute("name"), inReference("links", inEntity(inAssociatedData("payload")))
+				));
+				final ExplainedEntity owner = storedNodeExplanation(response);
+				assertEquals(200, owner.primaryKey());
+				final SourceWord missing = missingStoredNodeWord(owner.textSources().getFirst(), 1, "zircon");
+				final TextPlace payload = new TextPlace(FulltextFieldKind.ASSOCIATED_DATA, null, "payload", "links");
+				final List<String> terms = walkthroughIndexTerms(evita, STORED_NODE_ANALYZER, Locale.ENGLISH, "canopy");
+				final List<PlaceText> expected = new ArrayList<>(MAX_TARGETS_PER_REFERENCE);
+				for (int target = 101; target < 101 + MAX_TARGETS_PER_REFERENCE; target++) {
+					expected.add(new PlaceText(payload, target, terms, 0));
+				}
+				assertEquals(expected, missing.storedText().stream().filter(place -> place.target() != null).toList());
+				assertEquals(List.of(new OmittedTargets("links", 1)), missing.omittedTargets());
+			});
+		}
+
+		/**
+		 * Checks a searched reference attribute as an own place of the explained key.
+		 *
+		 * @param evita engine holding the node fixture
+		 */
+		@Test
+		@UseDataSet(STORED_NODE_DATA)
+		@DisplayName("Lists the stored terms of a searched reference attribute")
+		void shouldListStoredReferenceTermsWhenAnAttributeIsSearched(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<EntityReference> response = compareStoredNode(session, 1,
+					textMatches("zircon ", inReference("links", inAttribute("label"))));
+				final TextSource source = storedNodeExplanation(response).textSources().getFirst();
+				final SourceWord missing = missingStoredNodeWord(source, 0, "zircon");
+				final List<String> terms = walkthroughRankedTerms(evita, explanation(response).searches().getFirst(),
+					missing.word(), "label", STORED_NODE_ANALYZER, "velvet zinnia");
+				assertEquals(List.of(new PlaceText(
+					new TextPlace(FulltextFieldKind.REFERENCE_ATTRIBUTE, "links", "label", null), null, terms, 0
+				)), missing.storedText());
+			});
+		}
+
+		/**
+		 * Checks the comparison against staged values and a staged deletion in the same write session.
+		 *
+		 * @param evita engine holding the node fixture
+		 */
+		@Test
+		@UseDataSet(STORED_NODE_DATA)
+		@DisplayName("Reads the staged owner text and skips a deleted target whose reference row remains")
+		void shouldReadStagedTermsWhenATargetIsDeleted(@Nonnull Evita evita) {
+			evita.updateCatalog(CATALOG, session -> {
+				final FilterConstraint filter = textMatches("amber zircon ", inAttribute("name"),
+					inReference("links", inEntity(inAttribute("facetA"))));
+				final ExplainedEntity original = storedNodeExplanation(compareStoredNode(session, 6, filter));
+				final SourceWord before = missingStoredNodeWord(original.textSources().getFirst(), 1, "zircon");
+				assertTrue(before.storedText().stream().anyMatch(place -> Integer.valueOf(7).equals(place.target())));
+
+				session.upsertEntity(session.getEntity(STORED_NODE, 6, attributeContent("name"), dataInLocalesAll())
+					.orElseThrow().openForWrite().setAttribute("name", Locale.ENGLISH, "walnut amber"));
+				session.deleteEntity(STORED_NODE, 7);
+				assertTrue(session.isTransactionOpen());
+				final EvitaResponse<EntityReference> response = compareStoredNode(session, 6, filter);
+				final ExplainedEntity owner = storedNodeExplanation(response);
+				final SourceWord missing = missingStoredNodeWord(owner.textSources().getFirst(), 1, "zircon");
+				final List<String> terms = walkthroughRankedTerms(evita, explanation(response).searches().getFirst(),
+					missing.word(), "name", STORED_NODE_ANALYZER, "walnut amber");
+				assertEquals(List.of(new PlaceText(
+					new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "name", null), null, terms, 0
+				)), missing.storedText());
+				assertTrue(missing.omittedTargets().isEmpty());
+				assertTrue(session.getEntity(STORED_NODE, 6, referenceContent("links")).orElseThrow()
+					.getReferences("links").stream()
+					.anyMatch(ref -> ref.exists() && ref.getReferencedPrimaryKey() == 7));
+			});
+		}
+
+		/**
+		 * Checks that the cap is applied across sources and each source counts its own omitted targets.
+		 *
+		 * @param evita engine holding the node fixture
+		 */
+		@Test
+		@UseDataSet(STORED_NODE_DATA)
+		@DisplayName("Shares the target cap when two sources search disjoint fields of the same reference")
+		void shouldShareTheTargetCapWhenSourcesCompareDisjointFields(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<EntityReference> response = compareStoredNode(session, 201, or(
+					textMatches("amber zircon ", inAttribute("name"),
+						inReference("links", inEntity(inAttribute("facetA")))),
+					textMatches("amber sapphire ", inAttribute("name"),
+						inReference("links", inEntity(inAttribute("facetB"))))
+				));
+				final List<TextSource> sources = storedNodeExplanation(response).textSources();
+				assertEquals(2, sources.size());
+				final SourceWord first = missingStoredNodeWord(sources.getFirst(), 1, "zircon");
+				final SourceWord second = missingStoredNodeWord(sources.getLast(), 1, "sapphire");
+				final List<String> terms = walkthroughIndexTerms(evita, STORED_NODE_ANALYZER, Locale.ENGLISH, "canopy");
+				final TextPlace facet = new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "facetA", "links");
+				final List<PlaceText> expected = new ArrayList<>(MAX_TARGETS_PER_REFERENCE);
+				for (int target = 101; target < 101 + MAX_TARGETS_PER_REFERENCE; target++) {
+					expected.add(new PlaceText(facet, target, terms, 0));
+				}
+				assertEquals(expected, first.storedText().stream().filter(place -> place.target() != null).toList());
+				assertTrue(first.omittedTargets().isEmpty());
+				assertTrue(second.storedText().stream().noneMatch(place -> place.target() != null));
+				assertEquals(List.of(new OmittedTargets("links", 2)), second.omittedTargets());
+			});
+		}
+
+		/**
+		 * Compares post-snapshot storage reads for the same owner and target projection across different sources.
+		 *
+		 * @param evita engine holding the node fixture
+		 */
+		@Test
+		@UseDataSet(STORED_NODE_DATA)
+		@DisplayName("Keeps post-snapshot storage reads equal when several missing words and sources share a target")
+		void shouldKeepLateStorageReadsWhenSourcesShareATarget(@Nonnull Evita evita) {
+			evita.queryCatalog(CATALOG, session -> {
+				final EvitaResponse<EntityReference> control;
+				final int controlReads;
+				try (final StorageAccessScope scope = StorageAccessScope.install()) {
+					control = compareStoredNode(session, 5, textMatches("amber zircon ", inAttribute("name"),
+						inReference("links", inEntity(inAttribute("facetA"), inAssociatedData("payload")))));
+					controlReads = scope.getIoFetchCount() - control.getIoFetchCount();
+				}
+				final EvitaResponse<EntityReference> repeated;
+				final int repeatedReads;
+				try (final StorageAccessScope scope = StorageAccessScope.install()) {
+					repeated = compareStoredNode(session, 5, or(
+						textMatches("amber zircon sapphire ", inAttribute("name"),
+							inReference("links", inEntity(inAttribute("facetA")))),
+						textMatches("amber opal jasper ", inAttribute("name"),
+							inReference("links", inEntity(inAssociatedData("payload"))))
+					));
+					repeatedReads = scope.getIoFetchCount() - repeated.getIoFetchCount();
+				}
+
+				final TextPlace facet = new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "facetA", "links");
+				final TextPlace payload = new TextPlace(FulltextFieldKind.ASSOCIATED_DATA, null, "payload", "links");
+				final List<TextPlace> composed = List.of(facet, payload);
+				final List<String> values = List.of("saxony zigzag canopy", "jasmine opulent copper");
+				final List<String> ownTerms = walkthroughIndexTerms(
+					evita, STORED_NODE_ANALYZER, Locale.ENGLISH, "amber"
+				);
+				final PlaceText own = new PlaceText(
+					new TextPlace(FulltextFieldKind.ATTRIBUTE, null, "name", null), null, ownTerms, 0
+				);
+				final ExplainedEntity controlOwner = storedNodeExplanation(control);
+				assertEquals(5, controlOwner.primaryKey());
+				final List<TextSource> controlSources = controlOwner.textSources();
+				assertEquals(1, controlSources.size());
+				final SourceWord onlyMissing = missingStoredNodeWord(controlSources.getFirst(), 1, "zircon");
+				assertEquals(2, controlSources.getFirst().words().size());
+				assertEquals(FulltextTermExactness.EXACT, controlSources.getFirst().words().getFirst().matchedAs());
+				final TextSearch controlMatching = explanation(control).searches().getFirst();
+				assertEquals(List.of(own,
+					new PlaceText(facet, 4, walkthroughRankedTerms(evita, controlMatching, onlyMissing.word(),
+						facet.name(), STORED_NODE_ANALYZER, values.getFirst()), 0),
+					new PlaceText(payload, 4, walkthroughRankedTerms(evita, controlMatching, onlyMissing.word(),
+						payload.name(), STORED_NODE_ANALYZER, values.getLast()), 0)
+				), onlyMissing.storedText());
+				assertTrue(onlyMissing.omittedTargets().isEmpty());
+
+				final ExplainedEntity repeatedOwner = storedNodeExplanation(repeated);
+				assertEquals(controlOwner.primaryKey(), repeatedOwner.primaryKey());
+				final List<TextSource> sources = repeatedOwner.textSources();
+				final List<TextSearch> searches = explanation(repeated).searches();
+				final List<List<String>> expectedWords = List.of(
+					List.of("zircon", "sapphire"), List.of("opal", "jasper")
+				);
+				assertEquals(2, sources.size());
+				for (int i = 0; i < sources.size(); i++) {
+					final TextSource source = sources.get(i);
+					final TextSearch matching = searches.get(i);
+					final TextPlace place = composed.get(i);
+					assertEquals(source.source(), matching.source());
+					assertEquals(3, source.words().size());
+					assertEquals(FulltextTermExactness.EXACT, source.words().getFirst().matchedAs());
+					for (int word = 1; word < source.words().size(); word++) {
+						final SourceWord missing =
+							missingStoredNodeWord(source, word, expectedWords.get(i).get(word - 1));
+						final List<String> terms = walkthroughRankedTerms(evita, matching, missing.word(),
+							place.name(), STORED_NODE_ANALYZER, values.get(i));
+						assertEquals(List.of(own, new PlaceText(place, 4, terms, 0)), missing.storedText());
+						assertTrue(missing.omittedTargets().isEmpty());
+					}
+				}
+				assertTrue(controlReads > 0, "the control must read storage after the response snapshot");
+				assertEquals(controlReads, repeatedReads, "post-snapshot storage reads for the shared target");
+			});
+		}
+
+		/**
+		 * Runs a node query with both the stored comparison and its public analyzed-variant record.
+		 *
+		 * @param session session to query, including any staged changes
+		 * @param key node primary key to explain
+		 * @param filter text searches to compare
+		 * @return query response with both records
+		 */
+		@Nonnull
+		private EvitaResponse<EntityReference> compareStoredNode(
+			@Nonnull EvitaSessionContract session, int key, @Nonnull FilterConstraint filter
+		) {
+			return session.query(query(collection(STORED_NODE), filterBy(entityLocaleEquals(Locale.ENGLISH), filter),
+				require(queryTelemetry(explainMissingPrimaryKeys(key), textMatching()))), EntityReference.class);
+		}
+
+		/**
+		 * Gets the sole explained key from a node comparison.
+		 *
+		 * @param response query response containing the explanation
+		 * @return record for the explained key
+		 */
+		@Nonnull
+		private ExplainedEntity storedNodeExplanation(@Nonnull EvitaResponse<EntityReference> response) {
+			final List<ExplainedEntity> entities = response.getExtraResult(QueryTelemetry.class)
+				.getExplainedEntities().entities();
+			assertEquals(1, entities.size());
+			return entities.getFirst();
+		}
+
+		/**
+		 * Gets a word after confirming the source and word missed the explained key.
+		 *
+		 * @param source search source in the entity record
+		 * @param position expected word position
+		 * @param text expected missing word
+		 * @return missing word with its compared places and omissions
+		 */
+		@Nonnull
+		private SourceWord missingStoredNodeWord(@Nonnull TextSource source, int position, @Nonnull String text) {
+			assertEquals(TextSourceStatus.WORDS_MISSING, source.status());
+			final SourceWord word = source.words().get(position);
+			assertEquals(text, word.text());
+			assertNull(word.matchedAs());
+			return word;
+		}
+
+		/**
+		 * Checks the terms and stable ordering using the place's public analyzed variants and an index walkthrough.
+		 *
+		 * @param evita engine serving the analyzer walkthrough
+		 * @param matching text matching record of the same search
+		 * @param word missing word being compared
+		 * @param position expected place position in the missing word's record
+		 * @param name expected field name
+		 * @param analyzer schema analyzer of the field
+		 * @param variants expected analyzed variants of the word for this group
+		 * @param values texts read by the indexer from the fixture
+		 */
+		private void assertStoredTextOrder(
+			@Nonnull Evita evita, @Nonnull TextSearch matching, @Nonnull SourceWord word, int position,
+			@Nonnull String name, @Nonnull String analyzer, @Nonnull Set<String> variants, @Nonnull String... values
+		) {
+			final PlaceText stored = word.storedText().get(position);
+			assertEquals(name, stored.place().name());
+			assertEquals(variants, recordedAnalyzedVariants(matching, word.word(), name));
+			final List<String> expected = walkthroughRankedTerms(evita, matching, word.word(), name, analyzer, values);
+			assertEquals(Set.copyOf(expected), Set.copyOf(stored.terms()));
+			assertEquals(expected, stored.terms());
+		}
+	}
+
+	/**
+	 * Reads the public analyzed variants for a word in the group that searched the field.
+	 *
+	 * @param search text matching record of the same search
+	 * @param word original word id
+	 * @param name current field whose group to use
+	 * @return analyzed variants, or an empty set when there was no variant for the group
+	 */
+	@Nonnull
+	private static Set<String> recordedAnalyzedVariants(@Nonnull TextSearch search, int word, @Nonnull String name) {
+		final SearchPlace searched = search.preparation().places().stream()
+			.filter(place -> place.name().equals(name) && place.skipped() == null).findFirst().orElseThrow();
+		return search.preparation().words().get(word).groups().stream()
+			.filter(group -> group.group() == searched.group()).flatMap(group -> group.variants().stream())
+			.filter(variant -> variant.lane() == VariantLane.ANALYZED).map(WordVariant::term)
+			.collect(Collectors.toSet());
+	}
+
+	/**
+	 * Ranks a walkthrough's emitted terms by how much of each term starts a recorded analyzed variant.
+	 *
+	 * @param evita engine serving the analyzer walkthrough
+	 * @param search text matching record of the same search
+	 * @param word original id of the missing word
+	 * @param name current field whose group to use
+	 * @param analyzer schema analyzer of the field
+	 * @param values texts read by the indexer from the fixture
+	 * @return all distinct index terms in comparison order
+	 */
+	@Nonnull
+	private static List<String> walkthroughRankedTerms(
+		@Nonnull Evita evita, @Nonnull TextSearch search, int word, @Nonnull String name,
+		@Nonnull String analyzer, @Nonnull String... values
+	) {
+		final Set<String> variants = recordedAnalyzedVariants(search, word, name);
+		final List<String> terms = walkthroughIndexTerms(evita, analyzer, Locale.ENGLISH, values);
+		terms.sort(Comparator.comparingInt((String term) -> {
+			for (int length = term.length(); length > 0; length--) {
+				final String prefix = term.substring(0, length);
+				if (variants.stream().anyMatch(variant -> variant.startsWith(prefix))) {
+					return length;
+				}
+			}
+			return 0;
+		}).reversed());
+		return terms;
+	}
+
+	/**
+	 * Reads distinct terms in their emission order from the last active index-side token row of each value.
+	 *
+	 * @param evita engine serving the analyzer walkthrough
+	 * @param analyzer analyzer declared by the field
+	 * @param locale locale of the stored values
+	 * @param values texts supplied to the index-side analyzer
+	 * @return distinct index terms in encounter order
+	 */
+	@Nonnull
+	private static List<String> walkthroughIndexTerms(
+		@Nonnull Evita evita, @Nonnull String analyzer, @Nonnull Locale locale, @Nonnull String... values
+	) {
+		final Set<String> terms = CollectionUtils.createLinkedHashSet(values.length);
+		for (final String value : values) {
+			final SideRows side = evita.management().traceAnalyzer(CATALOG, analyzer, locale, value, null).indexSide();
+			final TokenRow row = Stream.concat(side.wordsRows().reversed().stream(),
+					side.splittingRows().reversed().stream())
+				.filter(candidate -> !candidate.skipped()).findFirst().orElseThrow();
+			for (final StepToken token : row.tokens()) {
+				terms.add(token.term());
+			}
+		}
+		return new ArrayList<>(terms);
 	}
 
 	/** Covers output selection, verification and execution parity. */
