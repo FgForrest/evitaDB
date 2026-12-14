@@ -12,9 +12,6 @@ import "google/protobuf/wrappers.proto";
 
 // Response to a server status request.
 message GrpcEvitaServerStatusResponse {
-  reserved 6;
-  reserved "catalogsOk";
-
   // Version of evitaDB server taken from the MANIFEST.MF file
   string version = 1;
   // Date and time when the server was started
@@ -25,6 +22,9 @@ message GrpcEvitaServerStatusResponse {
   string instanceId = 4;
   // Number of corrupted catalogs
   int32 catalogsCorrupted = 5;
+  // Deprecated since 2025.7. Carries the same value as `catalogsActive` for clients that still read this field.
+  // New clients read `catalogsActive`.
+  int32 catalogsOk = 6 [deprecated = true];
   // Health problems currently detected by any of the server's health probes, deduplicated. Empty
   // means no problems were detected.
   repeated GrpcHealthProblem healthProblems = 7;

@@ -383,8 +383,9 @@ message GrpcEvitaAssociatedDataValue {
 
 // Structure that holds one node of a complex (structured) associated data value's recursive tree.
 // A node is either a leaf primitive value, an array of child nodes, or a map of named child nodes.
+// An item with no value set represents a null element at its position in an array.
 message GrpcDataItem {
-  // Exactly one of these is set, identifying which kind of node this is.
+  // Exactly one member identifies the node type, except for a null array element, which leaves it unset.
   oneof value {
     // Leaf node: the primitive value at this position of the tree (evitaDB `DataItemValue`).
     GrpcEvitaValue primitiveValue = 1;
@@ -397,7 +398,7 @@ message GrpcDataItem {
 
 // Structure that holds an array-typed node of a complex associated data value's tree.
 message GrpcDataItemArray {
-  // The ordered child nodes of this array node, in their original order.
+  // The child nodes in array order. An item with no value set preserves the position of a null element.
   repeated GrpcDataItem children = 1;
 }
 

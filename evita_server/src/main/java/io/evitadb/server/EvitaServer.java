@@ -40,6 +40,7 @@ import io.evitadb.api.requestResponse.mutation.conflict.ConflictResolution;
 import io.evitadb.core.Evita;
 import io.evitadb.externalApi.configuration.AbstractApiOptions;
 import io.evitadb.externalApi.configuration.ApiOptions;
+import io.evitadb.externalApi.configuration.TlsMode;
 import io.evitadb.externalApi.http.ExternalApiProviderRegistrar;
 import io.evitadb.externalApi.http.ExternalApiServer;
 import io.evitadb.server.configuration.EvitaServerConfiguration;
@@ -384,8 +385,32 @@ public class EvitaServer {
 	@Nonnull
 	private static Map<String, Object> loadYamlContents(@Nonnull Reader reader, @Nonnull Yaml yaml) {
 		final Map<String, Object> values = yaml.load(reader);
+		if (values.get("api") instanceof Map<?, ?> api) {
+			rejectRetiredTlsKey("api.endpointDefaults", api.get("endpointDefaults"));
+			if (api.get("endpoints") instanceof Map<?, ?> endpoints) {
+				endpoints.forEach((name, options) -> rejectRetiredTlsKey("api.endpoints." + name, options));
+			}
+		}
 		migrateExportSettings(values);
 		return values;
+	}
+
+	/**
+	 * Refuses the retired TLS key before YAML options are merged and deserialized.
+	 *
+	 * @param path YAML path to the endpoint options or their defaults
+	 * @param options the YAML node at that path, if present
+	 * @throws ConfigurationParseException when the retired key appears in the options
+	 */
+	private static void rejectRetiredTlsKey(@Nonnull String path, @Nullable Object options) {
+		if (options instanceof Map<?, ?> settings && settings.containsKey("tlsEnabled")) {
+			final String replacement = switch (settings.get("tlsEnabled")) {
+				case Boolean enabled -> "`tlsMode: " + (enabled ? TlsMode.FORCE_TLS : TlsMode.FORCE_NO_TLS) + "`";
+				case null, default -> "`tlsMode: FORCE_TLS` or `tlsMode: FORCE_NO_TLS`";
+			};
+			throw new ConfigurationParseException("`" + path + ".tlsEnabled` has been removed. Replace it with " +
+				replacement + ".");
+		}
 	}
 
 	/**

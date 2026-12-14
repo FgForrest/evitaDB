@@ -63,6 +63,7 @@ import io.evitadb.externalApi.lab.LabProvider;
 import io.evitadb.externalApi.observability.ObservabilityProvider;
 import io.evitadb.externalApi.rest.RestProvider;
 import io.evitadb.externalApi.system.SystemProvider;
+import io.evitadb.server.exception.ConfigurationParseException;
 import io.evitadb.test.EvitaTestSupport;
 import io.evitadb.test.TestConstants;
 import io.evitadb.utils.ArrayUtils;
@@ -79,6 +80,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -786,6 +788,10 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 				assertNotNull(grpcEvitaServerStatusResponse);
 				uptime = grpcEvitaServerStatusResponse.getUptime();
 				if (uptime > 0) {
+					@SuppressWarnings("deprecation")
+					final int catalogsOk = grpcEvitaServerStatusResponse.getCatalogsOk();
+					assertEquals(1, grpcEvitaServerStatusResponse.getCatalogsActive());
+					assertEquals(grpcEvitaServerStatusResponse.getCatalogsActive(), catalogsOk);
 					break;
 				} else {
 					synchronized(this) {
@@ -1432,6 +1438,55 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 				server.getExternalApiServer().getApiOptions().certificate().generateAndUseSelfSigned(),
 				"YAML generateAndUseSelfSigned=" + value
 			)
+		);
+	}
+
+	/**
+	 * Rejects retired TLS settings on individual endpoints in both configuration modes.
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	@DisplayName("rejects an endpoint tlsEnabled key with the replacement for true")
+	void shouldRejectRetiredTlsKeyOnEndpoint(boolean strictConfigFileCheck) throws IOException {
+		final Path configDirectory = writeUserConfiguration(
+			"""
+			api:
+			  endpoints:
+			    system:
+			      tlsEnabled: true
+			"""
+		);
+		final ConfigurationParseException exception = assertThrows(
+			ConfigurationParseException.class,
+			() -> new EvitaServer(configDirectory, strictConfigFileCheck, null, Map.of())
+		);
+		assertEquals(
+			"`api.endpoints.system.tlsEnabled` has been removed. Replace it with `tlsMode: FORCE_TLS`.",
+			exception.getMessage()
+		);
+	}
+
+	/**
+	 * Rejects retired TLS settings in endpoint defaults in both configuration modes.
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = {false, true})
+	@DisplayName("rejects an endpointDefaults tlsEnabled key with the replacement for false")
+	void shouldRejectRetiredTlsKeyInEndpointDefaults(boolean strictConfigFileCheck) throws IOException {
+		final Path configDirectory = writeUserConfiguration(
+			"""
+			api:
+			  endpointDefaults:
+			    tlsEnabled: false
+			"""
+		);
+		final ConfigurationParseException exception = assertThrows(
+			ConfigurationParseException.class,
+			() -> new EvitaServer(configDirectory, strictConfigFileCheck, null, Map.of())
+		);
+		assertEquals(
+			"`api.endpointDefaults.tlsEnabled` has been removed. Replace it with `tlsMode: FORCE_NO_TLS`.",
+			exception.getMessage()
 		);
 	}
 

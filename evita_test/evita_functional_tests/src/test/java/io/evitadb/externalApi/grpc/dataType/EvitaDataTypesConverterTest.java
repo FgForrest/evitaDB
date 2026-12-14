@@ -32,10 +32,13 @@ import io.evitadb.dataType.EvitaDataTypes;
 import io.evitadb.dataType.IntegerNumberRange;
 import io.evitadb.dataType.LongNumberRange;
 import io.evitadb.dataType.ShortNumberRange;
+import io.evitadb.dataType.data.DataItem;
+import io.evitadb.dataType.data.DataItemArray;
 import io.evitadb.dataType.data.DataItemMap;
 import io.evitadb.dataType.data.DataItemValue;
 import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.externalApi.grpc.generated.GrpcBigDecimalNumberRange;
+import io.evitadb.externalApi.grpc.generated.GrpcDataItem;
 import io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataDataType;
 import io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue;
 import io.evitadb.externalApi.grpc.generated.GrpcEvitaDataType;
@@ -119,6 +122,22 @@ class EvitaDataTypesConverterTest {
 				.build(),
 			EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue, 1)
 		);
+	}
+
+	/**
+	 * Verifies the encoded null marker and the order of the decoded array children.
+	 */
+	@Test
+	@DisplayName("preserves null array positions through structured gRPC conversion")
+	void shouldRoundTripNullArrayElement() {
+		final ComplexDataObject value = new ComplexDataObject(
+			new DataItemArray(new DataItem[]{new DataItemValue("front"), null, new DataItemValue("back")})
+		);
+		final GrpcEvitaAssociatedDataValue grpcValue = EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(value);
+
+		assertEquals(3, grpcValue.getRoot().getArrayValue().getChildrenCount());
+		assertEquals(GrpcDataItem.getDefaultInstance(), grpcValue.getRoot().getArrayValue().getChildren(1));
+		assertEquals(value, EvitaDataTypesConverter.toEvitaValue(grpcValue));
 	}
 
 	@Test

@@ -552,6 +552,35 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 		}
 	}
 
+	/**
+	 * Upserts a list with a null member and verifies all positions after fetching it in a read session.
+	 */
+	@Test
+	@UseDataSet(EVITA_CLIENT_EMPTY_DATA_SET)
+	@DisplayName("preserves a null list element when upserting and fetching complex associated data")
+	void shouldPreserveNullListElementInAssociatedData(@Nonnull EvitaClient evitaClient) {
+		final String catalog = "associatedDataNullElement";
+		final String dataName = DataGenerator.ASSOCIATED_DATA_REFERENCED_FILES;
+		final FileViews value = new FileViews(Arrays.asList("front", null, "back"));
+
+		evitaClient.defineCatalog(catalog);
+		evitaClient.updateCatalog(catalog, session -> {
+			session.createNewEntity(Entities.PRODUCT, 1)
+				.setAssociatedData(dataName, value)
+				.upsertVia(session);
+		});
+
+		evitaClient.queryCatalog(catalog, session -> {
+			final SealedEntity entity = session.getEntity(
+				Entities.PRODUCT, 1, associatedDataContent(dataName)
+			).orElseThrow();
+			final FileViews storedValue = entity.getAssociatedData(
+				dataName, FileViews.class, ReflectionLookup.NO_CACHE_INSTANCE
+			);
+			assertEquals(value, storedValue);
+		});
+	}
+
 	private static void assertCategoryParent(
 		@Nonnull Map<Integer, SealedEntity> originalCategories,
 		@Nonnull CategoryInterface category,
@@ -4917,6 +4946,14 @@ class EvitaClientReadWriteTest implements TestConstants, EvitaTestSupport {
 					.toList();
 			}
 		);
+	}
+
+	/**
+	 * Associated data with an ordered list of view names.
+	 *
+	 * @param views ordered view names, with null entries for missing views
+	 */
+	public record FileViews(@Nonnull List<String> views) implements Serializable {
 	}
 
 }
