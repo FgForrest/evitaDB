@@ -1,7 +1,7 @@
 ---
 name: release-notes
-description: "Generate enriched release notes for a major or patch release of evitaDB. Runs the deterministic skeleton generator and adds short user-facing prose to all breaking changes and to the features deemed \"interesting\", then writes the result to release-notes.md. Invokable locally as /release-notes and headlessly from the CI release workflow."
-allowed-tools: Read, Write, Bash(./tools/generate-release-notes.sh:*), Bash(python3 tools/release_notes.py:*), Bash(./tools/list-issues.sh:*), Bash(./tools/list-commits.sh:*), Bash(git tag:*), Bash(git log:*), Bash(git describe:*), Bash(git rev-parse:*), Bash(git show:*), Bash(gh issue view:*), Bash(gh api:*)
+description: "Generate enriched release notes for a major or patch release of evitaDB. Runs the deterministic skeleton generator and adds short user-facing prose to all breaking changes and to the features deemed \"interesting\", then writes the result to target/release-notes/release-notes.md. Invokable locally as /release-notes and headlessly from the CI release workflow, where it only writes the prose."
+allowed-tools: Read, Write, Bash(mkdir -p target/release-notes), Bash(./tools/generate-release-notes.sh:*), Bash(python3 tools/release_notes.py:*), Bash(git rev-parse:*)
 ---
 
 # Release Notes
@@ -29,7 +29,9 @@ The skill resolves its inputs in this order:
    - `base` — let `generate-release-notes.sh` resolve it (highest `v*` tag strictly less than `version`)
    - `milestone` — strip the leading `v` and trailing `.0` from `version`; if the resulting string identifies an existing GitHub milestone, use it, otherwise leave empty
 
-If both `RELEASE_VERSION` ends with `.0` **and** the matching `MILESTONE` exists on GitHub, treat the run as **MAJOR mode**. Otherwise treat i## Workflow
+If both `RELEASE_VERSION` ends with `.0` **and** the matching `MILESTONE` exists on GitHub, treat the run as **MAJOR mode**. Otherwise treat it as **PATCH mode**.
+
+## Workflow
 
 All files of the skill live in `target/release-notes/` (git ignores `target/`, and the repository's edit hook does not check it). Write only the files this workflow names. **Do not** stage, commit, push, or create branches.
 
@@ -149,8 +151,6 @@ Print a one-paragraph summary to the run output:
 - absolute path of `target/release-notes/release-notes.md` (local mode)
 
 The CI workflow uses this summary only as human-readable log output — no machine parsing.
-
- no machine parsing.
 
 ## Important Notes
 
