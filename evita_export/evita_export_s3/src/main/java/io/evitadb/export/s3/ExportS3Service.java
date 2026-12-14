@@ -981,34 +981,34 @@ public class ExportS3Service implements ExportService {
 	}
 
 	/**
-	 * Normalizes the keys of the user metadata map. This method converts keys that
-	 * start with a defined prefix to lowercase and removes the prefix. If no keys
-	 * match the prefix, the input map remains unchanged.
+	 * Lowercases the user metadata keys and removes the S3 metadata prefix where present.
 	 *
 	 * @param userMetadata a map containing user-defined metadata where the keys are
 	 *                     strings and the values represent metadata values; must not
 	 *                     be null.
-	 * @return a normalized map of metadata with processed keys, or null if no keys
-	 *         required normalization.
+	 * @return a normalized map, or the input map if all keys are already normalized
 	 */
 	@Nonnull
-	private static Map<String, String> normalizeMetadataNames(@Nonnull Map<String, String> userMetadata) {
+	static Map<String, String> normalizeMetadataNames(@Nonnull Map<String, String> userMetadata) {
 		Map<String, String> normalizedMetadata = null;
 		for (Map.Entry<String, String> entry : userMetadata.entrySet()) {
 			final String key = entry.getKey();
 			final String lowerCaseKey = key.toLowerCase(Locale.US);
-			if (lowerCaseKey.startsWith(USER_METADATA_PREFIX) || !key.equals(lowerCaseKey)) {
-				if (normalizedMetadata == null) {
-					normalizedMetadata = CollectionUtils.createHashMap(userMetadata.size());
-					// copy previous entries
-					for (Map.Entry<String, String> e : userMetadata.entrySet()) {
-						if (e.getKey().equals(key)) {
-							break;
-						}
-						normalizedMetadata.put(e.getKey().toLowerCase(Locale.US), e.getValue());
+			final boolean hasPrefix = lowerCaseKey.startsWith(USER_METADATA_PREFIX);
+			if (normalizedMetadata == null && (hasPrefix || !key.equals(lowerCaseKey))) {
+				normalizedMetadata = CollectionUtils.createHashMap(userMetadata.size());
+				// Copy the preceding entries, which already have normalized keys.
+				for (Map.Entry<String, String> e : userMetadata.entrySet()) {
+					if (e.getKey().equals(key)) {
+						break;
 					}
+					normalizedMetadata.put(e.getKey(), e.getValue());
 				}
-				normalizedMetadata.put(lowerCaseKey.substring(USER_METADATA_PREFIX.length()), entry.getValue());
+			}
+			if (normalizedMetadata != null) {
+				final String normalizedKey =
+					hasPrefix ? lowerCaseKey.substring(USER_METADATA_PREFIX.length()) : lowerCaseKey;
+				normalizedMetadata.put(normalizedKey, entry.getValue());
 			}
 		}
 		return normalizedMetadata != null ? normalizedMetadata : userMetadata;

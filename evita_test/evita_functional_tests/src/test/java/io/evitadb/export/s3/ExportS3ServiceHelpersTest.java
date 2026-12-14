@@ -37,6 +37,7 @@ import io.evitadb.core.executor.Scheduler;
 import io.evitadb.core.management.FileManagementService;
 import io.evitadb.export.s3.ExportS3Service.NotificationKind;
 import io.evitadb.export.s3.configuration.S3ExportOptions;
+import io.evitadb.utils.CollectionUtils;
 import io.minio.messages.NotificationRecords;
 import okhttp3.Headers;
 import org.junit.jupiter.api.DisplayName;
@@ -64,11 +65,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.evitadb.export.s3.ExportS3Service.classifyNotification;
+import static io.evitadb.export.s3.ExportS3Service.normalizeMetadataNames;
 import static io.evitadb.export.s3.ExportS3Service.toUserMetadataMap;
 import static io.evitadb.test.TestTags.CONTRACT;
 import static io.evitadb.test.TestTags.EXPORT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -308,6 +311,57 @@ class ExportS3ServiceHelpersTest {
 				"Content-Length", "42"
 			);
 			assertEquals(Map.of("file-id", "x", "content-type", "text/plain"), toUserMetadataMap(headers));
+		}
+
+		/**
+		 * Lowercase prefixed keys lose the S3 metadata prefix.
+		 */
+		@Test
+		@DisplayName("Should strip the S3 prefix from lowercase keys")
+		void shouldStripAmzPrefixWhenNormalizingMetadataNames() {
+			assertEquals(
+				Map.of("file-id", "v1", "name", "v2"),
+				normalizeMetadataNames(Map.of("x-amz-meta-file-id", "v1", "x-amz-meta-name", "v2"))
+			);
+		}
+
+		/**
+		 * Mixed-case prefixed keys are lowercased and lose the S3 metadata prefix.
+		 */
+		@Test
+		@DisplayName("Should lowercase and strip the S3 prefix from mixed-case prefixed keys")
+		void shouldLowercaseAndStripPrefixForMixedCaseMetadata() {
+			assertEquals(
+				Map.of("file-id", "v1", "name", "v2"),
+				normalizeMetadataNames(Map.of("X-Amz-Meta-File-Id", "v1", "X-Amz-Meta-Name", "v2"))
+			);
+		}
+
+		/**
+		 * Mixed-case keys keep their full name and prefixed keys lose the prefix.
+		 */
+		@Test
+		@DisplayName("Should normalize mixed-case and prefixed keys while retaining lowercase entries")
+		void shouldNormalizeKeysWhenCaseOrPrefixDiffers() {
+			final Map<String, String> metadata = CollectionUtils.createLinkedHashMap(4);
+			metadata.put("name", "example.txt");
+			metadata.put("File-Id", "x");
+			metadata.put("X-Amz-Meta-Content-Type", "text/plain");
+			metadata.put("origin", "test");
+			assertEquals(
+				Map.of("name", "example.txt", "file-id", "x", "content-type", "text/plain", "origin", "test"),
+				normalizeMetadataNames(metadata)
+			);
+		}
+
+		/**
+		 * Callers receive the original map when all keys are normalized.
+		 */
+		@Test
+		@DisplayName("Should return the original map when all keys are already normalized")
+		void shouldReturnSameMapWhenMetadataAlreadyNormalized() {
+			final Map<String, String> metadata = Map.of("file-id", "v1", "name", "v2");
+			assertSame(metadata, normalizeMetadataNames(metadata));
 		}
 	}
 }

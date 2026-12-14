@@ -199,23 +199,6 @@ class ExportS3ServiceTest {
 	}
 
 	/**
-	 * Invokes the private static `normalizeMetadataNames` method via reflection.
-	 *
-	 * @param input the metadata map to normalize
-	 * @return the normalized metadata map
-	 * @throws Exception if reflection invocation fails
-	 */
-	@Nonnull
-	@SuppressWarnings("unchecked")
-	private static Map<String, String> invokeNormalizeMetadataNames(
-		@Nonnull Map<String, String> input
-	) throws Exception {
-		final Method method = ExportS3Service.class.getDeclaredMethod("normalizeMetadataNames", Map.class);
-		method.setAccessible(true);
-		return (Map<String, String>) method.invoke(null, input);
-	}
-
-	/**
 	 * Returns the HTTP endpoint of the running S3Mock container.
 	 */
 	@Nonnull
@@ -1237,49 +1220,7 @@ class ExportS3ServiceTest {
 		assertEquals(1, this.exportService.listFilesToFetch(1, 100, Set.of()).getTotalRecordCount());
 	}
 
-	@Test
-	@DisplayName("Should strip x-amz-meta- prefix when normalizing metadata names")
-	void shouldStripAmzPrefixWhenNormalizingMetadataNames() throws Exception {
-		final Map<String, String> input = new HashMap<>();
-		input.put("x-amz-meta-file-id", "v1");
-		input.put("x-amz-meta-name", "v2");
-
-		final Map<String, String> result = invokeNormalizeMetadataNames(input);
-
-		assertEquals("v1", result.get("file-id"));
-		assertEquals("v2", result.get("name"));
-		assertFalse(result.containsKey("x-amz-meta-file-id"));
-		assertFalse(result.containsKey("x-amz-meta-name"));
-	}
-
-	@Test
-	@DisplayName("Should return same map when metadata already normalized")
-	void shouldReturnSameMapWhenMetadataAlreadyNormalized() throws Exception {
-		final Map<String, String> input = new HashMap<>();
-		input.put("file-id", "v1");
-		input.put("name", "v2");
-
-		final Map<String, String> result = invokeNormalizeMetadataNames(input);
-
-		assertSame(input, result, "Should return exact same map instance when no normalization needed");
-	}
-
 	// --- Fallback behavior ---
-
-	@Test
-	@DisplayName("Should lowercase and strip prefix for mixed case metadata")
-	void shouldLowercaseAndStripPrefixForMixedCaseMetadata() throws Exception {
-		final Map<String, String> input = new HashMap<>();
-		input.put("X-Amz-Meta-File-Id", "v1");
-		input.put("X-Amz-Meta-Name", "v2");
-
-		final Map<String, String> result = invokeNormalizeMetadataNames(input);
-
-		assertEquals("v1", result.get("file-id"));
-		assertEquals("v2", result.get("name"));
-		assertFalse(result.containsKey("X-Amz-Meta-File-Id"));
-		assertFalse(result.containsKey("X-Amz-Meta-Name"));
-	}
 
 	@Test
 	@DisplayName("Should return null from refreshFiles when notifications unsupported")
