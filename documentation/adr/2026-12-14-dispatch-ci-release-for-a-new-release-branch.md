@@ -118,6 +118,8 @@ protects something. The plugin bump is what setup-java v6 documents as required.
 - Releases are the only builds that sign. A signing step with a throwaway key in `CI Dev branch` would catch the next
   break of this kind before a release; it is not part of this change.
 - The release process on the wiki should say to check that `CI Release branch` started after `CI Master branch`.
+- If `dispatch-release` fails after the branch exists, the next `CI Master branch` run takes the fast-forward path
+  and does not dispatch. Recover with `gh workflow run ci-release.yml --ref release_<major>-<minor>`.
 
 ## Related work
 
