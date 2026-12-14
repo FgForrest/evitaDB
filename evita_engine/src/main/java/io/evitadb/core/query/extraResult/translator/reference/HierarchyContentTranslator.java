@@ -83,7 +83,7 @@ public class HierarchyContentTranslator implements RequireConstraintTranslator<H
 	 * parents are walked in. The parents are walked only while an entity is fetched, and only for an entity that has a
 	 * parent - so the filter would otherwise be checked or not depending on the data the query returns. It is
 	 * translated here over the global index of each scope, or over an empty index of a scope holding no entity of the
-	 * type, and thrown away. The translation runs in the locale of the body that fetches the parents
+	 * type. An enclosing schema check uses empty indexes in every scope. The translation uses the fetch locale
 	 * ({@link ExtraResultPlanningVisitor#getEntityFetchRequest}), and the schema capabilities it requests are passed on
 	 * to the owner's planning context, which records them for the query.
 	 *
@@ -125,8 +125,10 @@ public class HierarchyContentTranslator implements RequireConstraintTranslator<H
 					TraversalDirection.BOTTOM_UP,
 					stopAt,
 					queryContext,
-					queryContext.getGlobalEntityIndexIfExists(entitySchema.getName(), scope)
-						.orElseGet(() -> GlobalEntityIndex.createEmptyIndex(entitySchema.getName(), scope)),
+					queryContext.isConstraintCheckOnly() ?
+						GlobalEntityIndex.createEmptyIndex(entitySchema.getName(), scope) :
+						queryContext.getGlobalEntityIndexIfExists(entitySchema.getName(), scope)
+							.orElseGet(() -> GlobalEntityIndex.createEmptyIndex(entitySchema.getName(), scope)),
 					entitySchema,
 					null
 				);

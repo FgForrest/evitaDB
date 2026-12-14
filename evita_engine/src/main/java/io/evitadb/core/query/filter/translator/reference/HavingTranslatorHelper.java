@@ -26,17 +26,23 @@ package io.evitadb.core.query.filter.translator.reference;
 import io.evitadb.api.query.FilterConstraint;
 import io.evitadb.api.query.QueryUtils;
 import io.evitadb.api.query.filter.And;
+import io.evitadb.api.query.filter.EntityHaving;
 import io.evitadb.api.query.filter.EntityScope;
 import io.evitadb.api.query.filter.FilterBy;
+import io.evitadb.api.query.filter.FilterInScope;
 import io.evitadb.api.query.filter.GroupHaving;
+import io.evitadb.api.query.filter.HierarchyFilterConstraint;
+import io.evitadb.api.query.filter.ReferenceHaving;
 import io.evitadb.api.query.filter.SeparateEntityScopeContainer;
 import io.evitadb.api.requestResponse.data.structure.RepresentativeReferenceKey;
 import io.evitadb.api.requestResponse.schema.EntitySchemaContract;
+import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.schema.ReferenceSchemaContract;
 import io.evitadb.api.requestResponse.schema.ReflectedReferenceSchemaContract;
 import io.evitadb.core.collection.EntityCollection;
 import io.evitadb.core.exception.ReferenceComponentNotIndexedException;
+import io.evitadb.core.exception.ReferenceNotIndexedException;
 import io.evitadb.core.query.QueryPlanner;
 import io.evitadb.core.query.QueryPlanningContext;
 import io.evitadb.core.query.algebra.Formula;
@@ -62,7 +68,6 @@ import io.evitadb.core.query.algebra.base.ConstantFormula;
 import io.evitadb.index.bitmap.Bitmap;
 import io.evitadb.index.bitmap.EmptyBitmap;
 import io.evitadb.index.bitmap.RoaringBitmapBackedBitmap;
-import io.evitadb.index.usage.SchemaCapabilityUsage;
 import io.evitadb.utils.CollectionUtils;
 import io.evitadb.roaringbitmap.PersistentRoaringBitmap;
 import io.evitadb.roaringbitmap.RoaringBitmapWriter;
@@ -79,6 +84,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.PrimitiveIterator.OfInt;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -175,7 +181,7 @@ public class HavingTranslatorHelper {
 		final Set<Scope> nestedQueryScopes = getNestedQueryScopes(nestedScope, processingScope.getScopes());
 		if (filterByVisitor.isConstraintCheckOnly()) {
 			checkNestedFilter(
-				targetEntityCollection, nestedFilterBy, requestedScopes, nestedQueryScopes,
+				targetEntityCollection, nestedFilterBy, requestedScopes, orderedScopes(nestedScope, nestedQueryScopes),
 				filterByVisitor, taskDescriptionSupplier
 			);
 			return List.of(new GlobalIndexAndFormula(null, EmptyFormula.INSTANCE));
@@ -203,7 +209,7 @@ public class HavingTranslatorHelper {
 		if (!scopesToCheck.isEmpty()) {
 			// no nested query is planned in the checked scopes, so the check counts what it requested there
 			checkNestedFilter(
-				targetEntityCollection, nestedFilterBy, requestedScopes, scopesToCheck,
+				targetEntityCollection, nestedFilterBy, requestedScopes, orderedScopes(nestedScope, scopesToCheck),
 				filterByVisitor, taskDescriptionSupplier
 			);
 		}
@@ -212,11 +218,9 @@ public class HavingTranslatorHelper {
 			return List.of(new GlobalIndexAndFormula(null, EmptyFormula.INSTANCE));
 		}
 		if (nestedScope != null) {
-			// A unique lookup prefers the first scope named by the nested filter.
-			final Set<Scope> targetedScopes = CollectionUtils.createLinkedHashSet(nestedQueryScopes.size());
-			Collections.addAll(targetedScopes, nestedScope.getScopesInRequestedOrder());
 			return List.of(planNestedFilter(
-				targetEntityCollection, nestedFilterBy, targetedScopes, requestedScopes, globalIndexes,
+				targetEntityCollection, nestedFilterBy, orderedScopes(nestedScope, nestedQueryScopes),
+				requestedScopes, globalIndexes,
 				filterByVisitor, taskDescriptionSupplier
 			));
 		}
@@ -284,10 +288,54 @@ public class HavingTranslatorHelper {
 	}
 
 	/**
+	 * Preserves explicit scope priority for both nested selection and checks of that selection.
+	 *
+	 * @param nestedScope scopes named by the nested filter, NULL when inherited
+	 * @param scopes scopes covered by this plan or check
+	 * @return scopes in nested selection order
+	 */
+	@Nonnull
+	private static Set<Scope> orderedScopes(@Nullable EntityScope nestedScope, @Nonnull Set<Scope> scopes) {
+		if (nestedScope == null || scopes.size() < 2) {
+			return scopes;
+		}
+		final Set<Scope> ordered = CollectionUtils.createLinkedHashSet(scopes.size());
+		Collections.addAll(ordered, nestedScope.getScopesInRequestedOrder());
+		return ordered;
+	}
+
+	/**
+	 * Checks a nested filter whose caller determines the searched scopes, such as a facet's hierarchy node filter.
+	 * The check translates once over the enclosing processing scopes and hands back its capability requests.
+	 *
+	 * @param targetEntityType         the collection whose schema the filter uses
+	 * @param filterBy                 the filter to check
+	 * @param filterByVisitor          the enclosing visitor supplying the searched and admitted scopes
+	 * @param taskDescriptionSupplier the description of the check for telemetry and errors
+	 */
+	public static void checkNestedFilterInProcessingScopes(
+		@Nonnull String targetEntityType,
+		@Nonnull FilterBy filterBy,
+		@Nonnull FilterByVisitor filterByVisitor,
+		@Nonnull Supplier<String> taskDescriptionSupplier
+	) {
+		checkNestedFilterInScopes(
+			filterByVisitor.getEntityCollectionOrThrowException(targetEntityType, taskDescriptionSupplier),
+			filterBy, filterByVisitor.getRequestedScopes(), filterByVisitor.getProcessingScope().getScopes(),
+			filterByVisitor, taskDescriptionSupplier, false
+		);
+	}
+
+	/**
 	 * Checks the nested filter against the target schema using the same scope partition as nested data plans, so that
-	 * a query is accepted or refused the same way whether or not the target holds data in a scope. A filter with its
-	 * own `scope(...)` checks all the scopes it names in one pass. A filter inheriting its scope checks each scope in a
-	 * separate pass. Every pass retains the full requested scopes for `inScope` admission.
+	 * a query is accepted or refused the same way whether or not the target holds data in a scope. A schema refusal
+	 * fails the query even when another disjunct returns data. A filter with its own `scope(...)` checks all the
+	 * scopes it names in one pass. A filter inheriting its scope checks each scope in a separate pass. Every pass
+	 * retains the full requested scopes for `inScope` admission.
+	 *
+	 * An enclosing constraint check validates nested index candidates in selection order before translating the filter.
+	 * A data visitor checking a scope with no global index retains the hierarchy reference prerequisite without
+	 * building candidate formulas for that scope.
 	 *
 	 * @param targetEntityCollection  the collection of the target entity type
 	 * @param filterBy                the nested filter
@@ -305,26 +353,106 @@ public class HavingTranslatorHelper {
 		@Nonnull FilterByVisitor filterByVisitor,
 		@Nonnull Supplier<String> taskDescriptionSupplier
 	) {
+		final boolean checkIndexSelection = filterByVisitor.isConstraintCheckOnly();
+		final EntitySchemaContract targetSchema = targetEntityCollection.getInternalSchema();
 		if (checkedScopes.size() > 1 &&
 			QueryUtils.findConstraint(filterBy, EntityScope.class, SeparateEntityScopeContainer.class) == null) {
 			for (final Scope scope : checkedScopes) {
+				final Set<Scope> passScopes = Set.of(scope);
+				if (!checkIndexSelection) {
+					assertHierarchyReferencesIndexed(filterBy, targetSchema, passScopes, scope);
+				}
 				checkNestedFilterInScopes(
-					targetEntityCollection, filterBy, requestedScopes, Set.of(scope), filterByVisitor,
-					taskDescriptionSupplier
+					targetEntityCollection, filterBy, requestedScopes, passScopes, filterByVisitor,
+					taskDescriptionSupplier, checkIndexSelection
 				);
 			}
 		} else {
+			if (!checkIndexSelection) {
+				assertHierarchyReferencesIndexed(filterBy, targetSchema, checkedScopes, null);
+			}
 			checkNestedFilterInScopes(
 				targetEntityCollection, filterBy, requestedScopes, checkedScopes, filterByVisitor,
-				taskDescriptionSupplier
+				taskDescriptionSupplier, checkIndexSelection
 			);
 		}
 	}
 
 	/**
+	 * Checks the hierarchy reference prerequisite when a data visitor has no global index to plan against. It visits
+	 * the conjunctions and direct reference bodies that can contribute index candidates. An `inScope` passes its scope
+	 * directly to its children.
+	 *
+	 * @param constraint   the constraint to walk
+	 * @param entitySchema schema of the entity the nested filter searches
+	 * @param scopes       scopes the constraint is checked in
+	 * @param narrowedScope single scope of the current branch, NULL when it checks all scopes
+	 * @throws ReferenceNotIndexedException when a managed hierarchy reference has no index in one of the scopes
+	 */
+	private static void assertHierarchyReferencesIndexed(
+		@Nonnull FilterConstraint constraint,
+		@Nonnull EntitySchemaContract entitySchema,
+		@Nonnull Set<Scope> scopes,
+		@Nullable Scope narrowedScope
+	) {
+		if (constraint instanceof FilterBy filterBy) {
+			for (final FilterConstraint child : filterBy.getChildren()) {
+				assertHierarchyReferencesIndexed(child, entitySchema, scopes, narrowedScope);
+			}
+		} else if (constraint instanceof And and) {
+			for (final FilterConstraint child : and.getChildren()) {
+				assertHierarchyReferencesIndexed(child, entitySchema, scopes, narrowedScope);
+			}
+		} else if (constraint instanceof FilterInScope inScope) {
+			final Scope scope = inScope.getScope();
+			for (final FilterConstraint child : inScope.getChildren()) {
+				assertHierarchyReferencesIndexed(child, entitySchema, scopes, scope);
+			}
+		} else if (constraint instanceof HierarchyFilterConstraint hierarchyConstraint) {
+			final String referenceName = hierarchyConstraint.getReferenceName().orElse(null);
+			if (referenceName != null) {
+				final ReferenceSchemaContract referenceSchema =
+					entitySchema.getReferenceOrThrowException(referenceName);
+				if (referenceSchema.isReferencedEntityTypeManaged()) {
+					if (narrowedScope == null) {
+						for (final Scope scope : scopes) {
+							assertHierarchyReferenceIndexed(entitySchema, referenceSchema, scope);
+						}
+					} else {
+						assertHierarchyReferenceIndexed(entitySchema, referenceSchema, narrowedScope);
+					}
+				}
+			}
+		} else if (constraint instanceof ReferenceHaving referenceHaving) {
+			for (final FilterConstraint child : referenceHaving.getChildren()) {
+				if (!(child instanceof EntityHaving) && !(child instanceof GroupHaving)) {
+					assertHierarchyReferencesIndexed(child, entitySchema, scopes, narrowedScope);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Verifies that a hierarchy reference can be used in index selection in the given scope.
+	 *
+	 * @param entitySchema schema owning the reference
+	 * @param referenceSchema hierarchy reference being selected
+	 * @param scope scope in which selection needs the reference index
+	 */
+	private static void assertHierarchyReferenceIndexed(
+		@Nonnull EntitySchemaContract entitySchema,
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		@Nonnull Scope scope
+	) {
+		if (referenceSchema.getReferenceIndexType(scope) == ReferenceIndexType.NONE) {
+			throw new ReferenceNotIndexedException(referenceSchema.getName(), entitySchema, scope);
+		}
+	}
+
+	/**
 	 * Translates one check pass over empty global indexes for its targeted scopes. The visitor recursively checks
-	 * nested filters, discards the resulting formula and hands its requested schema capabilities to the enclosing
-	 * context for counting with the logical query, as described in {@link #planNestedQuery}.
+	 * nested filters and discards the formula. Its requested schema capabilities are shared with subsequent
+	 * checks of the same filter and handed to the enclosing context for counting with the logical query.
 	 *
 	 * @param targetEntityCollection  the collection of the target entity type
 	 * @param filterBy                the nested filter
@@ -332,6 +460,7 @@ public class HavingTranslatorHelper {
 	 * @param checkedScopes           the scopes checked against empty indexes in this pass
 	 * @param filterByVisitor         the visitor translating the enclosing filter
 	 * @param taskDescriptionSupplier a supplier of the description of the nested query for the telemetry
+	 * @param checkIndexSelection     whether this pass replaces the selection phase of a nested plan
 	 */
 	private static void checkNestedFilterInScopes(
 		@Nonnull EntityCollection targetEntityCollection,
@@ -339,28 +468,34 @@ public class HavingTranslatorHelper {
 		@Nonnull Set<Scope> requestedScopes,
 		@Nonnull Set<Scope> checkedScopes,
 		@Nonnull FilterByVisitor filterByVisitor,
-		@Nonnull Supplier<String> taskDescriptionSupplier
+		@Nonnull Supplier<String> taskDescriptionSupplier,
+		boolean checkIndexSelection
 	) {
 		final String targetEntityType = targetEntityCollection.getEntityType();
-		final QueryPlanningContext nestedQueryContext = createNestedQueryContext(
-			targetEntityCollection, filterBy, checkedScopes, requestedScopes, filterByVisitor
+		filterByVisitor.getQueryContext().checkNestedFilterOnce(
+			targetEntityType, filterBy, checkedScopes, requestedScopes, checkIndexSelection,
+			() -> {
+				final QueryPlanningContext nestedQueryContext = createNestedQueryContext(
+					targetEntityCollection, filterBy, checkedScopes, requestedScopes, filterByVisitor
+				);
+				if (checkIndexSelection) {
+					QueryPlanner.checkNestedQueryIndexSelection(nestedQueryContext);
+				}
+				FilterByVisitor.createFormulaForTheFilter(
+					nestedQueryContext,
+					GlobalEntityIndex.class,
+					checkedScopes.stream()
+						.map(scope -> GlobalEntityIndex.createEmptyIndex(targetEntityType, scope))
+						.toList(),
+					filterBy,
+					null,
+					nestedQueryContext.getSchema(),
+					taskDescriptionSupplier,
+					true
+				);
+				return nestedQueryContext.drainRequestedCapabilities();
+			}
 		);
-		FilterByVisitor.createFormulaForTheFilter(
-			nestedQueryContext,
-			GlobalEntityIndex.class,
-			checkedScopes.stream()
-				.map(scope -> GlobalEntityIndex.createEmptyIndex(targetEntityType, scope))
-				.toList(),
-			filterBy,
-			null,
-			nestedQueryContext.getSchema(),
-			taskDescriptionSupplier,
-			true
-		);
-		final QueryPlanningContext queryContext = filterByVisitor.getQueryContext();
-		for (final SchemaCapabilityUsage requestedCapability : nestedQueryContext.drainRequestedCapabilities()) {
-			queryContext.registerRequestedCapability(requestedCapability);
-		}
 	}
 
 	/**
@@ -492,18 +627,7 @@ public class HavingTranslatorHelper {
 		@Nonnull ReferenceSchemaContract referenceSchema,
 		@Nonnull Set<Scope> scopes
 	) {
-		final EnumSet<Scope> missingScopes = EnumSet.noneOf(Scope.class);
-		for (final Scope scope : Scope.values()) {
-			if (
-				scopes.contains(scope) &&
-					referenceSchema.isIndexedInScope(scope) &&
-					!referenceSchema.getIndexedComponents(scope).contains(
-						ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY
-					)
-			) {
-				missingScopes.add(scope);
-			}
-		}
+		final Set<Scope> missingScopes = getScopesMissingGroupComponent(referenceSchema, scopes);
 		if (missingScopes.isEmpty()) {
 			return;
 		}
@@ -520,6 +644,32 @@ public class HavingTranslatorHelper {
 				"type alone builds no group index, so the constraint could never match anything there. " + fix +
 				storedDataNotReindexed() + narrowingRemedy(missingScopes, scopes)
 		);
+	}
+
+	/**
+	 * Identifies scopes in which an indexed reference cannot answer a group filter. Histogram checks use this
+	 * schema prerequisite to decide whether the refusal needs the actual group key in its message.
+	 *
+	 * @param referenceSchema reference whose group component is required
+	 * @param scopes scopes searched by the group filter
+	 * @return indexed scopes lacking the group component, in declaration order
+	 */
+	@Nonnull
+	public static Set<Scope> getScopesMissingGroupComponent(
+		@Nonnull ReferenceSchemaContract referenceSchema,
+		@Nonnull Set<Scope> scopes
+	) {
+		final EnumSet<Scope> missingScopes = EnumSet.noneOf(Scope.class);
+		for (final Scope scope : scopes) {
+			if (
+				referenceSchema.isIndexedInScope(scope) &&
+					!referenceSchema.getIndexedComponents(scope)
+						.contains(ReferenceIndexedComponents.REFERENCED_GROUP_ENTITY)
+			) {
+				missingScopes.add(scope);
+			}
+		}
+		return missingScopes;
 	}
 
 	/**
@@ -657,6 +807,11 @@ public class HavingTranslatorHelper {
 	 * Translates a having constraint (either {@link io.evitadb.api.query.filter.EntityHaving} or
 	 * {@link GroupHaving}) into a formula that selects candidate partitions during discovery or computes
 	 * owner entity primary keys for matching reference rows during row evaluation.
+	 * During reduced entity index evaluation, the nested entity filter is computed when the first eligible index
+	 * needs its result.
+	 *
+	 * In check mode the type index still validates that the reference is indexed. The discarded formula has no
+	 * need for global primary-key bitmaps from the target collection.
 	 *
 	 * @param filterConstraint          the child filter constraint from the having container
 	 * @param filterByVisitor           the visitor for traversing filter constraints
@@ -745,7 +900,9 @@ public class HavingTranslatorHelper {
 											referenceSchema,
 											targetEntityType,
 											isTargetManaged,
-											filterByVisitor::getGlobalEntityIndexIfExists,
+											filterByVisitor.isConstraintCheckOnly() ?
+												(type, scope) -> Optional.empty() :
+												filterByVisitor::getGlobalEntityIndexIfExists,
 											it,
 											nestedResult.filter(),
 											processingScope.getReferencedEntityExpansionFunction()
@@ -792,40 +949,11 @@ public class HavingTranslatorHelper {
 						// the guard names the ABSTRACT class deliberately: a scope declared with the superclass must
 						// reach this branch too, and `ReducedEntityIndex.class.isAssignableFrom(...)` of the
 						// superclass is FALSE. Dispatching on the actual indexes rather than on the declared class is
-						// what the filter below does.
+						// what `matchingTargetOwnersFormula` does.
 						if (nestedResult.globalIndex() == null) {
 							return EmptyFormula.INSTANCE;
 						}
-						// A reduced entity index is keyed by the one referenced entity it holds rows for, so the
-						// nested query's verdict is the same for every row in it: all of its owners, or none. The
-						// verdict is therefore settled here, once per index, against the nested result computed a
-						// single time - rather than by a per-index formula that scans the whole nested result at
-						// execution to find its one target. That per-index formula also embedded the nested filter,
-						// so every one of them carried a copy of its transactional ids, which every enclosing `or`
-						// concatenated again: quadratic in time and in memory in the size of the index family.
-						// The membership decision lives in the SHAPE of the tree (which indexes contribute), so a
-						// changed nested result yields a different formula and can never be served a stale cache
-						// hit; each contribution is a constant over the index's own transactional bitmap.
-						// The nested filter was initialised by `computeOnlyOnce` in `planNestedQuery` and memoizes
-						// its result, so every plan alternative and every per-index call shares one computation.
-						final Bitmap matchingTargets = nestedResult.filter().compute();
-						if (matchingTargets.isEmpty()) {
-							return EmptyFormula.INSTANCE;
-						}
-						// an index whose target does not match contributes nothing and is not tagged at all: the
-						// transposer reads an absent tag exactly as an empty one - dropped under `or`, emptying the
-						// row under `and`, and the row's whole owner set under a negation
-						return FormulaFactory.or(
-							processingScope
-								.getIndexStream()
-								.filter(it -> processingScope.getScopes().contains(it.getIndexKey().scope()))
-								.filter(ReducedEntityIndex.class::isInstance)
-								.map(ReducedEntityIndex.class::cast)
-								.filter(it -> matchingTargets.contains(it.getReferenceKey().primaryKey()))
-								.map(HavingTranslatorHelper::createIndexLocalTargetFormula)
-								.filter(it -> it != EmptyFormula.INSTANCE)
-								.toArray(Formula[]::new)
-						);
+						return matchingTargetOwnersFormula(processingScope, nestedResult);
 					} else {
 						throw new GenericEvitaInternalError(
 							"Unsupported processing scope for having constraint: index type `" +
@@ -836,6 +964,70 @@ public class HavingTranslatorHelper {
 				})
 				.toArray(Formula[]::new)
 		);
+	}
+
+	/**
+	 * Evaluates an `entityHaving` body in a reduced entity index scope, one index at a time.
+	 *
+	 * A reduced entity index is keyed by the one referenced entity it holds rows for, so the nested query's verdict
+	 * is the same for every row in it: all of its owners, or none. The verdict is therefore settled here, once per
+	 * index, against the nested result - rather than by a per-index formula that scans the whole nested result at
+	 * execution to find its one target. That per-index formula also embedded the nested filter, so every one of them
+	 * carried a copy of its transactional ids, which every enclosing `or` concatenated again: quadratic in time and
+	 * in memory in the size of the index family.
+	 *
+	 * The nested result is computed when the first {@link ReducedEntityIndex} of a processed scope is met, so a scope
+	 * holding none does not evaluate the nested filter here at all. The nested filter was initialised by
+	 * `computeOnlyOnce` in `planNestedQuery` and memoizes its result, so every plan alternative and every per-index
+	 * call shares one computation.
+	 *
+	 * The membership decision lives in the SHAPE of the tree (which indexes contribute), so a changed nested result
+	 * yields a different formula and can never be served a stale cache hit; each contribution is a constant over the
+	 * index's own transactional bitmap.
+	 *
+	 * @param processingScope the reduced entity index scope whose indexes are evaluated
+	 * @param nestedResult    the planned nested query over the global index of the referenced entity type
+	 * @return the disjunction of the tagged owner formulas of the matching indexes, or {@link EmptyFormula#INSTANCE}
+	 *         when no index contributes an owner
+	 */
+	@Nonnull
+	private static Formula matchingTargetOwnersFormula(
+		@Nonnull ProcessingScope<EntityIndex> processingScope,
+		@Nonnull GlobalIndexAndFormula nestedResult
+	) {
+		final Set<Scope> scopes = processingScope.getScopes();
+		final List<EntityIndex> indexes = processingScope.getIndexes();
+		List<Formula> contributions = null;
+		Bitmap matchingTargets = null;
+		for (EntityIndex index : indexes) {
+			if (!scopes.contains(index.getIndexKey().scope()) ||
+				!(index instanceof ReducedEntityIndex reducedIndex)) {
+				continue;
+			}
+			if (matchingTargets == null) {
+				matchingTargets = nestedResult.filter().compute();
+				if (matchingTargets.isEmpty()) {
+					return EmptyFormula.INSTANCE;
+				}
+				// one contributing index per matching target and processed scope (a reference allowing duplicates may
+				// have more), so this estimates the contributions; an index family can be as large as the target
+				// collection, and a list growing from its default capacity would copy itself repeatedly
+				contributions = new ArrayList<>(
+					(int) Math.min(indexes.size(), (long) matchingTargets.size() * scopes.size())
+				);
+			}
+			// a non-matching index contributes nothing and is not tagged at all: the transposer reads an absent tag
+			// exactly as an empty one - dropped under `or`, emptying the row under `and`, and the row's whole owner
+			// set under a negation
+			if (matchingTargets.contains(reducedIndex.getReferenceKey().primaryKey())) {
+				final Formula contribution = createIndexLocalTargetFormula(reducedIndex);
+				if (contribution != EmptyFormula.INSTANCE) {
+					contributions.add(contribution);
+				}
+			}
+		}
+		return contributions == null ?
+			EmptyFormula.INSTANCE : FormulaFactory.or(contributions.toArray(Formula[]::new));
 	}
 
 	/**

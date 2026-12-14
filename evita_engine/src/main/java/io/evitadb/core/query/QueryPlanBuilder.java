@@ -47,6 +47,7 @@ import javax.annotation.Nullable;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 import static java.util.Optional.ofNullable;
 
@@ -77,10 +78,10 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	@Nonnull
 	@Getter private final TargetIndexes<?> targetIndexes;
 	/**
-	 * Optional visitor that collected information about target entities so that they can
-	 * be fetched upfront and filtered/ordered by their properties.
+	 * Collects information about entities that can be prefetched for filtering or sorting.
+	 * A builder used only to check constraints has no prefetch visitor.
 	 */
-	@Nonnull
+	@Nullable
 	@Getter private final PrefetchFormulaVisitor prefetchFormulaVisitor;
 	/**
 	 * The sorters that is responsible for ordering the filtered results.
@@ -235,9 +236,14 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 	 *
 	 * The cost is `O(winning set)` volatile increments plus one per distinct capability the query named, both bounded
 	 * from below by the reads the query is about to perform on those very indexes.
+	 *
+	 * @return the executable query plan
 	 */
 	@Nonnull
 	public QueryPlan build() {
+		final PrefetchFormulaVisitor prefetch = Objects.requireNonNull(
+			this.prefetchFormulaVisitor, "A builder checking constraints cannot build a query plan."
+		);
 		ofNullable(this.queryContext.getQueryFinishedEvent())
 			.ifPresent(FinishedEvent::startExecuting);
 		final List<? extends Index<?>> winningIndexes = this.targetIndexes.getIndexes();
@@ -259,14 +265,14 @@ public class QueryPlanBuilder implements FetchRequirementCollector {
 			}
 		}
 		// propagate all collected requirements to the prefetch formula visitor
-		this.prefetchFormulaVisitor.addRequirement(
+		prefetch.addRequirement(
 			this.queryContext.getRequirementsToPrefetch()
 		);
 		return new QueryPlan(
 			this.queryContext,
 			this.targetIndexes.getIndexDescription(),
 			this.filterFormula,
-			this.prefetchFormulaVisitor.createPrefetcherIfNeededOrWorthwhile().orElse(null),
+			prefetch.createPrefetcherIfNeededOrWorthwhile().orElse(null),
 			this.sorters == null || this.sorters.isEmpty() ? List.of(NoSorter.INSTANCE) : this.sorters,
 			this.slicer,
 			this.extraResultProducers

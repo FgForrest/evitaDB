@@ -65,6 +65,14 @@ public class HierarchyOfReferenceTranslator
 	extends AbstractHierarchyTranslator
 	implements RequireConstraintTranslator<HierarchyOfReference>, SelfTraversingTranslator {
 
+	/**
+	 * Validates hierarchy statistics and prepares their output against the tree in the requested scope.
+	 * During a schema check the children are translated against an empty index.
+	 *
+	 * @param hierarchyOfReference the hierarchy statistics request
+	 * @param extraResultPlanner context for the extra result and its child requirements
+	 * @return the shared hierarchy statistics producer
+	 */
 	@Nullable
 	@Override
 	public ExtraResultProducer createProducer(@Nonnull HierarchyOfReference hierarchyOfReference, @Nonnull ExtraResultPlanningVisitor extraResultPlanner) {
@@ -99,9 +107,10 @@ public class HierarchyOfReferenceTranslator
 			final Optional<EntityCollection> targetCollectionRef = extraResultPlanner.getEntityCollection(entityType);
 			if (targetCollectionRef.isPresent()) {
 				final EntityCollection targetCollection = targetCollectionRef.get();
-				final GlobalEntityIndex existingIndex = (GlobalEntityIndex) targetCollection.getIndexByKeyIfExists(
-					new EntityIndexKey(EntityIndexType.GLOBAL, scope)
-				);
+				final GlobalEntityIndex existingIndex = extraResultPlanner.getQueryContext().isConstraintCheckOnly() ?
+					null : (GlobalEntityIndex) targetCollection.getIndexByKeyIfExists(
+						new EntityIndexKey(EntityIndexType.GLOBAL, scope)
+					);
 				// a scope holding no entity of the hierarchy has no tree to describe - its statistics are planned over
 				// an empty index for checking only, so that the nested constraints are checked against the schema
 				// whether or not an entity happens to live there, and they produce no output
