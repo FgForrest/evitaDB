@@ -38,21 +38,11 @@ import lombok.RequiredArgsConstructor;
  * themselves, each with its class marker - the parts are of different kinds, and a part added later is written
  * through its own registration without this serializer changing. A bare `queryTelemetry()` writes a zero count.
  *
- * **Traffic recordings written by a release whose `queryTelemetry` carried no state at all (2026.2 and older) can no
- * longer be read.** That serializer emitted zero bytes, and the recording format carries no version, magic or length
- * stamp - so a reader that consumes the count consumes bytes belonging to the *next* element of an older recording.
- * There is no compatible middle ground to take at this registration: query constraints are registered directly
- * rather than through `SerialVersionBasedSerializer`, so there is no `serialVersionUID` prefix to dispatch a
- * backward-compatible reader on, and Kryo binds one registration id per class, so the two forms cannot be told apart
- * at all.
+ * The registration stamps the payload with the constraint's `serialVersionUID`. A payload change bumps the UID
+ * and registers a backward-compatible reader for the previous payload.
  *
- * The break was chosen over the alternative of persisting nothing, which kept old recordings readable at the cost
- * of replaying every recorded `queryTelemetry(plan())` as a plain `queryTelemetry()` - a debugging constraint
- * silently degrading, forever, on a path where the recording exists precisely to reproduce what happened. A clean
- * failure to read a stale recording is preferable to a quiet change of meaning in every future one.
- *
- * A compatibility mechanism for query constraints comparable to the one the data structures already have is
- * planned; when it lands, this serializer is one of its first customers.
+ * The traffic reader requires versioned recordings. Unversioned recordings, including those with a bare
+ * `queryTelemetry()` from 2026.2, are unsupported.
  *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
