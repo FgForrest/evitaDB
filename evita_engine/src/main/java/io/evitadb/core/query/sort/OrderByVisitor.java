@@ -97,6 +97,14 @@ import static java.util.Optional.ofNullable;
  * Visitor represents the "planning" phase for the ordering resolution. The planning should be as light-weight as
  * possible.
  *
+ * In constraint check mode (see {@link QueryPlanningContext#isConstraintCheckOnly()}) the ordering is translated
+ * only to raise the same schema refusals and register the same capabilities as over data, and the sorter is thrown
+ * away. The visitor then reads no index that holds data: the global indexes are replaced by empty stand-ins, and an
+ * ordering by a referenced entity reads no target tree or reference partition. The mode exists so that a query proven
+ * to match nothing is checked cheaply: fast, and allocating almost nothing whatever the size of the collections. See
+ * {@link QueryPlanningContext#runInConstraintCheckMode(Runnable)} for why the mode exists and what every sort
+ * translator owes it.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2021
  */
 public class OrderByVisitor implements ConstraintVisitor, LocaleProvider {

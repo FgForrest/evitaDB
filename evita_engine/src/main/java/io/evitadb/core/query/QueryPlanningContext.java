@@ -136,6 +136,11 @@ import static java.util.Optional.ofNullable;
  * The instance is **not** thread safe and is bound to a single query evaluation - most of its state is lazily
  * initialized on first use and mutated in place.
  *
+ * A query that index selection proves to match nothing is still translated once, in constraint check mode, over
+ * empty stand-in indexes: it refuses and requests what it would over data, while reading no data at all, so that an
+ * empty answer stays fast and allocates almost nothing whatever the size of the collections. See
+ * {@link #runInConstraintCheckMode(Runnable)} for why the mode exists and what every translator owes it.
+ *
  * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2022
  */
 public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyResolver {
@@ -390,7 +395,8 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	private Map<InternalCacheKey, Formula> internalCache;
 	/**
 	 * Whether a constraint check is currently translating against schemas alone. Nested planning passes inherit
-	 * this state from the root of their logical query.
+	 * this state from the root of their logical query. See {@link #runInConstraintCheckMode(Runnable)} for why the
+	 * mode exists.
 	 */
 	private boolean constraintCheckOnly;
 	/**
@@ -2260,6 +2266,31 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 * query inherit the mode, including those created during the check. The memos are keyed by indexes that hold
 	 * data, while the check translates over empty stand-ins - a formula it memoized would answer a later data plan
 	 * with nothing, and a formula it found would make it read data. The mode the call found is restored afterwards.
+	 *
+	 * **Why the check exists.** A query that index selection proves to match nothing is answered by an empty plan,
+	 * but its constraints are still translated once more, so that it refuses exactly what the same query refuses
+	 * where the entities exist and requests the same schema capabilities. Without the check a schema-invalid query
+	 * would pass on an empty collection and fail once data arrives.
+	 *
+	 * **Why the mode exists.** The check runs for every query proven empty, and such queries are common in
+	 * storefront traffic. Translated by the ordinary data paths, the check costs as much as planning the query over
+	 * data: a nested filter reached through a reference is planned and computed over the populated target collection,
+	 * partitions are resolved and superset bitmaps are unioned, so both time and allocation grow with the data. In
+	 * this mode the cost depends on the schema only, and an empty answer stays fast and allocates almost nothing on a
+	 * collection of any size. The measurements are in
+	 * `documentation/adr/2026-12-12-empty-query-check-reads-no-data.md`.
+	 *
+	 * **What a translator owes the mode.** While {@link #isConstraintCheckOnly()} is true, a translator:
+	 *
+	 * - raises the same schema refusals and registers the same requested capabilities as it does over data,
+	 * - reads no index that holds data: it translates over an empty stand-in instead, computes nothing over data and
+	 *   resolves no partition,
+	 * - still resolves the target collection, so that an unknown collection is refused alike,
+	 * - neither reads nor writes a planning memo, which this method suspends,
+	 * - reads data only through {@link #resolveDataForConstraintRefusal(Supplier)}, after the check has decided to
+	 *   refuse and the refusal has to name a value that only the data holds.
+	 *
+	 * A refusal that depends on stored data rather than on the schema is therefore not raised by the check.
 	 *
 	 * @param translation the discarded translation
 	 */

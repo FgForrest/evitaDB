@@ -111,6 +111,13 @@ import static java.util.Optional.ofNullable;
  * (sorting, extra results) is then done only for the winner, unless a {@link DebugMode} asks for all of them to be
  * built and cross-checked against each other.
  *
+ * A query that index selection proves to match nothing is answered by an empty plan, but its constraints are still
+ * checked against the schemas by a plan over empty stand-in indexes that is thrown away. That plan is translated in
+ * constraint check mode, which reads no data, so that the empty answer stays as cheap as the principle above demands:
+ * fast, and allocating almost nothing whatever the size of the collections. See
+ * {@link QueryPlanningContext#runInConstraintCheckMode(Runnable)} for why the mode exists and what every translator
+ * owes it.
+ *
  * The class is a static utility - it holds no state of its own, everything lives in the passed
  * {@link QueryPlanningContext}.
  *
@@ -326,8 +333,10 @@ public class QueryPlanner {
 	 *
 	 * The check-only filter visitor starts with an empty global index per requested scope. Sorting and extra-result
 	 * translation use the same visitor. A query without an entity type has no schema to check. The check reads no index
-	 * holding data, so a refusal that depends on the stored state of a target rather than on its schema - a stale
-	 * partition row awaiting a reindex, a histogram group selector matching no group or several - is not raised here.
+	 * holding data, because it runs for every query proven empty and must not cost what planning over the data costs -
+	 * see {@link QueryPlanningContext#runInConstraintCheckMode(Runnable)}. A refusal that depends on the stored state
+	 * of a target rather than on its schema - a stale partition row awaiting a reindex, a histogram group selector
+	 * matching no group or several - is not raised here.
 	 * The one exception is the group a histogram selector picks, which is read when its refusal of a missing group
 	 * component has to name that group.
 	 *
