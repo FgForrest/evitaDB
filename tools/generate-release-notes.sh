@@ -25,28 +25,35 @@
 
 # Generate the deterministic skeleton of release notes for an evitaDB release.
 #
-# Combines tools/list-issues.sh (milestone/issue based, used for MAJOR releases)
-# and tools/list-commits.sh (conventional-commit based, used for PATCH releases
-# and to supplement the issue list for MAJORs) into a single markdown body
-# matching the established release-notes format. Always appends the GitHub
-# "Full Changelog" compare trailer.
+# For a MAJOR release the body of the merged release pull request ("Release
+# X.Y", dev -> master) is the skeleton: `/release-pr` curates it from the
+# milestone issues and the user-facing commits, and the maintainer reviews it
+# before merging. Without that pull request (no --release-sha, or none found),
+# a MAJOR skeleton lists the milestone issues from tools/list-issues.sh only;
+# raw commit subjects made the 2026.3 skeleton 115,000 characters long, close
+# to GitHub's limit for a release body. A PATCH release lists the commits from
+# tools/list-commits.sh. Always appends the GitHub "Full Changelog" compare
+# trailer.
 #
 # This script is intentionally LLM-free; it produces the structural skeleton
 # that the .claude/skills/release-notes skill then enriches with prose
 # descriptions for the user-facing items.
 #
 # Usage:
-#   ./generate-release-notes.sh --version vX.Y.Z [--base vA.B.C] [--milestone X.Y]
+#   ./generate-release-notes.sh --version vX.Y.Z [--base vA.B.C] [--milestone X.Y] [--release-sha SHA]
 #
 # --version    Required. The release being prepared (e.g. v2026.1.3 or v2026.1.0).
 # --base       Optional. Previous release tag to compare against. If omitted,
 #              the script picks the highest v* tag strictly less than --version
 #              by listing matching tags and version-sorting them with `sort -V`.
 # --milestone  Optional. GitHub milestone title (e.g. "2026.1"). When provided
-#              and the milestone exists, the script runs in MAJOR mode and pulls
-#              issues from list-issues.sh + supplements with commits. When
+#              and the milestone exists, the script runs in MAJOR mode. When
 #              omitted (or the milestone does not exist), the script runs in
 #              PATCH mode and uses commits only.
+# --release-sha Optional, MAJOR mode only. The commit being released; the body
+#              of the merged pull request "Release <milestone>" into master
+#              that produced it becomes the skeleton. Falls back to the
+#              milestone issues when no such pull request is found.
 
 set -e
 set -o pipefail
@@ -57,6 +64,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VERSION=""
 BASE=""
 MILESTONE=""
+RELEASE_SHA=""
 
 # Parse named arguments
 while [ $# -gt 0 ]; do
@@ -71,6 +79,10 @@ while [ $# -gt 0 ]; do
       ;;
     --milestone)
       MILESTONE="$2"
+      shift 2
+      ;;
+    --release-sha)
+      RELEASE_SHA="$2"
       shift 2
       ;;
     -h|--help)
@@ -119,6 +131,32 @@ fi
 BASE_BARE="${BASE#v}"
 VERSION_BARE="${VERSION#v}"
 
+# A first cut with a known release commit: use the body of the release pull
+# request that produced it, looked up before anything else so that a failed
+# milestone lookup cannot skip it. Only a pull request merged into master as
+# exactly that commit, titled "Release <milestone>", with a body that starts with
+# the expected heading and lists at least one bullet qualifies; anything else
+# falls back to the milestone issues below, with a warning.
+if [ -n "$MILESTONE" ] && [ -n "$RELEASE_SHA" ]; then
+  if prs_json=$(gh api --paginate "/repos/$REPO/commits/$RELEASE_SHA/pulls"); then
+    pr_body=$(printf '%s' "$prs_json" | jq -rs --arg sha "$RELEASE_SHA" --arg title "Release $MILESTONE" '
+      add // [] | map(select(.merge_commit_sha == $sha and .base.ref == "master"
+                             and .merged_at != null and .title == $title))
+      | if length == 1 then (.[0].body // "") else "" end' | tr -d '\r')
+    if [ "${pr_body%%$'\n'*}" = "## What's Changed" ] && printf '%s\n' "$pr_body" | grep -q '^\* '; then
+      echo "Using the body of the release pull request merged as $RELEASE_SHA" >&2
+      # Drop a compare trailer the body may already carry; the one below is
+      # always last and always names this release.
+      printf '%s\n' "$pr_body" | grep -v '^\*\*Full Changelog' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+      printf "\n**Full Changelog**: https://github.com/%s/compare/%s...%s\n" "$REPO" "$BASE" "$VERSION"
+      exit 0
+    fi
+    echo "Warning: no pull request 'Release $MILESTONE' was merged as $RELEASE_SHA — using the milestone issues." >&2
+  else
+    echo "Warning: failed to look up the release pull request of $RELEASE_SHA — using the milestone issues." >&2
+  fi
+fi
+
 # Decide MAJOR vs PATCH mode. If a milestone is supplied, verify it exists in
 # the repository before trusting it. An invalid milestone falls back to PATCH
 # mode rather than aborting (the workflow always treats the prose pipeline as
@@ -154,8 +192,15 @@ commits_output=""
 
 if [ "$mode" = "major" ]; then
   issues_output=$("$SCRIPT_DIR/list-issues.sh" "$MILESTONE" "$BASE_BARE")
+  # list-issues.sh does not report every failed listing; a milestone being
+  # released always has issues, so an empty list means the data is missing.
+  if ! printf '%s\n' "$issues_output" | grep -q '^\* '; then
+    echo "Error: list-issues.sh returned no issue for milestone '$MILESTONE'." >&2
+    exit 1
+  fi
+else
+  commits_output=$("$SCRIPT_DIR/list-commits.sh" "$BASE_BARE" "$VERSION_BARE")
 fi
-commits_output=$("$SCRIPT_DIR/list-commits.sh" "$BASE_BARE" "$VERSION_BARE")
 
 # Helper: extract a section from a script's output. Sections are introduced by
 # `### <emoji> <name>` and terminated by the next `### ` line or EOF. Trims
@@ -241,8 +286,8 @@ _filter_user_facing() {
 
 # Build merged sections.
 # Order: Breaking → Features → Bug Fixes → Dependencies upgrades.
-# In MAJOR mode the issues output is authoritative; commits supplement.
-# In PATCH mode there is no issues output, so commits are the only source.
+# In MAJOR mode the issues are the only source, in PATCH mode the commits; the
+# merge below keeps working for either, since the other output is empty.
 
 issues_breaking=$(_extract_section "$issues_output" "☢️ Breaking changes")
 issues_features=$(_extract_section "$issues_output" "🚀 Features")
