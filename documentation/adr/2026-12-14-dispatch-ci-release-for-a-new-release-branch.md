@@ -5,7 +5,7 @@ updated: 2026-12-14 13:22
 status: accepted
 kind: fix
 issues: [2292]
-prs: []
+prs: [2293]
 areas: [.github/workflows, pom.xml]
 supersedes: [2026-09-15-release-branch-pushes-as-a-github-app]
 superseded-by: []
@@ -120,4 +120,4 @@ protects something. The plugin bump is what setup-java v6 documents as required.
 ## Timeline
 
 - **2026-12-14** — release PR #2291 merged; `release_2026-3` created without a release run; manual dispatch failed at
-  signing before any upload; #2292 filed; this fix opened.
+  signing before any upload; #2292 filed; PR #2293 opened.
