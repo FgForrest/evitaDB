@@ -160,7 +160,7 @@
 		<okhttp.version>5.5.1</okhttp.version>
 		<opentelemetry.version>1.68.0</opentelemetry.version>
 		<opentelemetry.semconv.version>1.43.0</opentelemetry.semconv.version>
-		<minio.version>8.6.0</minio.version>
+		<minio.version>9.0.4</minio.version>
 		<jol.version>0.17</jol.version>
 		<!--
 			Thread fan-out for the `unit`/`unitAndFunctional` surefire profiles. Defaults to
