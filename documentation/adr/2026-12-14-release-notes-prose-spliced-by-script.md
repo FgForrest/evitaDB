@@ -1,7 +1,7 @@
 ---
 title: Build the release notes from the release pull request and let the model write only the prose, spliced in by a script
 date: 2026-12-14
-updated: 2026-12-14 18:30
+updated: 2026-12-14 17:59
 status: accepted
 kind: infrastructure
 issues: []
@@ -90,7 +90,9 @@ verbatim) address the failure the fact-check found.
     dropping bug-fix bullets from the end.
 - `.github/workflows/ci-release.yml`, all files under `target/release-notes/` (ignored by git and by the repository's
   edit hook): the skeleton step writes `generated.md` and a trimmed `skeleton.md` for the draft; `Collect release
-  notes sources` fetches the sources and records a hash of the tracked files and the inputs; the model step runs
+  notes sources` fetches the sources and records a hash of the tracked files and of the two inputs the splice reads,
+  the skeleton and the upgrade notes (the feature sources only feed the model, which could write any prose without
+  touching them, so hashing them would detect nothing); the model step runs
   Claude CLI 2.1.346 with `--restricted --strict-mcp-config`, `claude-sonnet-5-5`, `--max-turns 100`,
   `timeout-minutes: 30`, only `Read` and `Write`, and empty `GITHUB_TOKEN`/`GH_TOKEN`; the splice step runs the script
   as committed, refuses to splice when the hash changed, and the PATCH keys on its `ready` output. No step condition

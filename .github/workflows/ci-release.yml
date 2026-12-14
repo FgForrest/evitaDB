@@ -508,8 +508,12 @@ jobs:
     # network access and no token: the upgrade notes of every breaking change
     # (the only source its prose may be written from) and the issue or commit
     # behind every feature. A failed read loses only its own source. The state
-    # of the tracked files and of the inputs is recorded, so that the splice
-    # step can tell whether the model changed anything but its prose.
+    # of the tracked files and of the two inputs the splice reads (the skeleton
+    # and the upgrade notes, whose first line gates breaking-change prose) is
+    # recorded, so that the splice step can tell whether the model changed
+    # anything it relies on. The feature sources are not part of it: the splice
+    # never reads them, and a model that rewrote them could write the same prose
+    # directly; the review of the draft before publishing covers that.
     - name: Collect release notes sources
       id: notes_sources
       if: success() && steps.skeleton.outcome == 'success'
@@ -576,8 +580,9 @@ jobs:
 
     # Splice the saved prose into the skeleton, also after the model step
     # failed or ran out of time or turns, so that a partial run still improves
-    # the draft. Nothing is spliced when the model changed a tracked file or
-    # an input; the script runs as committed, not as it is on disk.
+    # the draft. Nothing is spliced when the model changed a tracked file, the
+    # skeleton or the upgrade notes; the script runs as committed, not as it is
+    # on disk.
     - name: Splice the prose into the release notes
       id: splice
       if: success() && steps.skeleton.outcome == 'success' && steps.notes_sources.outcome == 'success'
