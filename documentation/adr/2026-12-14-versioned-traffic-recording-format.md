@@ -122,6 +122,12 @@ to cost recorder memory in production.
   needs no marker.
 - **`SpacingGap` embeds an `Expression`** through a serializer it holds directly rather than through Kryo. A change
   to the expression's binary form therefore needs a `SpacingGap` UID bump, not just its own.
+- **What `kryo-bwc-audit` can see.** The query constraints carried the same `serialVersionUID` in 2026.3, so the
+  audit guards them now: a payload change without a UID bump fails it. Until 2027.1 is released, a bumped constraint
+  UID still requires a reader for the 2026.3 value. That reader serves only recordings of 2027.1 development builds,
+  since 2026.3 never wrote the stamp. The container records had no UID at `release_2026-3`, so the audit cannot see a
+  container payload change until `release_2027-1` exists. No released recording holds a stamped container before
+  then.
 - **Data types inside constraints** (strings, numbers, ranges, dates) go through the shared `KryoFactory`
   registrations, which are unstamped. They are bound by the same contract as in the WAL and catalog storage, and
   this record does not change it.
@@ -143,12 +149,19 @@ to cost recorder memory in production.
   `InScopeReducedIndexPlanFunctionalTest` (225 tests) are green on the stamped format.
 - The full functional suite ran 42,090 tests. The only failure was `ChangeCaptureRingBufferTest`, a CDC concurrency
   test this change does not touch, which passed three reruns in isolation. The 213 errors were release-upgrade tests
-  whose fixtures the run skipped (`-DreleaseFixtures.skip=true`).
+  whose fixtures that run skipped. A second run generated the fixtures with the released engines and passed all 11
+  classes, 277 tests.
 - `EvitaOnDemandTrafficRecordingTest` derives its chunk-count and capped-size bounds from five measured runs. The
   manual recording now takes 5 chunks of 32 kB where it took 3 or 4. The 4,000-byte capped export measured
   14,265–14,915 bytes against a derived ceiling of 20,200; the smallest uncapped export measured 24,008.
 - `kryo-bwc-audit` against `release_2026-3` parses 316 registrations (126 of them new) and reports 0 findings,
-  0 unparsed and 0 unverified.
+  0 unparsed and 0 unverified. Counterfactual: adding one varint to `AttributeEqualsSerializer.write` makes it report
+  `SERIALIZER CHANGED WITHOUT UID BUMP` and exit 1. The same edit to `QueryContainerSerializer` passes, as described
+  above.
+- The audit's own baseline needed a fix. It resolved the previous release to a bare branch name. A checkout holding
+  only `origin/release_2026-3` has no such ref, so every class lost its released history and the audit passed
+  without comparing anything. It now uses the remote-tracking ref when no local branch exists, and exits 2 when a
+  baseline does not resolve.
 
 ## Consequences & open follow-ups
 
