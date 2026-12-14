@@ -143,7 +143,10 @@ if [ -n "$MILESTONE" ] && [ -n "$RELEASE_SHA" ]; then
       add // [] | map(select(.merge_commit_sha == $sha and .base.ref == "master"
                              and .merged_at != null and .title == $title))
       | if length == 1 then (.[0].body // "") else "" end' | tr -d '\r')
-    if [ "${pr_body%%$'\n'*}" = "## What's Changed" ] && printf '%s\n' "$pr_body" | grep -q '^\* '; then
+    # A here-string, not `printf | grep -q`: grep -q exits at the first match,
+    # and under pipefail the printf of a body larger than the pipe buffer then
+    # dies of SIGPIPE and fails the whole test.
+    if [ "${pr_body%%$'\n'*}" = "## What's Changed" ] && grep -q '^\* ' <<<"$pr_body"; then
       echo "Using the body of the release pull request merged as $RELEASE_SHA" >&2
       # Drop a compare trailer the body may already carry; the one below is
       # always last and always names this release.
@@ -194,7 +197,7 @@ if [ "$mode" = "major" ]; then
   issues_output=$("$SCRIPT_DIR/list-issues.sh" "$MILESTONE" "$BASE_BARE")
   # list-issues.sh does not report every failed listing; a milestone being
   # released always has issues, so an empty list means the data is missing.
-  if ! printf '%s\n' "$issues_output" | grep -q '^\* '; then
+  if ! grep -q '^\* ' <<<"$issues_output"; then
     echo "Error: list-issues.sh returned no issue for milestone '$MILESTONE'." >&2
     exit 1
   fi
