@@ -114,7 +114,7 @@ update release.
   - `Update release branch` fast-forwards to `$GITHUB_SHA`, the commit the run checked, instead of the current
     `origin/master`, and pushes nothing when the branch already contains it.
   - `cancel-in-progress: false`: a newer run waits rather than cancelling one that may have pushed a new branch and not
-    yet dispatched.
+    yet dispatched. The group is prefixed with `ci-master-`, because groups are shared by all workflows.
   - `dispatch-release` holds only `actions: write`, has no checkout and runs no third-party action; the build job's
     actions receive its token through their default inputs, so the permission stays out of it. It sends API version
     `2026-03-10`, which answers with the id and URL of the started run, and logs the URL.
@@ -132,8 +132,10 @@ update release.
   behind the commit (`' '`) or at it (`'='`) fails the step; the update moves the remote branch exactly to
   `$GITHUB_SHA` and pushes nothing when the branch already contains it; the ref check refuses
   `refs/heads/release_2027-1-fix` and `refs/heads/Release_2027-1`, passes a matching `sha` and refuses another.
-- Not exercised: the job condition of `ci-release.yml` on a real creating push, the concurrency group and the dispatch
-  itself. The first live run is the cut of 2027.1. Its `CI Master branch` log must show the URL of the dispatched run,
+- `X-GitHub-Api-Version: 2026-03-10` is accepted by the API (`gh api versions` lists it, and a read with the header
+  answers with that version selected).
+- Not exercised: the job condition of `ci-release.yml` on a real creating push, the concurrency groups (including
+  whether a job skipped by its condition joins its group) and the dispatch itself. The first live run is the cut of 2027.1. Its `CI Master branch` log must show the URL of the dispatched run,
   and exactly one `CI Release branch` run must publish, with event `workflow_dispatch`; a push run for the creating
   push, if GitHub starts one, must show job `build` skipped.
 

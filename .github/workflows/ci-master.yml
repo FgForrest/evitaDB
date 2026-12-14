@@ -16,7 +16,8 @@ on:
       - .github/**
 
 concurrency:
-  group: ${{ github.ref_name }}   # for the same branch
+  # Prefixed: groups are shared by all workflows of the repository.
+  group: ci-master-${{ github.ref_name }}
   # Never cancel a running build. Once "Create release branch" has pushed, only
   # the "dispatch-release" job of the same run starts CI Release branch, and a
   # later run finds the branch in place and dispatches nothing. A newer run
