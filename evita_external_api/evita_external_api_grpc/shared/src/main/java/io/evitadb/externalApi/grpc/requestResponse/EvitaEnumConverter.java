@@ -54,6 +54,7 @@ import io.evitadb.api.requestResponse.schema.GlobalAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeUniquenessType;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedAttributeFilterAccelerators;
 import io.evitadb.api.requestResponse.schema.mutation.attribute.ScopedGlobalAttributeUniquenessType;
+import io.evitadb.api.requestResponse.schema.mutation.reference.ScopedReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexType;
 import io.evitadb.api.requestResponse.schema.ReferenceIndexedComponents;
 import io.evitadb.api.requestResponse.trafficRecording.TrafficRecordingCaptureRequest.TrafficRecordingType;
@@ -960,51 +961,31 @@ public class EvitaEnumConverter {
 	}
 
 	/**
-	 * Converts a gRPC scoped attribute uniqueness type list to a domain model array. When the scoped list is empty
-	 * (backward compatibility), falls back to the legacy single-value field wrapped in a default-scope array.
-	 *
-	 * @param scopedList   the gRPC scoped list (may be empty for legacy messages)
-	 * @param defaultValue the legacy single-value field used as fallback
-	 * @return array of scoped attribute uniqueness types
+	 * Converts the scoped attribute uniqueness settings.
 	 */
 	@Nonnull
 	public static ScopedAttributeUniquenessType[] toScopedAttributeUniquenessTypes(
-		@Nonnull List<GrpcScopedAttributeUniquenessType> scopedList,
-		@Nonnull GrpcAttributeUniquenessType defaultValue
+		@Nonnull List<GrpcScopedAttributeUniquenessType> scopedList
 	) {
-		return scopedList.isEmpty() ?
-			new ScopedAttributeUniquenessType[]{
-				new ScopedAttributeUniquenessType(Scope.DEFAULT_SCOPE, toAttributeUniquenessType(defaultValue))
-			}
-			:
-			scopedList
-				.stream()
-				.map(it -> new ScopedAttributeUniquenessType(toScope(it.getScope()), toAttributeUniquenessType(it.getUniquenessType())))
-				.toArray(ScopedAttributeUniquenessType[]::new);
+		return scopedList.stream()
+			.map(it -> new ScopedAttributeUniquenessType(
+				toScope(it.getScope()), toAttributeUniquenessType(it.getUniquenessType())
+			))
+			.toArray(ScopedAttributeUniquenessType[]::new);
 	}
 
 	/**
-	 * Converts a gRPC scoped global attribute uniqueness type list to a domain model array. When the scoped list
-	 * is empty (backward compatibility), falls back to the legacy single-value field wrapped in a default-scope array.
-	 *
-	 * @param scopedList   the gRPC scoped list (may be empty for legacy messages)
-	 * @param defaultValue the legacy single-value field used as fallback
-	 * @return array of scoped global attribute uniqueness types
+	 * Converts the scoped global attribute uniqueness settings.
 	 */
 	@Nonnull
 	public static ScopedGlobalAttributeUniquenessType[] toScopedGlobalAttributeUniquenessTypes(
-		@Nonnull List<GrpcScopedGlobalAttributeUniquenessType> scopedList,
-		@Nonnull GrpcGlobalAttributeUniquenessType defaultValue
+		@Nonnull List<GrpcScopedGlobalAttributeUniquenessType> scopedList
 	) {
-		return scopedList.isEmpty() ?
-			new ScopedGlobalAttributeUniquenessType[]{
-				new ScopedGlobalAttributeUniquenessType(Scope.DEFAULT_SCOPE, toGlobalAttributeUniquenessType(defaultValue))
-			}
-			:
-			scopedList
-				.stream()
-				.map(it -> new ScopedGlobalAttributeUniquenessType(toScope(it.getScope()), toGlobalAttributeUniquenessType(it.getUniquenessType())))
-				.toArray(ScopedGlobalAttributeUniquenessType[]::new);
+		return scopedList.stream()
+			.map(it -> new ScopedGlobalAttributeUniquenessType(
+				toScope(it.getScope()), toGlobalAttributeUniquenessType(it.getUniquenessType())
+			))
+			.toArray(ScopedGlobalAttributeUniquenessType[]::new);
 	}
 
 	/**
@@ -1103,26 +1084,29 @@ public class EvitaEnumConverter {
 	}
 
 	/**
-	 * Converts a gRPC scope list to a domain model scope array. When the scoped list is empty
-	 * (backward compatibility), falls back to the legacy boolean field: `true` yields default scopes,
-	 * `false` yields no scopes.
-	 *
-	 * @param scopesList   the gRPC scope list (may be empty for legacy messages)
-	 * @param defaultValue the legacy boolean field used as fallback
-	 * @return array of scopes
+	 * Converts the scopes in which a schema setting is enabled.
 	 */
 	@Nonnull
-	public static Scope[] toBooleanScopes(
-		@Nonnull List<GrpcEntityScope> scopesList,
-		boolean defaultValue
+	public static Scope[] toScopes(@Nonnull List<GrpcEntityScope> scopesList) {
+		return scopesList.isEmpty()
+			? Scope.NO_SCOPE
+			: scopesList.stream().map(EvitaEnumConverter::toScope).toArray(Scope[]::new);
+	}
+
+	/**
+	 * Converts the per-scope reference index types.
+	 */
+	@Nonnull
+	public static ScopedReferenceIndexType[] toScopedReferenceIndexTypes(
+		@Nonnull List<GrpcScopedReferenceIndexType> scopedIndexTypes
 	) {
-		return scopesList.isEmpty() ?
-			(defaultValue ? Scope.DEFAULT_SCOPES : Scope.NO_SCOPE)
-			:
-			scopesList
-				.stream()
-				.map(EvitaEnumConverter::toScope)
-				.toArray(Scope[]::new);
+		return scopedIndexTypes.isEmpty()
+			? ScopedReferenceIndexType.EMPTY
+			: scopedIndexTypes.stream()
+				.map(it -> new ScopedReferenceIndexType(
+					toScope(it.getScope()), toReferenceIndexType(it.getIndexType())
+				))
+				.toArray(ScopedReferenceIndexType[]::new);
 	}
 
 	/**

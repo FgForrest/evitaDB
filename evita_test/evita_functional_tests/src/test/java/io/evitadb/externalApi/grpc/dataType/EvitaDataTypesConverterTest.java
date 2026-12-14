@@ -35,7 +35,6 @@ import io.evitadb.dataType.ShortNumberRange;
 import io.evitadb.dataType.data.DataItemMap;
 import io.evitadb.dataType.data.DataItemValue;
 import io.evitadb.exception.EvitaInvalidUsageException;
-import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter.AssociatedDataForm;
 import io.evitadb.externalApi.grpc.generated.GrpcBigDecimalNumberRange;
 import io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataDataType;
 import io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue;
@@ -114,19 +113,11 @@ class EvitaDataTypesConverterTest {
 		assertThrows(EvitaInvalidUsageException.class, () -> EvitaDataTypesConverter.toGrpcEvitaValue(this.complexDataObjectValue, 1));
 		Assertions.assertEquals(
 			GrpcEvitaAssociatedDataValue.newBuilder()
-				.setJsonValue(ComplexDataObjectConverter.convertComplexDataObjectToJson(this.complexDataObjectValue).toString())
-				.setType(GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType.COMPLEX_DATA_OBJECT)
-				.setVersion(Int32Value.of(1))
-				.build(),
-			EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue, 1, AssociatedDataForm.JSON)
-		);
-		Assertions.assertEquals(
-			GrpcEvitaAssociatedDataValue.newBuilder()
 				.setRoot(EvitaDataTypesConverter.toGrpcDataItem(this.complexDataObjectValue.root()))
 				.setType(GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType.COMPLEX_DATA_OBJECT)
 				.setVersion(Int32Value.of(1))
 				.build(),
-			EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue, 1, AssociatedDataForm.STRUCTURED_VALUE)
+			EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue, 1)
 		);
 	}
 
@@ -240,13 +231,11 @@ class EvitaDataTypesConverterTest {
 
 		assertEquals(
 			this.complexDataObjectValue,
-			EvitaDataTypesConverter.toEvitaValue(EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue, AssociatedDataForm.STRUCTURED_VALUE))
+			EvitaDataTypesConverter.toEvitaValue(
+				EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue)
+			)
 		);
 
-		assertEquals(
-			this.complexDataObjectValue,
-			EvitaDataTypesConverter.toEvitaValue(EvitaDataTypesConverter.toGrpcEvitaAssociatedDataValue(this.complexDataObjectValue, AssociatedDataForm.JSON))
-		);
 	}
 
 	@Test

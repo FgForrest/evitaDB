@@ -353,8 +353,8 @@ public class EvitaDataTypesConverter {
 	 * @return converted {@link GrpcEvitaAssociatedDataValue}
 	 */
 	@Nonnull
-	public static GrpcEvitaAssociatedDataValue toGrpcEvitaAssociatedDataValue(@Nonnull Serializable value, @Nonnull AssociatedDataForm form) {
-		return toGrpcEvitaAssociatedDataValue(value, null, form);
+	public static GrpcEvitaAssociatedDataValue toGrpcEvitaAssociatedDataValue(@Nonnull Serializable value) {
+		return toGrpcEvitaAssociatedDataValue(value, null);
 	}
 
 	/**
@@ -365,16 +365,15 @@ public class EvitaDataTypesConverter {
 	 * @return converted {@link GrpcEvitaAssociatedDataValue}
 	 */
 	@Nonnull
-	public static GrpcEvitaAssociatedDataValue toGrpcEvitaAssociatedDataValue(@Nonnull Serializable value, @Nullable Integer version, @Nonnull AssociatedDataForm form) {
+	public static GrpcEvitaAssociatedDataValue toGrpcEvitaAssociatedDataValue(
+		@Nonnull Serializable value,
+		@Nullable Integer version
+	) {
 		final GrpcEvitaAssociatedDataValue.Builder builder = GrpcEvitaAssociatedDataValue.newBuilder()
 			.setType(toGrpcEvitaAssociatedDataDataType(value.getClass()));
 
 		if (value instanceof ComplexDataObject complexDataObject) {
-			// TOBEDONE #538 - remove when all clients are `2025.4` or higher
-			switch (form) {
-				case JSON -> builder.setJsonValue(ComplexDataObjectConverter.convertComplexDataObjectToJson(complexDataObject).toString());
-				case STRUCTURED_VALUE -> builder.setRoot(toGrpcDataItem(complexDataObject.root()));
-			}
+			builder.setRoot(toGrpcDataItem(complexDataObject.root()));
 		} else {
 			builder.setPrimitiveValue(toGrpcEvitaValue(value, version));
 		}
@@ -1832,7 +1831,6 @@ public class EvitaDataTypesConverter {
 		final CatalogIdentity identity = catalogStatistics.identity();
 		final GrpcCatalogStatistics.Builder builder = GrpcCatalogStatistics.newBuilder()
 			.setCatalogName(identity.catalogName())
-			.setCorrupted(identity.unusable())
 			.setUnusable(identity.unusable())
 			.setReadOnly(identity.readOnly())
 			.setCatalogVersion(identity.catalogVersion())
@@ -1903,20 +1901,4 @@ public class EvitaDataTypesConverter {
 			.setName(nameVariant)
 			.build();
 	}
-
-	/**
-	 * TOBEDONE #538 - remove this enum when all clients are `2025.4` or newer
-	 */
-	public enum AssociatedDataForm {
-		/**
-		 * Deprecated form of passing associated data.
-		 */
-		JSON,
-		/**
-		 * New form of passing associated data.
-		 */
-		STRUCTURED_VALUE
-
-	}
-
 }

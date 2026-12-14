@@ -245,24 +245,6 @@ private static final long serialVersionUID = 0L;
     return catalogsCorrupted_;
   }
 
-  public static final int CATALOGSOK_FIELD_NUMBER = 6;
-  private int catalogsOk_ = 0;
-  /**
-   * <pre>
-   * Deprecated since 2025.7 - number of catalogs that are active and has been successfully loaded,
-   * renamed to `catalogsActive`
-   * </pre>
-   *
-   * <code>int32 catalogsOk = 6 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaServerStatusResponse.catalogsOk is deprecated.
-   *     See GrpcEvitaManagementAPI.proto;l=26
-   * @return The catalogsOk.
-   */
-  @java.lang.Override
-  @java.lang.Deprecated public int getCatalogsOk() {
-    return catalogsOk_;
-  }
-
   public static final int HEALTHPROBLEMS_FIELD_NUMBER = 7;
   @SuppressWarnings("serial")
   private java.util.List<java.lang.Integer> healthProblems_;
@@ -498,7 +480,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
   private int catalogsActive_ = 0;
   /**
    * <pre>
-   * Number of catalogs that are active and has been successfully loaded
+   * Number of successfully loaded catalogs that are active.
    * </pre>
    *
    * <code>int32 catalogsActive = 11;</code>
@@ -610,9 +592,6 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
     if (catalogsCorrupted_ != 0) {
       output.writeInt32(5, catalogsCorrupted_);
     }
-    if (catalogsOk_ != 0) {
-      output.writeInt32(6, catalogsOk_);
-    }
     if (getHealthProblemsList().size() > 0) {
       output.writeUInt32NoTag(58);
       output.writeUInt32NoTag(healthProblemsMemoizedSerializedSize);
@@ -670,10 +649,6 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
     if (catalogsCorrupted_ != 0) {
       size += com.google.protobuf.CodedOutputStream
         .computeInt32Size(5, catalogsCorrupted_);
-    }
-    if (catalogsOk_ != 0) {
-      size += com.google.protobuf.CodedOutputStream
-        .computeInt32Size(6, catalogsOk_);
     }
     {
       int dataSize = 0;
@@ -749,8 +724,6 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
         .equals(other.getInstanceId())) return false;
     if (getCatalogsCorrupted()
         != other.getCatalogsCorrupted()) return false;
-    if (getCatalogsOk()
-        != other.getCatalogsOk()) return false;
     if (!healthProblems_.equals(other.healthProblems_)) return false;
     if (readiness_ != other.readiness_) return false;
     if (!internalGetApi().equals(
@@ -792,8 +765,6 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
     hash = (53 * hash) + getInstanceId().hashCode();
     hash = (37 * hash) + CATALOGSCORRUPTED_FIELD_NUMBER;
     hash = (53 * hash) + getCatalogsCorrupted();
-    hash = (37 * hash) + CATALOGSOK_FIELD_NUMBER;
-    hash = (53 * hash) + getCatalogsOk();
     if (getHealthProblemsCount() > 0) {
       hash = (37 * hash) + HEALTHPROBLEMS_FIELD_NUMBER;
       hash = (53 * hash) + healthProblems_.hashCode();
@@ -991,9 +962,8 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
       uptime_ = 0L;
       instanceId_ = "";
       catalogsCorrupted_ = 0;
-      catalogsOk_ = 0;
       healthProblems_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00000040);
+      bitField0_ = (bitField0_ & ~0x00000020);
       readiness_ = 0;
       internalGetMutableApi().clear();
       readOnly_ = false;
@@ -1038,9 +1008,9 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
     }
 
     private void buildPartialRepeatedFields(io.evitadb.externalApi.grpc.generated.GrpcEvitaServerStatusResponse result) {
-      if (((bitField0_ & 0x00000040) != 0)) {
+      if (((bitField0_ & 0x00000020) != 0)) {
         healthProblems_ = java.util.Collections.unmodifiableList(healthProblems_);
-        bitField0_ = (bitField0_ & ~0x00000040);
+        bitField0_ = (bitField0_ & ~0x00000020);
       }
       result.healthProblems_ = healthProblems_;
     }
@@ -1066,28 +1036,25 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
       if (((from_bitField0_ & 0x00000010) != 0)) {
         result.catalogsCorrupted_ = catalogsCorrupted_;
       }
-      if (((from_bitField0_ & 0x00000020) != 0)) {
-        result.catalogsOk_ = catalogsOk_;
-      }
-      if (((from_bitField0_ & 0x00000080) != 0)) {
+      if (((from_bitField0_ & 0x00000040) != 0)) {
         result.readiness_ = readiness_;
       }
-      if (((from_bitField0_ & 0x00000100) != 0)) {
+      if (((from_bitField0_ & 0x00000080) != 0)) {
         result.api_ = internalGetApi().build(ApiDefaultEntryHolder.defaultEntry);
       }
-      if (((from_bitField0_ & 0x00000200) != 0)) {
+      if (((from_bitField0_ & 0x00000100) != 0)) {
         result.readOnly_ = readOnly_;
       }
-      if (((from_bitField0_ & 0x00000400) != 0)) {
+      if (((from_bitField0_ & 0x00000200) != 0)) {
         result.catalogsActive_ = catalogsActive_;
       }
-      if (((from_bitField0_ & 0x00000800) != 0)) {
+      if (((from_bitField0_ & 0x00000400) != 0)) {
         result.catalogsInactive_ = catalogsInactive_;
       }
-      if (((from_bitField0_ & 0x00001000) != 0)) {
+      if (((from_bitField0_ & 0x00000800) != 0)) {
         result.engineVersion_ = engineVersion_;
       }
-      if (((from_bitField0_ & 0x00002000) != 0)) {
+      if (((from_bitField0_ & 0x00001000) != 0)) {
         result.introducedAt_ = introducedAtBuilder_ == null
             ? introducedAt_
             : introducedAtBuilder_.build();
@@ -1159,13 +1126,10 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
       if (other.getCatalogsCorrupted() != 0) {
         setCatalogsCorrupted(other.getCatalogsCorrupted());
       }
-      if (other.getCatalogsOk() != 0) {
-        setCatalogsOk(other.getCatalogsOk());
-      }
       if (!other.healthProblems_.isEmpty()) {
         if (healthProblems_.isEmpty()) {
           healthProblems_ = other.healthProblems_;
-          bitField0_ = (bitField0_ & ~0x00000040);
+          bitField0_ = (bitField0_ & ~0x00000020);
         } else {
           ensureHealthProblemsIsMutable();
           healthProblems_.addAll(other.healthProblems_);
@@ -1177,7 +1141,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
       }
       internalGetMutableApi().mergeFrom(
           other.internalGetApi());
-      bitField0_ |= 0x00000100;
+      bitField0_ |= 0x00000080;
       if (other.getReadOnly() != false) {
         setReadOnly(other.getReadOnly());
       }
@@ -1246,11 +1210,6 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
               bitField0_ |= 0x00000010;
               break;
             } // case 40
-            case 48: {
-              catalogsOk_ = input.readInt32();
-              bitField0_ |= 0x00000020;
-              break;
-            } // case 48
             case 56: {
               int tmpRaw = input.readEnum();
               ensureHealthProblemsIsMutable();
@@ -1270,7 +1229,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
             } // case 58
             case 64: {
               readiness_ = input.readEnum();
-              bitField0_ |= 0x00000080;
+              bitField0_ |= 0x00000040;
               break;
             } // case 64
             case 74: {
@@ -1279,34 +1238,34 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
                   ApiDefaultEntryHolder.defaultEntry.getParserForType(), extensionRegistry);
               internalGetMutableApi().ensureBuilderMap().put(
                   api__.getKey(), api__.getValue());
-              bitField0_ |= 0x00000100;
+              bitField0_ |= 0x00000080;
               break;
             } // case 74
             case 80: {
               readOnly_ = input.readBool();
-              bitField0_ |= 0x00000200;
+              bitField0_ |= 0x00000100;
               break;
             } // case 80
             case 88: {
               catalogsActive_ = input.readInt32();
-              bitField0_ |= 0x00000400;
+              bitField0_ |= 0x00000200;
               break;
             } // case 88
             case 96: {
               catalogsInactive_ = input.readInt32();
-              bitField0_ |= 0x00000800;
+              bitField0_ |= 0x00000400;
               break;
             } // case 96
             case 104: {
               engineVersion_ = input.readInt64();
-              bitField0_ |= 0x00001000;
+              bitField0_ |= 0x00000800;
               break;
             } // case 104
             case 114: {
               input.readMessage(
                   getIntroducedAtFieldBuilder().getBuilder(),
                   extensionRegistry);
-              bitField0_ |= 0x00002000;
+              bitField0_ |= 0x00001000;
               break;
             } // case 114
             default: {
@@ -1755,65 +1714,12 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
       return this;
     }
 
-    private int catalogsOk_ ;
-    /**
-     * <pre>
-     * Deprecated since 2025.7 - number of catalogs that are active and has been successfully loaded,
-     * renamed to `catalogsActive`
-     * </pre>
-     *
-     * <code>int32 catalogsOk = 6 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaServerStatusResponse.catalogsOk is deprecated.
-     *     See GrpcEvitaManagementAPI.proto;l=26
-     * @return The catalogsOk.
-     */
-    @java.lang.Override
-    @java.lang.Deprecated public int getCatalogsOk() {
-      return catalogsOk_;
-    }
-    /**
-     * <pre>
-     * Deprecated since 2025.7 - number of catalogs that are active and has been successfully loaded,
-     * renamed to `catalogsActive`
-     * </pre>
-     *
-     * <code>int32 catalogsOk = 6 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaServerStatusResponse.catalogsOk is deprecated.
-     *     See GrpcEvitaManagementAPI.proto;l=26
-     * @param value The catalogsOk to set.
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder setCatalogsOk(int value) {
-
-      catalogsOk_ = value;
-      bitField0_ |= 0x00000020;
-      onChanged();
-      return this;
-    }
-    /**
-     * <pre>
-     * Deprecated since 2025.7 - number of catalogs that are active and has been successfully loaded,
-     * renamed to `catalogsActive`
-     * </pre>
-     *
-     * <code>int32 catalogsOk = 6 [deprecated = true];</code>
-     * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaServerStatusResponse.catalogsOk is deprecated.
-     *     See GrpcEvitaManagementAPI.proto;l=26
-     * @return This builder for chaining.
-     */
-    @java.lang.Deprecated public Builder clearCatalogsOk() {
-      bitField0_ = (bitField0_ & ~0x00000020);
-      catalogsOk_ = 0;
-      onChanged();
-      return this;
-    }
-
     private java.util.List<java.lang.Integer> healthProblems_ =
       java.util.Collections.emptyList();
     private void ensureHealthProblemsIsMutable() {
-      if (!((bitField0_ & 0x00000040) != 0)) {
+      if (!((bitField0_ & 0x00000020) != 0)) {
         healthProblems_ = new java.util.ArrayList<java.lang.Integer>(healthProblems_);
-        bitField0_ |= 0x00000040;
+        bitField0_ |= 0x00000020;
       }
     }
     /**
@@ -1924,7 +1830,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
      */
     public Builder clearHealthProblems() {
       healthProblems_ = java.util.Collections.emptyList();
-      bitField0_ = (bitField0_ & ~0x00000040);
+      bitField0_ = (bitField0_ & ~0x00000020);
       onChanged();
       return this;
     }
@@ -2031,7 +1937,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
      */
     public Builder setReadinessValue(int value) {
       readiness_ = value;
-      bitField0_ |= 0x00000080;
+      bitField0_ |= 0x00000040;
       onChanged();
       return this;
     }
@@ -2061,7 +1967,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
       if (value == null) {
         throw new NullPointerException();
       }
-      bitField0_ |= 0x00000080;
+      bitField0_ |= 0x00000040;
       readiness_ = value.getNumber();
       onChanged();
       return this;
@@ -2075,7 +1981,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
      * @return This builder for chaining.
      */
     public Builder clearReadiness() {
-      bitField0_ = (bitField0_ & ~0x00000080);
+      bitField0_ = (bitField0_ & ~0x00000040);
       readiness_ = 0;
       onChanged();
       return this;
@@ -2109,7 +2015,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
       if (api_ == null) {
         api_ = new com.google.protobuf.MapFieldBuilder<>(apiConverter);
       }
-      bitField0_ |= 0x00000100;
+      bitField0_ |= 0x00000080;
       onChanged();
       return api_;
     }
@@ -2195,7 +2101,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
       return apiConverter.build(map.get(key));
     }
     public Builder clearApi() {
-      bitField0_ = (bitField0_ & ~0x00000100);
+      bitField0_ = (bitField0_ & ~0x00000080);
       internalGetMutableApi().clear();
       return this;
     }
@@ -2222,7 +2128,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
     @java.lang.Deprecated
     public java.util.Map<java.lang.String, io.evitadb.externalApi.grpc.generated.GrpcApiStatus>
         getMutableApi() {
-      bitField0_ |= 0x00000100;
+      bitField0_ |= 0x00000080;
       return internalGetMutableApi().ensureMessageMap();
     }
     /**
@@ -2242,7 +2148,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
       if (value == null) { throw new NullPointerException("map value"); }
       internalGetMutableApi().ensureBuilderMap()
           .put(key, value);
-      bitField0_ |= 0x00000100;
+      bitField0_ |= 0x00000080;
       return this;
     }
     /**
@@ -2264,7 +2170,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
       }
       internalGetMutableApi().ensureBuilderMap()
           .putAll(values);
-      bitField0_ |= 0x00000100;
+      bitField0_ |= 0x00000080;
       return this;
     }
     /**
@@ -2317,7 +2223,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
     public Builder setReadOnly(boolean value) {
 
       readOnly_ = value;
-      bitField0_ |= 0x00000200;
+      bitField0_ |= 0x00000100;
       onChanged();
       return this;
     }
@@ -2330,7 +2236,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
      * @return This builder for chaining.
      */
     public Builder clearReadOnly() {
-      bitField0_ = (bitField0_ & ~0x00000200);
+      bitField0_ = (bitField0_ & ~0x00000100);
       readOnly_ = false;
       onChanged();
       return this;
@@ -2339,7 +2245,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
     private int catalogsActive_ ;
     /**
      * <pre>
-     * Number of catalogs that are active and has been successfully loaded
+     * Number of successfully loaded catalogs that are active.
      * </pre>
      *
      * <code>int32 catalogsActive = 11;</code>
@@ -2351,7 +2257,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
     }
     /**
      * <pre>
-     * Number of catalogs that are active and has been successfully loaded
+     * Number of successfully loaded catalogs that are active.
      * </pre>
      *
      * <code>int32 catalogsActive = 11;</code>
@@ -2361,20 +2267,20 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
     public Builder setCatalogsActive(int value) {
 
       catalogsActive_ = value;
-      bitField0_ |= 0x00000400;
+      bitField0_ |= 0x00000200;
       onChanged();
       return this;
     }
     /**
      * <pre>
-     * Number of catalogs that are active and has been successfully loaded
+     * Number of successfully loaded catalogs that are active.
      * </pre>
      *
      * <code>int32 catalogsActive = 11;</code>
      * @return This builder for chaining.
      */
     public Builder clearCatalogsActive() {
-      bitField0_ = (bitField0_ & ~0x00000400);
+      bitField0_ = (bitField0_ & ~0x00000200);
       catalogsActive_ = 0;
       onChanged();
       return this;
@@ -2405,7 +2311,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
     public Builder setCatalogsInactive(int value) {
 
       catalogsInactive_ = value;
-      bitField0_ |= 0x00000800;
+      bitField0_ |= 0x00000400;
       onChanged();
       return this;
     }
@@ -2418,7 +2324,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
      * @return This builder for chaining.
      */
     public Builder clearCatalogsInactive() {
-      bitField0_ = (bitField0_ & ~0x00000800);
+      bitField0_ = (bitField0_ & ~0x00000400);
       catalogsInactive_ = 0;
       onChanged();
       return this;
@@ -2455,7 +2361,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
     public Builder setEngineVersion(long value) {
 
       engineVersion_ = value;
-      bitField0_ |= 0x00001000;
+      bitField0_ |= 0x00000800;
       onChanged();
       return this;
     }
@@ -2471,7 +2377,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
      * @return This builder for chaining.
      */
     public Builder clearEngineVersion() {
-      bitField0_ = (bitField0_ & ~0x00001000);
+      bitField0_ = (bitField0_ & ~0x00000800);
       engineVersion_ = 0L;
       onChanged();
       return this;
@@ -2489,7 +2395,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
      * @return Whether the introducedAt field is set.
      */
     public boolean hasIntroducedAt() {
-      return ((bitField0_ & 0x00002000) != 0);
+      return ((bitField0_ & 0x00001000) != 0);
     }
     /**
      * <pre>
@@ -2522,7 +2428,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
       } else {
         introducedAtBuilder_.setMessage(value);
       }
-      bitField0_ |= 0x00002000;
+      bitField0_ |= 0x00001000;
       onChanged();
       return this;
     }
@@ -2540,7 +2446,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
       } else {
         introducedAtBuilder_.setMessage(builderForValue.build());
       }
-      bitField0_ |= 0x00002000;
+      bitField0_ |= 0x00001000;
       onChanged();
       return this;
     }
@@ -2553,7 +2459,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
      */
     public Builder mergeIntroducedAt(io.evitadb.externalApi.grpc.generated.GrpcOffsetDateTime value) {
       if (introducedAtBuilder_ == null) {
-        if (((bitField0_ & 0x00002000) != 0) &&
+        if (((bitField0_ & 0x00001000) != 0) &&
           introducedAt_ != null &&
           introducedAt_ != io.evitadb.externalApi.grpc.generated.GrpcOffsetDateTime.getDefaultInstance()) {
           getIntroducedAtBuilder().mergeFrom(value);
@@ -2564,7 +2470,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
         introducedAtBuilder_.mergeFrom(value);
       }
       if (introducedAt_ != null) {
-        bitField0_ |= 0x00002000;
+        bitField0_ |= 0x00001000;
         onChanged();
       }
       return this;
@@ -2577,7 +2483,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcOffsetDateTime introducedAt = 14;</code>
      */
     public Builder clearIntroducedAt() {
-      bitField0_ = (bitField0_ & ~0x00002000);
+      bitField0_ = (bitField0_ & ~0x00001000);
       introducedAt_ = null;
       if (introducedAtBuilder_ != null) {
         introducedAtBuilder_.dispose();
@@ -2594,7 +2500,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue) {
      * <code>.io.evitadb.externalApi.grpc.generated.GrpcOffsetDateTime introducedAt = 14;</code>
      */
     public io.evitadb.externalApi.grpc.generated.GrpcOffsetDateTime.Builder getIntroducedAtBuilder() {
-      bitField0_ |= 0x00002000;
+      bitField0_ |= 0x00001000;
       onChanged();
       return getIntroducedAtFieldBuilder().getBuilder();
     }

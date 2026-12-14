@@ -132,7 +132,7 @@ public final class GrpcReferenceSchemaMutations {
       "cEnums.proto\032\030GrpcEvitaDataTypes.proto\032\"" +
       "GrpcAttributeSchemaMutations.proto\0322Grpc" +
       "SortableAttributeCompoundSchemaMutations" +
-      ".proto\032\036google/protobuf/wrappers.proto\"\300" +
+      ".proto\032\036google/protobuf/wrappers.proto\"\264" +
       "\t\n!GrpcCreateReferenceSchemaMutation\022\014\n\004" +
       "name\030\001 \001(\t\0221\n\013description\030\002 \001(\0132\034.google" +
       ".protobuf.StringValue\0227\n\021deprecationNoti" +
@@ -142,121 +142,118 @@ public final class GrpcReferenceSchemaMutations {
       "eferencedEntityType\030\005 \001(\t\022#\n\033referencedE" +
       "ntityTypeManaged\030\006 \001(\010\0229\n\023referencedGrou" +
       "pType\030\007 \001(\0132\034.google.protobuf.StringValu" +
-      "e\022\"\n\032referencedGroupTypeManaged\030\010 \001(\010\022\026\n" +
-      "\nfilterable\030\t \001(\010B\002\030\001\022\023\n\007faceted\030\n \001(\010B\002" +
-      "\030\001\022S\n\017indexedInScopes\030\013 \003(\01626.io.evitadb" +
+      "e\022\"\n\032referencedGroupTypeManaged\030\010 \001(\010\022S\n" +
+      "\017indexedInScopes\030\013 \003(\01626.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcEntityScopeB\002" +
+      "\030\001\022O\n\017facetedInScopes\030\014 \003(\01626.io.evitadb" +
       ".externalApi.grpc.generated.GrpcEntitySc" +
-      "opeB\002\030\001\022O\n\017facetedInScopes\030\014 \003(\01626.io.ev" +
-      "itadb.externalApi.grpc.generated.GrpcEnt" +
-      "ityScope\022]\n\020scopedIndexTypes\030\r \003(\0132C.io." +
-      "evitadb.externalApi.grpc.generated.GrpcS" +
-      "copedReferenceIndexType\022l\n\027scopedIndexed" +
-      "Components\030\016 \003(\0132K.io.evitadb.externalAp" +
-      "i.grpc.generated.GrpcScopedReferenceInde" +
-      "xedComponents\022[\n\020facetedPartially\030\017 \003(\0132" +
-      "A.io.evitadb.externalApi.grpc.generated." +
-      "GrpcScopedFacetedPartially\022c\n\020bucketedIn" +
-      "Scopes\030\020 \003(\0132I.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcScopedHistogramIndexDef" +
-      "inition\022e\n\031bucketedPartiallyInScopes\030\021 \003" +
-      "(\0132B.io.evitadb.externalApi.grpc.generat" +
-      "ed.GrpcScopedBucketedPartially\022i\n\032confli" +
-      "ctResolutionOverride\030\022 \001(\0162E.io.evitadb." +
-      "externalApi.grpc.generated.GrpcConflictR" +
-      "esolutionOverride\"\305\t\n*GrpcCreateReflecte" +
-      "dReferenceSchemaMutation\022\014\n\004name\030\001 \001(\t\0221" +
-      "\n\013description\030\002 \001(\0132\034.google.protobuf.St" +
-      "ringValue\0227\n\021deprecationNotice\030\003 \001(\0132\034.g" +
-      "oogle.protobuf.StringValue\022K\n\013cardinalit" +
-      "y\030\004 \001(\01626.io.evitadb.externalApi.grpc.ge" +
-      "nerated.GrpcCardinality\022\034\n\024referencedEnt" +
-      "ityType\030\005 \001(\t\022\036\n\026reflectedReferenceName\030" +
-      "\006 \001(\t\022/\n\007faceted\030\007 \001(\0132\032.google.protobuf" +
-      ".BoolValueB\002\030\001\022m\n\034attributeInheritanceBe" +
-      "havior\030\010 \001(\0162G.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcAttributeInheritanceBeh" +
-      "avior\022\"\n\032attributeInheritanceFilter\030\t \003(" +
-      "\t\022\030\n\020indexedInherited\030\n \001(\010\022S\n\017indexedIn" +
-      "Scopes\030\013 \003(\01626.io.evitadb.externalApi.gr" +
-      "pc.generated.GrpcEntityScopeB\002\030\001\022\030\n\020face" +
-      "tedInherited\030\014 \001(\010\022O\n\017facetedInScopes\030\r " +
-      "\003(\01626.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcEntityScope\022]\n\020scopedIndexTypes\030" +
-      "\016 \003(\0132C.io.evitadb.externalApi.grpc.gene" +
-      "rated.GrpcScopedReferenceIndexType\022l\n\027sc" +
-      "opedIndexedComponents\030\017 \003(\0132K.io.evitadb" +
-      ".externalApi.grpc.generated.GrpcScopedRe" +
-      "ferenceIndexedComponents\022[\n\020facetedParti" +
-      "ally\030\020 \003(\0132A.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcScopedFacetedPartially\022c\n" +
-      "\020bucketedInScopes\030\021 \003(\0132I.io.evitadb.ext" +
-      "ernalApi.grpc.generated.GrpcScopedHistog" +
-      "ramIndexDefinition\022e\n\031bucketedPartiallyI" +
-      "nScopes\030\022 \003(\0132B.io.evitadb.externalApi.g" +
-      "rpc.generated.GrpcScopedBucketedPartiall" +
-      "y\"\237\001\n*GrpcModifyReferenceAttributeSchema" +
-      "Mutation\022\014\n\004name\030\001 \001(\t\022c\n\027attributeSchem" +
-      "aMutation\030\002 \001(\0132B.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcAttributeSchemaMutat" +
-      "ion\"\320\001\n:GrpcModifyReferenceSortableAttri" +
-      "buteCompoundSchemaMutation\022\014\n\004name\030\001 \001(\t" +
-      "\022\203\001\n\'sortableAttributeCompoundSchemaMuta" +
-      "tion\030\002 \001(\0132R.io.evitadb.externalApi.grpc" +
-      ".generated.GrpcSortableAttributeCompound" +
-      "SchemaMutation\"\211\001\n,GrpcModifyReferenceSc" +
-      "hemaCardinalityMutation\022\014\n\004name\030\001 \001(\t\022K\n" +
-      "\013cardinality\030\002 \001(\01626.io.evitadb.external" +
-      "Api.grpc.generated.GrpcCardinality\"{\n2Gr" +
-      "pcModifyReferenceSchemaDeprecationNotice" +
-      "Mutation\022\014\n\004name\030\001 \001(\t\0227\n\021deprecationNot" +
-      "ice\030\002 \001(\0132\034.google.protobuf.StringValue\"" +
-      "o\n,GrpcModifyReferenceSchemaDescriptionM" +
-      "utation\022\014\n\004name\030\001 \001(\t\0221\n\013description\030\002 \001" +
-      "(\0132\034.google.protobuf.StringValue\"F\n%Grpc" +
-      "ModifyReferenceSchemaNameMutation\022\014\n\004nam" +
-      "e\030\001 \001(\t\022\017\n\007newName\030\002 \001(\t\"\242\001\n3GrpcModifyR" +
-      "eferenceSchemaRelatedEntityGroupMutation" +
-      "\022\014\n\004name\030\001 \001(\t\0229\n\023referencedGroupType\030\002 " +
-      "\001(\0132\034.google.protobuf.StringValue\022\"\n\032ref" +
-      "erencedGroupTypeManaged\030\003 \001(\010\"\201\001\n.GrpcMo" +
-      "difyReferenceSchemaRelatedEntityMutation" +
-      "\022\014\n\004name\030\001 \001(\t\022\034\n\024referencedEntityType\030\002" +
-      " \001(\t\022#\n\033referencedEntityTypeManaged\030\003 \001(" +
-      "\010\"\341\001\n>GrpcModifyReflectedReferenceAttrib" +
-      "uteInheritanceSchemaMutation\022\014\n\004name\030\001 \001" +
-      "(\t\022m\n\034attributeInheritanceBehavior\030\002 \001(\016" +
-      "2G.io.evitadb.externalApi.grpc.generated" +
-      ".GrpcAttributeInheritanceBehavior\022\"\n\032att" +
-      "ributeInheritanceFilter\030\003 \003(\t\"1\n!GrpcRem" +
-      "oveReferenceSchemaMutation\022\014\n\004name\030\001 \001(\t" +
-      "\"\213\002\n%GrpcSetReferenceSchemaFacetedMutati" +
-      "on\022\014\n\004name\030\001 \001(\t\022\023\n\007faceted\030\002 \001(\010B\002\030\001\022\021\n" +
-      "\tinherited\030\003 \001(\010\022O\n\017facetedInScopes\030\004 \003(" +
-      "\01626.io.evitadb.externalApi.grpc.generate" +
-      "d.GrpcEntityScope\022[\n\020facetedPartially\030\005 " +
-      "\003(\0132A.io.evitadb.externalApi.grpc.genera" +
-      "ted.GrpcScopedFacetedPartially\"\372\001\n&GrpcS" +
-      "etReferenceSchemaBucketedMutation\022\014\n\004nam" +
-      "e\030\001 \001(\t\022c\n\020bucketedInScopes\030\002 \003(\0132I.io.e" +
-      "vitadb.externalApi.grpc.generated.GrpcSc" +
-      "opedHistogramIndexDefinition\022]\n\021bucketed" +
-      "Partially\030\003 \003(\0132B.io.evitadb.externalApi" +
-      ".grpc.generated.GrpcScopedBucketedPartia" +
-      "lly\"\352\002\n%GrpcSetReferenceSchemaIndexedMut" +
-      "ation\022\014\n\004name\030\001 \001(\t\022\021\n\tinherited\030\002 \001(\010\022S" +
-      "\n\017indexedInScopes\030\003 \003(\01626.io.evitadb.ext" +
-      "ernalApi.grpc.generated.GrpcEntityScopeB" +
-      "\002\030\001\022]\n\020scopedIndexTypes\030\004 \003(\0132C.io.evita" +
+      "ope\022]\n\020scopedIndexTypes\030\r \003(\0132C.io.evita" +
       "db.externalApi.grpc.generated.GrpcScoped" +
       "ReferenceIndexType\022l\n\027scopedIndexedCompo" +
-      "nents\030\005 \003(\0132K.io.evitadb.externalApi.grp" +
+      "nents\030\016 \003(\0132K.io.evitadb.externalApi.grp" +
       "c.generated.GrpcScopedReferenceIndexedCo" +
-      "mponents\"\263\001\n8GrpcSetReferenceSchemaConfl" +
-      "ictResolutionOverrideMutation\022\014\n\004name\030\001 " +
-      "\001(\t\022i\n\032conflictResolutionOverride\030\002 \001(\0162" +
-      "E.io.evitadb.externalApi.grpc.generated." +
-      "GrpcConflictResolutionOverrideB\014P\001\252\002\007Evi" +
-      "taDBb\006proto3"
+      "mponents\022[\n\020facetedPartially\030\017 \003(\0132A.io." +
+      "evitadb.externalApi.grpc.generated.GrpcS" +
+      "copedFacetedPartially\022c\n\020bucketedInScope" +
+      "s\030\020 \003(\0132I.io.evitadb.externalApi.grpc.ge" +
+      "nerated.GrpcScopedHistogramIndexDefiniti" +
+      "on\022e\n\031bucketedPartiallyInScopes\030\021 \003(\0132B." +
+      "io.evitadb.externalApi.grpc.generated.Gr" +
+      "pcScopedBucketedPartially\022i\n\032conflictRes" +
+      "olutionOverride\030\022 \001(\0162E.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcConflictResolu" +
+      "tionOverrideJ\004\010\t\020\nJ\004\010\n\020\013R\nfilterableR\007fa" +
+      "ceted\"\243\t\n*GrpcCreateReflectedReferenceSc" +
+      "hemaMutation\022\014\n\004name\030\001 \001(\t\0221\n\013descriptio" +
+      "n\030\002 \001(\0132\034.google.protobuf.StringValue\0227\n" +
+      "\021deprecationNotice\030\003 \001(\0132\034.google.protob" +
+      "uf.StringValue\022K\n\013cardinality\030\004 \001(\01626.io" +
+      ".evitadb.externalApi.grpc.generated.Grpc" +
+      "Cardinality\022\034\n\024referencedEntityType\030\005 \001(" +
+      "\t\022\036\n\026reflectedReferenceName\030\006 \001(\t\022m\n\034att" +
+      "ributeInheritanceBehavior\030\010 \001(\0162G.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcAttr" +
+      "ibuteInheritanceBehavior\022\"\n\032attributeInh" +
+      "eritanceFilter\030\t \003(\t\022\030\n\020indexedInherited" +
+      "\030\n \001(\010\022S\n\017indexedInScopes\030\013 \003(\01626.io.evi" +
+      "tadb.externalApi.grpc.generated.GrpcEnti" +
+      "tyScopeB\002\030\001\022\030\n\020facetedInherited\030\014 \001(\010\022O\n" +
+      "\017facetedInScopes\030\r \003(\01626.io.evitadb.exte" +
+      "rnalApi.grpc.generated.GrpcEntityScope\022]" +
+      "\n\020scopedIndexTypes\030\016 \003(\0132C.io.evitadb.ex" +
+      "ternalApi.grpc.generated.GrpcScopedRefer" +
+      "enceIndexType\022l\n\027scopedIndexedComponents" +
+      "\030\017 \003(\0132K.io.evitadb.externalApi.grpc.gen" +
+      "erated.GrpcScopedReferenceIndexedCompone" +
+      "nts\022[\n\020facetedPartially\030\020 \003(\0132A.io.evita" +
+      "db.externalApi.grpc.generated.GrpcScoped" +
+      "FacetedPartially\022c\n\020bucketedInScopes\030\021 \003" +
+      "(\0132I.io.evitadb.externalApi.grpc.generat" +
+      "ed.GrpcScopedHistogramIndexDefinition\022e\n" +
+      "\031bucketedPartiallyInScopes\030\022 \003(\0132B.io.ev" +
+      "itadb.externalApi.grpc.generated.GrpcSco" +
+      "pedBucketedPartiallyJ\004\010\007\020\010R\007faceted\"\237\001\n*" +
+      "GrpcModifyReferenceAttributeSchemaMutati" +
+      "on\022\014\n\004name\030\001 \001(\t\022c\n\027attributeSchemaMutat" +
+      "ion\030\002 \001(\0132B.io.evitadb.externalApi.grpc." +
+      "generated.GrpcAttributeSchemaMutation\"\320\001" +
+      "\n:GrpcModifyReferenceSortableAttributeCo" +
+      "mpoundSchemaMutation\022\014\n\004name\030\001 \001(\t\022\203\001\n\'s" +
+      "ortableAttributeCompoundSchemaMutation\030\002" +
+      " \001(\0132R.io.evitadb.externalApi.grpc.gener" +
+      "ated.GrpcSortableAttributeCompoundSchema" +
+      "Mutation\"\211\001\n,GrpcModifyReferenceSchemaCa" +
+      "rdinalityMutation\022\014\n\004name\030\001 \001(\t\022K\n\013cardi" +
+      "nality\030\002 \001(\01626.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcCardinality\"{\n2GrpcModi" +
+      "fyReferenceSchemaDeprecationNoticeMutati" +
+      "on\022\014\n\004name\030\001 \001(\t\0227\n\021deprecationNotice\030\002 " +
+      "\001(\0132\034.google.protobuf.StringValue\"o\n,Grp" +
+      "cModifyReferenceSchemaDescriptionMutatio" +
+      "n\022\014\n\004name\030\001 \001(\t\0221\n\013description\030\002 \001(\0132\034.g" +
+      "oogle.protobuf.StringValue\"F\n%GrpcModify" +
+      "ReferenceSchemaNameMutation\022\014\n\004name\030\001 \001(" +
+      "\t\022\017\n\007newName\030\002 \001(\t\"\242\001\n3GrpcModifyReferen" +
+      "ceSchemaRelatedEntityGroupMutation\022\014\n\004na" +
+      "me\030\001 \001(\t\0229\n\023referencedGroupType\030\002 \001(\0132\034." +
+      "google.protobuf.StringValue\022\"\n\032reference" +
+      "dGroupTypeManaged\030\003 \001(\010\"\201\001\n.GrpcModifyRe" +
+      "ferenceSchemaRelatedEntityMutation\022\014\n\004na" +
+      "me\030\001 \001(\t\022\034\n\024referencedEntityType\030\002 \001(\t\022#" +
+      "\n\033referencedEntityTypeManaged\030\003 \001(\010\"\341\001\n>" +
+      "GrpcModifyReflectedReferenceAttributeInh" +
+      "eritanceSchemaMutation\022\014\n\004name\030\001 \001(\t\022m\n\034" +
+      "attributeInheritanceBehavior\030\002 \001(\0162G.io." +
+      "evitadb.externalApi.grpc.generated.GrpcA" +
+      "ttributeInheritanceBehavior\022\"\n\032attribute" +
+      "InheritanceFilter\030\003 \003(\t\"1\n!GrpcRemoveRef" +
+      "erenceSchemaMutation\022\014\n\004name\030\001 \001(\t\"\205\002\n%G" +
+      "rpcSetReferenceSchemaFacetedMutation\022\014\n\004" +
+      "name\030\001 \001(\t\022\021\n\tinherited\030\003 \001(\010\022O\n\017faceted" +
+      "InScopes\030\004 \003(\01626.io.evitadb.externalApi." +
+      "grpc.generated.GrpcEntityScope\022[\n\020facete" +
+      "dPartially\030\005 \003(\0132A.io.evitadb.externalAp" +
+      "i.grpc.generated.GrpcScopedFacetedPartia" +
+      "llyJ\004\010\002\020\003R\007faceted\"\372\001\n&GrpcSetReferenceS" +
+      "chemaBucketedMutation\022\014\n\004name\030\001 \001(\t\022c\n\020b" +
+      "ucketedInScopes\030\002 \003(\0132I.io.evitadb.exter" +
+      "nalApi.grpc.generated.GrpcScopedHistogra" +
+      "mIndexDefinition\022]\n\021bucketedPartially\030\003 " +
+      "\003(\0132B.io.evitadb.externalApi.grpc.genera" +
+      "ted.GrpcScopedBucketedPartially\"\254\002\n%Grpc" +
+      "SetReferenceSchemaIndexedMutation\022\014\n\004nam" +
+      "e\030\001 \001(\t\022\021\n\tinherited\030\002 \001(\010\022]\n\020scopedInde" +
+      "xTypes\030\004 \003(\0132C.io.evitadb.externalApi.gr" +
+      "pc.generated.GrpcScopedReferenceIndexTyp" +
+      "e\022l\n\027scopedIndexedComponents\030\005 \003(\0132K.io." +
+      "evitadb.externalApi.grpc.generated.GrpcS" +
+      "copedReferenceIndexedComponentsJ\004\010\003\020\004R\017i" +
+      "ndexedInScopes\"\263\001\n8GrpcSetReferenceSchem" +
+      "aConflictResolutionOverrideMutation\022\014\n\004n" +
+      "ame\030\001 \001(\t\022i\n\032conflictResolutionOverride\030" +
+      "\002 \001(\0162E.io.evitadb.externalApi.grpc.gene" +
+      "rated.GrpcConflictResolutionOverrideB\014P\001" +
+      "\252\002\007EvitaDBb\006proto3"
     };
     descriptor = com.google.protobuf.Descriptors.FileDescriptor
       .internalBuildGeneratedFileFrom(descriptorData,
@@ -272,13 +269,13 @@ public final class GrpcReferenceSchemaMutations {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcCreateReferenceSchemaMutation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcCreateReferenceSchemaMutation_descriptor,
-        new java.lang.String[] { "Name", "Description", "DeprecationNotice", "Cardinality", "ReferencedEntityType", "ReferencedEntityTypeManaged", "ReferencedGroupType", "ReferencedGroupTypeManaged", "Filterable", "Faceted", "IndexedInScopes", "FacetedInScopes", "ScopedIndexTypes", "ScopedIndexedComponents", "FacetedPartially", "BucketedInScopes", "BucketedPartiallyInScopes", "ConflictResolutionOverride", });
+        new java.lang.String[] { "Name", "Description", "DeprecationNotice", "Cardinality", "ReferencedEntityType", "ReferencedEntityTypeManaged", "ReferencedGroupType", "ReferencedGroupTypeManaged", "IndexedInScopes", "FacetedInScopes", "ScopedIndexTypes", "ScopedIndexedComponents", "FacetedPartially", "BucketedInScopes", "BucketedPartiallyInScopes", "ConflictResolutionOverride", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcCreateReflectedReferenceSchemaMutation_descriptor =
       getDescriptor().getMessageTypes().get(1);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcCreateReflectedReferenceSchemaMutation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcCreateReflectedReferenceSchemaMutation_descriptor,
-        new java.lang.String[] { "Name", "Description", "DeprecationNotice", "Cardinality", "ReferencedEntityType", "ReflectedReferenceName", "Faceted", "AttributeInheritanceBehavior", "AttributeInheritanceFilter", "IndexedInherited", "IndexedInScopes", "FacetedInherited", "FacetedInScopes", "ScopedIndexTypes", "ScopedIndexedComponents", "FacetedPartially", "BucketedInScopes", "BucketedPartiallyInScopes", });
+        new java.lang.String[] { "Name", "Description", "DeprecationNotice", "Cardinality", "ReferencedEntityType", "ReflectedReferenceName", "AttributeInheritanceBehavior", "AttributeInheritanceFilter", "IndexedInherited", "IndexedInScopes", "FacetedInherited", "FacetedInScopes", "ScopedIndexTypes", "ScopedIndexedComponents", "FacetedPartially", "BucketedInScopes", "BucketedPartiallyInScopes", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcModifyReferenceAttributeSchemaMutation_descriptor =
       getDescriptor().getMessageTypes().get(2);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcModifyReferenceAttributeSchemaMutation_fieldAccessorTable = new
@@ -344,7 +341,7 @@ public final class GrpcReferenceSchemaMutations {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetReferenceSchemaFacetedMutation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetReferenceSchemaFacetedMutation_descriptor,
-        new java.lang.String[] { "Name", "Faceted", "Inherited", "FacetedInScopes", "FacetedPartially", });
+        new java.lang.String[] { "Name", "Inherited", "FacetedInScopes", "FacetedPartially", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetReferenceSchemaBucketedMutation_descriptor =
       getDescriptor().getMessageTypes().get(13);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetReferenceSchemaBucketedMutation_fieldAccessorTable = new
@@ -356,7 +353,7 @@ public final class GrpcReferenceSchemaMutations {
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetReferenceSchemaIndexedMutation_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessageV3.FieldAccessorTable(
         internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetReferenceSchemaIndexedMutation_descriptor,
-        new java.lang.String[] { "Name", "Inherited", "IndexedInScopes", "ScopedIndexTypes", "ScopedIndexedComponents", });
+        new java.lang.String[] { "Name", "Inherited", "ScopedIndexTypes", "ScopedIndexedComponents", });
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetReferenceSchemaConflictResolutionOverrideMutation_descriptor =
       getDescriptor().getMessageTypes().get(15);
     internal_static_io_evitadb_externalApi_grpc_generated_GrpcSetReferenceSchemaConflictResolutionOverrideMutation_fieldAccessorTable = new

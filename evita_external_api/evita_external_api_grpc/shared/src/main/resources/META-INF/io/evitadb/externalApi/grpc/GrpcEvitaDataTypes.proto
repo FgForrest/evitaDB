@@ -366,18 +366,14 @@ message GrpcEvitaAssociatedDataValue {
     // A primitive or array Evita value (see `GrpcEvitaValue`), used whenever the associated data
     // is not a complex/structured object.
     GrpcEvitaValue primitiveValue = 1;
-    // JSON-encoded `ComplexDataObject` value.
-    // Deprecated since 2025.4 - deprecated in favor of `root`: this legacy JSON encoding loses
-    // precise data type information.
-    // TOBEDONE #538: remove once no client older than 2025.4 remains in use
-    // (https://github.com/FgForrest/evitaDB/issues/538)
+    // Deprecated since 2025.4 - new clients must send `root` to preserve precise data types.
+    // The server accepts JSON-encoded complex values from older clients on input and never writes this field.
     string jsonValue = 2 [deprecated = true];
-    // The root node of a complex (structured) object's tree, recursively described by
-    // `GrpcDataItem`. Used as the modern replacement for the deprecated `jsonValue` encoding.
+    // The root node of a complex object's tree, recursively described by `GrpcDataItem`.
     GrpcDataItem root = 4;
   }
   // The concrete Evita data type of the stored value, including `COMPLEX_DATA_OBJECT` when the
-  // value is a structured object described via `root` (or the deprecated `jsonValue`).
+  // value is a complex object.
   GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType type = 100;
   // Version of this associated data value; increases on every update to enable optimistic locking
   // (concurrent-modification detection). May be null if this value is nested within a larger
@@ -486,13 +482,13 @@ message GrpcTaskStatus {
 
 // Aggregates basic data about the catalog and entity types stored in it.
 message GrpcCatalogStatistics {
+  reserved 3;
+  reserved "corrupted";
+
   // unique identifier of the catalog
   GrpcUuid catalogId = 1;
   // The catalog's unique name, used to address it via the API.
   string catalogName = 2;
-  // true if the catalog is corrupted (other data will be not available)
-  // Deprecated since 2025.7 - deprecated in favor of `catalogState` (compare against `CORRUPTED`)
-  bool corrupted = 3 [deprecated = true];
   // Current lifecycle state of the catalog. Reflects `CORRUPTED` when the catalog failed to load
   // consistently, or `UNKNOWN_CATALOG_STATE` if the state could not be determined.
   GrpcCatalogState catalogState = 4;

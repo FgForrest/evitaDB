@@ -258,7 +258,6 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 					.setUptime(systemStatus.uptime().toSeconds())
 					.setInstanceId(systemStatus.instanceId())
 					.setCatalogsCorrupted(systemStatus.catalogsCorrupted())
-					.setCatalogsOk(systemStatus.catalogsActive())
 					.setCatalogsActive(systemStatus.catalogsActive())
 					.setCatalogsInactive(systemStatus.catalogsInactive())
 					.setReadiness(toGrpcReadinessState(readinessState))
@@ -655,7 +654,6 @@ public class EvitaManagementService extends EvitaManagementServiceGrpc.EvitaMana
 			);
 			return GrpcCatalogStatistics.newBuilder()
 				.setCatalogName(catalog.getName())
-				.setCorrupted(true)
 				.setUnusable(true)
 				.setReadOnly(false)
 				.setCatalogState(EvitaEnumConverter.toGrpcCatalogState(catalog.getCatalogState()))

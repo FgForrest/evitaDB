@@ -43,12 +43,10 @@ import io.evitadb.externalApi.grpc.generated.GrpcChangeCatalogCapture.Builder;
 import io.evitadb.externalApi.grpc.requestResponse.EvitaEnumConverter;
 import io.evitadb.externalApi.grpc.requestResponse.data.mutation.DelegatingEntityMutationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.data.mutation.DelegatingLocalMutationConverter;
-import io.evitadb.externalApi.grpc.requestResponse.data.mutation.associatedData.AssociatedDataMutationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.schema.mutation.DelegatingEngineMutationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.schema.mutation.DelegatingEntitySchemaMutationConverter;
 import io.evitadb.externalApi.grpc.requestResponse.schema.mutation.DelegatingInfrastructureMutationConverter;
 import io.evitadb.utils.Assert;
-import io.evitadb.utils.VersionUtils.SemVer;
 import lombok.extern.slf4j.Slf4j;
 
 import javax.annotation.Nonnull;
@@ -334,15 +332,14 @@ public class ChangeCaptureConverter {
 	}
 
 	/**
-	 * Converts a {@link GrpcChangeCatalogCapture} to a {@link ChangeCatalogCapture}.
+	 * Converts a {@link ChangeCatalogCapture} to a {@link GrpcChangeCatalogCapture}.
 	 *
-	 * @param changeCatalogCapture the change catalog capture to convert
-	 * @return the converted request
+	 * @param changeCatalogCapture the catalog capture to convert
+	 * @return the converted capture
 	 */
 	@Nonnull
 	public static GrpcChangeCatalogCapture toGrpcChangeCatalogCapture(
-		@Nonnull ChangeCatalogCapture changeCatalogCapture,
-		@Nullable SemVer clientVersion
+		@Nonnull ChangeCatalogCapture changeCatalogCapture
 	) {
 		final Builder builder = GrpcChangeCatalogCapture
 			.newBuilder()
@@ -360,20 +357,17 @@ public class ChangeCaptureConverter {
 			builder.setEntityPrimaryKey(Int32Value.of(changeCatalogCapture.entityPrimaryKey()));
 		}
 
-		AssociatedDataMutationConverter.doWithClientVersion(
-			clientVersion,
-			() -> {
-				if (changeCatalogCapture.body() instanceof EntityMutation entityMutation) {
-					builder.setEntityMutation(DelegatingEntityMutationConverter.INSTANCE.convert(entityMutation));
-				} else if (changeCatalogCapture.body() instanceof LocalMutation<?, ?> localMutation) {
-					builder.setLocalMutation(DelegatingLocalMutationConverter.INSTANCE.convert(localMutation));
-				} else if (changeCatalogCapture.body() instanceof EntitySchemaMutation schemaMutation) {
-					builder.setSchemaMutation(DelegatingEntitySchemaMutationConverter.INSTANCE.convert(schemaMutation));
-				} else if (changeCatalogCapture.body() instanceof TransactionMutation transactionMutation) {
-					builder.setInfrastructureMutation(DelegatingInfrastructureMutationConverter.INSTANCE.convert(transactionMutation));
-				}
-			}
-		);
+		if (changeCatalogCapture.body() instanceof EntityMutation entityMutation) {
+			builder.setEntityMutation(DelegatingEntityMutationConverter.INSTANCE.convert(entityMutation));
+		} else if (changeCatalogCapture.body() instanceof LocalMutation<?, ?> localMutation) {
+			builder.setLocalMutation(DelegatingLocalMutationConverter.INSTANCE.convert(localMutation));
+		} else if (changeCatalogCapture.body() instanceof EntitySchemaMutation schemaMutation) {
+			builder.setSchemaMutation(DelegatingEntitySchemaMutationConverter.INSTANCE.convert(schemaMutation));
+		} else if (changeCatalogCapture.body() instanceof TransactionMutation transactionMutation) {
+			builder.setInfrastructureMutation(
+				DelegatingInfrastructureMutationConverter.INSTANCE.convert(transactionMutation)
+			);
+		}
 		return builder.build();
 	}
 

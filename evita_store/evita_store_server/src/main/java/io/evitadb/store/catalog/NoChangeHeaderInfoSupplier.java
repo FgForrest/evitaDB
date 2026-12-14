@@ -33,6 +33,8 @@ import java.util.OptionalInt;
 
 /**
  * Supplies the existing collection counters and index keys when flushing rewritten storage parts.
+ *
+ * @author Jan Novotný (novotny@fg.cz), FG Forrest a.s. (c) 2026
  */
 @RequiredArgsConstructor
 class NoChangeHeaderInfoSupplier implements HeaderInfoSupplier {

@@ -32,12 +32,10 @@ import io.evitadb.externalApi.grpc.dataType.EvitaDataTypesConverter;
 import io.evitadb.externalApi.grpc.generated.GrpcHistogram;
 import io.evitadb.externalApi.grpc.generated.GrpcHistogram.GrpcBucket;
 import io.evitadb.externalApi.grpc.requestResponse.data.EntityConverter;
-import io.evitadb.utils.VersionUtils.SemVer;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 
 import javax.annotation.Nonnull;
-import javax.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -56,19 +54,15 @@ public class GrpcHistogramBuilder {
 	 * histogram is specified by attribute name.
 	 *
 	 * @param histograms    {@link AttributeHistogram} returned by evita response
-	 * @param clientVersion version of the client so that anchor entity serialization can respect it
-	 *                      (attribute histograms never carry anchor entities, so the argument is effectively unused
-	 *                      but kept for signature symmetry with {@link #buildHistogram(HistogramContract, SemVer)})
 	 * @return map of histograms where the key is the attribute name and the value is the histogram
 	 */
 	@Nonnull
 	public static Map<String, GrpcHistogram> buildAttributeHistogram(
-		@Nonnull AttributeHistogram histograms,
-		@Nullable SemVer clientVersion
+		@Nonnull AttributeHistogram histograms
 	) {
 		final Map<String, GrpcHistogram> computedHistograms = new HashMap<>();
 		for (Map.Entry<String, HistogramContract> histogram : histograms.getHistograms().entrySet()) {
-			computedHistograms.put(histogram.getKey(), buildHistogram(histogram.getValue(), clientVersion));
+			computedHistograms.put(histogram.getKey(), buildHistogram(histogram.getValue()));
 		}
 		return computedHistograms;
 	}
@@ -77,16 +71,13 @@ public class GrpcHistogramBuilder {
 	 * This method converts {@link PriceHistogram} to {@link GrpcHistogram} .
 	 *
 	 * @param histogram     {@link PriceHistogram} returned by evita response
-	 * @param clientVersion version of the client so that anchor entity serialization can respect it
-	 *                      (price histograms never carry anchor entities, kept for signature symmetry)
 	 * @return converted histogram
 	 */
 	@Nonnull
 	public static GrpcHistogram buildPriceHistogram(
-		@Nonnull PriceHistogram histogram,
-		@Nullable SemVer clientVersion
+		@Nonnull PriceHistogram histogram
 	) {
-		return buildHistogram(histogram, clientVersion);
+		return buildHistogram(histogram);
 	}
 
 	/**
@@ -94,13 +85,11 @@ public class GrpcHistogramBuilder {
 	 *
 	 * @param histogram     which could be either {@link PriceHistogram}, one of {@link AttributeHistogram}s or
 	 *                      a reference-scope histogram carrying anchor entities
-	 * @param clientVersion version of the client used when serializing anchor {@link SealedEntity} instances
 	 * @return converted histogram
 	 */
 	@Nonnull
 	static GrpcHistogram buildHistogram(
-		@Nonnull HistogramContract histogram,
-		@Nullable SemVer clientVersion
+		@Nonnull HistogramContract histogram
 	) {
 		final Bucket[] originalBuckets = histogram.getBuckets();
 		final List<GrpcBucket> buckets = new ArrayList<>(originalBuckets.length);
@@ -116,10 +105,10 @@ public class GrpcHistogramBuilder {
 			.setOverallCount(histogram.getOverallCount())
 			.addAllBuckets(buckets);
 		histogram.getMinReferencedEntity().ifPresent(entity ->
-			builder.setMinReferencedEntity(EntityConverter.toGrpcSealedEntity(entity, clientVersion))
+			builder.setMinReferencedEntity(EntityConverter.toGrpcSealedEntity(entity))
 		);
 		histogram.getMaxReferencedEntity().ifPresent(entity ->
-			builder.setMaxReferencedEntity(EntityConverter.toGrpcSealedEntity(entity, clientVersion))
+			builder.setMaxReferencedEntity(EntityConverter.toGrpcSealedEntity(entity))
 		);
 		return builder.build();
 	}

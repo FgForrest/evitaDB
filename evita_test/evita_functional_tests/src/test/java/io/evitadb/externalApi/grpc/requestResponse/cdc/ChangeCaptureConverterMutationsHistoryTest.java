@@ -298,7 +298,7 @@ class ChangeCaptureConverterMutationsHistoryTest {
 			);
 
 			final GrpcChangeCatalogCapture grpc =
-				ChangeCaptureConverter.toGrpcChangeCatalogCapture(capture, null);
+				ChangeCaptureConverter.toGrpcChangeCatalogCapture(capture);
 			assertTrue(
 				grpc.hasInfrastructureMutation(),
 				"server must serialise a transaction header into the infrastructureMutation arm"
@@ -327,7 +327,7 @@ class ChangeCaptureConverterMutationsHistoryTest {
 			);
 
 			final ChangeCatalogCapture roundTripped = ChangeCaptureConverter.toChangeCatalogCapture(
-				ChangeCaptureConverter.toGrpcChangeCatalogCapture(capture, null), CATALOG_ID
+				ChangeCaptureConverter.toGrpcChangeCatalogCapture(capture), CATALOG_ID
 			);
 
 			// the identity does not travel with the capture - the receiving side stamps it from its own context
@@ -350,7 +350,7 @@ class ChangeCaptureConverterMutationsHistoryTest {
 			);
 
 			final ChangeCatalogCapture roundTripped = ChangeCaptureConverter.toChangeCatalogCapture(
-				ChangeCaptureConverter.toGrpcChangeCatalogCapture(capture, null), CATALOG_ID
+				ChangeCaptureConverter.toGrpcChangeCatalogCapture(capture), CATALOG_ID
 			);
 
 			assertEquals(42L, roundTripped.version());

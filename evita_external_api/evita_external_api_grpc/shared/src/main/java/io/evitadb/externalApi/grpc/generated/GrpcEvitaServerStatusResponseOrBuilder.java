@@ -120,19 +120,6 @@ public interface GrpcEvitaServerStatusResponseOrBuilder extends
 
   /**
    * <pre>
-   * Deprecated since 2025.7 - number of catalogs that are active and has been successfully loaded,
-   * renamed to `catalogsActive`
-   * </pre>
-   *
-   * <code>int32 catalogsOk = 6 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEvitaServerStatusResponse.catalogsOk is deprecated.
-   *     See GrpcEvitaManagementAPI.proto;l=26
-   * @return The catalogsOk.
-   */
-  @java.lang.Deprecated int getCatalogsOk();
-
-  /**
-   * <pre>
    * Health problems currently detected by any of the server's health probes, deduplicated. Empty
    * means no problems were detected.
    * </pre>
@@ -285,7 +272,7 @@ io.evitadb.externalApi.grpc.generated.GrpcApiStatus defaultValue);
 
   /**
    * <pre>
-   * Number of catalogs that are active and has been successfully loaded
+   * Number of successfully loaded catalogs that are active.
    * </pre>
    *
    * <code>int32 catalogsActive = 11;</code>

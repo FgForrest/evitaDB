@@ -12,6 +12,9 @@ import "google/protobuf/wrappers.proto";
 
 // Response to a server status request.
 message GrpcEvitaServerStatusResponse {
+  reserved 6;
+  reserved "catalogsOk";
+
   // Version of evitaDB server taken from the MANIFEST.MF file
   string version = 1;
   // Date and time when the server was started
@@ -22,9 +25,6 @@ message GrpcEvitaServerStatusResponse {
   string instanceId = 4;
   // Number of corrupted catalogs
   int32 catalogsCorrupted = 5;
-  // Deprecated since 2025.7 - number of catalogs that are active and has been successfully loaded,
-  // renamed to `catalogsActive`
-  int32 catalogsOk = 6 [deprecated = true];
   // Health problems currently detected by any of the server's health probes, deduplicated. Empty
   // means no problems were detected.
   repeated GrpcHealthProblem healthProblems = 7;
@@ -37,7 +37,7 @@ message GrpcEvitaServerStatusResponse {
   map<string, GrpcApiStatus> api = 9;
   // Flag indicating that the server is in read-only mode
   bool readOnly = 10;
-  // Number of catalogs that are active and has been successfully loaded
+  // Number of successfully loaded catalogs that are active.
   int32 catalogsActive = 11;
   // Number of inactive catalogs
   int32 catalogsInactive = 12;

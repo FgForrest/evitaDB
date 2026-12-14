@@ -68,22 +68,6 @@ public interface GrpcEntityReferenceWithParentOrBuilder extends
 
   /**
    * <pre>
-   * Contains version of this entity and gets increased with any entity type update. Allows to execute
-   * optimistic locking i.e. avoiding parallel modifications.
-   * Deprecated since 2024.10 - value is deprecated, it was never available in the first place - it
-   * was a mistake in the design.
-   * in order to get the entity version you need to fetch the entity itself (with entity body).
-   * </pre>
-   *
-   * <code>int32 version = 3 [deprecated = true];</code>
-   * @deprecated io.evitadb.externalApi.grpc.generated.GrpcEntityReferenceWithParent.version is deprecated.
-   *     See GrpcEntity.proto;l=46
-   * @return The version.
-   */
-  @java.lang.Deprecated int getVersion();
-
-  /**
-   * <pre>
    * Recursive pointer to parent entity.
    *
    * When the ancestor above this one carries a requested body, this field still holds that ancestor - reduced to

@@ -23,12 +23,9 @@
 
 package io.evitadb.externalApi.grpc.constants;
 
-import io.evitadb.utils.VersionUtils;
-import io.evitadb.utils.VersionUtils.SemVer;
 import io.grpc.Metadata;
 
 import javax.annotation.Nonnull;
-import java.util.Optional;
 
 /**
  * Shared gRPC constant repository. The constants that we want o be shared between the Java client and the gRPC server.
@@ -54,7 +51,7 @@ public interface GrpcHeaders {
 	 */
 	String CLIENT_ID_HEADER = "clientId";
 	/**
-	 * Constant string representing metadata that is used to fetch gRPC metadata object from the context.
+	 * Metadata header carrying the sending client's semantic version.
 	 */
 	String CLIENT_VERSION = "clientVersion";
 
@@ -69,18 +66,4 @@ public interface GrpcHeaders {
 		final Metadata.Key<String> methodName = Metadata.Key.of(METHOD_NAME_HEADER, Metadata.ASCII_STRING_MARSHALLER);
 		return "gRPC - " + metadata.get(methodName);
 	}
-
-	/**
-	 * Retrieves the client version from the provided gRPC metadata.
-	 *
-	 * @param metadata the gRPC metadata object containing client metadata
-	 * @return an {@link Optional} containing the client version as a {@link VersionUtils.SemVer} object
-	 *         if the version metadata exists; otherwise, an empty {@link Optional}
-	 */
-	@Nonnull
-	static Optional<VersionUtils.SemVer> getClientVersion(@Nonnull Metadata metadata) {
-		final Metadata.Key<String> clientVersion = Metadata.Key.of(CLIENT_VERSION, Metadata.ASCII_STRING_MARSHALLER);
-		return Optional.ofNullable(metadata.get(clientVersion)).map(SemVer::fromString);
-	}
-
 }

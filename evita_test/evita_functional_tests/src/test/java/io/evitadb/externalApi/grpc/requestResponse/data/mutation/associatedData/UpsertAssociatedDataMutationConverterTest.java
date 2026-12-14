@@ -24,10 +24,18 @@
 package io.evitadb.externalApi.grpc.requestResponse.data.mutation.associatedData;
 
 import io.evitadb.api.requestResponse.data.mutation.associatedData.UpsertAssociatedDataMutation;
+import io.evitadb.dataType.ComplexDataObject;
+import io.evitadb.dataType.data.DataItemMap;
+import io.evitadb.dataType.data.DataItemValue;
+import io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataDataType;
+import io.evitadb.externalApi.grpc.generated.GrpcEvitaAssociatedDataValue;
+import io.evitadb.externalApi.grpc.generated.GrpcUpsertAssociatedDataMutation;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.Locale;
+import java.util.Map;
 import org.junit.jupiter.api.Tag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -35,6 +43,7 @@ import static io.evitadb.test.TestTags.GRPC;
 import static io.evitadb.test.TestTags.EXTERNAL_API;
 import static io.evitadb.test.TestTags.QUERY;
 
+@DisplayName("gRPC associated data upsert conversion")
 @Tag(GRPC)
 @Tag(EXTERNAL_API)
 @Tag(QUERY)
@@ -56,4 +65,24 @@ class UpsertAssociatedDataMutationConverterTest {
 		assertEquals(mutation2, converter.convert(converter.convert(mutation2)));
 	}
 
+	/**
+	 * Exercises the request decoder with the JSON member sent by older clients.
+	 */
+	@Test
+	@DisplayName("decodes a JSON-encoded complex value from an upsert request")
+	void shouldDecodeJsonAssociatedDataFromOlderClient() {
+		final GrpcUpsertAssociatedDataMutation request = GrpcUpsertAssociatedDataMutation.newBuilder()
+			.setAssociatedDataName("labels")
+			.setAssociatedDataValue(GrpcEvitaAssociatedDataValue.newBuilder()
+				.setType(GrpcEvitaAssociatedDataDataType.GrpcEvitaDataType.COMPLEX_DATA_OBJECT)
+				.setJsonValue("{\"caption\":\"Front view\"}"))
+			.build();
+
+		final UpsertAssociatedDataMutation mutation = converter.convert(request);
+		assertEquals("labels", mutation.getAssociatedDataKey().associatedDataName());
+		assertEquals(
+			new ComplexDataObject(new DataItemMap(Map.of("caption", new DataItemValue("Front view")))),
+			mutation.getAssociatedDataValue()
+		);
+	}
 }
