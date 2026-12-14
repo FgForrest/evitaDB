@@ -1,7 +1,7 @@
 ---
 title: A query proven empty is still checked, but over empty stand-ins only, and its remaining cost against 2026.2 is accepted
 date: 2026-12-14
-updated: 2026-12-14 10:30
+updated: 2026-12-14 11:05
 status: accepted
 kind: optimization
 issues: [2275]
@@ -32,6 +32,11 @@ e-commerce catalog (about 495,000 entities, 18 collections) up to 177× slower t
 `referenceHaving` / `entityHaving` filter on an empty collection took 707 µs instead of 4 µs, and an empty product
 listing 226 µs instead of 37 µs. In the recorded storefront traffic of that catalog (137,548 queries) 14.2 % of
 the queries match nothing.
+
+Before this work, the check was estimated to cost that catalog's production deployment about 3,200 s of query CPU
+per week, about 0.8 % of its weekly query time. About 2,200 s came from 1.7 million weekly queries on the empty
+collection with the nested filter, and about 1,000 s from the empty product listings, scaled from the replay. Over
+the whole replay 2026.3 was still about 22 % faster than 2026.2.
 
 ### Previous state
 
