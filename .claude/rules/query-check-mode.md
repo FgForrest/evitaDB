@@ -54,12 +54,13 @@ The mode is active while `isConstraintCheckOnly()` is true. Check it on `QueryPl
   beyond them needs a stand-in or must be skipped: another collection, `getIndex*` on the context, the partition
   registry, a hierarchy tree, or a formula computed during planning;
 - **still resolves the target collection**, so an unknown collection is refused in both modes;
-- **leaves no state that a later plan over data reads**. It analyses no formula for caching and memoizes nothing via
-  `computeOncePerConstraint` / `computeOncePerKey` (the context suspends these during a check). It records nothing
-  else in the context, such as hierarchy roots or facet relations;
+- **leaves no state that a later plan over data reads**. During a check the context suspends the memos keyed by
+  indexes: `analyse`, `computeOnlyOnce`, `computeOncePerConstraint` and `computeOncePerKey`. Other state is not
+  suspended, so a check must not write it at all. That covers the hierarchy roots recorded for the query, and the
+  facet relations memoized by `getFacetRelationType` / `isFacetGroupRelationType`, which must not run in check mode;
 - **checks a nested entity or group filter through `QueryPlanningContext#checkNestedFilterOnce`**, reached via
-  `HavingTranslatorHelper`. That is the one memo a check keeps. It is keyed by the filter and its scopes, not by
-  indexes, so a nested filter repeated in a query is checked once;
+  `HavingTranslatorHelper`. That memo is kept on purpose. It is keyed by the filter and its scopes, not by indexes,
+  so a nested filter repeated in a query is checked once;
 - **reads data only through `QueryPlanningContext#resolveDataForConstraintRefusal`**, and only after the check has
   decided to refuse and the refusal has to name a value that only the data holds.
 
@@ -72,9 +73,11 @@ breaks several rules, which refusal comes first is not guaranteed.
 
 ## Adding or changing a translator
 
-- A translator that reads only the indexes of its processing scope needs no check-mode branch. Look for reads that
-  go beyond that scope, as listed above. Each one needs a check-mode path that translates over a stand-in or skips the
-  read.
+- A translator that reads only the indexes of its processing scope needs no check-mode branch for its reads. Look
+  for reads that go beyond that scope, as listed above. Each one needs a check-mode path that translates over a
+  stand-in or skips the read.
+- A translator that records anything on the context or the visitor needs a check-mode branch even if it reads
+  nothing. Either it skips the write, or the write must be one the context suspends.
 - Put an early return in check mode **after** the translation that raises the refusals, never before it.
   `IndexSelectionVisitor#addReferenceIndexOption` is the model: it translates the reference body, then returns before
   any candidate is registered or resolved.

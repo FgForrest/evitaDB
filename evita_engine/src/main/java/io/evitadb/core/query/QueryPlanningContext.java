@@ -137,7 +137,7 @@ import static java.util.Optional.ofNullable;
  * initialized on first use and mutated in place.
  *
  * A query that index selection proves to match nothing is still translated once, in constraint check mode, over
- * empty stand-in indexes: it refuses and requests what it would over data, while reading no data at all, so that an
+ * empty stand-in indexes: it refuses and requests what it would over data, while reading no data, so that an
  * empty answer stays fast and allocates almost nothing whatever the size of the collections. See
  * {@link #runInConstraintCheckMode(Runnable)} for why the mode exists and what every translator owes it.
  *
@@ -2295,13 +2295,15 @@ public class QueryPlanningContext implements LocaleProvider, PrefetchStrategyRes
 	 *   reaches beyond them must use an empty stand-in or skip the read: another collection, the partition registry,
 	 *   a hierarchy tree, or a formula computed during planning,
 	 * - still resolves the target collection, so that an unknown collection is refused alike,
-	 * - leaves no state that a later plan over data reads: no formula analysed for caching and no value memoized by
-	 *   {@link #computeOncePerConstraint} or {@link #computeOncePerKey} (this method suspends them), and nothing else
-	 *   recorded in the context, such as hierarchy roots or facet relations. A check shares the context with the plan
-	 *   over data that may follow, and such state would decide that plan wrongly,
-	 * - checks a nested entity or group filter through {@link #checkNestedFilterOnce}, the one memo a check keeps.
-	 *   It is keyed by the filter and its scopes rather than by indexes, so a filter repeated in the query is
-	 *   checked once,
+	 * - leaves no state that a later plan over data reads. A check shares the context with the plan over data that may
+	 *   follow, and such state would decide that plan wrongly. This method suspends the memos keyed by indexes: the
+	 *   analysis of a formula for caching, {@link #computeOnlyOnce(List, FilterConstraint, Supplier, long...)},
+	 *   {@link #computeOncePerConstraint} and {@link #computeOncePerKey}. Other state it does not suspend, so a check
+	 *   must not write it: hierarchy roots recorded for the query, and the facet relations memoized by
+	 *   {@link #getFacetRelationType} and `isFacetGroupRelationType`, which must not run in this mode,
+	 * - checks a nested entity or group filter through {@link #checkNestedFilterOnce}, the memo a check keeps on
+	 *   purpose. It is keyed by the filter and its scopes rather than by indexes, so a filter repeated in the query
+	 *   is checked once,
 	 * - reads data only through {@link #resolveDataForConstraintRefusal(Supplier)}, after the check has decided to
 	 *   refuse and the refusal has to name a value that only the data holds.
 	 *
