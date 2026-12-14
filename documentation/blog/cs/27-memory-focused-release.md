@@ -122,7 +122,7 @@ evitaLab zobrazuje i profil, takže se do pomalého dotazu můžete podívat bez
 
 # Opravy chyb
 
-Milník 2026.3 má 276 uzavřených issues a většina z nich jsou opravy chyb. Znovu vyrostla i naše testovací sada: z 22 555 testů ve verzi `2026.2` na 44 053 ve verzi `2026.3` a podíl řádků kódu pokrytých testy stoupl ze 77,2 % na 83,0 %. Místo výčtu všech oprav uvádíme oblasti, do kterých šlo nejvíc práce:
+Milník 2026.3 má 277 uzavřených issues a většina z nich jsou opravy chyb. Znovu vyrostla i naše testovací sada: z 22 555 testů ve verzi `2026.2` na 44 053 ve verzi `2026.3` a podíl řádků kódu pokrytých testy stoupl ze 77,2 % na 83,0 %. Místo výčtu všech oprav uvádíme oblasti, do kterých šlo nejvíc práce:
 
 - **Scope.** Kombinace živých a archivovaných entit v jednom dotazu (`scope(LIVE, ARCHIVED)`) s `inScope` uvnitř filtrů, řazení a požadavků se ukázala mít mnoho okrajových případů — `inScope` pod `not` nebo `or`, uvnitř `referenceHaving` nebo `entityHaving`, ve vnořených načteních nebo v histogramech počítaných přes více scope. Nyní se chovají konzistentně.
 - **Reflektované reference.** Velká skupina oprav se týká reflektovaných referencí, které zrcadlí referenci jiné entity: změny scope a reference v jednom upsertu, zděděné atributy, duplicitní reference a reference na sebe sama se nyní propagují správně.

@@ -122,7 +122,7 @@ evitaLab displays the profile as well, so you can look into a slow query without
 
 # Bug fixes
 
-The 2026.3 milestone has 276 closed issues, and most of them are bug fixes. Our test suite grew again as well: from 22,555 tests in `2026.2` to 44,053 in `2026.3`, and the share of code lines covered by tests rose from 77.2 % to 83.0 %. Rather than listing them all, here are the areas where most of the work went:
+The 2026.3 milestone has 277 closed issues, and most of them are bug fixes. Our test suite grew again as well: from 22,555 tests in `2026.2` to 44,053 in `2026.3`, and the share of code lines covered by tests rose from 77.2 % to 83.0 %. Rather than listing them all, here are the areas where most of the work went:
 
 - **Scopes.** Combining live and archived entities in one query (`scope(LIVE, ARCHIVED)`) with `inScope` inside filters, ordering and requirements turned out to have many corner cases — `inScope` below `not` or `or`, inside `referenceHaving` or `entityHaving`, in nested fetches, or in histograms computed over several scopes. They now behave consistently.
 - **Reflected references.** A large group of fixes concerns reflected references, which mirror a reference of another entity: changes of a scope and a reference in one upsert, inherited attributes, duplicate references and self-references are now propagated correctly.
