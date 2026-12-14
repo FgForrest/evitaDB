@@ -40,6 +40,7 @@ import io.evitadb.exception.EvitaInvalidUsageException;
 import io.evitadb.utils.ReflectionLookup;
 import lombok.AllArgsConstructor;
 import lombok.Data;
+import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.DisplayName;
@@ -368,6 +369,58 @@ class ComplexDataObjectConverterTest {
 				original,
 				ComplexDataObjectConverter.getOriginalForm(serialized, Label.class, reflectionLookup)
 			);
+		}
+
+		/**
+		 * Restores all tags from the serialized array when the two nullable components are omitted.
+		 */
+		@Test
+		@DisplayName("restores both tags and omitted nulls with an overloaded record constructor")
+		void shouldRestoreAllTagsWhenNullableComponentsAreMissing() {
+			final LabelWithTags original = new LabelWithTags(List.of("front", "detail"), null, null);
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("tags", new DataItemArray(new DataItem[] {
+					new DataItemValue(original.tags().get(0)), new DataItemValue(original.tags().get(1))
+				})))
+			);
+
+			assertEquals(
+				original,
+				ComplexDataObjectConverter.getOriginalForm(serialized, LabelWithTags.class, reflectionLookup)
+			);
+		}
+
+		/**
+		 * Restores omitted components as null even when a convenience constructor supplies a default.
+		 */
+		@Test
+		@DisplayName("restores omitted record components as null with a defaulting convenience constructor")
+		void shouldRestoreNullsWhenConvenienceConstructorSuppliesDefault() {
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("a", new DataItemValue("x")))
+			);
+
+			assertEquals(
+				new RecordWithDefault("x", null, null),
+				ComplexDataObjectConverter.getOriginalForm(serialized, RecordWithDefault.class, reflectionLookup)
+			);
+		}
+
+		/**
+		 * Restores a setter alias alongside an omitted reference constructor argument.
+		 */
+		@Test
+		@DisplayName("restores a renamed setter property when a constructor argument is omitted")
+		void shouldRestoreRenamedSetterPropertyWhenConstructorArgumentIsMissing() {
+			final ComplexDataObject serialized = new ComplexDataObject(
+				new DataItemMap(Map.of("id", new DataItemValue("x"), "oldTitle", new DataItemValue("Front view")))
+			);
+
+			final DtoWithRenamedSetter restored =
+				ComplexDataObjectConverter.getOriginalForm(serialized, DtoWithRenamedSetter.class, reflectionLookup);
+			assertEquals("x", restored.getId());
+			assertEquals("Front view", restored.getTitle());
+			assertNull(restored.getNote());
 		}
 
 		/**
@@ -1355,6 +1408,67 @@ class ComplexDataObjectConverterTest {
 	 * @param note optional note
 	 */
 	public record Label(@Nonnull String text, @Nullable String note) implements Serializable {
+	}
+
+	/**
+	 * Label whose convenience constructor accepts a single tag.
+	 *
+	 * @param tags label tags
+	 * @param note optional note
+	 * @param locale optional locale
+	 */
+	public record LabelWithTags(
+		@Nonnull List<String> tags, @Nullable String note, @Nullable String locale
+	) implements Serializable {
+		/**
+		 * Creates a label with a single tag and no locale.
+		 */
+		public LabelWithTags(@Nonnull String tags, @Nullable String note) {
+			this(List.of(tags), note, null);
+		}
+	}
+
+	/**
+	 * Record whose convenience constructor supplies a default third component.
+	 *
+	 * @param a required component
+	 * @param b optional component
+	 * @param c optional component with a convenience default
+	 */
+	public record RecordWithDefault(@Nonnull String a, @Nullable String b, @Nullable String c) implements Serializable {
+		/**
+		 * Creates a record with the default third component.
+		 */
+		public RecordWithDefault(@Nonnull String a, @Nullable String b) {
+			this(a, b, "dflt");
+		}
+	}
+
+	/**
+	 * Bean with a nullable constructor argument and a setter for a renamed property.
+	 */
+	@Getter
+	public static class DtoWithRenamedSetter implements Serializable {
+		@Serial private static final long serialVersionUID = 1L;
+		private final String id;
+		private final String note;
+		private String title;
+
+		/**
+		 * Creates a bean with its identifier and optional note.
+		 */
+		public DtoWithRenamedSetter(@Nonnull String id, @Nullable String note) {
+			this.id = id;
+			this.note = note;
+		}
+
+		/**
+		 * Sets the current title, also stored as `oldTitle` in earlier data.
+		 */
+		@RenamedData("oldTitle")
+		public void setTitle(@Nullable String title) {
+			this.title = title;
+		}
 	}
 
 	/**
