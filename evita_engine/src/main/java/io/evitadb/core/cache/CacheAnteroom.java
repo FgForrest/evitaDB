@@ -245,7 +245,7 @@ public class CacheAnteroom implements Closeable {
 		);
 		final EntityComputationalObjectAdapter entityWrapper = new EntityComputationalObjectAdapter(
 			entityPrimaryKey,
-			() -> evitaSession.getEntitySchemaOrThrow(entityType),
+			() -> evitaSession.getEntitySchemaOrThrowException(entityType),
 			entityFetcher,
 			enricher,
 			alignedNow,

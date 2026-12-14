@@ -1016,7 +1016,7 @@ public class SetReferenceMethodClassifier extends DirectMethodClassification<Obj
 				return theState.getOrCreateReferencedEntityProxyWithCallback(
 					referenceName,
 					null,
-					theState.getEntitySchemaOrThrow(referencedEntityType), expectedType,
+					theState.getEntitySchemaOrThrowException(referencedEntityType), expectedType,
 					ReferencedObjectType.TARGET,
 					entityReference -> entityBuilder.setReference(referenceName, entityReference.getPrimaryKeyOrThrowException())
 				);

@@ -202,7 +202,7 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 				return theState.getOrCreateReferencedEntityProxyWithCallback(
 					referenceName,
 					null,
-					theState.getEntitySchemaOrThrow(referencedEntityType), expectedType,
+					theState.getEntitySchemaOrThrowException(referencedEntityType), expectedType,
 					ReferencedObjectType.GROUP,
 					entityReference -> referenceBuilder.setGroup(entityReference.getPrimaryKeyOrThrowException())
 				);
@@ -427,7 +427,7 @@ public class SetReferenceGroupMethodClassifier extends DirectMethodClassificatio
 		final Object referencedEntityInstance = theState.getOrCreateReferencedEntityProxyWithCallback(
 			referenceName,
 			null,
-			theState.getEntitySchemaOrThrow(referencedEntityType),
+			theState.getEntitySchemaOrThrowException(referencedEntityType),
 			expectedType,
 			ReferencedObjectType.GROUP,
 			entityReference -> referenceBuilder.setGroup(entityReference.getPrimaryKey())

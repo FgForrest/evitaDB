@@ -81,9 +81,6 @@ import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.Iterator;
-import java.util.LinkedList;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -98,8 +95,6 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static io.evitadb.externalApi.configuration.TlsMode.FORCE_NO_TLS;
-import static io.evitadb.externalApi.configuration.TlsMode.FORCE_TLS;
 import static java.util.Optional.ofNullable;
 
 /**
@@ -389,8 +384,6 @@ public class EvitaServer {
 	@Nonnull
 	private static Map<String, Object> loadYamlContents(@Nonnull Reader reader, @Nonnull Yaml yaml) {
 		final Map<String, Object> values = yaml.load(reader);
-		// backward compatibility with the old configuration format
-		replaceDeprecatedSettings("", values);
 		migrateExportSettings(values);
 		return values;
 	}
@@ -453,52 +446,6 @@ public class EvitaServer {
 	}
 
 	/**
-	 * Method replaces deprecated settings in the configuration.
-	 * TOBEDONE #538 - remove in the future
-	 */
-	private static void replaceDeprecatedSettings(@Nonnull String prefix, @Nonnull Map<String, Object> values) {
-		final List<Object[]> itemsToAdd = new LinkedList<>();
-		final Iterator<Entry<String, Object>> entryIterator = values.entrySet().iterator();
-		while (entryIterator.hasNext()) {
-			final Entry<String, Object> entry = entryIterator.next();
-			//noinspection rawtypes
-			if (entry.getValue() instanceof Map map) {
-				//noinspection unchecked
-				replaceDeprecatedSettings((prefix.isBlank() ? "" : prefix + ".") + entry.getKey(), map);
-			} else if (entry.getKey().equals("keepAlive") && prefix.equals("api")) {
-				itemsToAdd.add(
-					new Object[]{
-						"endpointDefaults",
-						Map.of("keepAlive", entry.getValue())
-					}
-				);
-				entryIterator.remove();
-			} else if (entry.getKey().equals("exposeOn") && prefix.equals("api")) {
-				itemsToAdd.add(
-					new Object[]{
-						"endpointDefaults",
-						Map.of("exposeOn", entry.getValue())
-					}
-				);
-				entryIterator.remove();
-			} else if (entry.getKey().equals("tlsEnabled")) {
-				entryIterator.remove();
-				itemsToAdd.add(
-					new Object[]{
-						"tlsMode",
-						entry.getValue().equals(Boolean.TRUE) ? FORCE_TLS : FORCE_NO_TLS
-					}
-				);
-			}
-		}
-		for (Object[] replacedValues : itemsToAdd) {
-			final String replacedKey = (String) replacedValues[0];
-			final Object replacedValue = replacedValues[1];
-			replaceValue(values, replacedKey, replacedValue);
-		}
-	}
-
-	/**
 	 * Updates the endpoint defaults by combining the provided defaults with those loaded from a YAML configuration.
 	 *
 	 * @param endpointDefaults the base map of endpoint defaults, must not be null
@@ -517,28 +464,6 @@ public class EvitaServer {
 			.map(it -> (Map<String, Object>) it)
 			.map(it -> combine(endpointDefaults, it))
 			.orElse(endpointDefaults);
-	}
-
-	/**
-	 * Replaces a value in a map. If the replaced value is a map, it applies the replacement recursively.
-	 *
-	 * @param values        the map in which the value should be replaced
-	 * @param replacedKey   the key of the value to be replaced
-	 * @param replacedValue the new value that will replace the old one
-	 */
-	@SuppressWarnings({"rawtypes", "unchecked"})
-	private static void replaceValue(@Nonnull Map values, String replacedKey, Object replacedValue) {
-		if (replacedValue instanceof Map replacedMap) {
-			final Object existingValues = values.get(replacedKey);
-			if (existingValues == null) {
-				values.put(replacedKey, replacedMap);
-			} else {
-				Assert.isPremiseValid(existingValues instanceof Map, () -> "Expected map, got: " + existingValues);
-				replacedMap.forEach((key, value) -> replaceValue((Map) existingValues, (String) key, value));
-			}
-		} else {
-			values.put(replacedKey, replacedValue);
-		}
 	}
 
 	/**

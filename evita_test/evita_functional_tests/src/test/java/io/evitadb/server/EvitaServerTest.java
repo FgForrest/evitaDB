@@ -48,7 +48,6 @@ import io.evitadb.export.file.configuration.FileSystemExportOptions;
 import io.evitadb.externalApi.certificate.LoadedCertificates;
 import io.evitadb.externalApi.certificate.ServerCertificateManager;
 import io.evitadb.externalApi.certificate.ServerCertificateManager.CertificateType;
-import io.evitadb.externalApi.configuration.AbstractApiOptions;
 import io.evitadb.externalApi.configuration.ApiOptions;
 import io.evitadb.externalApi.configuration.CertificateOptions;
 import io.evitadb.externalApi.configuration.CertificatePath;
@@ -1188,25 +1187,6 @@ class EvitaServerTest implements TestConstants, EvitaTestSupport {
 		try {
 			evitaServer.run();
 
-			final ExternalApiServer externalApiServer = evitaServer.getExternalApiServer();
-			final AbstractApiOptions systemConfig = externalApiServer.getExternalApiProviderByCode(SystemProvider.CODE).getConfiguration();
-			assertEquals(TlsMode.FORCE_NO_TLS, systemConfig.getTlsMode());
-			assertFalse(systemConfig.isKeepAlive());
-			final AbstractApiOptions graphQLConfig = externalApiServer.getExternalApiProviderByCode(GraphQLProvider.CODE).getConfiguration();
-			assertEquals(TlsMode.FORCE_NO_TLS, graphQLConfig.getTlsMode());
-			assertFalse(graphQLConfig.isKeepAlive());
-			final AbstractApiOptions restConfig = externalApiServer.getExternalApiProviderByCode(RestProvider.CODE).getConfiguration();
-			assertEquals(TlsMode.FORCE_NO_TLS, restConfig.getTlsMode());
-			assertFalse(restConfig.isKeepAlive());
-			final AbstractApiOptions grpcConfig = externalApiServer.getExternalApiProviderByCode(GrpcProvider.CODE).getConfiguration();
-			assertEquals(TlsMode.FORCE_NO_TLS, grpcConfig.getTlsMode());
-			// gRPC is always keep-alive - it is a requirement, WARNING is logged when it is set to false
-			assertTrue(grpcConfig.isKeepAlive());
-			final AbstractApiOptions observabilityConfig = externalApiServer.getExternalApiProviderByCode(ObservabilityProvider.CODE).getConfiguration();
-			assertEquals(TlsMode.FORCE_TLS, observabilityConfig.getTlsMode());
-			assertFalse(observabilityConfig.isKeepAlive());
-
-			// verify deprecated export settings were migrated correctly
 			final Evita evita = evitaServer.getEvita();
 			final ExportOptions exportOptions = evita.getConfiguration().export();
 			assertEquals(536870912L, exportOptions.getSizeLimitBytes());
