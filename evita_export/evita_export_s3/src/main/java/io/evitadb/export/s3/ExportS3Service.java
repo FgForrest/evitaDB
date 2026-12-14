@@ -42,12 +42,12 @@ import io.evitadb.utils.IOUtils;
 import io.evitadb.utils.UUIDUtil;
 import io.minio.*;
 import io.minio.BucketExistsArgs.Builder;
-import io.minio.http.HttpUtils;
-import io.minio.messages.Event;
 import io.minio.messages.EventType;
 import io.minio.messages.Item;
 import io.minio.messages.NotificationRecords;
+import io.minio.messages.NotificationRecords.Event;
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.Headers;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -66,10 +66,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -138,12 +138,12 @@ public class ExportS3Service implements ExportService {
 	/**
 	 * Prefix of concrete creation event names. The wildcard is only a subscription filter.
 	 */
-	private static final String OBJECT_CREATED_PREFIX = "s3:ObjectCreated:";
+	private static final String OBJECT_CREATED_PREFIX = "ObjectCreated:";
 
 	/**
 	 * Prefix of concrete removal event names. The wildcard is only a subscription filter.
 	 */
-	private static final String OBJECT_REMOVED_PREFIX = "s3:ObjectRemoved:";
+	private static final String OBJECT_REMOVED_PREFIX = "ObjectRemoved:";
 
 	/**
 	 * S3-specific export configuration options containing all settings.
@@ -265,6 +265,7 @@ public class ExportS3Service implements ExportService {
 		this.fileManagementService = fileManagementService;
 
 		// Initialize MinIO async client
+		final long requestTimeout = this.s3Options.getRequestTimeoutInMillis();
 		final MinioAsyncClient.Builder clientBuilder = MinioAsyncClient.builder()
 			.endpoint(this.s3Options.getEndpointOrThrowException())
 			.credentials(
@@ -272,11 +273,7 @@ public class ExportS3Service implements ExportService {
 				this.s3Options.getSecretKeyOrThrowException()
 			)
 			.httpClient(
-				HttpUtils.newDefaultHttpClient(
-					this.s3Options.getRequestTimeoutInMillis(),
-					this.s3Options.getRequestTimeoutInMillis(),
-					this.s3Options.getRequestTimeoutInMillis()
-				),
+				Http.setTimeout(Http.newDefaultClient(), requestTimeout, requestTimeout, requestTimeout),
 				true
 			);
 
@@ -718,7 +715,20 @@ public class ExportS3Service implements ExportService {
 			);
 
 			final List<FileForFetch> result = new ArrayList<>(256);
-			for (final Result<Item> itemResult : objects) {
+			// The iterator throws IllegalStateException when a page request fails in transport.
+			// S3 error responses arrive as failed Results and are handled below.
+			final Iterator<Result<Item>> iterator = objects.iterator();
+			while (true) {
+				final Result<Item> itemResult;
+				try {
+					if (!iterator.hasNext()) {
+						break;
+					}
+					itemResult = iterator.next();
+				} catch (IllegalStateException e) {
+					log.warn("S3 listing failed for bucket {}, keeping listed files", bucket, e);
+					break;
+				}
 				try {
 					final Item item = itemResult.get();
 					final Map<String, String> userMetadata = getItemUserMetadata(item, bucket);
@@ -748,6 +758,7 @@ public class ExportS3Service implements ExportService {
 	 * Classifies the S3 event name by the cache operation it triggers.
 	 * The subscription uses `*` wildcards. The server sends only concrete event names such as
 	 * `s3:ObjectCreated:Put` and `s3:ObjectRemoved:Delete`, so classification matches name prefixes.
+	 * The `s3:` qualifier is optional because AWS S3 event records omit it, as in `ObjectCreated:Put`.
 	 *
 	 * @param eventName the S3 event name, which may be `null`
 	 * @return the cache operation to perform, or `IGNORE` for a missing or unrecognized event name
@@ -757,10 +768,11 @@ public class ExportS3Service implements ExportService {
 		if (eventName == null) {
 			return NotificationKind.IGNORE;
 		}
-		if (eventName.startsWith(OBJECT_CREATED_PREFIX)) {
+		final int nameStart = eventName.startsWith("s3:") ? "s3:".length() : 0;
+		if (eventName.startsWith(OBJECT_CREATED_PREFIX, nameStart)) {
 			return NotificationKind.CREATE_OR_UPDATE;
 		}
-		if (eventName.startsWith(OBJECT_REMOVED_PREFIX)) {
+		if (eventName.startsWith(OBJECT_REMOVED_PREFIX, nameStart)) {
 			return NotificationKind.REMOVE;
 		}
 		return NotificationKind.IGNORE;
@@ -781,8 +793,12 @@ public class ExportS3Service implements ExportService {
 					continue;
 				}
 				for (final Event event : records.events()) {
-					final NotificationKind kind = classifyNotification(Objects.toString(event.eventType(), null));
-					final String objectKey = event.objectName();
+					final Event.Object object = event.object();
+					final String objectKey = object == null ? null : object.key();
+					if (objectKey == null) {
+						continue;
+					}
+					final NotificationKind kind = classifyNotification(event.eventName());
 					if (kind == NotificationKind.REMOVE) {
 						onObjectRemoved(objectKey);
 					} else if (kind == NotificationKind.CREATE_OR_UPDATE) {
@@ -886,7 +902,7 @@ public class ExportS3Service implements ExportService {
 			}
 			final StatObjectResponse stat = this.minioClient.statObject(statObjectArgsBuilder.build())
 				.get(timeout, TimeUnit.MILLISECONDS);
-			final Map<String, String> userMetadata = normalizeMetadataNames(stat.userMetadata());
+			final Map<String, String> userMetadata = toUserMetadataMap(stat.headers());
 			final FileForFetch file = parseFileForFetch(userMetadata, stat.size());
 			if (file == null) {
 				return;
@@ -935,13 +951,33 @@ public class ExportS3Service implements ExportService {
 				final StatObjectResponse statObjectResponse = this.minioClient.statObject(
 					statObjectArgsBuilder.build()
 				).get(timeout, TimeUnit.MILLISECONDS);
-				userMetadata = normalizeMetadataNames(statObjectResponse.userMetadata());
+				userMetadata = toUserMetadataMap(statObjectResponse.headers());
 			}
 			return userMetadata;
 		} catch (Exception e) {
 			log.error("Failed to get user metadata for S3 object: {}", item.objectName(), e);
 			return Map.of();
 		}
+	}
+
+	/**
+	 * Keeps only HEAD response headers with the case-insensitive `x-amz-meta-` prefix,
+	 * lowercases their names, and strips the prefix. A repeated header yields its last value.
+	 *
+	 * @param headers the original HEAD response headers
+	 * @return the user metadata map with lowercased keys and the S3 prefix removed
+	 */
+	@Nonnull
+	static Map<String, String> toUserMetadataMap(@Nonnull Headers headers) {
+		final Set<String> names = headers.names();
+		final Map<String, String> result = CollectionUtils.createHashMap(names.size());
+		for (final String name : names) {
+			final String key = name.toLowerCase(Locale.US);
+			if (key.startsWith(USER_METADATA_PREFIX)) {
+				result.put(key.substring(USER_METADATA_PREFIX.length()), headers.get(name));
+			}
+		}
+		return result;
 	}
 
 	/**
